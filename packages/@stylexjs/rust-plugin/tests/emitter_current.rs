@@ -99,3 +99,27 @@ fn the_code_does_not_depend_on_source_maps() {
     assert!(mapped.source_map.is_some());
     assert!(plain.source_map.is_none());
 }
+
+// A rewritten arrow or function needs no parentheses in an initializer, argument, property
+// value or JSX container. Babel prints none, and minifiers keep parentheses around functions
+// as a hint to compile them eagerly.
+#[test]
+fn rewritten_functions_are_not_parenthesized() {
+    for body in [
+        "export const A = () => <div sx={s.a} />;\n",
+        "export const B = function () { return <div sx={s.a} />; };\n",
+        "declare function memo<T>(f: T): T;\nexport const C = memo(() => <div sx={s.a} />);\n",
+        "export const D = { render: () => <div sx={s.a} /> };\n",
+    ] {
+        let output = compile(body);
+        // The emitter prints `()=>`; a grouped function shows as `(()` or `(function` right
+        // after its slot's opening token.
+        for parenthesized in ["= (()", "= (function", "memo((()", ": (()"] {
+            assert!(
+                !output.code.contains(parenthesized),
+                "{parenthesized} in:\n{}",
+                output.code
+            );
+        }
+    }
+}

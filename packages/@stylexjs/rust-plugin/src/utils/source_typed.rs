@@ -337,6 +337,7 @@ pub(super) fn emit(
         grammar: grammar.syntax,
         comments: &ranges,
         used_source_roots: HashSet::new(),
+        assignment_slot: false,
     };
     let before: Vec<_> = original.body.iter().map(Root::Module).collect();
     let after: Vec<_> = transformed.body.iter().map(Root::Module).collect();
@@ -359,6 +360,11 @@ struct TypedPlanner<'a> {
     grammar: Syntax,
     comments: &'a [Range<usize>],
     used_source_roots: HashSet<(u32, u32, &'static str)>,
+    /// The next [`Self::expr`] call edits an expression in a slot that takes any assignment
+    /// expression (an initializer, argument, element, property value, JSX container,
+    /// conditional branch, assigned value, or a parenthesized, returned or tested expression).
+    /// A replacement there needs no parentheses unless it is a sequence.
+    assignment_slot: bool,
 }
 impl TypedPlanner<'_> {
     fn source_prefix(&self) -> &str {
@@ -406,10 +412,16 @@ impl TypedPlanner<'_> {
         let mut values = Vec::new();
         for argument in &new[old.len()..] {
             let code = emit_node(&*argument.expr)?;
+            // An argument takes any assignment expression; only a sequence needs grouping.
+            let code = code.trim();
             values.push(format!(
-                "{}({})",
+                "{}{}",
                 if argument.spread.is_some() { "..." } else { "" },
-                code.trim()
+                if matches!(&*argument.expr, Expr::Seq(_)) {
+                    format!("({code})")
+                } else {
+                    code.to_owned()
+                }
             ));
         }
         Ok(vec![TextEdit {
@@ -439,7 +451,7 @@ impl TypedPlanner<'_> {
         }
         let mut edits = Vec::new();
         for (old, new) in before.exprs.iter().zip(&after.exprs) {
-            edits.extend(self.expr(old, new)?);
+            edits.extend(self.slot_expr(old, new)?);
         }
         for (old, new) in before.quasis.iter().zip(&after.quasis) {
             if old.raw != new.raw {
@@ -621,7 +633,7 @@ impl TypedPlanner<'_> {
                 (JSXAttrOrSpread::SpreadElement(old), JSXAttrOrSpread::SpreadElement(new))
                     if old.dot3_token == new.dot3_token =>
                 {
-                    edits.extend(self.expr(&old.expr, &new.expr)?)
+                    edits.extend(self.slot_expr(&old.expr, &new.expr)?)
                 }
                 (JSXAttrOrSpread::JSXAttr(old), JSXAttrOrSpread::JSXAttr(new))
                     if old.name == new.name =>
@@ -632,7 +644,7 @@ impl TypedPlanner<'_> {
                             Some(JSXAttrValue::JSXExprContainer(new)),
                         ) => match (&old.expr, &new.expr) {
                             (JSXExpr::Expr(old), JSXExpr::Expr(new)) => {
-                                edits.extend(self.expr(old, new)?)
+                                edits.extend(self.slot_expr(old, new)?)
                             }
                             _ => bail!("JSX expression kind changed without a source boundary"),
                         },
@@ -713,13 +725,15 @@ impl TypedPlanner<'_> {
                     JSXElementChild::JSXExprContainer(old),
                     JSXElementChild::JSXExprContainer(new),
                 ) if old.span == new.span => match (&old.expr, &new.expr) {
-                    (JSXExpr::Expr(old), JSXExpr::Expr(new)) => edits.extend(self.expr(old, new)?),
+                    (JSXExpr::Expr(old), JSXExpr::Expr(new)) => {
+                        edits.extend(self.slot_expr(old, new)?)
+                    }
                     _ => bail!("JSX child expression kind changed"),
                 },
                 (JSXElementChild::JSXSpreadChild(old), JSXElementChild::JSXSpreadChild(new))
                     if old.span == new.span =>
                 {
-                    edits.extend(self.expr(&old.expr, &new.expr)?)
+                    edits.extend(self.slot_expr(&old.expr, &new.expr)?)
                 }
                 _ => bail!("JSX child changed without an owned matching lexical container"),
             }
@@ -745,7 +759,13 @@ impl TypedPlanner<'_> {
                 .any(|comment| range.start <= comment.start && comment.end <= range.end)
         })
     }
+    /// [`Self::expr`] for an expression in an assignment-expression slot.
+    fn slot_expr(&mut self, before: &Expr, after: &Expr) -> Result<Vec<TextEdit>> {
+        self.assignment_slot = true;
+        self.expr(before, after)
+    }
     fn expr(&mut self, before: &Expr, after: &Expr) -> Result<Vec<TextEdit>> {
+        let slot = std::mem::take(&mut self.assignment_slot);
         if before == after && before.eq_ignore_span(after) {
             return Ok(Vec::new());
         }
@@ -771,7 +791,7 @@ impl TypedPlanner<'_> {
                     (ArrowFunctionBody::Expr(old), ArrowFunctionBody::Expr(new)) => {
                         self.expr(old, new)
                     }
-                    _ => self.legacy_expr(before, after),
+                    _ => self.legacy_expr(before, after, slot),
                 }
             }
             (Expr::Fn(old), Expr::Fn(new))
@@ -805,7 +825,7 @@ impl TypedPlanner<'_> {
                 // Rewrites only the argument, keeping separators and comments.
                 let mut edits = Vec::new();
                 for (old, new) in old.args.iter().zip(&new.args) {
-                    edits.extend(self.expr(&old.expr, &new.expr)?);
+                    edits.extend(self.slot_expr(&old.expr, &new.expr)?);
                 }
                 Ok(edits)
             }
@@ -829,7 +849,7 @@ impl TypedPlanner<'_> {
                     {
                         self.append_arguments(old.span, &old.args, &new.args)
                     }
-                    _ => self.legacy_expr(before, after),
+                    _ => self.legacy_expr(before, after, slot),
                 }
             }
             (Expr::Array(before), Expr::Array(after))
@@ -840,26 +860,27 @@ impl TypedPlanner<'_> {
                     match (old, new) {
                         (None, None) => {}
                         (Some(old), Some(new)) if old.spread == new.spread => {
-                            edits.extend(self.expr(&old.expr, &new.expr)?)
+                            edits.extend(self.slot_expr(&old.expr, &new.expr)?)
                         }
                         _ => {
                             return self.legacy_expr(
                                 &Expr::Array(before.clone()),
                                 &Expr::Array(after.clone()),
+                                slot,
                             )
                         }
                     }
                 }
                 Ok(edits)
             }
-            (Expr::Paren(before), Expr::Paren(after)) => self.expr(&before.expr, &after.expr),
+            (Expr::Paren(before), Expr::Paren(after)) => self.slot_expr(&before.expr, &after.expr),
             // Operators keep their source text and edit each operand, so comments between
             // operands stay where they are. A replaced operand is parenthesized
             // (`legacy_expr`), so precedence cannot change.
             (Expr::Cond(old), Expr::Cond(new)) if !old.span.is_dummy() && old.span == new.span => {
                 let mut edits = self.expr(&old.test, &new.test)?;
-                edits.extend(self.expr(&old.cons, &new.cons)?);
-                edits.extend(self.expr(&old.alt, &new.alt)?);
+                edits.extend(self.slot_expr(&old.cons, &new.cons)?);
+                edits.extend(self.slot_expr(&old.alt, &new.alt)?);
                 Ok(edits)
             }
             (Expr::Bin(old), Expr::Bin(new))
@@ -875,7 +896,7 @@ impl TypedPlanner<'_> {
                     && old.op == new.op
                     && old.left == new.left =>
             {
-                self.expr(&old.right, &new.right)
+                self.slot_expr(&old.right, &new.right)
             }
             (Expr::TsAs(before), Expr::TsAs(after)) if before.type_ann == after.type_ann => {
                 self.expr(&before.expr, &after.expr)
@@ -899,7 +920,7 @@ impl TypedPlanner<'_> {
                                 (Prop::KeyValue(old), Prop::KeyValue(new))
                                     if old.key == new.key =>
                                 {
-                                    edits.extend(self.expr(&old.value, &new.value)?)
+                                    edits.extend(self.slot_expr(&old.value, &new.value)?)
                                 }
                                 // A method edits its body, like a function declaration.
                                 (Prop::Method(old), Prop::Method(new)) if old.key == new.key => {
@@ -910,6 +931,7 @@ impl TypedPlanner<'_> {
                                     return self.legacy_expr(
                                         &Expr::Object(before.clone()),
                                         &Expr::Object(after.clone()),
+                                        slot,
                                     )
                                 }
                             }
@@ -919,26 +941,31 @@ impl TypedPlanner<'_> {
                             return self.legacy_expr(
                                 &Expr::Object(before.clone()),
                                 &Expr::Object(after.clone()),
+                                slot,
                             )
                         }
                     }
                 }
                 Ok(edits)
             }
-            _ => self.legacy_expr(before, after),
+            _ => self.legacy_expr(before, after, slot),
         }
     }
-    fn legacy_expr(&mut self, before: &Expr, after: &Expr) -> Result<Vec<TextEdit>> {
+    fn legacy_expr(&mut self, before: &Expr, after: &Expr, slot: bool) -> Result<Vec<TextEdit>> {
         let range = source_range(self.file, before.span())?;
         let region =
             emit_region_from_source_cached(self.source_prefix(), self.file, before, after)?;
-        let code = retain_expression_comments(
-            self.file,
-            self.comments,
-            &range,
-            &region.reused,
-            format!("({})", region.code.trim()),
-        )?;
+        let code = region.code.trim();
+        // Elsewhere the replacement's precedence may differ from the original's, so it is
+        // grouped. Babel prints no such parentheses, and minifiers keep them around functions
+        // as an eager-compile hint.
+        let code = if slot && !matches!(after, Expr::Seq(_)) {
+            code.to_owned()
+        } else {
+            format!("({code})")
+        };
+        let code =
+            retain_expression_comments(self.file, self.comments, &range, &region.reused, code)?;
         Ok(vec![TextEdit {
             start: range.start,
             end: range.end,
@@ -1034,14 +1061,16 @@ impl TypedPlanner<'_> {
                 (Some(Stmt::Decl(old)), Some(Stmt::Decl(new))) => self.decl(old, new),
                 (Some(Stmt::Expr(old)), Some(Stmt::Expr(new))) => self.expr(&old.expr, &new.expr),
                 (Some(Stmt::Return(old)), Some(Stmt::Return(new))) => match (&old.arg, &new.arg) {
-                    (Some(old), Some(new)) => self.expr(old, new),
+                    (Some(old), Some(new)) => self.slot_expr(old, new),
                     _ => self.typed_root_region(before, after),
                 },
-                (Some(Stmt::Throw(old)), Some(Stmt::Throw(new))) => self.expr(&old.arg, &new.arg),
+                (Some(Stmt::Throw(old)), Some(Stmt::Throw(new))) => {
+                    self.slot_expr(&old.arg, &new.arg)
+                }
                 (Some(Stmt::If(old)), Some(Stmt::If(new)))
                     if old.span == new.span && old.alt.is_some() == new.alt.is_some() =>
                 {
-                    let mut edits = self.expr(&old.test, &new.test)?;
+                    let mut edits = self.slot_expr(&old.test, &new.test)?;
                     edits
                         .extend(self.root(Root::Statement(&old.cons), Root::Statement(&new.cons))?);
                     if let (Some(old), Some(new)) = (&old.alt, &new.alt) {
@@ -1056,10 +1085,10 @@ impl TypedPlanner<'_> {
                             old.span == new.span && old.test.is_some() == new.test.is_some()
                         }) =>
                 {
-                    let mut edits = self.expr(&old.discriminant, &new.discriminant)?;
+                    let mut edits = self.slot_expr(&old.discriminant, &new.discriminant)?;
                     for (old, new) in old.cases.iter().zip(&new.cases) {
                         if let (Some(old), Some(new)) = (&old.test, &new.test) {
-                            edits.extend(self.expr(old, new)?);
+                            edits.extend(self.slot_expr(old, new)?);
                         }
                         edits.extend(self.list(
                             &old.cons.iter().map(Root::Statement).collect::<Vec<_>>(),
@@ -1159,7 +1188,7 @@ impl TypedPlanner<'_> {
                 let mut edits = Vec::new();
                 for (old, new) in old.decls.iter().zip(&new.decls) {
                     match (&old.init, &new.init) {
-                        (Some(old), Some(new)) => edits.extend(self.expr(old, new)?),
+                        (Some(old), Some(new)) => edits.extend(self.slot_expr(old, new)?),
                         (None, None) => {}
                         _ => return self.typed_decl_region(before, after),
                     }

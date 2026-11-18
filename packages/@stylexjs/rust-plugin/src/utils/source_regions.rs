@@ -766,7 +766,10 @@ where
             };
             self.before.visit_with(&mut finder);
             if let Some(range) = finder.found {
-                let parenthesize = !any_expression_slot || matches!(node, Expr::Seq(_));
+                // A primary expression (a name, `this`, a literal) needs no grouping anywhere.
+                let primary = matches!(node, Expr::Ident(_) | Expr::This(_) | Expr::Lit(_));
+                let parenthesize =
+                    !primary && (!any_expression_slot || matches!(node, Expr::Seq(_)));
                 *node = Expr::Ident(self.placeholder(range, parenthesize));
                 return;
             }
@@ -803,6 +806,22 @@ where
     fn visit_mut_key_value_prop(&mut self, node: &mut KeyValueProp) {
         node.key.visit_mut_with(self);
         self.visit_any_expression_slot(&mut node.value);
+    }
+    fn visit_mut_class_prop(&mut self, node: &mut ClassProp) {
+        node.key.visit_mut_with(self);
+        node.decorators.visit_mut_with(self);
+        node.type_ann.visit_mut_with(self);
+        if let Some(value) = &mut node.value {
+            self.visit_any_expression_slot(value);
+        }
+    }
+    fn visit_mut_private_prop(&mut self, node: &mut PrivateProp) {
+        node.key.visit_mut_with(self);
+        node.decorators.visit_mut_with(self);
+        node.type_ann.visit_mut_with(self);
+        if let Some(value) = &mut node.value {
+            self.visit_any_expression_slot(value);
+        }
     }
     fn visit_mut_var_declarator(&mut self, node: &mut VarDeclarator) {
         node.name.visit_mut_with(self);
