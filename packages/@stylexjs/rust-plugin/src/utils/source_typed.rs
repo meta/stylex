@@ -767,6 +767,30 @@ impl TypedPlanner<'_> {
                 Ok(edits)
             }
             (Expr::Paren(before), Expr::Paren(after)) => self.expr(&before.expr, &after.expr),
+            // Operators keep their source text and edit each operand, so comments between
+            // operands stay where they are. A replaced operand is parenthesized
+            // (`legacy_expr`), so precedence cannot change.
+            (Expr::Cond(old), Expr::Cond(new)) if !old.span.is_dummy() && old.span == new.span => {
+                let mut edits = self.expr(&old.test, &new.test)?;
+                edits.extend(self.expr(&old.cons, &new.cons)?);
+                edits.extend(self.expr(&old.alt, &new.alt)?);
+                Ok(edits)
+            }
+            (Expr::Bin(old), Expr::Bin(new))
+                if !old.span.is_dummy() && old.span == new.span && old.op == new.op =>
+            {
+                let mut edits = self.expr(&old.left, &new.left)?;
+                edits.extend(self.expr(&old.right, &new.right)?);
+                Ok(edits)
+            }
+            (Expr::Assign(old), Expr::Assign(new))
+                if !old.span.is_dummy()
+                    && old.span == new.span
+                    && old.op == new.op
+                    && old.left == new.left =>
+            {
+                self.expr(&old.right, &new.right)
+            }
             (Expr::TsAs(before), Expr::TsAs(after)) if before.type_ann == after.type_ann => {
                 self.expr(&before.expr, &after.expr)
             }
@@ -790,6 +814,10 @@ impl TypedPlanner<'_> {
                                     if old.key == new.key =>
                                 {
                                     edits.extend(self.expr(&old.value, &new.value)?)
+                                }
+                                // A method edits its body, like a function declaration.
+                                (Prop::Method(old), Prop::Method(new)) if old.key == new.key => {
+                                    edits.extend(self.function_body(&old.function, &new.function)?)
                                 }
                                 _ if old == new => {}
                                 _ => {
@@ -902,6 +930,17 @@ impl TypedPlanner<'_> {
                 Root::Module(ModuleItem::ModuleDecl(ModuleDecl::ExportDecl(new))),
             ) => self.decl(&old.decl, &new.decl),
             (
+                Root::Module(ModuleItem::ModuleDecl(ModuleDecl::ExportDefaultDecl(old))),
+                Root::Module(ModuleItem::ModuleDecl(ModuleDecl::ExportDefaultDecl(new))),
+            ) => match (&old.decl, &new.decl) {
+                // `export default function` edits its body statement by statement, as a
+                // function declaration does, so comments between statements stay in place.
+                (DefaultDecl::Fn(old), DefaultDecl::Fn(new)) if old.ident == new.ident => {
+                    self.function_body(&old.function, &new.function)
+                }
+                _ => self.typed_root_region(before, after),
+            },
+            (
                 Root::Module(ModuleItem::ModuleDecl(ModuleDecl::ExportDefaultExpr(old))),
                 Root::Module(ModuleItem::ModuleDecl(ModuleDecl::ExportDefaultExpr(new))),
             ) => self.expr(&old.expr, &new.expr),
@@ -913,6 +952,64 @@ impl TypedPlanner<'_> {
                     _ => self.typed_root_region(before, after),
                 },
                 (Some(Stmt::Throw(old)), Some(Stmt::Throw(new))) => self.expr(&old.arg, &new.arg),
+                (Some(Stmt::If(old)), Some(Stmt::If(new)))
+                    if old.span == new.span && old.alt.is_some() == new.alt.is_some() =>
+                {
+                    let mut edits = self.expr(&old.test, &new.test)?;
+                    edits
+                        .extend(self.root(Root::Statement(&old.cons), Root::Statement(&new.cons))?);
+                    if let (Some(old), Some(new)) = (&old.alt, &new.alt) {
+                        edits.extend(self.root(Root::Statement(old), Root::Statement(new))?);
+                    }
+                    Ok(edits)
+                }
+                (Some(Stmt::Switch(old)), Some(Stmt::Switch(new)))
+                    if old.span == new.span
+                        && old.cases.len() == new.cases.len()
+                        && old.cases.iter().zip(&new.cases).all(|(old, new)| {
+                            old.span == new.span && old.test.is_some() == new.test.is_some()
+                        }) =>
+                {
+                    let mut edits = self.expr(&old.discriminant, &new.discriminant)?;
+                    for (old, new) in old.cases.iter().zip(&new.cases) {
+                        if let (Some(old), Some(new)) = (&old.test, &new.test) {
+                            edits.extend(self.expr(old, new)?);
+                        }
+                        edits.extend(self.list(
+                            &old.cons.iter().map(Root::Statement).collect::<Vec<_>>(),
+                            &new.cons.iter().map(Root::Statement).collect::<Vec<_>>(),
+                            source_range(self.file, old.span)?.end,
+                        )?);
+                    }
+                    Ok(edits)
+                }
+                // Loops whose header is unchanged edit only their body.
+                (Some(Stmt::For(old)), Some(Stmt::For(new)))
+                    if old.span == new.span
+                        && old.init == new.init
+                        && old.test == new.test
+                        && old.update == new.update =>
+                {
+                    self.root(Root::Statement(&old.body), Root::Statement(&new.body))
+                }
+                (Some(Stmt::ForOf(old)), Some(Stmt::ForOf(new)))
+                    if old.span == new.span
+                        && old.is_await == new.is_await
+                        && old.left == new.left
+                        && old.right == new.right =>
+                {
+                    self.root(Root::Statement(&old.body), Root::Statement(&new.body))
+                }
+                (Some(Stmt::ForIn(old)), Some(Stmt::ForIn(new)))
+                    if old.span == new.span && old.left == new.left && old.right == new.right =>
+                {
+                    self.root(Root::Statement(&old.body), Root::Statement(&new.body))
+                }
+                (Some(Stmt::While(old)), Some(Stmt::While(new)))
+                    if old.span == new.span && old.test == new.test =>
+                {
+                    self.root(Root::Statement(&old.body), Root::Statement(&new.body))
+                }
                 (Some(Stmt::Block(old)), Some(Stmt::Block(new))) if old.ctxt == new.ctxt => self
                     .list(
                         &old.stmts.iter().map(Root::Statement).collect::<Vec<_>>(),

@@ -1,0 +1,74 @@
+//! Source-preserving emission of module shapes from real apps, against live Babel.
+use serde_json::json;
+use stylex_swc_plugin::StyleXTransformOptions;
+// Only `transform` is used here.
+#[allow(dead_code)]
+#[path = "support/current_babel.rs"]
+mod current_babel;
+
+const HEADER: &str = "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({ a: { color: 'red' }, b: { color: 'blue' } });\n";
+
+fn options() -> StyleXTransformOptions {
+    serde_json::from_value(json!({"styleResolution":"application-order","sxPropName":"sx"}))
+        .unwrap()
+}
+
+fn compile(body: &str) -> stylex_swc_plugin::TransformOutput {
+    let source = format!("{HEADER}{body}");
+    current_babel::transform(&source, "/tmp/emitter-current/app.tsx", &options())
+}
+
+/// Every comment of `body` survives, in source order.
+fn keeps_comments(body: &str, output: &str) {
+    let mut cursor = 0;
+    for comment in ["/* kept */", "// moved"]
+        .into_iter()
+        .filter(|comment| body.contains(comment))
+    {
+        let at = output[cursor..]
+            .find(comment)
+            .unwrap_or_else(|| panic!("{comment} lost or reordered:\n{output}"));
+        cursor += at + comment.len();
+    }
+}
+
+// Each module below edits a JSX `sx` prop inside a construct the emitter used to re-emit whole.
+// A re-emitted region keeps only the comments of the source it reuses and moves the others in
+// front of it; when a reused comment came first, the emitter refused the module ("cannot
+// preserve the relative order of comments"). Babel compiles all of them.
+#[test]
+fn export_default_function_edits_statement_by_statement() {
+    let body = "export default function A({ n }: { /* kept */ n: number }) {\n  const x = n;\n  // moved\n  return <div sx={s.a}>{x}</div>;\n}\n";
+    keeps_comments(body, &compile(body).code);
+}
+
+#[test]
+fn conditional_and_logical_operands_are_edited_in_place() {
+    for body in [
+        "export const A = ({ on }: { on: boolean }) => (\n  <div>\n    {on ? <em>{/* kept */}</em> : (\n      // moved\n      <span sx={s.a} />\n    )}\n  </div>\n);\n",
+        "declare function ready(n: number): boolean;\nexport const A = () => (\n  <div>\n    {ready(/* kept */ 1) && (\n      // moved\n      <span sx={s.a} />\n    )}\n  </div>\n);\n",
+    ] {
+        keeps_comments(body, &compile(body).code);
+    }
+}
+
+#[test]
+fn if_switch_and_loop_bodies_are_edited_statement_by_statement() {
+    for body in [
+        "declare function log(n: number): void;\nexport function B({ n }: { n: number }) {\n  if (n > 0) {\n    log(/* kept */ n);\n    // moved\n    return <span sx={s.a} />;\n  }\n  return null;\n}\n",
+        "declare function log(n: number): void;\nexport function B({ n }: { n: number }) {\n  switch (n) {\n    case 1:\n      log(/* kept */ n);\n      // moved\n      return <span sx={s.a} />;\n    default:\n      return null;\n  }\n}\n",
+        "declare function log(n: number): void;\nexport function B({ ns }: { ns: number[] }) {\n  const out = [];\n  for (const n of ns) {\n    log(/* kept */ n);\n    // moved\n    out.push(<span key={n} sx={s.a} />);\n  }\n  return out;\n}\n",
+    ] {
+        keeps_comments(body, &compile(body).code);
+    }
+}
+
+#[test]
+fn object_methods_and_assignments_are_edited_in_place() {
+    for body in [
+        "declare function log(n: number): void;\nexport const renderers = {\n  row(n: number) {\n    log(/* kept */ n);\n    // moved\n    return <span sx={s.a} />;\n  },\n};\n",
+        "declare function ready(n: number): boolean;\nlet content: unknown;\ncontent = ready(/* kept */ 1) ? null : (\n  // moved\n  <span sx={s.a} />\n);\nexport { content };\n",
+    ] {
+        keeps_comments(body, &compile(body).code);
+    }
+}
