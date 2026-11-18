@@ -72,3 +72,14 @@ fn object_methods_and_assignments_are_edited_in_place() {
         keeps_comments(body, &compile(body).code);
     }
 }
+
+// A reused optional chain in callee position used to be parenthesized, which ends the chain
+// early (`(p?.items.map)(f)` throws where `p?.items.map(f)` short-circuits); the postflight
+// check then refused the module as a lossy emission.
+#[test]
+fn a_reused_optional_chain_callee_keeps_its_chain() {
+    let output = compile(
+        "export const L = ({ p }: { p?: { items: number[] } }) => (\n  <ul>{p?.items.map((i) => <li key={i} sx={s.a} />)}</ul>\n);\n",
+    );
+    assert!(output.code.contains("p?.items.map("), "{}", output.code);
+}

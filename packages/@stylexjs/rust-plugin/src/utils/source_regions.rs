@@ -776,6 +776,30 @@ where
     fn visit_mut_expr_or_spread(&mut self, node: &mut ExprOrSpread) {
         self.visit_any_expression_slot(&mut node.expr);
     }
+    /// The callee or object of an optional chain link. Parentheses around a reused optional
+    /// chain there would end the chain early (`(a?.b.map)(f)` throws where `a?.b.map(f)`
+    /// short-circuits), so reused chain text goes in bare, where it parses back as the same
+    /// chain.
+    fn visit_mut_opt_chain_base(&mut self, node: &mut OptChainBase) {
+        let head = |this: &mut Self, expr: &mut Expr| {
+            if matches!(expr, Expr::OptChain(_)) {
+                this.visit_any_expression_slot(expr)
+            } else {
+                this.visit_mut_expr(expr)
+            }
+        };
+        match node {
+            OptChainBase::Call(call) => {
+                head(self, &mut call.callee);
+                call.args.visit_mut_with(self);
+                call.type_args.visit_mut_with(self);
+            }
+            OptChainBase::Member(member) => {
+                head(self, &mut member.obj);
+                member.prop.visit_mut_with(self);
+            }
+        }
+    }
     fn visit_mut_key_value_prop(&mut self, node: &mut KeyValueProp) {
         node.key.visit_mut_with(self);
         self.visit_any_expression_slot(&mut node.value);
