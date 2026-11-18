@@ -1,6 +1,6 @@
 //! Source-preserving emission of module shapes from real apps, against live Babel.
 use serde_json::json;
-use stylex_swc_plugin::StyleXTransformOptions;
+use stylex_swc_plugin::{transform_source, StyleXTransformOptions};
 // Only `transform` is used here.
 #[allow(dead_code)]
 #[path = "support/current_babel.rs"]
@@ -82,4 +82,20 @@ fn a_reused_optional_chain_callee_keeps_its_chain() {
         "export const L = ({ p }: { p?: { items: number[] } }) => (\n  <ul>{p?.items.map((i) => <li key={i} sx={s.a} />)}</ul>\n);\n",
     );
     assert!(output.code.contains("p?.items.map("), "{}", output.code);
+}
+
+// Building the source map costs a walk over every character of the module, so it is built only
+// when it is returned; the code is the same either way.
+#[test]
+fn the_code_does_not_depend_on_source_maps() {
+    let source = format!("{HEADER}export const A = () => <div sx={{s.a}} />;\n");
+    let mut with_maps = options();
+    with_maps
+        .additional_options
+        .insert("sourceMaps".into(), json!(true));
+    let mapped = transform_source(&source, "/tmp/emitter-current/app.tsx", &with_maps).unwrap();
+    let plain = transform_source(&source, "/tmp/emitter-current/app.tsx", &options()).unwrap();
+    assert_eq!(mapped.code, plain.code);
+    assert!(mapped.source_map.is_some());
+    assert!(plain.source_map.is_none());
 }

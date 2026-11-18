@@ -71,6 +71,8 @@ pub fn source_range(file: &SourceFile, span: Span) -> Result<Range<usize>> {
 
 /// Prints `transformed` by editing the text of `original`, so untouched source keeps its
 /// formatting and comments.
+// The transform calls the `_with_options` form; the source-preservation suite calls this one.
+#[allow(dead_code)]
 pub fn emit_source_preserving_with_syntax(
     file: &SourceFile,
     original: &Module,
@@ -78,12 +80,25 @@ pub fn emit_source_preserving_with_syntax(
     comments: &SingleThreadedComments,
     grammar: impl Into<ParseOptions>,
 ) -> Result<SourcePreservingOutput> {
+    emit_source_preserving_with_options(file, original, transformed, comments, grammar, true)
+}
+
+/// [`emit_source_preserving_with_syntax`] that builds the source map only when `with_map` is
+/// set; `map` is `null` otherwise.
+pub fn emit_source_preserving_with_options(
+    file: &SourceFile,
+    original: &Module,
+    transformed: &Module,
+    comments: &SingleThreadedComments,
+    grammar: impl Into<ParseOptions>,
+    with_map: bool,
+) -> Result<SourcePreservingOutput> {
     let mut grammar = grammar.into();
     grammar.syntax = parser_modes::supported_syntax(grammar.syntax);
     stacker::maybe_grow(
         parser_limits::PARSER_STACK_RED_ZONE,
         parser_limits::PARSER_STACK_SIZE,
-        || source_typed::emit(file, original, transformed, comments, grammar),
+        || source_typed::emit(file, original, transformed, comments, grammar, with_map),
     )
 }
 
@@ -473,11 +488,12 @@ fn finish_source_output(
     original_comments: &[Range<usize>],
     mut edits: Vec<TextEdit>,
     grammar: ParseOptions,
+    with_map: bool,
 ) -> Result<SourcePreservingOutput> {
     edits.sort_by_key(|edit| (edit.start, edit.end));
     let changes = annotation_changes(file, original, original_comments, &edits);
     if changes.is_empty() {
-        let output = apply_source_edits(file, edits)?;
+        let output = apply_source_edits_with(file, edits, with_map)?;
         verify_output_typed(
             &output.code,
             file,
@@ -488,7 +504,7 @@ fn finish_source_output(
         )?;
         return Ok(output);
     }
-    let first = apply_source_edits(file, edits.clone())?;
+    let first = apply_source_edits_with(file, edits.clone(), false)?;
     let map = SourceMap::default();
     let parsed_file = map.new_source_file(
         FileName::Custom(file.name.to_string()).into(),
@@ -585,7 +601,7 @@ fn finish_source_output(
         edits[index].new_text = replacement;
     }
     edits.extend(outside);
-    let output = apply_source_edits(file, edits)?;
+    let output = apply_source_edits_with(file, edits, with_map)?;
     verify_output_typed(
         &output.code,
         file,
@@ -671,7 +687,17 @@ fn verify_output_typed(
 }
 pub fn apply_source_edits(
     file: &SourceFile,
+    edits: Vec<TextEdit>,
+) -> Result<SourcePreservingOutput> {
+    apply_source_edits_with(file, edits, true)
+}
+
+/// Applies `edits`. Without `with_map`, `map` is `null` and no mapping is computed: the mapping
+/// walk visits every character of the file and writes a segment for each.
+pub fn apply_source_edits_with(
+    file: &SourceFile,
     mut edits: Vec<TextEdit>,
+    with_map: bool,
 ) -> Result<SourcePreservingOutput> {
     edits.sort_by_key(|edit| (edit.start, edit.end));
     let mut previous_end = 0;
@@ -687,6 +713,21 @@ pub fn apply_source_edits(
             );
         }
         previous_end = edit.end;
+    }
+    if !with_map {
+        let mut code = String::with_capacity(file.src.len());
+        let mut cursor = 0;
+        for edit in &edits {
+            code.push_str(&file.src[cursor..edit.start]);
+            code.push_str(&edit.new_text);
+            cursor = edit.end;
+        }
+        code.push_str(&file.src[cursor..]);
+        return Ok(SourcePreservingOutput {
+            code,
+            edits,
+            map: Value::Null,
+        });
     }
     // Keep positions only at edit boundaries; identity chunks advance their own.
     let mut needed = vec![0, file.src.len()];

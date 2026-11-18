@@ -28,8 +28,9 @@ pub(super) fn emit_verbatim(
 pub(super) fn emit_module_with_origins(
     parsed: &ParsedModule,
     original: &Module,
+    with_map: bool,
 ) -> Result<SourcePreservingOutput> {
-    source_edits::emit_source_preserving_with_syntax(
+    source_edits::emit_source_preserving_with_options(
         &parsed.file,
         original,
         &parsed.module,
@@ -38,6 +39,7 @@ pub(super) fn emit_module_with_origins(
             syntax: parsed.syntax,
             source_type: parsed.source_type,
         },
+        with_map,
     )
 }
 

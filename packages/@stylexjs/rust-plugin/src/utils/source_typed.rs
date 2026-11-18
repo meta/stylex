@@ -239,6 +239,7 @@ pub(super) fn emit(
     transformed: &Module,
     comments: &SingleThreadedComments,
     grammar: ParseOptions,
+    with_map: bool,
 ) -> Result<SourcePreservingOutput> {
     if original.shebang != transformed.shebang {
         bail!("source-preserving emission cannot rewrite a shebang");
@@ -263,7 +264,15 @@ pub(super) fn emit(
     let before: Vec<_> = original.body.iter().map(Root::Module).collect();
     let after: Vec<_> = transformed.body.iter().map(Root::Module).collect();
     let edits = planner.list(&before, &after, file.src.len())?;
-    finish_source_output(file, original, transformed, &ranges, edits, grammar)
+    finish_source_output(
+        file,
+        original,
+        transformed,
+        &ranges,
+        edits,
+        grammar,
+        with_map,
+    )
 }
 
 struct TypedPlanner<'a> {
@@ -1409,6 +1418,7 @@ mod tests {
             &changed,
             &parsed.comments,
             parsed.syntax.into(),
+            true,
         )
         .unwrap();
         assert!(output.code.contains("generated"));
@@ -1420,6 +1430,7 @@ mod tests {
             &parsed.module,
             &parsed.comments,
             parsed.syntax.into(),
+            true,
         )
         .unwrap();
         assert_eq!(super::super::source_regions::prefix_scans(), scans);
@@ -1442,6 +1453,7 @@ mod tests {
             &transformed,
             &parsed.comments,
             parsed.syntax.into(),
+            true,
         )
         .unwrap_err();
         assert!(error.to_string().contains("provenance"), "{error}");
@@ -1461,7 +1473,7 @@ mod tests {
             let original_range=source_range(&parsed.file,import.src.span).unwrap();
             import.src.value="./theme/tokens.stylex".into();
             import.src.raw=None;
-            let output=emit(&parsed.file,&parsed.module,&transformed,&parsed.comments,parsed.syntax.into()).unwrap();
+            let output=emit(&parsed.file,&parsed.module,&transformed,&parsed.comments,parsed.syntax.into(),true).unwrap();
             let expected=format!("{}\"./theme/tokens.stylex\"{}",&source[..original_range.start],&source[original_range.end..]);
             assert_eq!(output.code,expected);
             assert_eq!(output.edits.len(),1);
@@ -1552,6 +1564,7 @@ mod tests {
             &transformed,
             &parsed.comments,
             parsed.syntax.into(),
+            true,
         )
         .unwrap();
         assert!(output.code.starts_with("import stylex from 'stylex';"));
@@ -1592,6 +1605,7 @@ mod tests {
             &transformed,
             &parsed.comments,
             parsed.syntax.into(),
+            true,
         )
         .unwrap();
         assert!(output
@@ -1614,6 +1628,7 @@ mod tests {
             &transformed,
             &parsed.comments,
             parsed.syntax.into(),
+            true,
         )
         .unwrap_err();
         assert!(error.to_string().contains("provenance"));

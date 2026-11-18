@@ -518,19 +518,19 @@ fn transform_on_stack(
             rewrite_alias_imports(&mut parsed.module, filename, rewriter)?;
         }
 
-        let emitted = emit_module_with_origins(&parsed, &original_module)?;
+        let input_map = options
+            .additional_options
+            .get("inputSourceMap")
+            .filter(|map| map.is_object());
+        let maps = options.bool_option("sourceMaps", false);
+        // The map costs a pass over every character; build it only when it is returned or
+        // composed.
+        let emitted =
+            emit_module_with_origins(&parsed, &original_module, maps || input_map.is_some())?;
         // A map from an earlier transform of this file composes with ours, so
         // the result maps to the original source.
-        let emitted = render::compose_input_source_map(
-            emitted,
-            options
-                .additional_options
-                .get("inputSourceMap")
-                .filter(|map| map.is_object()),
-        )?;
-        let source_map = options
-            .bool_option("sourceMaps", false)
-            .then_some(emitted.map);
+        let emitted = render::compose_input_source_map(emitted, input_map)?;
+        let source_map = maps.then_some(emitted.map);
         Ok(TransformOutput {
             code: emitted.code,
             metadata_stylex,
