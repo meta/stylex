@@ -123,3 +123,13 @@ fn rewritten_functions_are_not_parenthesized() {
         }
     }
 }
+
+// `null` resets of an expanded shorthand are kept only where an earlier style of a runtime
+// `stylex.props` call may set the key. An optional read such as `p?.view` is not a style; Babel's
+// member visitor does not match it, so it does not keep every reset after it.
+#[test]
+fn an_optional_read_does_not_keep_null_resets() {
+    let source = "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({ host: { display: 'flex' }, fill: { inset: 0 }, at: (v: number) => ({ left: v }) });\nexport const A = (p: any) => <div sx={[s.host, p?.view == null ? s.fill : s.at(p.view)]} />;\n";
+    let output = current_babel::transform(source, "/tmp/emitter-current/app.tsx", &options());
+    assert!(!output.code.contains(": null"), "{}", output.code);
+}

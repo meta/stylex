@@ -3,8 +3,8 @@ use std::rc::Rc;
 use swc_core::{
   atoms::Atom,
   ecma::{
-    ast::{Expr, Lit, MemberExpr, ObjectLit, PropOrSpread},
-    visit::{Visit, noop_visit_type},
+    ast::{Expr, Lit, MemberExpr, ObjectLit, OptChainBase, OptChainExpr, PropOrSpread},
+    visit::{Visit, VisitWith, noop_visit_type},
   },
 };
 
@@ -122,6 +122,24 @@ pub(crate) struct MemberTransform<'a> {
 
 impl Visit for MemberTransform<'_> {
   noop_visit_type!();
+
+  // An optional link (`a?.b`, the `.c` of `a?.b.c`, `a?.b()`) is not a `MemberExpression` to
+  // Babel, whose visitor here matches only plain member expressions: only the link's object,
+  // computed key, callee and arguments are walked, as Babel walks them. Counting the link would
+  // treat a non-style read such as `p?.view` as an unknown style and keep every `null` reset
+  // after it.
+  fn visit_opt_chain_expr(&mut self, chain: &OptChainExpr) {
+    match chain.base.as_ref() {
+      OptChainBase::Member(member) => {
+        member.obj.visit_with(self);
+        member.prop.visit_with(self);
+      },
+      OptChainBase::Call(call) => {
+        call.callee.visit_with(self);
+        call.args.visit_with(self);
+      },
+    }
+  }
 
   // Don't walk children: a nested member expression would count twice.
   fn visit_member_expr(&mut self, member: &MemberExpr) {
