@@ -740,6 +740,11 @@ pub struct StateManager {
   kept_function_maps: Vec<Rc<FunctionMap>>,
   /// Addresses of `kept_function_maps`, so keeping a map is O(1).
   kept_function_map_addresses: FxHashSet<usize>,
+  /// What each theme import resolved to in this transform, by importing file and specifier.
+  /// Every reference to an imported theme value asks, and each answer costs file-system probes
+  /// and `package.json` reads (or a host round trip); the answer cannot change while one module
+  /// compiles.
+  import_resolutions: std::cell::RefCell<FxHashMap<(String, String), ImportPathResolution>>,
 }
 
 impl Default for StateManager {
@@ -757,6 +762,7 @@ impl StateManager {
       evaluation_heap: Rc::default(),
       kept_function_maps: Vec::new(),
       kept_function_map_addresses: FxHashSet::default(),
+      import_resolutions: std::cell::RefCell::default(),
       input_source_file: None,
       imports: ImportState::default(),
       existing_import_sources: vec![],
@@ -1762,6 +1768,23 @@ impl StateManager {
   }
 
   pub fn import_path_resolver(
+    &self,
+    import_path: &str,
+    package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
+  ) -> ImportPathResolution {
+    let key = (self.get_filename().to_owned(), import_path.to_owned());
+    if let Some(resolution) = self.import_resolutions.borrow().get(&key) {
+      return resolution.clone();
+    }
+    let resolution = self.resolve_import_path(import_path, package_json_seen);
+    self
+      .import_resolutions
+      .borrow_mut()
+      .insert(key, resolution.clone());
+    resolution
+  }
+
+  fn resolve_import_path(
     &self,
     import_path: &str,
     package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,

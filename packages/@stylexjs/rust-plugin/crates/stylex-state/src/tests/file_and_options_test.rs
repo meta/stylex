@@ -719,3 +719,42 @@ mod file_suffix {
     assert!(matches_file_suffix("", ""));
   }
 }
+
+// Every reference to an imported theme value asks for the import's path; within one transform
+// the answer is fixed, so the resolver (file-system probes, or a host round trip) runs once per
+// specifier.
+#[test]
+fn a_theme_import_is_resolved_once_per_transform() {
+  #[derive(Debug, Default)]
+  struct Counting(std::cell::Cell<usize>);
+  impl stylex_structures::import_resolver::ImportResolver for Counting {
+    fn resolve_theme_import(
+      &self,
+      import_path: &str,
+      _source_file_path: &str,
+    ) -> Result<Option<String>, String> {
+      self.0.set(self.0.get() + 1);
+      Ok(Some(format!("/repo/{import_path}")))
+    }
+  }
+  let resolver = std::rc::Rc::new(Counting::default());
+  let mut state = state_for(
+    real("/repo/src/app.js"),
+    CheckModuleResolution::Custom {
+      theme_file_extension: None,
+    },
+  );
+  state.options.core.import_resolver = Some(resolver.clone());
+
+  for _ in 0..3 {
+    assert!(matches!(
+      state.import_path_resolver("./vars.stylex.js", &mut FxHashMap::default()),
+      ImportPathResolution::Resolved { path } if path == "/repo/./vars.stylex.js"
+    ));
+  }
+  assert_eq!(resolver.0.get(), 1);
+
+  // Another specifier is its own question.
+  state.import_path_resolver("./other.stylex.js", &mut FxHashMap::default());
+  assert_eq!(resolver.0.get(), 2);
+}
