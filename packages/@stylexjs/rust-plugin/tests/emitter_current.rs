@@ -133,3 +133,12 @@ fn an_optional_read_does_not_keep_null_resets() {
     let output = current_babel::transform(source, "/tmp/emitter-current/app.tsx", &options());
     assert!(!output.code.contains(": null"), "{}", output.code);
 }
+
+// With `stylex.defaultMarker()` among the styles, the producer pass rewrites the marker call
+// inside the JSX spread before the consumer pass compiles it; the spread must still become a
+// static `className` attribute, as Babel writes it.
+#[test]
+fn a_static_sx_with_the_default_marker_becomes_attributes() {
+    let output = compile("export const A = () => <div sx={[s.a, stylex.defaultMarker()]} />;\n");
+    assert!(!output.code.contains("{...{"), "{}", output.code);
+}

@@ -910,6 +910,18 @@ impl Visit for ModuleBindingsCollector {
   }
 }
 
+/// Records every JSX spread expression of the module with [`StateManager::seed_jsx_spread_expr`].
+struct JsxSpreadSeeds<'a>(&'a mut stylex_state::state_manager::StateManager);
+
+impl Visit for JsxSpreadSeeds<'_> {
+  fn visit_jsx_attr_or_spread(&mut self, attribute: &swc_core::ecma::ast::JSXAttrOrSpread) {
+    if let swc_core::ecma::ast::JSXAttrOrSpread::SpreadElement(spread) = attribute {
+      self.0.seed_jsx_spread_expr(spread.expr.as_ref());
+    }
+    attribute.visit_children_with(self);
+  }
+}
+
 fn module_root_bindings(module: &Module) -> FxHashSet<Id> {
   #[derive(Default)]
   struct PatternBindings(FxHashSet<Id>);
@@ -1106,6 +1118,11 @@ where
   /// body. Runtime helpers need `runtime_injection`; hoisted dynamic-style consts always emit.
   pub(crate) fn transform_consumers(&mut self, module: &mut Module) {
     self.state.cycle = TransformationCycle::TransformConsumers;
+    // Discovery recorded each JSX spread as written; the producer pass may since have rewritten
+    // calls inside one (`{...stylex.props(s.a, stylex.defaultMarker())}`), and the consumer pass
+    // finds a spread by its current shape. Record the current shapes too, so such a spread still
+    // compiles to static attributes.
+    module.visit_with(&mut JsxSpreadSeeds(&mut self.state));
     module.visit_mut_children_with(self);
 
     let runtime_injection = self.state.options.runtime_injection.is_some();
