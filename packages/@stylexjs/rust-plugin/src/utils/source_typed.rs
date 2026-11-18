@@ -181,6 +181,51 @@ impl Visit for TypedAnchors<'_> {
     }
 }
 
+/// Looks for a leaf of the modified item that is an anchor of the original item, as
+/// [`TypedAnchors`] would record it, without copying the modified item's leaves.
+struct TypedAnchorMatch<'a> {
+    file: &'a SourceFile,
+    before: &'a HashMap<(u32, u32, &'static str), Vec<TypedAnchor>>,
+    found: bool,
+}
+impl TypedAnchorMatch<'_> {
+    fn check(&mut self, span: Span, kind: &'static str, node: impl FnOnce() -> TypedAnchor) {
+        if self.found || source_range(self.file, span).is_err() {
+            return;
+        }
+        if let Some(old) = self.before.get(&(span.lo.0, span.hi.0, kind)) {
+            let node = node();
+            self.found = old.iter().any(|old| old.same(&node));
+        }
+    }
+}
+impl Visit for TypedAnchorMatch<'_> {
+    fn visit_ident(&mut self, node: &Ident) {
+        self.check(node.span, "identifier", || TypedAnchor::Ident(node.clone()));
+    }
+    fn visit_ident_name(&mut self, node: &IdentName) {
+        self.check(node.span, "name", || TypedAnchor::Name(node.clone()));
+    }
+    fn visit_str(&mut self, node: &Str) {
+        self.check(node.span, "string", || TypedAnchor::String(node.clone()));
+    }
+    fn visit_number(&mut self, node: &Number) {
+        self.check(node.span, "number", || TypedAnchor::Number(node.clone()));
+    }
+    fn visit_big_int(&mut self, node: &BigInt) {
+        self.check(node.span, "bigint", || TypedAnchor::BigInt(node.clone()));
+    }
+    fn visit_bool(&mut self, node: &Bool) {
+        self.check(node.span, "bool", || TypedAnchor::Bool(*node));
+    }
+    fn visit_null(&mut self, node: &Null) {
+        self.check(node.span, "null", || TypedAnchor::Null(*node));
+    }
+    fn visit_private_name(&mut self, node: &PrivateName) {
+        self.check(node.span, "private", || TypedAnchor::Private(node.clone()));
+    }
+}
+
 /// Pairs retained keyword wrappers whose operand is generated or the same authored node.
 fn keyword_operands<'a, 'b>(
     before: &'a Expr,
@@ -221,6 +266,38 @@ fn arrow_header(arrow: &ArrowExpr) -> ArrowExpr {
         type_params: arrow.type_params.clone(),
         return_type: arrow.return_type.clone(),
     }
+}
+
+/// Whether two functions differ only in their bodies. Compares the header fields in place, so
+/// the body (the whole function, for a component) is not copied at every nesting level.
+fn same_function_header(before: &Function, after: &Function) -> bool {
+    // Lists every header field, so a new upstream field fails to compile here.
+    let Function {
+        params,
+        this_param,
+        decorators,
+        span,
+        ctxt,
+        body: _,
+        is_generator,
+        is_async,
+        type_params,
+        return_type,
+    } = before;
+    *span == after.span
+        && *ctxt == after.ctxt
+        && *is_generator == after.is_generator
+        && *is_async == after.is_async
+        && *params == after.params
+        && params.eq_ignore_span(&after.params)
+        && *this_param == after.this_param
+        && this_param.eq_ignore_span(&after.this_param)
+        && *decorators == after.decorators
+        && decorators.eq_ignore_span(&after.decorators)
+        && *type_params == after.type_params
+        && type_params.eq_ignore_span(&after.type_params)
+        && *return_type == after.return_type
+        && return_type.eq_ignore_span(&after.return_type)
 }
 
 fn import_literal_only_changed(before: &ImportDecl, after: &ImportDecl) -> bool {
@@ -1030,11 +1107,7 @@ impl TypedPlanner<'_> {
         }
     }
     fn function_body(&mut self, before: &Function, after: &Function) -> Result<Vec<TextEdit>> {
-        let mut old_header = before.clone();
-        old_header.body = None;
-        let mut new_header = after.clone();
-        new_header.body = None;
-        if old_header != new_header || !old_header.eq_ignore_span(&new_header) {
+        if !same_function_header(before, after) {
             bail!("source preserving emission cannot rewrite an unsupported function header");
         }
         match (&before.body, &after.body) {
@@ -1096,10 +1169,8 @@ impl TypedPlanner<'_> {
             _ => self.typed_decl_region(before, after),
         }
     }
+    /// Whether a modified list item (`!before.same(after)`) still owns its original's source.
     fn provenance(&self, before: Root<'_>, after: Root<'_>) -> Result<bool> {
-        if before.same(after) {
-            return Ok(true);
-        }
         if let (
             Root::Module(ModuleItem::ModuleDecl(ModuleDecl::Import(old))),
             Root::Module(ModuleItem::ModuleDecl(ModuleDecl::Import(new))),
@@ -1160,15 +1231,13 @@ impl TypedPlanner<'_> {
         // Anchors are typed source-owned leaves, not coincident spans.
         let mut before_anchors = TypedAnchors::new(self.file);
         before.visit(&mut before_anchors);
-        let mut after_anchors = TypedAnchors::new(self.file);
-        after.visit(&mut after_anchors);
-        Ok(after_anchors.nodes.iter().any(|(key, nodes)| {
-            before_anchors.nodes.get(key).is_some_and(|old| {
-                nodes
-                    .iter()
-                    .any(|node| old.iter().any(|old| old.same(node)))
-            })
-        }))
+        let mut matcher = TypedAnchorMatch {
+            file: self.file,
+            before: &before_anchors.nodes,
+            found: false,
+        };
+        after.visit(&mut matcher);
+        Ok(matcher.found)
     }
     fn statement_range(&self, root: Root<'_>, limit: usize) -> Result<Range<usize>> {
         let mut range = source_range(self.file, root.span())?;
@@ -1227,6 +1296,9 @@ impl TypedPlanner<'_> {
             }
         }
         let mut matched = Vec::new();
+        // Whether each matched item is its original unchanged, compared once here: the
+        // comparison walks the whole item, and an unchanged item needs no edit.
+        let mut unchanged = Vec::new();
         let mut previous = None;
         for item in after {
             let span = item.span();
@@ -1237,7 +1309,8 @@ impl TypedPlanner<'_> {
             let index = *roots
                 .get(&(span.lo.0, span.hi.0, item.kind()))
                 .context("new list item has an untrusted snippet span; mark its root DUMMY_SP")?;
-            if !self.provenance(before[index], *item)? {
+            let same = before[index].same(*item);
+            if !same && !self.provenance(before[index], *item)? {
                 bail!("ambiguous modified list-item provenance at {:?}; numeric snippet spans are not origins",span)
             }
             let key = (span.lo.0, span.hi.0, item.kind());
@@ -1250,7 +1323,8 @@ impl TypedPlanner<'_> {
                 bail!("source-preserving emission does not reorder original statements/attributes")
             }
             previous = Some(index);
-            matched.push(Some(index))
+            matched.push(Some(index));
+            unchanged.push(same);
         }
         let directive_count = before
             .iter()
@@ -1328,13 +1402,16 @@ impl TypedPlanner<'_> {
             }
         }
         let mut pending = Vec::new();
+        let mut unchanged = unchanged.into_iter();
         for (item, matched) in after.iter().zip(matched) {
             if let Some(i) = matched {
                 if !pending.is_empty() {
                     edits.push(self.insert(ranges[i].start, &pending)?);
                     pending.clear()
                 }
-                edits.extend(self.root(before[i], *item)?)
+                if unchanged.next() != Some(true) {
+                    edits.extend(self.root(before[i], *item)?)
+                }
             } else {
                 pending.push(*item)
             }
