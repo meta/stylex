@@ -436,6 +436,15 @@ fn creation_current_dynamic_null_undefined_and_parameter_identity() {
         "import * as stylex from '@stylexjs/stylex'; export const styles=stylex.create({root:(value)=>({opacity:value>0,width:value||0,height:value&&1})});",
     ] { differential(source, "/tmp/creation-current/app.js", json!({})); }
 }
+// With a host the evaluator keeps a local object as a typed heap value; a spread of it inside a
+// dynamic style must still read its own properties, as Babel's `Object.assign` does.
+#[test]
+fn creation_current_dynamic_style_spreads_a_local_constant_with_a_host() {
+    for source in [
+        "import * as stylex from '@stylexjs/stylex'; const base={'--text-size':'12px',color:'red'}; export const styles=stylex.create({popup:(width)=>({...base,width})});",
+        "import * as stylex from '@stylexjs/stylex'; const base={color:'red'}; export const styles=stylex.create({root:{...base,width:'100%'},popup:(width)=>({...base,margin:'-1px',width})});",
+    ] { differential(source, "/tmp/creation-current/app.js", json!({})); }
+}
 #[test]
 fn creation_current_dynamic_complete_units_class_paths_and_pseudo_inheritance() {
     for source in [

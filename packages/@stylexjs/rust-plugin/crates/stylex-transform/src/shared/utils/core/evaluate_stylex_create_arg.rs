@@ -366,8 +366,23 @@ fn evaluate_partial_object_recursively(
           return Box::new(EvaluateResult::refused(result.deopt, None));
         }
         // `Object.assign(obj, result.value)` upstream (`visitors/parse-stylex-create-arg.js:146`,
-        // 0.19.0), via the shared spread/assign helpers.
-        let Some(new_props) = result.value.and_then(spread_own_properties) else {
+        // 0.19.0), via the shared spread/assign helpers. With a JavaScript host the evaluator
+        // keeps objects and arrays as typed heap values (identity matters there), so a spread
+        // of a local constant arrives typed: read its own properties through the same
+        // materialization the style values use.
+        let value = match result.value {
+          Some(
+            value @ (EvaluateResultValue::Object(_)
+            | EvaluateResultValue::SharedArray(_)
+            | EvaluateResultValue::NativeArray(_)
+            | EvaluateResultValue::Host(_)),
+          ) => match stylex_evaluator::evaluate::materialize_result(&value, traversal_state) {
+            Ok(Some(expr)) => Some(EvaluateResultValue::Expr(expr)),
+            _ => None,
+          },
+          value => value,
+        };
+        let Some(new_props) = value.and_then(spread_own_properties) else {
           // No own properties (number, boolean, callback): refuse.
           stylex_unimplemented!("{}", SPREAD_NOT_SUPPORTED);
         };
