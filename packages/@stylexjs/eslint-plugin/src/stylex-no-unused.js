@@ -208,7 +208,16 @@ const stylexNoUnused = {
       },
 
       // Exempt used styles: export const exportStyles = stylex.create({});
+      // and: export { exportStyles }; / export { exportStyles as alias };
       ExportNamedDeclaration(node: ExportNamedDeclaration) {
+        // `export { a } from './x'` re-exports another module's binding.
+        if (node.source == null) {
+          node.specifiers?.forEach((specifier) => {
+            if (specifier.local?.type === 'Identifier') {
+              stylexProperties.delete(specifier.local.name);
+            }
+          });
+        }
         const declarations = node.declaration?.declarations;
         if (declarations?.length !== 1) {
           return;

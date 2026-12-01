@@ -173,6 +173,42 @@ eslintTester.run('stylex-no-unused', rule.default, {
     `,
     },
     {
+      // styles exported with an export specifier
+      code: `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        main: {
+          color: 'red',
+        },
+      });
+      export { styles };
+    `,
+    },
+    {
+      // styles exported with an aliased export specifier
+      code: `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        main: {
+          color: 'red',
+        },
+      });
+      export { styles as buttonStyles };
+    `,
+    },
+    {
+      // styles exported as default with an export specifier
+      code: `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        main: {
+          color: 'red',
+        },
+      });
+      export { styles as default };
+    `,
+    },
+    {
       // styles named default inline export
       code: `
       import * as stylex from '@stylexjs/stylex';
@@ -422,6 +458,30 @@ eslintTester.run('stylex-no-unused', rule.default, {
         export default function Component() {
           return <div {...css.props(styles.main)} />;
         }
+      `,
+      errors: [
+        {
+          message: 'Unused style detected: styles.unused',
+        },
+      ],
+    },
+    {
+      // re-exporting a binding from another module does not exempt a
+      // local styles object that happens to share its name
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          unused: {
+            color: 'red',
+          },
+        });
+        export { styles } from './other';
+      `,
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+        });
+        export { styles } from './other';
       `,
       errors: [
         {
