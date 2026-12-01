@@ -332,12 +332,19 @@ export default function transformStylexProps(
               attrName = key.value;
             }
             // Handle JSX attribute value based on its type
-            let attributeValue;
+            let stringLiteral: t.StringLiteral;
             if (t.isStringLiteral(objectProp.value)) {
-              attributeValue = objectProp.value;
+              stringLiteral = objectProp.value;
             } else {
-              attributeValue = t.stringLiteral(String(objectProp.value));
+              stringLiteral = t.stringLiteral(String(objectProp.value));
             }
+            // JSX attribute string literals do not interpret backslash escapes,
+            // whereas @babel/generator escapes backslashes when printing a
+            // StringLiteral. Wrap values containing backslashes in a
+            // JSXExpressionContainer so JSX preserves the exact string value.
+            const attributeValue = stringLiteral.value.includes('\\')
+              ? t.jsxExpressionContainer(stringLiteral)
+              : stringLiteral;
             return t.jsxAttribute(t.jsxIdentifier(attrName), attributeValue);
           });
 
