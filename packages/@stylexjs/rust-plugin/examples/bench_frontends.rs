@@ -1,4 +1,5 @@
-//! Per-file compile time of the SWC and oxc front ends.
+//! Per-file compile time of each front end this build has (`available_parsers`;
+//! today only oxc).
 //!
 //! cargo run --release --example bench_frontends -- <list-file> [--iters N] [--root DIR] [--csv out.csv]
 //!
@@ -6,9 +7,9 @@
 //! once to warm up, then N times per front end, interleaved, alternating which
 //! runs first. Build with `--features bench-mimalloc` to time with the addon's
 //! allocator (the default is the system allocator). Reports the
-//! median per file, totals over files both front ends compile, and per-phase
-//! time (parse+lower, bind, core, emit). Files are only counted when both
-//! front ends succeed and give the same code.
+//! median per file, totals over files every front end compiles, and per-phase
+//! time (parse, bind, core, emit). With several front ends, files are only
+//! counted when all succeed and give the same code.
 
 use std::fs;
 use std::time::Instant;
@@ -59,24 +60,25 @@ fn main() {
         .filter(|l| !l.trim().is_empty())
         .map(str::to_owned)
         .collect();
-    let fes = ["swc", "oxc"];
+    let fes = stylex_swc_plugin::available_parsers();
     let extra: Option<serde_json::Value> = flag("--options").map(|p| {
         serde_json::from_str(&fs::read_to_string(p).expect("options file")).expect("options json")
     });
-    let opts = [
-        options("swc", &root, extra.as_ref()),
-        options("oxc", &root, extra.as_ref()),
-    ];
+    let opts: Vec<_> = fes
+        .iter()
+        .map(|fe| options(fe, &root, extra.as_ref()))
+        .collect();
+    let n = fes.len();
     let mut rows = Vec::new();
-    let (mut both_ok, mut differ, mut swc_only, mut oxc_only, mut neither) = (0, 0, 0, 0, 0);
-    let mut totals = [0u64; 2];
-    let mut phases = [[0u64; 4]; 2];
+    let (mut compared, mut differ, mut failed) = (0, 0, 0);
+    let mut totals = vec![0u64; n];
+    let mut phases = vec![[0u64; 4]; n];
     let mut bytes = 0usize;
     for path in &files {
         let Ok(source) = fs::read_to_string(path) else {
             continue;
         };
-        // Warm up (and check both succeed with the same output).
+        // Warm up (and check every front end succeeds with the same output).
         let results: Vec<_> = opts
             .iter()
             .map(|o| {
@@ -86,36 +88,30 @@ fn main() {
             })
             .collect();
         phase_timing::take();
-        match (&results[0], &results[1]) {
-            (Ok(a), Ok(b)) if a.code == b.code => both_ok += 1,
-            (Ok(_), Ok(_)) => {
-                differ += 1;
-                continue;
+        if let Some(error) = results.iter().find_map(|r| r.as_ref().err()) {
+            failed += 1;
+            if std::env::var_os("BENCH_VERBOSE").is_some() {
+                let msg = error.to_string();
+                eprintln!("fail {path}: {}", msg.lines().next().unwrap_or(""));
             }
-            (Ok(_), Err(_)) => {
-                swc_only += 1;
-                continue;
-            }
-            (Err(_), Ok(_)) => {
-                oxc_only += 1;
-                continue;
-            }
-            (Err(e), Err(_)) => {
-                neither += 1;
-                if std::env::var_os("BENCH_VERBOSE").is_some() {
-                    let msg = e.to_string();
-                    eprintln!("both-fail {path}: {}", msg.lines().next().unwrap_or(""));
-                }
-                continue;
-            }
+            continue;
         }
+        let codes: Vec<&str> = results
+            .iter()
+            .map(|r| r.as_ref().expect("checked").code.as_str())
+            .collect();
+        if codes.iter().any(|code| *code != codes[0]) {
+            differ += 1;
+            continue;
+        }
+        compared += 1;
         bytes += source.len();
-        let mut samples = [Vec::with_capacity(iters), Vec::with_capacity(iters)];
+        let mut samples = vec![Vec::with_capacity(iters); n];
         for iteration in 0..iters {
-            // Alternate which front end runs first, so neither always runs
-            // on caches the other warmed.
-            let order: [usize; 2] = if iteration % 2 == 0 { [0, 1] } else { [1, 0] };
-            for i in order {
+            // Rotate which front end runs first, so none always runs on caches
+            // another warmed.
+            for k in 0..n {
+                let i = (iteration + k) % n;
                 let o = &opts[i];
                 let t = Instant::now();
                 let _ = transform_source(&source, path, o);
@@ -126,38 +122,38 @@ fn main() {
                 }
             }
         }
-        let m = [median(&mut samples[0]), median(&mut samples[1])];
-        totals[0] += m[0];
-        totals[1] += m[1];
-        rows.push(format!("{path},{},{},{}", source.len(), m[0], m[1]));
+        let medians: Vec<u64> = samples.iter_mut().map(|s| median(s)).collect();
+        for (total, m) in totals.iter_mut().zip(&medians) {
+            *total += m;
+        }
+        rows.push(format!(
+            "{path},{},{}",
+            source.len(),
+            medians.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
+        ));
     }
     if let Some(csv) = csv {
+        let header: Vec<String> = fes.iter().map(|fe| format!("{fe}_ns")).collect();
         fs::write(
             csv,
-            format!("file,bytes,swc_ns,oxc_ns\n{}\n", rows.join("\n")),
+            format!("file,bytes,{}\n{}\n", header.join(","), rows.join("\n")),
         )
         .ok();
     }
     println!(
-        "files {} compared {both_ok} (bytes {bytes}) differ {differ} swc-only-ok {swc_only} oxc-only-ok {oxc_only} both-fail {neither}",
+        "files {} compared {compared} (bytes {bytes}) differ {differ} failed {failed}",
         files.len()
     );
     for (i, fe) in fes.iter().enumerate() {
         let per = |k: usize| phases[i][k] as f64 / iters as f64 / 1e6;
         println!(
-            "{fe}: sum of per-file medians {:.1} ms, mean {:.3} ms/file | phases per pass: parse+lower {:.1} ms, bind {:.1} ms, core {:.1} ms, emit {:.1} ms",
+            "{fe}: sum of per-file medians {:.1} ms, mean {:.3} ms/file | phases per pass: parse {:.1} ms, bind {:.1} ms, core {:.1} ms, emit {:.1} ms",
             totals[i] as f64 / 1e6,
-            totals[i] as f64 / 1e6 / both_ok.max(1) as f64,
+            totals[i] as f64 / 1e6 / compared.max(1) as f64,
             per(0),
             per(1),
             per(2),
             per(3)
-        );
-    }
-    if totals[0] > 0 {
-        println!(
-            "oxc/swc total ratio {:.3}",
-            totals[1] as f64 / totals[0] as f64
         );
     }
 }

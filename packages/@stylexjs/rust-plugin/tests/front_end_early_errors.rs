@@ -1,15 +1,13 @@
-//! Early errors: the oxc front end accepts and rejects what the SWC front end
-//! does (crates/stylex-frontend-oxc/src/early_errors.rs). Each case in
-//! support/early_errors.txt is compiled with both front ends.
-#![cfg(all(feature = "frontend-swc", feature = "frontend-oxc"))]
+//! Early errors: the compiler accepts and rejects what it did with the SWC
+//! front end (crates/stylex-frontend-oxc/src/early_errors.rs). Each case in
+//! support/early_errors.txt is compiled; support/early_errors_swc_verdicts.txt
+//! holds the SWC front end's verdict for each case, in order, recorded before
+//! SWC was removed.
 
 use stylex_swc_plugin::{transform_source, StyleXTransformOptions};
 
-fn compile(front_end: &str, dialect: &str, source: &str) -> Result<(), String> {
+fn compile(dialect: &str, source: &str) -> Result<(), String> {
     let mut options = StyleXTransformOptions::default();
-    options
-        .additional_options
-        .insert("__frontEnd".into(), front_end.into());
     let extension = match dialect.strip_prefix('s') {
         Some(extension) => {
             options
@@ -42,25 +40,28 @@ fn cases() -> Vec<(String, String)> {
     cases
 }
 
-/// Input SWC accepts and the oxc front end rejects, because oxc's parser
-/// gives a different tree for it.
+/// Input SWC accepts and the oxc front end rejects: oxc's parser gives a
+/// different tree for the first two; Babel rejects `new import(...)` too.
 const KNOWN_DIFFERENCES: &[&str] = &[
     "class C { constructor(this: C) {} }",
     "interface I { [a: string] }",
+    "x = new import('a');",
 ];
 
 #[test]
-fn oxc_accepts_and_rejects_what_swc_does() {
+fn oxc_accepts_and_rejects_what_swc_did() {
     let cases = cases();
     assert!(cases.len() > 500);
+    let verdicts: Vec<bool> = include_str!("support/early_errors_swc_verdicts.txt")
+        .lines()
+        .map(|line| line == "ok")
+        .collect();
+    assert_eq!(verdicts.len(), cases.len());
     let mut differences = Vec::new();
-    for (dialect, source) in &cases {
-        let swc = compile("swc", dialect, source);
-        let oxc = compile("oxc", dialect, source);
-        if (swc.is_ok() != oxc.is_ok()) != KNOWN_DIFFERENCES.contains(&source.as_str()) {
-            differences.push(format!(
-                "[{dialect}] {source:?}\n  swc: {swc:?}\n  oxc: {oxc:?}"
-            ));
+    for ((dialect, source), swc) in cases.iter().zip(verdicts) {
+        let oxc = compile(dialect, source);
+        if (swc != oxc.is_ok()) != KNOWN_DIFFERENCES.contains(&source.as_str()) {
+            differences.push(format!("[{dialect}] {source:?}\n  swc ok: {swc}\n  oxc: {oxc:?}"));
         }
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));

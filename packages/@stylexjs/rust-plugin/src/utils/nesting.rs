@@ -264,14 +264,26 @@ impl<'a> Visit<'a> for NestingCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::parser::{dialect_for_file, parse, SourceType};
     use stylex_oxc_ast::allocator::Allocator;
 
     fn exceeded(source: &str) -> Option<String> {
-        let allocator = Allocator::default();
-        let parsed = parse(&allocator, source, dialect_for_file("a.js"), SourceType::Module)
-            .expect("parses");
-        check(&parsed.program).map(|error| error.message())
+        let source = source.to_owned();
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(move || {
+                let allocator = Allocator::default();
+                let parsed = stylex_frontend_oxc::parse_program(
+                    &allocator,
+                    &source,
+                    stylex_frontend_oxc::Dialect::JavaScript,
+                    stylex_frontend_oxc::SourceType::Module,
+                )
+                .expect("parses");
+                check(&parsed.program).map(|error| error.message())
+            })
+            .unwrap()
+            .join()
+            .unwrap()
     }
 
     #[test]

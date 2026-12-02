@@ -725,24 +725,30 @@ mod isolation_tests {
     #[test]
     fn only_the_unlocated_hole_frame_changes_dummy_fault_error_kind() {
         use stylex_diagnostics::code_frame::{build_code_frame_error, unlocated_hole_fault};
-        use swc_core::{
-            common::{SyntaxContext, DUMMY_SP},
-            ecma::ast::{Expr, Ident, Invalid, Module},
+        use stylex_oxc_ast::{
+            allocator::{Allocator, Box},
+            ast::{Expression, NullLiteral, ThisExpression},
+            span::SPAN,
+            AstBuilder,
         };
+        let allocator = Allocator::default();
+        let b = AstBuilder::new(&allocator);
         for (fault, kind) in [
-            (unlocated_hole_fault(), "SyntaxError"),
-            (Expr::Invalid(Invalid { span: DUMMY_SP }), "Error"),
+            (unlocated_hole_fault(&b), "SyntaxError"),
             (
-                Expr::Ident(Ident::new(
-                    "missing".into(),
-                    DUMMY_SP,
-                    SyntaxContext::empty(),
-                )),
+                Expression::NullLiteral(Box::new_in(NullLiteral::new(SPAN, &b), &b)),
+                "Error",
+            ),
+            (
+                Expression::ThisExpression(Box::new_in(ThisExpression::new(SPAN, &b), &b)),
                 "Error",
             ),
         ] {
             isolated(|| {
-                let mut state = stylex_state::state_manager::StateManager::default();
+                let mut state = stylex_state::state_manager::StateManager::new(
+                    &allocator,
+                    Default::default(),
+                );
                 let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
                 let message = "unlocated diagnostic\n";
                 let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -752,12 +758,7 @@ mod isolation_tests {
                     );
                 }))
                 .unwrap_err();
-                let module = Module {
-                    span: DUMMY_SP,
-                    body: Vec::new(),
-                    shebang: None,
-                };
-                let error = super::core_error(&payload, &module);
+                let error = super::core_error(&payload, |_| None);
                 let diagnostic = crate::utils::diagnostics::from_error(&error);
                 assert_eq!(diagnostic.name, kind);
                 assert_eq!(diagnostic.message, message);
@@ -770,10 +771,14 @@ mod isolation_tests {
     fn a_framed_hole_message_keeps_the_base_separator_only() {
         use stylex_constants::constants::evaluation_errors::PATH_WITHOUT_NODE;
         use stylex_diagnostics::code_frame::build_code_frame_error;
-        use swc_core::{
-            common::{BytePos, Span},
-            ecma::ast::{Expr, Invalid, Module},
+        use stylex_oxc_ast::{
+            allocator::{Allocator, Box},
+            ast::{Expression, NullLiteral},
+            span::Span,
+            AstBuilder,
         };
+        let allocator = Allocator::default();
+        let b = AstBuilder::new(&allocator);
         for (message, expected) in [
             (
                 format!("{PATH_WITHOUT_NODE}\n"),
@@ -785,10 +790,12 @@ mod isolation_tests {
             ),
         ] {
             isolated(|| {
-                let fault = Expr::Invalid(Invalid {
-                    span: Span::new(BytePos(1), BytePos(2)),
-                });
-                let mut state = stylex_state::state_manager::StateManager::default();
+                let fault =
+                    Expression::NullLiteral(Box::new_in(NullLiteral::new(Span::new(1, 2), &b), &b));
+                let mut state = stylex_state::state_manager::StateManager::new(
+                    &allocator,
+                    Default::default(),
+                );
                 let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
                 let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     stylex_macros::stylex_panic!(
@@ -797,13 +804,8 @@ mod isolation_tests {
                     );
                 }))
                 .unwrap_err();
-                let module = Module {
-                    span: swc_core::common::DUMMY_SP,
-                    body: Vec::new(),
-                    shebang: None,
-                };
                 let diagnostic =
-                    crate::utils::diagnostics::from_error(&super::core_error(&payload, &module));
+                    crate::utils::diagnostics::from_error(&super::core_error(&payload, |_| None));
                 assert_eq!(diagnostic.name, "SyntaxError");
                 assert_eq!(diagnostic.message, expected);
                 assert!(diagnostic.range.is_some());

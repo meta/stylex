@@ -1,8 +1,6 @@
-//! Deeply nested input through both front ends, each compile in its own
-//! process so that a stack overflow fails the test instead of the runner.
-//! The default build checks that the oxc front end accepts and rejects what
-//! SWC does, with the same message; the oxc-only build checks that it rejects
-//! with SWC's nesting message and never crashes.
+//! Deeply nested input, each compile in its own process so that a stack
+//! overflow fails the test instead of the runner: shallow input compiles, deep
+//! input is refused with the nesting message and never crashes.
 
 use stylex_swc_plugin::{transform_source, StyleXTransformOptions};
 
@@ -165,14 +163,13 @@ fn check(cases: &[&str]) {
         };
         for n in [SHALLOW, deep] {
             let oxc = outcome("oxc", case, n);
-            if cfg!(feature = "frontend-swc") {
-                let swc = outcome("swc", case, n);
-                assert_eq!(oxc, swc, "{case} at {n}");
-            } else if n == deep {
+            if n == deep {
                 assert!(
                     oxc.starts_with("error ") && oxc.contains("Expected bounded syntax"),
                     "{case} at {n}: {oxc}"
                 );
+            } else {
+                assert_eq!(oxc, "ok", "{case} at {n}");
             }
         }
     }

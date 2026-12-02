@@ -35,40 +35,22 @@ plugins: [myPlugin, [require('@stylexjs/rust-plugin/babel'), stylexOptions]];
 
 ## Parsers
 
-The compiler has two parser front ends: [SWC](https://swc.rs) and
-[oxc](https://oxc.rs). Both produce the same output; the rest of the compiler is
-shared. SWC is the default.
+The compiler parses with [oxc](https://oxc.rs). It rewrites oxc's tree in
+place and splices only the code it changed into your source, so the rest of
+the file keeps its exact text.
 
-```js
-transformSync(source, { filename, parser: 'oxc' });
-```
+- `parser`: only `'oxc'` is accepted, and it is the default. The SWC parser
+  was removed; `parser: 'swc'` (or `STYLEX_PARSER=swc`) fails with an error
+  that says so. Any other name is an error too.
+- `parsers()` returns `['oxc']`.
+- Flow: oxc does not parse Flow. A `.js` file is read as JavaScript with JSX,
+  and Flow-only syntax is a parse error. Flow call type arguments such as
+  `f<T>(x)` are refused rather than read as comparisons.
+- A raw `>` or `}` in JSX text compiles, as in Babel 7.
+- Input nested past the compiler's budgets fails with a nesting error instead
+  of crashing.
 
-- `parser`: `'swc'` or `'oxc'`. Without it, the `STYLEX_PARSER` environment
-  variable decides, else the default (SWC when the build includes it, else
-  oxc). An unknown name, or a parser the build does not include, is an error.
-- `parsers()` returns the parsers the build includes, default first.
-- Flow: oxc does not parse Flow. With `parser: 'oxc'`, a `.js` file is read as
-  JavaScript with JSX; Flow syntax oxc rejects (or misreads, like `f<T>(x)`)
-  goes to SWC's Flow parser when the build includes SWC. A build with oxc only
-  reports such files as errors that name the missing SWC Flow parser.
-- The oxc front end also hands SWC the rare inputs it cannot take exactly as
-  Babel does: raw `>` or `}` in JSX text, and nesting past its stack bounds
-  (including very many unclosed brackets in one element's JSX text). A build
-  with oxc only reports those as errors.
-
-Builds choose which parsers to compile in, with Cargo features `frontend-swc`
-and `frontend-oxc` (both on by default), or for the Node addon
-`STYLEX_NATIVE_PARSERS`:
-
-```bash
-STYLEX_NATIVE_PARSERS=oxc npm run build:native --workspace @stylexjs/rust-plugin       # oxc only
-STYLEX_NATIVE_PARSERS=swc npm run build:native --workspace @stylexjs/rust-plugin       # SWC only
-cargo build --release --no-default-features --features node,frontend-oxc               # same, from Cargo
-```
-
-An oxc-only build links no SWC parser, codegen or transforms (it keeps the
-SWC AST crates the compiler core works on) and is smaller; it cannot read Flow
-syntax oxc rejects. Design and measurements: `docs/oxc-front-end.md`.
+Design and measurements: `docs/oxc-front-end.md`.
 
 ## Differences from the Babel plugin
 
