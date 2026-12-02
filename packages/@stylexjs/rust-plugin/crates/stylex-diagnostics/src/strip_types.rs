@@ -239,10 +239,10 @@ impl<'a> VisitMut<'a> for StripTypes<'a> {
   }
 
   fn visit_formal_parameter(&mut self, param: &mut FormalParameter<'a>) {
-    param.type_annotation = None;
     if matches!(param.pattern, BindingPattern::BindingIdentifier(_)) {
       param.optional = false;
     }
+    param.type_annotation = None;
     walk_mut::walk_formal_parameter(self, param);
   }
 
@@ -269,6 +269,11 @@ impl<'a> VisitMut<'a> for StripTypes<'a> {
   }
 
   fn visit_arrow_function_expression(&mut self, arrow: &mut ArrowFunctionExpression<'a>) {
+    for param in arrow.params.items.iter_mut() {
+      if let BindingPattern::BindingIdentifier(ident) = &mut param.pattern {
+        cover_annotation(ident, param.type_annotation.as_deref());
+      }
+    }
     arrow.type_parameters = None;
     arrow.return_type = None;
     walk_mut::walk_arrow_function_expression(self, arrow);
@@ -312,6 +317,16 @@ impl<'a> VisitMut<'a> for StripTypes<'a> {
   fn visit_jsx_opening_element(&mut self, opening: &mut JSXOpeningElement<'a>) {
     opening.type_arguments = None;
     walk_mut::walk_jsx_opening_element(self, opening);
+  }
+}
+
+/// Widens an arrow parameter's `ident` over its type annotation before the annotation is
+/// dropped. SWC parsed arrow parameters as expressions first, so their binding identifier
+/// spanned the annotation (`c: string`), and a frame on the declaration underlines that range.
+/// Function and `catch` parameters kept the name's own span.
+fn cover_annotation(ident: &mut BindingIdentifier<'_>, annotation: Option<&TSTypeAnnotation<'_>>) {
+  if let Some(annotation) = annotation {
+    ident.span = Span::new(ident.span.start, annotation.span.end);
   }
 }
 

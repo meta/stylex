@@ -1392,3 +1392,81 @@ fn the_plain_fallback_locates_the_span() {
 
   assert_eq!(located_line(&report), Some((2, 11, "const λ = c;", 1)));
 }
+
+// ── where SWC's AST and oxc's differ in what is an expression ───────────────
+//
+// The expected lines were checked against the SWC implementation.
+
+/// SWC held a key that is not computed as a `PropName` and a shorthand value as a plain
+/// identifier, so neither is a match.
+#[test]
+fn a_static_key_or_a_shorthand_value_is_not_framed() {
+  let path = write_fixture(
+    "keys_and_shorthands.tsx",
+    "const theme = { 50: 'a', c };\nconst x = 50;\nconst y = c;\n",
+  );
+
+  let mut state = state_for_fixture(&path);
+  assert_eq!(framed_line(&parse_expr("50"), &mut state), Some(2));
+
+  let mut state = state_for_fixture(&path);
+  assert_eq!(framed_line(&reference("c"), &mut state), Some(3));
+
+  let path = write_fixture(
+    "class_and_computed_keys.tsx",
+    "class K { m() { return 1; } }\nconst m = 1;\nconst k = { 'x': m, ['y']: 2 };\nconst z = 'x';\n",
+  );
+
+  let mut state = state_for_fixture(&path);
+  assert_eq!(framed_line(&parse_expr("'x'"), &mut state), Some(4));
+
+  let mut state = state_for_fixture(&path);
+  assert_eq!(
+    framed_line(&parse_expr("'y'"), &mut state),
+    Some(3),
+    "a computed key is an expression"
+  );
+}
+
+/// SWC held an update's operand as an expression.
+#[test]
+fn an_update_operand_is_framed() {
+  let path = write_fixture("update_operand.tsx", "let n = 0;\nn++;\nconst y = n;\n");
+  let mut state = state_for_fixture(&path);
+
+  assert_eq!(framed_line(&reference("n"), &mut state), Some(2));
+}
+
+/// SWC held every link of an optional chain as a chain of its own.
+#[test]
+fn a_chain_matches_a_link_of_a_longer_chain() {
+  let path = write_fixture("chain_links.tsx", "const c = o?.b.c;\nconst a = o?.b;\n");
+  let mut state = state_for_fixture(&path);
+
+  assert_eq!(framed_line(&parse_expr("o?.b"), &mut state), Some(1));
+
+  // The other way: the target is the inner link `o?.b` of a longer chain.
+  let path = write_fixture("chain_whole.tsx", "const a = o?.b;\nconst c = o?.b.c;\n");
+  let mut state = state_for_fixture(&path);
+  let Expression::ChainExpression(chain) = parse_expr("o?.b.c") else {
+    panic!("expected a chain");
+  };
+  let ChainElement::StaticMemberExpression(outer) = chain.unbox().expression else {
+    panic!("expected a member chain");
+  };
+  let link = outer.unbox().object;
+
+  assert_eq!(framed_line(&link, &mut state), Some(1));
+}
+
+/// SWC's identifier equality ignored the optional mark of a parameter.
+#[test]
+fn an_optional_parameter_matches_across_its_annotation() {
+  let path = write_fixture("optional_parameter.tsx", "const f = (c?: string) => c;\n");
+  let mut state = state_for_fixture(&path);
+
+  assert_eq!(
+    framed_line(&parse_ts_expr("(c?: string) => c"), &mut state),
+    Some(1)
+  );
+}

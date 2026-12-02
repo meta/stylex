@@ -540,3 +540,57 @@ fn names_swc_held_as_plain_identifiers_declare_nothing() {
   declares_nothing("function f<c>(value: c) { return value; }\n", "c");
   declares_nothing("const f = (value: { c: string }) => value;\n", "c");
 }
+
+/// SWC parsed an arrow's parameters as expressions first, so their span covered the type
+/// annotation. Function, method and `catch` parameters kept the name's span. Checked against
+/// the SWC implementation.
+#[test]
+fn an_arrow_parameter_is_framed_with_its_annotation() {
+  assert_eq!(
+    declaration_text("const f = (c: string) => c;\n", "c"),
+    "c: string"
+  );
+  assert_eq!(
+    declaration_text("const f = (a, c?: string) => c;\n", "c"),
+    "c?: string"
+  );
+  assert_eq!(
+    declaration_text("const f = (c: string = 'red') => c;\n", "c"),
+    "c: string"
+  );
+  assert_eq!(
+    declaration_text("const f = (...c: string[]) => c;\n", "c"),
+    "c"
+  );
+  assert_eq!(
+    declaration_text("const f = ({ c }: { c: string }) => c;\n", "c"),
+    "c"
+  );
+  assert_eq!(
+    declaration_text("function f(c: string) { return c; }\n", "c"),
+    "c"
+  );
+  assert_eq!(
+    declaration_text("try { f(); } catch (c: unknown) {}\n", "c"),
+    "c"
+  );
+  assert_eq!(
+    declaration_text("class K { constructor(private c: string) {} }\n", "c"),
+    "c"
+  );
+}
+
+/// The reparse strips the annotation, and the span keeps covering it.
+#[test]
+fn a_stripped_arrow_parameter_keeps_its_annotated_span() {
+  let source = "const f = (c: string) => c;\n";
+  let allocator = stylex_oxc_ast::testing::test_allocator();
+  let mut module = parse(source);
+  stylex_oxc_ast::visit::VisitMut::visit_program(
+    &mut crate::strip_types::StripTypes::new(allocator),
+    &mut module,
+  );
+  let span = find_declaration_span(&module, &Atom::from("c"));
+
+  assert_eq!(&source[span.start as usize..span.end as usize], "c: string");
+}

@@ -18,7 +18,7 @@ use stylex_oxc_ast::{
   ctxt::is_dummy,
   parser::Parser,
   span::{ContentEq, GetSpan, SourceType, Span},
-  visit::{Visit, VisitMut, walk_mut},
+  visit::{Visit, VisitMut, walk, walk_mut},
 };
 
 use crate::{
@@ -934,7 +934,8 @@ pub(crate) struct ExpressionFinder<'a> {
   found_span: Option<Span>,
 }
 
-/// Removes the type annotations of binding identifiers, as SWC's `Cleaner` did.
+/// Removes the type annotations of binding identifiers, as SWC's `Cleaner` did, and the
+/// optional mark SWC's identifier equality ignored.
 /// oxc holds them on the node that owns the binding, so only an annotation of a
 /// plain identifier pattern is removed: SWC kept the ones of destructuring and
 /// rest patterns.
@@ -944,6 +945,8 @@ impl<'a> VisitMut<'a> for Cleaner {
   fn visit_formal_parameter(&mut self, param: &mut FormalParameter<'a>) {
     if matches!(param.pattern, BindingPattern::BindingIdentifier(_)) {
       param.type_annotation = None;
+      // SWC's identifier equality ignored `optional`, so `x?` matches `x`.
+      param.optional = false;
     }
     walk_mut::walk_formal_parameter(self, param);
   }
@@ -1014,7 +1017,16 @@ impl<'a> Visit<'a> for ExpressionFinder<'a> {
 
     // Fast discriminant check filters expressions by variant type
     if std::mem::discriminant(expr) != self.target_discriminant {
-      stylex_oxc_ast::visit::walk::walk_expression(self, expr);
+      let chain_matches = match (&self.target, expr) {
+        (Expression::ChainExpression(chain), link) => chain_link_matches(&chain.expression, link),
+        (link, Expression::ChainExpression(chain)) => chain_link_matches(&chain.expression, link),
+        _ => false,
+      };
+      if chain_matches {
+        self.found_span = Some(expr.span());
+        return;
+      }
+      walk::walk_expression(self, expr);
       return;
     }
 
@@ -1024,7 +1036,78 @@ impl<'a> Visit<'a> for ExpressionFinder<'a> {
       return;
     }
 
-    stylex_oxc_ast::visit::walk::walk_expression(self, expr);
+    walk::walk_expression(self, expr);
+  }
+
+  // SWC held an update's operand as an expression; oxc holds it as an assignment target.
+  fn visit_update_expression(&mut self, update: &UpdateExpression<'a>) {
+    if self.found_span.is_some() {
+      return;
+    }
+
+    if assignment_target_matches(&self.target, &update.argument) {
+      self.found_span = Some(update.argument.span());
+      return;
+    }
+
+    walk::walk_update_expression(self, update);
+  }
+
+  // A key that is not computed was no expression in SWC (`PropName`), so it is not searched.
+  // Nor is a shorthand property's value: SWC held `{ c }` as a plain identifier.
+  fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
+    if property.shorthand {
+      return;
+    }
+    if property.computed {
+      self.visit_property_key(&property.key);
+    }
+    self.visit_expression(&property.value);
+  }
+
+  fn visit_method_definition(&mut self, method: &MethodDefinition<'a>) {
+    self.visit_decorators(&method.decorators);
+    if method.computed {
+      self.visit_property_key(&method.key);
+    }
+    self.visit_function(&method.value, method.kind.scope_flags());
+  }
+
+  fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
+    self.visit_decorators(&property.decorators);
+    if property.computed {
+      self.visit_property_key(&property.key);
+    }
+    if let Some(value) = &property.value {
+      self.visit_expression(value);
+    }
+  }
+
+  fn visit_accessor_property(&mut self, accessor: &AccessorProperty<'a>) {
+    self.visit_decorators(&accessor.decorators);
+    if accessor.computed {
+      self.visit_property_key(&accessor.key);
+    }
+    if let Some(value) = &accessor.value {
+      self.visit_expression(value);
+    }
+  }
+
+  fn visit_binding_property(&mut self, property: &BindingProperty<'a>) {
+    if property.computed {
+      self.visit_property_key(&property.key);
+    }
+    self.visit_binding_pattern(&property.value);
+  }
+
+  fn visit_assignment_target_property_property(
+    &mut self,
+    property: &AssignmentTargetPropertyProperty<'a>,
+  ) {
+    if property.computed {
+      self.visit_property_key(&property.name);
+    }
+    self.visit_assignment_target_maybe_default(&property.binding);
   }
 
   // What SWC's `noop_visit_type!` skipped.
@@ -1036,6 +1119,58 @@ impl<'a> Visit<'a> for ExpressionFinder<'a> {
   fn visit_ts_interface_declaration(&mut self, _: &TSInterfaceDeclaration<'a>) {}
   fn visit_ts_index_signature(&mut self, _: &TSIndexSignature<'a>) {}
   fn visit_ts_class_implements(&mut self, _: &TSClassImplements<'a>) {}
+}
+
+/// Whether the chain element `target` equals `link`, a member or call inside a longer chain.
+///
+/// SWC held every link of an optional chain as a chain node of its own, so `a?.b` in
+/// `a?.b.c` and a whole chain `a?.b` matched each other. oxc holds one chain node around the
+/// whole chain, and its inner links are plain members and calls. A link with no `?.` in it
+/// never equals a chain's element, which always holds one.
+fn chain_link_matches<'a>(target: &ChainElement<'a>, link: &Expression<'a>) -> bool {
+  match (target, link) {
+    (ChainElement::CallExpression(target), Expression::CallExpression(link)) => {
+      target.content_eq(link)
+    },
+    (ChainElement::StaticMemberExpression(target), Expression::StaticMemberExpression(link)) => {
+      target.content_eq(link)
+    },
+    (
+      ChainElement::ComputedMemberExpression(target),
+      Expression::ComputedMemberExpression(link),
+    ) => target.content_eq(link),
+    (ChainElement::PrivateFieldExpression(target), Expression::PrivateFieldExpression(link)) => {
+      target.content_eq(link)
+    },
+    _ => false,
+  }
+}
+
+/// Whether `target` equals the update operand `operand`, as SWC compared the operand
+/// expression: an identifier or a member expression.
+fn assignment_target_matches<'a>(
+  target: &Expression<'a>,
+  operand: &SimpleAssignmentTarget<'a>,
+) -> bool {
+  match (target, operand) {
+    (
+      Expression::Identifier(target),
+      SimpleAssignmentTarget::AssignmentTargetIdentifier(operand),
+    ) => target.content_eq(operand),
+    (
+      Expression::StaticMemberExpression(target),
+      SimpleAssignmentTarget::StaticMemberExpression(operand),
+    ) => target.content_eq(operand),
+    (
+      Expression::ComputedMemberExpression(target),
+      SimpleAssignmentTarget::ComputedMemberExpression(operand),
+    ) => target.content_eq(operand),
+    (
+      Expression::PrivateFieldExpression(target),
+      SimpleAssignmentTarget::PrivateFieldExpression(operand),
+    ) => target.content_eq(operand),
+    _ => false,
+  }
 }
 
 #[track_caller]

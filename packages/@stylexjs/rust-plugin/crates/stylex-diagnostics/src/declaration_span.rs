@@ -195,6 +195,32 @@ impl<'a> Visit<'a> for DeclarationFinder<'_> {
     }
   }
 
+  /// SWC parsed an arrow's parameters as expressions first, so a parameter's binding
+  /// identifier spanned its type annotation (`c: string`). Function and `catch` parameters
+  /// kept the name's own span.
+  fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+    if self.done() {
+      return;
+    }
+
+    for param in &arrow.params.items {
+      if let BindingPattern::BindingIdentifier(ident) = &param.pattern
+        && self.names_it(ident)
+      {
+        self.record(annotated_span(ident, param.type_annotation.as_deref()));
+        return;
+      }
+      self.visit_formal_parameter(param);
+      if self.done() {
+        return;
+      }
+    }
+    if let Some(rest) = &arrow.params.rest {
+      self.visit_formal_parameter_rest(rest);
+    }
+    self.visit_arrow_function_body(&arrow.body);
+  }
+
   fn visit_ts_enum_declaration(&mut self, enumeration: &TSEnumDeclaration<'a>) {
     self.visit_ts_enum_body(&enumeration.body);
   }
@@ -214,6 +240,17 @@ impl<'a> Visit<'a> for DeclarationFinder<'_> {
   fn visit_ts_interface_declaration(&mut self, _: &TSInterfaceDeclaration<'a>) {}
   fn visit_ts_index_signature(&mut self, _: &TSIndexSignature<'a>) {}
   fn visit_ts_class_implements(&mut self, _: &TSClassImplements<'a>) {}
+}
+
+/// The span of `ident` through the end of its type annotation, if it has one.
+fn annotated_span(
+  ident: &BindingIdentifier<'_>,
+  annotation: Option<&TSTypeAnnotation<'_>>,
+) -> Span {
+  match annotation {
+    Some(annotation) => Span::new(ident.span.start, annotation.span.end),
+    None => ident.span,
+  }
 }
 
 /// Whether `pattern` binds `name`, directly or through destructuring.
