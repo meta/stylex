@@ -2,24 +2,15 @@
 
 use oxc_ast::ast;
 use swc_core::ecma::ast as ir;
-use swc_core::ecma::atoms::{Atom, Wtf8Atom, wtf8::Wtf8};
 
 use super::{LResult, Lowerer};
-
-/// A `Wtf8Atom` from oxc's canonical WTF-8 bytes. Lone surrogates survive.
-pub(crate) fn wtf8_atom(value: &oxc_str::JSStr<'_>) -> Wtf8Atom {
-  match Wtf8::from_bytes(value.as_bytes()) {
-    Ok(wtf8) => Wtf8Atom::from(wtf8),
-    Err(bytes) => Wtf8Atom::from(String::from_utf8_lossy(bytes).as_ref()),
-  }
-}
 
 impl Lowerer<'_> {
   pub(crate) fn lower_str(&self, lit: &ast::StringLiteral<'_>) -> ir::Str {
     ir::Str {
       span: self.span(lit.span),
-      value: wtf8_atom(&lit.value),
-      raw: Some(Atom::from(self.text(lit.span))),
+      value: self.wtf8_atom(&lit.value),
+      raw: Some(self.atom(self.text(lit.span))),
     }
   }
 
@@ -27,7 +18,7 @@ impl Lowerer<'_> {
     ir::Number {
       span: self.span(lit.span),
       value: lit.value,
-      raw: Some(Atom::from(self.text(lit.span))),
+      raw: Some(self.atom(self.text(lit.span))),
     }
   }
 
@@ -38,7 +29,7 @@ impl Lowerer<'_> {
       value: Box::new(
         parse_bigint(raw).ok_or_else(|| self.unsupported("bigint literal", lit.span))?,
       ),
-      raw: Some(Atom::from(raw)),
+      raw: Some(self.atom(raw)),
     })
   }
 
@@ -47,8 +38,8 @@ impl Lowerer<'_> {
     let slash = text.rfind('/').unwrap_or(text.len());
     ir::Regex {
       span: self.span(lit.span),
-      exp: Atom::from(lit.regex.pattern.text.as_str()),
-      flags: Atom::from(&text[(slash + 1).min(text.len())..]),
+      exp: self.atom(lit.regex.pattern.text.as_str()),
+      flags: self.atom(&text[(slash + 1).min(text.len())..]),
     }
   }
 
@@ -63,8 +54,8 @@ impl Lowerer<'_> {
     ir::TplElement {
       span: self.span(element.span),
       tail: element.tail,
-      cooked: element.value.cooked.as_ref().map(wtf8_atom),
-      raw: Atom::from(self.text(element.span)),
+      cooked: element.value.cooked.as_ref().map(|c| self.wtf8_atom(c)),
+      raw: self.atom(self.text(element.span)),
     }
   }
 

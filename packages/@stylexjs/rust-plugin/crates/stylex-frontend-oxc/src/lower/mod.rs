@@ -14,7 +14,7 @@ use oxc_diagnostics::OxcDiagnostic;
 use oxc_parser::{Kind, Token};
 use swc_core::common::{BytePos, Span, SyntaxContext};
 use swc_core::ecma::ast as ir;
-use swc_core::ecma::atoms::Atom;
+use swc_core::ecma::atoms::{Atom, AtomStoreCell, Wtf8Atom, wtf8::Wtf8};
 
 use crate::{Dialect, ParseError};
 
@@ -45,6 +45,11 @@ pub(crate) struct Lowerer<'s> {
   /// End offsets of JSX attribute strings. A comment after one never trails
   /// it in SWC.
   pub(crate) jsx_string_ends: std::cell::RefCell<rustc_hash::FxHashSet<u32>>,
+  /// Atoms for this file, as SWC's lexer keeps them: a local store avoids the
+  /// thread-local global store and its larger table.
+  pub(crate) atoms: AtomStoreCell,
+  /// Refuse `a < b > (c)`, which Flow reads as a call with type arguments.
+  pub(crate) flow_guard: bool,
 }
 
 impl<'s> Lowerer<'s> {
@@ -57,6 +62,8 @@ impl<'s> Lowerer<'s> {
       dialect,
       tokens,
       jsx_string_ends: std::cell::RefCell::default(),
+      atoms: AtomStoreCell::default(),
+      flow_guard: false,
     }
   }
 
@@ -195,7 +202,21 @@ impl<'s> Lowerer<'s> {
   // Identifiers.
 
   pub(crate) fn atom(&self, s: &str) -> Atom {
-    Atom::from(s)
+    self.atoms.atom(s)
+  }
+
+  /// A `Wtf8Atom` from oxc's canonical WTF-8 bytes. Lone surrogates survive.
+  pub(crate) fn wtf8_atom(&self, value: &oxc_str::JSStr<'_>) -> Wtf8Atom {
+    // Without lone surrogates the bytes are UTF-8 and need no validation.
+    if let Some(text) = value.as_str() {
+      return self.atoms.wtf8_atom(Wtf8::from_str(text));
+    }
+    match Wtf8::from_bytes(value.as_bytes()) {
+      Ok(wtf8) => self.atoms.wtf8_atom(wtf8),
+      Err(bytes) => self
+        .atoms
+        .wtf8_atom(Wtf8::from_str(&String::from_utf8_lossy(bytes))),
+    }
   }
 
   pub(crate) fn ident_binding(&self, id: &oxc_ast::ast::BindingIdentifier<'_>) -> ir::Ident {

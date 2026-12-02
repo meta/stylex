@@ -3,7 +3,6 @@
 use oxc_ast::ast;
 use oxc_span::GetSpan;
 use swc_core::ecma::ast as ir;
-use swc_core::ecma::atoms::Atom;
 
 use super::stmt::Item;
 use super::{LResult, Lowerer};
@@ -42,7 +41,7 @@ impl Lowerer<'_> {
       shebang: program
         .hashbang
         .as_ref()
-        .map(|hashbang| Atom::from(hashbang.value.as_str())),
+        .map(|hashbang| self.atom(hashbang.value.as_str())),
     })
   }
 
