@@ -411,3 +411,12 @@ fn enum_unknown_members_are_never_dropped() {
         assert!(output.code.contains("enum E { A, ... }"), "{}", output.code);
     }
 }
+
+/// `...` inside an enum value is not unknown-member syntax.
+#[test]
+fn enum_values_may_hold_dots() {
+    let source = "import css from '@stylexjs/atoms';\nexport class C {\n  m() {\n    enum E { A = '...' }\n    return css.color('red');\n  }\n}\n";
+    let output = transform_source(source, "/app/a.js", &options())
+        .unwrap_or_else(|error| panic!("{error:#}"));
+    assert!(output.code.contains("A = '...'"), "{}", output.code);
+}
