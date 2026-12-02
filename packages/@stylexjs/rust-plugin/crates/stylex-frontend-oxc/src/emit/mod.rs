@@ -37,6 +37,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
 
 pub use guard::starts_risky;
+pub(crate) use same::ClearHints;
 pub use source_map::SourceMap;
 
 /// A text edit on the original source: UTF-8 byte offsets, half open.

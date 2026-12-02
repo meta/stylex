@@ -100,11 +100,19 @@ impl PatRef<'_, '_> {
   }
 
   /// The source range the IR finder copies: the pattern through its
-  /// annotation.
-  fn range(&self) -> Range<usize> {
+  /// annotation, and through the `?` of an unannotated optional arrow
+  /// parameter (whose IR span covers it; other parameters' do not).
+  fn range(&self, source: &str, arrow: bool) -> Range<usize> {
     let span = self.pat.span();
-    let end = self.ann.map_or(span.end, |ann| ann.span.end.max(span.end));
-    span.start as usize..end as usize
+    let mut end = self.ann.map_or(span.end, |ann| ann.span.end.max(span.end)) as usize;
+    if arrow && self.optional && self.ann.is_none() && self.pat.is_binding_identifier() {
+      let rest = &source[end..];
+      let skipped = rest.len() - rest.trim_start().len();
+      if rest[skipped..].starts_with('?') {
+        end += skipped + 1;
+      }
+    }
+    span.start as usize..end
   }
 }
 
@@ -123,6 +131,8 @@ struct Finder<'n, 'b, 'a, 's> {
   span: Span,
   source: &'s str,
   found: Option<Range<usize>>,
+  /// Visiting an arrow's parameters.
+  arrow_params: bool,
 }
 
 impl Finder<'_, '_, '_, '_> {
@@ -137,7 +147,7 @@ impl Finder<'_, '_, '_, '_> {
         (needle.pat, needle.ann, needle.optional),
       )
     {
-      self.found = Some(candidate.range());
+      self.found = Some(candidate.range(self.source, self.arrow_params));
     }
   }
 
@@ -193,6 +203,46 @@ impl Finder<'_, '_, '_, '_> {
 }
 
 impl<'a> Visit<'a> for Finder<'_, '_, '_, '_> {
+  // Destructuring keys are `PropName`s in the IR, not expressions.
+  fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
+    if it.computed {
+      self.visit_property_key(&it.key);
+    }
+    self.visit_binding_pattern(&it.value);
+  }
+
+  fn visit_assignment_target_property_property(
+    &mut self,
+    it: &AssignmentTargetPropertyProperty<'a>,
+  ) {
+    if it.computed {
+      self.visit_property_key(&it.name);
+    }
+    self.visit_assignment_target_maybe_default(&it.binding);
+  }
+
+  fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+    let saved = std::mem::replace(&mut self.arrow_params, true);
+    self.visit_formal_parameters(&it.params);
+    self.arrow_params = saved;
+    if let Some(tp) = &it.type_parameters {
+      self.visit_ts_type_parameter_declaration(tp);
+    }
+    if let Some(ret) = &it.return_type {
+      self.visit_ts_type_annotation(ret);
+    }
+    match &it.body {
+      ArrowFunctionBody::FunctionBody(body) => self.visit_function_body(body),
+      body => self.visit_expression(body.to_expression()),
+    }
+  }
+
+  fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+    let saved = std::mem::replace(&mut self.arrow_params, false);
+    walk::walk_function(self, it, flags);
+    self.arrow_params = saved;
+  }
+
   fn visit_expression(&mut self, it: &Expression<'a>) {
     if self.found.is_some() || cannot_hold(it.span(), self.span) {
       return;
@@ -393,6 +443,7 @@ impl<'a> Walker<'_, 'a, '_> {
       span,
       source: self.source,
       found: None,
+      arrow_params: false,
     };
     match self.old {
       Old::Expr(e) => finder.visit_expression(e),

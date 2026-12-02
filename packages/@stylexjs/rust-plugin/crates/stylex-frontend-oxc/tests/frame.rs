@@ -271,3 +271,42 @@ fn only_ir_expressions_are_candidates() {
   assert_eq!(find("const x = a?.b.c;", "a?.b"), Some((10, 14)));
   assert_eq!(find("const x = a?.b().c;", "a?.b()"), Some((10, 16)));
 }
+
+#[test]
+fn destructuring_keys_and_function_hints() {
+  // Review 5: destructuring keys are `PropName`s in the IR, and oxc's
+  // `pife`/`pure` hints are not part of IR equality.
+  let alloc = Allocator::default();
+  let find = |source: &'static str, target: &'static str| {
+    let module =
+      FrameModule::parse(&alloc, source, Dialect::JavaScript, SourceType::Module).unwrap();
+    let target = oxc_parser::Parser::new(&alloc, target, oxc_span::SourceType::mjs())
+      .parse_expression()
+      .unwrap();
+    module
+      .find_expression(&alloc, &target)
+      .map(|s| (s.start, s.end))
+  };
+  assert_eq!(
+    find("const { 'bad': x } = obj;\nconst y = 'bad';", "'bad'"),
+    Some((36, 41))
+  );
+  assert_eq!(
+    find("({ 'bad': x } = obj);\nconst y = 'bad';", "'bad'"),
+    Some((32, 37))
+  );
+  assert_eq!(
+    find(
+      "const f = (function() { return bad(); });",
+      "function() { return bad(); }"
+    ),
+    Some((11, 39))
+  );
+  assert_eq!(
+    find(
+      "const f = /*#__NO_SIDE_EFFECTS__*/ function() { return bad(); };",
+      "function() { return bad(); }"
+    ),
+    Some((35, 63))
+  );
+}

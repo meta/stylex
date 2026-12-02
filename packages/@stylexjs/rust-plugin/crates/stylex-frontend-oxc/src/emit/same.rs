@@ -85,12 +85,96 @@ spans_of!(jsx_attr_spans, JSXAttributeItem, visit_jsx_attribute_item);
 spans_of!(annotation_spans, TSTypeAnnotation, visit_ts_type_annotation);
 spans_of!(directive_spans, Directive, visit_directive);
 
+/// Clears oxc's optimizer hints (`pure` on calls and `new`, `pure` and
+/// `pife` on functions), which the IR does not have.
+pub(crate) struct ClearHints;
+
+impl<'a> oxc_ast_visit::VisitMut<'a> for ClearHints {
+  fn visit_call_expression(&mut self, it: &mut CallExpression<'a>) {
+    it.pure = false;
+    oxc_ast_visit::walk_mut::walk_call_expression(self, it);
+  }
+  fn visit_new_expression(&mut self, it: &mut NewExpression<'a>) {
+    it.pure = false;
+    oxc_ast_visit::walk_mut::walk_new_expression(self, it);
+  }
+  fn visit_function(&mut self, it: &mut Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+    it.pure = false;
+    it.pife = false;
+    oxc_ast_visit::walk_mut::walk_function(self, it, flags);
+  }
+  fn visit_arrow_function_expression(&mut self, it: &mut ArrowFunctionExpression<'a>) {
+    it.pure = false;
+    it.pife = false;
+    oxc_ast_visit::walk_mut::walk_arrow_function_expression(self, it);
+  }
+}
+
+#[derive(Default)]
+struct HasHints(bool);
+
+impl<'a> Visit<'a> for HasHints {
+  fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+    self.0 |= it.pure;
+    oxc_ast_visit::walk::walk_call_expression(self, it);
+  }
+  fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+    self.0 |= it.pure;
+    oxc_ast_visit::walk::walk_new_expression(self, it);
+  }
+  fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+    self.0 |= it.pure || it.pife;
+    oxc_ast_visit::walk::walk_function(self, it, flags);
+  }
+  fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+    self.0 |= it.pure || it.pife;
+    oxc_ast_visit::walk::walk_arrow_function_expression(self, it);
+  }
+}
+
+/// `ContentEq` without the optimizer hints (cloning only when a hint is
+/// set on either side).
+macro_rules! content_eq_hintless {
+  ($name:ident, $ty:ident, $visit:ident) => {
+    pub(crate) fn $name(a: &$ty<'_>, b: &$ty<'_>) -> bool {
+      use oxc_allocator::CloneIn;
+      use oxc_ast_visit::VisitMut;
+      if a.content_eq(b) {
+        return true;
+      }
+      let mut hints = HasHints::default();
+      Visit::$visit(&mut hints, a);
+      Visit::$visit(&mut hints, b);
+      if !hints.0 {
+        return false;
+      }
+      let scratch = oxc_allocator::Allocator::default();
+      let mut a = a.clone_in(&scratch);
+      let mut b = b.clone_in(&scratch);
+      ClearHints.$visit(&mut a);
+      ClearHints.$visit(&mut b);
+      a.content_eq(&b)
+    }
+  };
+}
+
+content_eq_hintless!(expr_eq, Expression, visit_expression);
+content_eq_hintless!(stmt_eq, Statement, visit_statement);
+content_eq_hintless!(jsx_attr_eq, JSXAttributeItem, visit_jsx_attribute_item);
+content_eq_hintless!(jsx_child_eq, JSXChild, visit_jsx_child);
+content_eq_hintless!(pat_eq, BindingPattern, visit_binding_pattern);
+content_eq_hintless!(member_eq, ObjectPropertyKind, visit_object_property_kind);
+
 pub(crate) fn same_expr(a: &Expression<'_>, b: &Expression<'_>) -> bool {
-  a.content_eq(b) && expr_spans(a) == expr_spans(b)
+  expr_spans(a) == expr_spans(b) && expr_eq(a, b)
 }
 
 pub(crate) fn same_stmt(a: &Statement<'_>, b: &Statement<'_>) -> bool {
-  a.content_eq(b) && stmt_spans(a) == stmt_spans(b)
+  stmt_spans(a) == stmt_spans(b) && stmt_eq(a, b)
+}
+
+pub(crate) fn same_member(a: &ObjectPropertyKind<'_>, b: &ObjectPropertyKind<'_>) -> bool {
+  object_member_spans(a) == object_member_spans(b) && member_eq(a, b)
 }
 
 pub(crate) fn same_type(a: &TSType<'_>, b: &TSType<'_>) -> bool {
@@ -105,7 +189,7 @@ pub(crate) fn same_type_params(
 }
 
 pub(crate) fn same_jsx_attr(a: &JSXAttributeItem<'_>, b: &JSXAttributeItem<'_>) -> bool {
-  a.content_eq(b) && jsx_attr_spans(a) == jsx_attr_spans(b)
+  jsx_attr_spans(a) == jsx_attr_spans(b) && jsx_attr_eq(a, b)
 }
 
 pub(crate) fn same_opt<T>(a: Option<&T>, b: Option<&T>, same: impl Fn(&T, &T) -> bool) -> bool {
@@ -130,7 +214,7 @@ pub(crate) fn same_pat(
   a: (&BindingPattern<'_>, Option<&TSTypeAnnotation<'_>>, bool),
   b: (&BindingPattern<'_>, Option<&TSTypeAnnotation<'_>>, bool),
 ) -> bool {
-  a.2 == b.2 && a.0.content_eq(b.0) && pat_spans(a.0) == pat_spans(b.0) && same_annotation(a.1, b.1)
+  a.2 == b.2 && pat_spans(a.0) == pat_spans(b.0) && pat_eq(a.0, b.0) && same_annotation(a.1, b.1)
 }
 
 spans_of!(
@@ -153,7 +237,7 @@ pub(crate) fn jsx_attr_name_eq(a: &JSXAttributeName<'_>, b: &JSXAttributeName<'_
 }
 
 pub(crate) fn same_jsx_child(a: &JSXChild<'_>, b: &JSXChild<'_>) -> bool {
-  a.content_eq(b) && jsx_child_spans(a) == jsx_child_spans(b)
+  jsx_child_spans(a) == jsx_child_spans(b) && jsx_child_eq(a, b)
 }
 
 fn same_element_name(a: &JSXElementName<'_>, b: &JSXElementName<'_>) -> bool {

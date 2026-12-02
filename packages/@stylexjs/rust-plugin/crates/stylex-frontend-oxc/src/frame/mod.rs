@@ -66,6 +66,8 @@ impl<'a> FrameModule<'a> {
     let mut program = ret.program;
     strip_types(allocator, &mut program);
     convert_templates(allocator, &mut program);
+    // oxc's optimizer hints are not part of the IR's equality.
+    crate::emit::ClearHints.visit_program(&mut program);
     Ok(Self {
       program,
       index: LineIndex::new(source),
@@ -77,6 +79,7 @@ impl<'a> FrameModule<'a> {
   pub fn find_expression(&self, allocator: &'a Allocator, target: &Expression<'_>) -> Option<Span> {
     let mut cleaned = target.clone_in(allocator);
     Cleaner.visit_expression(&mut cleaned);
+    crate::emit::ClearHints.visit_expression(&mut cleaned);
     if let Some(span) = find(&self.program, &cleaned) {
       return Some(span);
     }
@@ -389,6 +392,24 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
       self.spine = false;
       self.visit_expression(&it.expression);
       self.spine = saved;
+    }
+
+    // Destructuring keys are `PropName`s in the IR, not expressions.
+    fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
+      if it.computed {
+        self.visit_property_key(&it.key);
+      }
+      self.visit_binding_pattern(&it.value);
+    }
+
+    fn visit_assignment_target_property_property(
+      &mut self,
+      it: &AssignmentTargetPropertyProperty<'a>,
+    ) {
+      if it.computed {
+        self.visit_property_key(&it.name);
+      }
+      self.visit_assignment_target_maybe_default(&it.binding);
     }
 
     // A shorthand's name and a non-computed key are not expressions in the

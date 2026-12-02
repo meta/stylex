@@ -862,3 +862,80 @@ fn a_raw_only_change_is_printed() {
   .unwrap();
   assert_eq!(out.code, "const x = (\"a\");");
 }
+
+#[test]
+fn an_optional_parameter_keeps_its_mark() {
+  // Review 5: the IR's range of an optional parameter covers its `?`.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const f = (x?) => old();";
+  let program = oxc_parser::Parser::new(&alloc, source, SourceType::ts())
+    .with_options(oxc_parser::ParseOptions {
+      enable_ident_hashes: true,
+      ..stylex_frontend_oxc::testing::parse_options()
+    })
+    .parse()
+    .program;
+  let Statement::VariableDeclaration(decl) = &program.body[0] else {
+    panic!()
+  };
+  let old = decl.declarations[0].init.as_ref().unwrap();
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::ArrowFunctionExpression(arrow) = &mut new else {
+    panic!()
+  };
+  arrow.span = SPAN;
+  arrow.body = ArrowFunctionBody::from(Expression::new_numeric_literal(
+    SPAN,
+    1.0,
+    None,
+    NumberBase::Decimal,
+    &ast,
+  ));
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const f = ((x?)=>1);");
+}
+
+#[test]
+fn optimizer_hints_are_not_part_of_equality() {
+  // Review 5: oxc's `pure`/`pife` flags have no IR counterpart.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const x = f(a);";
+  let program = parse(&alloc, source);
+  let old = find(&program, "f(a)");
+  let copy = old.clone_in_with_semantic_ids(&alloc);
+  // The authored call carries the flag a `/*#__PURE__*/` would set.
+  let Expression::CallExpression(call) = old else {
+    panic!()
+  };
+  unsafe { (*(std::ptr::from_ref(&**call) as *mut CallExpression)).pure = true };
+  let mut args = AVec::new_in(&&alloc);
+  args.push(Argument::from(copy));
+  let new = Expression::new_call_expression(
+    SPAN,
+    Expression::new_identifier(SPAN, "g", &ast),
+    None,
+    args,
+    false,
+    &ast,
+  );
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = (g(f(a)));");
+}

@@ -394,10 +394,8 @@ impl<'s, 'a> Planner<'s, 'a> {
       {
         let mut edits = Vec::new();
         for (o, n) in old.properties.iter().zip(&new.properties) {
-          let same_member = |o: &ObjectPropertyKind<'_>, n: &ObjectPropertyKind<'_>| {
-            use oxc_span::ContentEq;
-            o.content_eq(n) && same::object_member_spans(o) == same::object_member_spans(n)
-          };
+          let same_member =
+            |o: &ObjectPropertyKind<'_>, n: &ObjectPropertyKind<'_>| same::same_member(o, n);
           match (o, n) {
             (ObjectPropertyKind::ObjectProperty(op), ObjectPropertyKind::ObjectProperty(np))
               if is_key_value(op)
