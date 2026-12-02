@@ -108,3 +108,17 @@ fn flow_input_keeps_style_lines() {
         assert_eq!(lines(&flow), expected, "{flow}");
     }
 }
+
+/// Imports the compiler adds go ahead of type declarations that open the
+/// file, as Babel puts them at the start of the program.
+#[test]
+fn added_imports_stay_ahead_of_leading_declarations() {
+    let source = format!(
+        "{DOCBLOCK}// Rows.\ntype Row = {{a: number}};\nimport * as stylex from 'stylex';\nconst styles = stylex.create({{root: {{color: 'red'}}}});\nexport default component Foo() {{\n  return <div {{...stylex.props(styles.root)}} />;\n}}\n"
+    );
+    let code = compile(&source, "/app/Foo.js", serde_json::json!({"dev": true, "runtimeInjection": true}));
+    let import = code.find("import _inject").unwrap_or_else(|| panic!("{code}"));
+    let row = code.find("type Row").unwrap_or_else(|| panic!("{code}"));
+    assert!(import < row, "{code}");
+    assert!(code.find("// Rows.").unwrap() < import, "{code}");
+}

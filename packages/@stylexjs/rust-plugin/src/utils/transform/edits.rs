@@ -460,8 +460,8 @@ fn check_flow_replacements(
 /// (or the end of the file), in Flow input read through Flow's parser. Flow declarations
 /// (`type`, `export type`, `declare`, ...) were blanked, so they are not statements in the
 /// AST; when the inserted statements replace authored ones (`origin`: where the last of
-/// those ended), they go before the first blanked declaration after them, where Babel's
-/// statement list puts them, rather than after the declarations.
+/// those ended, or 0 at the program's start), they go before the first blanked declaration
+/// after them, where Babel's statement list puts them, rather than after the declarations.
 fn flow_insert_at(blanked: &[std::ops::Range<u32>], origin: Option<u32>, next: u32) -> u32 {
     let Some(origin) = origin else {
         return next;
@@ -586,8 +586,10 @@ pub(super) fn build<'p, 'a>(
         .copied()
         .collect();
     removed_top.sort_unstable_by_key(|span| (span.start, span.end));
-    // The end of the last authored statement removed or reprinted since the last insertion.
-    let mut origin: Option<u32> = None;
+    // The end of the last authored statement removed or reprinted since the last insertion
+    // (the program's start before the first statement: Babel puts statements inserted
+    // before the first one at the start of the list, ahead of any declaration).
+    let mut origin: Option<u32> = Some(0);
     let mut previous_end = 0u32;
     let mut pending: Vec<Statement<'a>> = Vec::new();
     for statement in &program.body {

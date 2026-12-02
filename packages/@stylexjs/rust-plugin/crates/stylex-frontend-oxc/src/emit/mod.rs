@@ -220,6 +220,9 @@ fn is_string_statement(s: &Statement<'_>) -> bool {
 pub(crate) struct List {
   pub(crate) items: Vec<ItemInfo>,
   pub(crate) end: usize,
+  /// Where the list starts, when insertions may go between its start and
+  /// its first item (the program's: blanked Flow declarations may lie there).
+  pub(crate) start: Option<usize>,
 }
 
 /// Whether `at` lies after one item of `list` and before the next (or the
@@ -228,7 +231,7 @@ fn between_items(list: &List, at: usize) -> bool {
   let after = list
     .items
     .partition_point(|item| (item.span.end as usize) <= at);
-  after > 0
+  (after > 0 || list.start.is_some_and(|start| start <= at))
     && list
       .items
       .get(after)
@@ -252,6 +255,7 @@ pub(crate) fn lists(program: &Program<'_>) -> Vec<List> {
       self.0.push(List {
         items: infos(&[], &it.body),
         end: it.span.end as usize - 1,
+        start: None,
       });
       walk::walk_block_statement(self, it);
     }
@@ -259,6 +263,7 @@ pub(crate) fn lists(program: &Program<'_>) -> Vec<List> {
       self.0.push(List {
         items: infos(&it.directives, &it.statements),
         end: it.span.end as usize - 1,
+        start: None,
       });
       walk::walk_function_body(self, it);
     }
@@ -266,6 +271,7 @@ pub(crate) fn lists(program: &Program<'_>) -> Vec<List> {
       self.0.push(List {
         items: infos(&[], &it.body),
         end: it.span.end as usize - 1,
+        start: None,
       });
       walk::walk_static_block(self, it);
     }
@@ -273,6 +279,7 @@ pub(crate) fn lists(program: &Program<'_>) -> Vec<List> {
       self.0.push(List {
         items: infos(&it.directives, &it.body),
         end: it.span.end as usize - 1,
+        start: None,
       });
       walk::walk_ts_module_block(self, it);
     }
@@ -280,6 +287,7 @@ pub(crate) fn lists(program: &Program<'_>) -> Vec<List> {
       self.0.push(List {
         items: infos(&[], &it.consequent),
         end: it.span.end as usize,
+        start: None,
       });
       walk::walk_switch_case(self, it);
     }
@@ -287,6 +295,7 @@ pub(crate) fn lists(program: &Program<'_>) -> Vec<List> {
   let mut lists = Lists(vec![List {
     items: infos(&program.directives, &program.body),
     end: program.source_text.len(),
+    start: Some(0),
   }]);
   lists.visit_program(program);
   lists.0
@@ -755,9 +764,13 @@ pub(crate) fn list_edits(
   for (i, item) in list.items.iter().enumerate() {
     let start = item.span.start as usize;
     // Between the previous item and this one, then at this one's start.
-    let gap = match i.checked_sub(1) {
-      Some(previous) => inserted_in(list.items[previous].span.end as usize, start.saturating_sub(1)),
-      None => Vec::new(),
+    let gap_start = match i.checked_sub(1) {
+      Some(previous) => Some(list.items[previous].span.end as usize),
+      None => list.start,
+    };
+    let gap = match gap_start {
+      Some(gap_start) if start > gap_start => inserted_in(gap_start, start - 1),
+      _ => Vec::new(),
     };
     for (stmt, pos) in gap {
       after.push(Entry::New(stmt, pos));
