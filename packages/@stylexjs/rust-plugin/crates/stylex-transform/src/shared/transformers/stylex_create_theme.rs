@@ -133,7 +133,7 @@ pub(crate) fn stylex_create_theme_from_group(
 
   let override_class_name = format!(
     "{}{}",
-    host.state().options.class_name_prefix,
+    host.state().options().class_name_prefix,
     create_hash(at_rules_string_for_hash.as_str())
   );
 

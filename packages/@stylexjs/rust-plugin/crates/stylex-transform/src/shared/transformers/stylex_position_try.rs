@@ -19,7 +19,7 @@ pub(crate) fn stylex_position_try(
 ) -> (String, InjectableStyleKind) {
   let state = host.state();
   // `classNamePrefix` is already defaulted to `x`; an empty one is honoured as empty.
-  let class_name_prefix = state.options.class_name_prefix.clone();
+  let class_name_prefix = state.options().class_name_prefix.clone();
 
   if !styles.value.is_object() {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
@@ -30,7 +30,7 @@ pub(crate) fn stylex_position_try(
     obj_map_keys_and_transform_values(&entries, state, |key| dashify(key).into_owned());
 
   // Directional generators return a key/value pair; a flipped key is not a fallback value.
-  let options = &state.options;
+  let options = state.options();
   let ltr_string = construct_position_try_obj(&declarations, |pair| generate_ltr(pair, options));
   let rtl_string = construct_position_try_obj(&declarations, |pair| {
     generate_rtl(pair, options).unwrap_or_else(|| PairCow::borrowed(pair))

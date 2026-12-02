@@ -36,8 +36,10 @@ pub trait ValueHost {
 }
 ```
 
-The transformers take `&mut dyn StyleHost` (`ValueHost` plus the compiler
-state they read options from and file rules in).
+The transformers take `&mut dyn StyleHost`, which is `ValueHost` plus
+`StyleState`. `StyleState` is the part of the compiler state they read
+(options, the export id a variable group is named from, and two caches). It has
+no SWC types either, and `StateManager` implements it.
 
 Theme references, CSS types, `firstThatWorks`, `when` markers and the names
 `keyframes` and `positionTry` fold to are plain data by the time a transformer
@@ -66,6 +68,7 @@ it (`crates/stylex-transform/src/transform/value_host.rs`):
 
 `AstHost` numbers the nodes of each conversion in preorder
 (`stylex_ast::ast::values::Numbering`) and keeps the expressions it read.
+Each host numbers from its own base and refuses a node another host made.
 `ValueHost` calls find the expression again by walking it in the same order
 (`Finder`), so an error is framed at the same expression as before and an
 identifier resolves through the same binding. A node the compiler made is
@@ -85,5 +88,3 @@ own nodes and builds the inputs in the table without SWC.
   conditional reads, `fn_result`, `live_declarations`.
 - `BaseCSSType`'s conversion to an expression, which the evaluator's
   `stylex.types` callback returns.
-- `StateManager`, which the transformers still receive through `StyleHost`,
-  holds SWC declarations and bindings for the evaluator.

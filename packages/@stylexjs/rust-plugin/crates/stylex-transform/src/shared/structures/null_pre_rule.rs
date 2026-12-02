@@ -1,5 +1,5 @@
 use super::pre_rule::{CompiledResult, PreRule, PreRules};
-use stylex_state::state_manager::StateManager;
+use crate::shared::style_host::StyleState;
 use stylex_structures::pre_rule_value::PreRuleValue;
 
 #[derive(Debug, Clone, PartialEq, Copy, Default)]
@@ -17,7 +17,7 @@ impl PreRule for NullPreRule {
   fn get_value(&self) -> Option<PreRuleValue> {
     None
   }
-  fn compiled(&mut self, _: &mut StateManager) -> CompiledResult {
+  fn compiled(&mut self, _: &mut dyn StyleState) -> CompiledResult {
     CompiledResult::Null
   }
   /// Every null rule stands for the same absence, so any two of them are equal.

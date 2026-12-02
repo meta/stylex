@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use crate::shared::style_host::StyleState;
 use stylex_css::css::common::generate_css_rule;
 use stylex_macros::stylex_panic;
 use stylex_structures::pre_rule_value::PreRuleValue;
@@ -8,7 +9,6 @@ use stylex_types::structures::style_key::{ClassName, RuleKey};
 use crate::shared::utils::css::common::transform_value_cached;
 use stylex_constants::constants::messages::{ILLEGAL_PROP_VALUE, NON_CONTIGUOUS_VARS};
 use stylex_css::utils::pre_rule::{sort_at_rules, sort_pseudos};
-use stylex_state::state_manager::StateManager;
 use stylex_types::structures::injectable_style::InjectableStyle;
 use stylex_utils::{
   hash::create_hash,
@@ -22,7 +22,7 @@ pub(crate) fn convert_style_to_class_name(
   pseudos: &mut [String],
   at_rules: &mut [String],
   const_rules: &mut [String],
-  state: &mut StateManager,
+  state: &mut dyn StyleState,
 ) -> Option<(RuleKey, ClassName, InjectableStyle)> {
   let (key, raw_value) = obj_entry;
 
@@ -96,7 +96,7 @@ pub(crate) fn convert_style_to_class_name(
   }
   string_to_hash.push_str(&modifier_hash_string);
 
-  let prefix = &state.options.class_name_prefix;
+  let prefix = &state.options().class_name_prefix;
   let hash = create_hash(string_to_hash.as_str());
 
   let mut class_name_hashed = String::with_capacity(prefix.len() + hash.len());
@@ -110,7 +110,7 @@ pub(crate) fn convert_style_to_class_name(
     pseudos,
     at_rules,
     const_rules,
-    &state.options,
+    state.options(),
   );
 
   Some((

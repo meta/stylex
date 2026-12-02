@@ -45,12 +45,12 @@ pub(crate) fn stylex_create_set(
     let compiled_namespace_tuples = flattened_namespace
       .iter_mut()
       .map(|(key, value)| {
-        let key = if traversal_state.options.enable_minified_keys && !key.starts_with("--") {
+        let key = if traversal_state.options().enable_minified_keys && !key.starts_with("--") {
           let mut hash_input = String::with_capacity(2 + key.len());
           hash_input.push_str("<>");
           hash_input.push_str(key);
           let hashed_key = create_short_hash(&hash_input);
-          let debug = traversal_state.options.debug;
+          let debug = traversal_state.options().debug;
           let mut minified =
             String::with_capacity(if debug { key.len() + 2 } else { 1 } + hashed_key.len());
           if debug {

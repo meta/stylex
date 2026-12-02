@@ -1,12 +1,12 @@
+use crate::shared::style_host::StyleState;
 use stylex_css::css::common::{get_number_suffix, normalize_css_property_value};
 use stylex_css::values::content::transform_content_value;
-use stylex_state::state_manager::StateManager;
 use stylex_structures::raw_value::TRawValue;
 use stylex_utils::{math::round_f64, number::to_js_string, string::is_blank_css_text};
 
 /// Converts a CSS value in JS to the final CSS string value.
 /// Only numbers get a unit suffix; `gridTemplateColumns: '1'` stays `1`.
-pub(crate) fn transform_value(key: &str, raw_value: &TRawValue, state: &StateManager) -> String {
+pub(crate) fn transform_value(key: &str, raw_value: &TRawValue, state: &dyn StyleState) -> String {
   let value = match raw_value.as_number() {
     Some(number) => {
       let mut value = to_js_string(round_f64(number, 4));
@@ -25,13 +25,13 @@ pub(crate) fn transform_value(key: &str, raw_value: &TRawValue, state: &StateMan
     return value;
   }
 
-  normalize_css_property_value(key, value.as_ref(), &state.options)
+  normalize_css_property_value(key, value.as_ref(), state.options())
 }
 
 pub(crate) fn transform_value_cached(
   key: &str,
   value: &TRawValue,
-  state: &mut StateManager,
+  state: &mut dyn StyleState,
 ) -> String {
   // Keyed by JS identity, not CSS text: `width: 1` and `width: '1'` compile differently.
   let identity_len = match value.as_number() {

@@ -1,5 +1,6 @@
 use std::fmt::Write;
 
+use crate::shared::style_host::StyleState;
 use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
 
@@ -7,7 +8,6 @@ use crate::shared::utils::object::{
   obj_transform_values_then_map_keys, preprocess_object_properties,
 };
 use stylex_constants::constants::messages::VALUES_MUST_BE_OBJECT;
-use stylex_state::state_manager::StateManager;
 use stylex_structures::pair::Pair;
 use stylex_structures::value_read::{key_name, key_values};
 use stylex_types::{
@@ -22,10 +22,10 @@ type ViewTransitionParts = IndexMap<String, String>;
 
 pub(crate) fn stylex_view_transition_class(
   styles: &Node,
-  state: &mut StateManager,
+  state: &mut dyn StyleState,
 ) -> (String, InjectableStyleKind) {
   // `classNamePrefix` is already defaulted to `x`; an empty one is honoured as empty.
-  let class_name_prefix = state.options.class_name_prefix.clone();
+  let class_name_prefix = state.options().class_name_prefix.clone();
 
   let Some(styles) = styles.value.as_object() else {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)

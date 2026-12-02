@@ -52,7 +52,7 @@ pub(crate) fn flatten_raw_style_object(
   style: Vec<KeyValue>,
   host: &mut dyn StyleHost,
 ) -> IndexMap<String, PreRules> {
-  let processed_style = if host.state().options.enable_media_query_order {
+  let processed_style = if host.state().options().enable_media_query_order {
     let transform_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       last_media_query_wins_transform(style)
     }));
@@ -179,7 +179,7 @@ fn flatten_entries<'n>(
                       None => PreRuleValue::Null,
                     },
                   ),
-                  &host.state().options,
+                  host.state().options(),
                 );
 
                 for OrderPair(property, val) in pairs.iter() {
@@ -254,7 +254,7 @@ fn flatten_entries<'n>(
                 None => PreRuleValue::Null,
               },
             ),
-            &host.state().options,
+            host.state().options(),
           );
 
           for OrderPair(property, pre_rule) in pairs.iter() {

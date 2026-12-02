@@ -1,8 +1,8 @@
 use stylex_macros::stylex_panic;
 
 use crate::shared::structures::pre_rule::{CompiledResult, ComputedStyle};
+use crate::shared::style_host::StyleState;
 use stylex_constants::constants::messages::RULE_SET_EMPTY;
-use stylex_state::state_manager::StateManager;
 use stylex_structures::pre_rule_value::PreRuleValue;
 
 use super::{
@@ -50,7 +50,7 @@ impl PreRule for PreRuleSet {
       _ => false,
     }
   }
-  fn compiled(&mut self, state: &mut StateManager) -> CompiledResult {
+  fn compiled(&mut self, state: &mut dyn StyleState) -> CompiledResult {
     let style_tuple = self
       .rules
       .iter_mut()

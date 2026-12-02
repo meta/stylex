@@ -24,7 +24,8 @@ use stylex_values::{KeyValue, Node, ValueHost};
 use swc_core::ecma::ast::{Expr, KeyValueProp, Tpl};
 
 use crate::shared::{
-  style_host::StyleHost, transformers::stylex_create::CreateNamespace,
+  style_host::{StyleHost, StyleState},
+  transformers::stylex_create::CreateNamespace,
   utils::style_validators::ThemeVarsInput,
 };
 use stylex_constants::constants::messages::VALUES_MUST_BE_OBJECT;
@@ -222,7 +223,7 @@ impl ValueHost for AstHost<'_> {
 }
 
 impl StyleHost for AstHost<'_> {
-  fn state(&mut self) -> &mut StateManager {
+  fn state(&mut self) -> &mut dyn StyleState {
     AstHost::state(self)
   }
 }

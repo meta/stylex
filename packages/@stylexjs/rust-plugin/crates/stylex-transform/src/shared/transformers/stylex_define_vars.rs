@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::shared::style_host::StyleState;
 use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
 use stylex_structures::{
@@ -15,23 +16,22 @@ use stylex_constants::constants::{
 };
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue,
-  state_manager::StateManager,
   types::{FlatCompiledStyles, InjectableStylesMap},
 };
 use stylex_utils::hash::{create_authored_or_hashed_key, create_hash};
 
 pub(crate) fn stylex_define_vars(
   variables: &Node,
-  state: &mut StateManager,
+  state: &mut dyn StyleState,
 ) -> (FlatCompiledStyles, InjectableStylesMap) {
-  let export_id = match state.export_id.as_ref() {
-    Some(id) => id.clone(),
+  let export_id = match state.export_id() {
+    Some(id) => id.to_owned(),
     None => stylex_panic!("{}", EXPORT_ID_NOT_SET),
   };
 
   let var_group_hash = format!(
     "{}{}",
-    state.options.class_name_prefix,
+    state.options().class_name_prefix,
     create_hash(export_id.as_str())
   );
 
@@ -39,7 +39,7 @@ pub(crate) fn stylex_define_vars(
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
   };
 
-  let class_name_prefix = state.options.class_name_prefix.clone();
+  let class_name_prefix = state.options().class_name_prefix.clone();
 
   let key_values = key_values(variables);
 

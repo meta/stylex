@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::shared::style_host::StyleState;
 use stylex_macros::stylex_panic;
 use stylex_structures::value_read::{key_name, key_values};
 use stylex_values::Node;
@@ -7,7 +8,6 @@ use stylex_values::Node;
 use stylex_constants::constants::messages::{EXPORT_ID_NOT_SET, VALUES_MUST_BE_OBJECT};
 use stylex_state::{
   folded_value::folded_value,
-  state_manager::StateManager,
   types::{FlatCompiledStyles, InjectableStylesMap},
 };
 use stylex_types::{
@@ -18,14 +18,14 @@ use stylex_utils::hash::create_authored_or_hashed_key;
 
 pub(crate) fn stylex_define_consts(
   constants: &Node,
-  state: &mut StateManager,
+  state: &mut dyn StyleState,
 ) -> (FlatCompiledStyles, InjectableStylesMap) {
   let Some(constants) = constants.value.as_object() else {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
   };
 
-  let class_name_prefix = state.options.class_name_prefix.clone();
-  let export_id = match state.export_id.clone() {
+  let class_name_prefix = state.options().class_name_prefix.clone();
+  let export_id = match state.export_id().map(str::to_owned) {
     Some(id) => id,
     None => stylex_panic!("{}", EXPORT_ID_NOT_SET),
   };

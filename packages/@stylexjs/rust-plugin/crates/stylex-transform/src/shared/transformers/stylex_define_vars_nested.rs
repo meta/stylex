@@ -1,3 +1,4 @@
+use crate::shared::style_host::StyleState;
 use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
 use stylex_nested_config::nested::{flatten_nested_vars_config, object_to_nested_vars_config};
@@ -9,12 +10,12 @@ use crate::shared::{
   },
 };
 use stylex_constants::constants::messages::VALUES_MUST_BE_OBJECT;
-use stylex_state::{state_manager::StateManager, types::InjectableStylesMap};
+use stylex_state::types::InjectableStylesMap;
 use stylex_values::Node;
 
 pub(crate) fn stylex_define_vars_nested(
   nested_variables: &Node,
-  state: &mut StateManager,
+  state: &mut dyn StyleState,
 ) -> (
   IndexMap<String, UnflattenedCompiledStylesValue>,
   InjectableStylesMap,

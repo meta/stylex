@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
+use crate::shared::style_host::StyleState;
 use indexmap::IndexMap;
 
 use stylex_constants::constants::common::COMPILED_KEY;
 use stylex_state::{
-  flat_compiled_styles_value::FlatCompiledStylesValue, state_manager::StateManager,
-  types::FlatCompiledStyles,
+  flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles,
 };
 use stylex_structures::stylex_state_options::StyleXStateOptions;
 
@@ -32,13 +32,13 @@ fn default_marker_values(options: &StyleXStateOptions) -> FlatCompiledStyles {
 }
 
 /// This file's default marker, built on first use and shared after.
-/// See [`StateManager::cached_default_marker_values`].
-pub(crate) fn shared_default_marker_values(state: &mut StateManager) -> Rc<FlatCompiledStyles> {
+/// See [`StyleState::cached_default_marker_values`].
+pub(crate) fn shared_default_marker_values(state: &mut dyn StyleState) -> Rc<FlatCompiledStyles> {
   if let Some(values) = state.cached_default_marker_values() {
     return Rc::clone(values);
   }
 
-  let values = Rc::new(default_marker_values(&state.options));
+  let values = Rc::new(default_marker_values(state.options()));
 
   state.insert_cached_default_marker_values(Rc::clone(&values));
 

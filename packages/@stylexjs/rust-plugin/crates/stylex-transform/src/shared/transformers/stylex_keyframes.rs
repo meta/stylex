@@ -53,7 +53,7 @@ pub(crate) fn stylex_keyframes(
   }
 
   // `classNamePrefix` is already defaulted to `x`; an empty one is honoured as empty.
-  let options = &host.state().options;
+  let options = host.state().options();
   let class_name_prefix = &options.class_name_prefix;
 
   let ltr_string = construct_keyframes_obj(&expanded_steps, |pair| generate_ltr(pair, options));
@@ -131,7 +131,7 @@ fn expand_frame_shorthands(frame: &Node, host: &mut dyn StyleHost) -> IndexMap<S
         return vec![];
       };
 
-      flat_map_expanded_shorthands((Cow::Owned(key), value), &host.state().options)
+      flat_map_expanded_shorthands((Cow::Owned(key), value), host.state().options())
         .into_iter()
         .filter_map(|pair| {
           pair.1.as_ref()?;

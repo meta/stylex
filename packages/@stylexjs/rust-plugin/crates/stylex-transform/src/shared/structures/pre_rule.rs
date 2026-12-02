@@ -1,5 +1,6 @@
 use std::fmt::Debug;
 
+use crate::shared::style_host::StyleState;
 use indexmap::IndexMap;
 
 use crate::shared::utils::core::convert_style_to_class_name::convert_style_to_class_name;
@@ -7,7 +8,7 @@ use stylex_css::utils::{
   pre_rule::{sort_at_rules, sort_pseudos},
   pseudo::is_pseudo_selector,
 };
-use stylex_state::{state_manager::StateManager, types::ClassNameToOriginalPaths};
+use stylex_state::types::ClassNameToOriginalPaths;
 use stylex_types::structures::style_key::ClassName;
 
 use super::{null_pre_rule::NullPreRule, pre_rule_set::PreRuleSet};
@@ -41,7 +42,7 @@ impl CompiledResult {
 pub(crate) trait PreRule: Debug {
   #[allow(dead_code)]
   fn get_value(&self) -> Option<PreRuleValue>;
-  fn compiled(&mut self, state: &mut StateManager) -> CompiledResult;
+  fn compiled(&mut self, state: &mut dyn StyleState) -> CompiledResult;
   /// Whether `other` is the same rule (the reference implementation's `instanceof` check).
   #[allow(dead_code)]
   fn equals(&self, other: &PreRules) -> bool;
@@ -145,7 +146,7 @@ impl PreRule for StylesPreRule {
     Some(self.value.to_owned())
   }
 
-  fn compiled(&mut self, state: &mut StateManager) -> CompiledResult {
+  fn compiled(&mut self, state: &mut dyn StyleState) -> CompiledResult {
     let Some((_, class_name, rule)) = convert_style_to_class_name(
       (self.property.as_str(), &self.value),
       &mut self.pseudos,
