@@ -25,6 +25,9 @@ mod ts;
 pub(crate) type LResult<T> = Result<T, ParseError>;
 
 pub(crate) struct Lowerer<'s> {
+  /// Binding identity from `oxc_semantic` (stage A2). `None`: identifiers get
+  /// `SyntaxContext::empty()` and the SWC resolver binds the IR (stage A1).
+  pub(crate) binder: Option<&'s crate::bind::Binder>,
   pub(crate) source: &'s str,
   /// `file.start_pos.0`: added to every oxc offset.
   pub(crate) base: u32,
@@ -34,6 +37,7 @@ pub(crate) struct Lowerer<'s> {
 impl<'s> Lowerer<'s> {
   pub(crate) fn new(file: &'s SourceFile, dialect: Dialect) -> Self {
     Self {
+      binder: None,
       source: &file.src,
       base: file.start_pos.0,
       dialect,
@@ -53,9 +57,30 @@ impl<'s> Lowerer<'s> {
     &self.source[span.start as usize..span.end as usize]
   }
 
+  /// Context for nodes that carry one but are not identifiers (blocks,
+  /// functions, classes, calls): `SyntaxContext::empty()` before binding.
   #[inline]
   pub(crate) fn ctxt(&self) -> SyntaxContext {
     SyntaxContext::empty()
+  }
+
+  /// Context for a declared name.
+  #[inline]
+  pub(crate) fn binding_ctxt(&self, ident: &oxc_ast::ast::BindingIdentifier<'_>) -> SyntaxContext {
+    self
+      .binder
+      .map_or_else(SyntaxContext::empty, |binder| binder.binding(ident))
+  }
+
+  /// Context for a referenced name.
+  #[inline]
+  pub(crate) fn reference_ctxt(
+    &self,
+    ident: &oxc_ast::ast::IdentifierReference<'_>,
+  ) -> SyntaxContext {
+    self
+      .binder
+      .map_or_else(SyntaxContext::empty, |binder| binder.reference(ident))
   }
 
   /// An error for a construct the IR (or this lowering) cannot represent.

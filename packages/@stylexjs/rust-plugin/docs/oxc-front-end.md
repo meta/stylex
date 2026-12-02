@@ -1,7 +1,8 @@
 # oxc front end: architecture
 
-Status: design for review. Branch `oxc-front-end-port` of `mellyeliu/stylex`,
-based on #2008 head `95538975`.
+Status: reviewed (gpt-6.1-sol, approve with changes; changes folded in
+below). Branch `oxc-front-end-port` of `mellyeliu/stylex`, based on #2008 head
+`95538975`.
 
 ## What #2008 is today
 
@@ -15,10 +16,18 @@ Measured on `95538975` (lines of `.rs`, tests included).
 
 Two kinds of SWC dependence:
 
-1. **SWC the library** (parser, `resolver`, codegen). It is confined to the root
-   (`src/utils/parser*.rs`, `emit_node` in `src/utils/source_edits.rs`, the
-   `resolver` call in `src/utils/transform/mod.rs`), plus one `Syntax` helper in
-   `stylex-utils/src/swc.rs` and a test-only `resolver` in `stylex-transform`.
+1. **SWC the library** (parser, `resolver`, codegen, `strip`). Mostly in the
+   root (`src/utils/parser*.rs`, `emit_node` in `src/utils/source_edits.rs`,
+   the `resolver` call in `src/utils/transform/mod.rs`). Also in the core:
+   - `stylex-diagnostics/src/code_frame.rs` reparses the module, runs SWC's
+     TypeScript `strip` and prints, to locate error frames.
+   - `stylex-state/src/evaluate_result_value.rs` prints expressions with SWC
+     codegen when a value is serialized.
+   - `stylex-ast/src/ast/convertors.rs` checks property keys with
+     `Ident::verify_symbol` and the parser's reserved-word table.
+   - `stylex-utils/src/swc.rs` maps filenames to SWC `Syntax`.
+   - `stylex-transform` builds a public test pass with `resolver`.
+   These stay on SWC in stage A and are listed as residual SWC use.
 2. **SWC the AST data model** (`swc_ecma_ast`, `swc_common` spans and
    `SyntaxContext`, `swc_ecma_visit`, `swc_ecma_utils`). It runs through the
    whole core:
@@ -62,15 +71,34 @@ pub struct ParsedModule {      // what the core needs from a front end
 }
 
 pub trait FrontEnd {
-    fn parse_module(&self, src: &str, file: &str, d: Dialect, t: SourceType) -> Result<ParsedModule>;
-    fn parse_expr(&self, src: &str, file: &str, d: Dialect) -> Result<Box<ir::Expr>>;
-    /// Binding identity: resolver semantics (one mark per scope,
-    /// `unresolved` for globals, `top_level` for module bindings).
-    fn bind(&self, m: &mut ParsedModule, unresolved: Mark, top_level: Mark);
+    /// Parse and lower. With `bind`, identifiers already carry contexts with
+    /// SWC resolver semantics (computed before the parser's arena is dropped).
+    fn parse_module(&self, src: &str, file: &str, d: Dialect, t: SourceType,
+                    bind: Option<(Mark, Mark)>) -> Result<ParsedModule, ParseFailure>;
+    fn parse_expr(&self, src: &str, file: &str, d: Dialect) -> Result<Box<ir::Expr>, ParseFailure>;
     /// Text for one IR node the core generated (codegen).
     fn print(&self, node: PrintNode<'_>) -> Result<String>;
 }
+// oxc only: lower a Program comb already parsed, so comb does not parse twice.
+pub fn lower_program(program: &oxc::Program, scoping: Option<&oxc::Scoping>, file: &SourceFile, ...) -> ir::Module;
 ```
+
+Contract details:
+
+- Spans: UTF-8 byte offsets, half open, `file.start_pos + offset` (nonzero
+  base). Dummy spans only where the SWC parser makes them.
+- Raw text: `raw` on strings, numbers, bigints, templates and JSX text as the
+  SWC parser fills it. Strings keep lone surrogates (`Wtf8Atom`).
+- Comments: the SWC lexer's leading/trailing placement, proven by the
+  differential test, including comment-only files, EOF comments, shebangs and
+  `/*#__PURE__*/` annotations.
+- Errors: `ParseFailure { message, start, end }`. Messages differ by parser and
+  are not part of parity; ranges are.
+- Source type: requested and resolved mode both kept (`Unambiguous` resolves).
+- Limits: the oxc path runs under the same stack and nesting bounds as the SWC
+  path. Parse, lowering, printing and drop recurse; adversarial depth tests
+  (parens, types, member chains, patterns) run in a subprocess.
+- Input source maps compose once, in the shared emitter.
 
 Front-end neutral and unchanged: the core, the source-preserving emitter
 (it diffs IR, maps spans to byte ranges, builds source maps from text edits)
@@ -90,9 +118,15 @@ Stages for the oxc front end:
 
 - A1: oxc parse and lowering; bind and print still through the SWC
   implementations (they are IR-generic). Gives full parity runs early.
-- A2: oxc binder and oxc printer. After A2 the oxc build links no SWC parser,
-  resolver or codegen. It still links `swc_ecma_ast`, `swc_common`,
-  `swc_atoms`, `swc_ecma_visit` and `swc_ecma_utils` as the IR.
+- A2: binder from `oxc_semantic`, applied during lowering, and printer through
+  `oxc_codegen`. The printer must match the SWC printer's bytes for the node
+  shapes the core generates (`source_edits.rs` controls literals and grouping
+  before printing), checked on every node the parity suite prints.
+- A3: route the residual core uses (code frames, value serialization, key
+  checks) through the front end, and make the SWC parser, resolver and codegen
+  optional features. Only then does an oxc-only build link no SWC library code.
+  It still links `swc_ecma_ast`, `swc_common`, `swc_atoms`, `swc_ecma_visit`
+  and `swc_ecma_utils` as the IR.
 
 Why this seam: it is the only narrow one that exists. It moves no core logic,
 so parity differences can only come from parsing, binding or printing, and the
@@ -139,13 +173,30 @@ follow seam A, which provides the harness to measure it.
 
 ## Flow
 
-oxc does not parse Flow. With the oxc front end, `Dialect::Flow` input must be
-stripped to JavaScript first (a cached Flow-to-JS step, as Babel's parser is
-used today). Parity results report Flow-only cases separately.
+oxc does not parse Flow, and stripping Flow would break the preservation
+contract (#2008 keeps type annotations in its output). So `Dialect::Flow`
+input (every `.js` file, as Babel's `flow` plugin is on for them) is first
+parsed by oxc as JavaScript with JSX. Plain JavaScript gives the same IR. If
+oxc rejects it, the file falls back to the SWC Flow parser and is counted as a
+Flow fallback. A Flow-to-JS pre-step for comb is a separate pipeline with its
+own source map, not part of front-end parity.
+
+## Parity gates
+
+1. Differential IR test (`examples/frontend_diff.rs`): parse with both, compare
+   the IR dump (spans, raw text, comments). Target: identical on the corpus.
+2. Binding: same equivalence classes as SWC's resolver (A2).
+3. Cross-parse: oxc reparses SWC output and the reverse.
+4. Native output: replay every transform call the Babel suite makes, through
+   both front ends, and compare code, map, metadata and diagnostics bytes.
+5. Jest outcomes of the Babel suite and the Rust and Node suites, per front end.
 
 ## Selection
 
-- Cargo features `frontend-swc` (default) and `frontend-oxc`; both can be on.
 - Runtime: option `__frontEnd: "swc" | "oxc"`, else env `STYLEX_FRONT_END`,
   else SWC. The N-API addon and the Babel adapter pass options through, so the
   Babel parity suite runs against either front end with no harness change.
+- The selection is thread-local for the duration of one transform, restored on
+  unwind, so a nested transform from a host callback uses its own.
+- Cargo feature `frontend-oxc` (default on in this branch). The SWC front end
+  is always built until A3.

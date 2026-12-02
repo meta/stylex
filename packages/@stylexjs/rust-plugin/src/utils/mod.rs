@@ -7,7 +7,7 @@ pub(crate) mod js_host;
 mod parser;
 mod transform;
 
-pub use parser::normalize_js;
+pub use parser::{debug_parse, normalize_js};
 #[cfg(feature = "node")]
 pub(crate) use transform::{isolated, transform_with_host};
 pub use transform::{

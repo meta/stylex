@@ -11,7 +11,9 @@ crate-type = ["cdylib", "rlib"]
 
 
 [features]
-default = []
+default = ["frontend-oxc"]
+# The oxc front end (docs/oxc-front-end.md).
+frontend-oxc = ["dep:stylex_frontend_oxc"]
 node = ["dep:napi", "dep:napi-derive", "dep:napi-build", "dep:swc_malloc"]
 # Test-only N-API diagnostics (compilerFunctionCount), for the Node suites.
 # Never enabled by npm builds; CI builds with STYLEX_NATIVE_TEST_HOOKS=1.
@@ -53,7 +55,7 @@ stylex_css_parser = { path = "crates/stylex-css-parser" }
 stylex_evaluator = { path = "crates/stylex-evaluator" }
 stylex_diagnostics = { path = "crates/stylex-diagnostics" }
 # The oxc front end (docs/oxc-front-end.md); selected per transform.
-stylex_frontend_oxc = { path = "crates/stylex-frontend-oxc" }
+stylex_frontend_oxc = { path = "crates/stylex-frontend-oxc", optional = true }
 rustc-hash = { workspace = true }
 log = { workspace = true }
 napi = { version = "3.9.0", default-features = false, features = ["napi8", "serde-json"], optional = true }

@@ -122,17 +122,32 @@ pub(crate) fn parse_module_with_options(
             parser_modes::parse_source(parser, source_type)
         })?,
         crate::utils::frontend::FrontEnd::Oxc => {
-            crate::utils::frontend::parse_module_oxc(&file, &comments, syntax, source_type)
-                .map_err(|failure| {
-                    crate::utils::diagnostics::Diagnostic::parse(
+            match crate::utils::frontend::parse_module_oxc(&file, &comments, syntax, source_type) {
+                Ok(parsed) => parsed,
+                // Flow syntax oxc cannot read: the SWC Flow parser takes the file.
+                Err(_) if crate::utils::frontend::falls_back(syntax) => {
+                    crate::utils::frontend::record_flow_fallback();
+                    let comments_for_swc = SingleThreadedComments::default();
+                    let parsed = parse_file(&file, &comments_for_swc, syntax, |parser| {
+                        parser_modes::parse_source(parser, source_type)
+                    })?;
+                    let (leading, trailing) = comments_for_swc.take_all();
+                    let (mut l, mut t) = comments.borrow_all_mut();
+                    *l = leading.take();
+                    *t = trailing.take();
+                    parsed
+                }
+                Err(failure) => {
+                    return Err(crate::utils::diagnostics::Diagnostic::parse(
                         failure.message,
                         crate::utils::diagnostics::DiagnosticRange {
                             start: failure.start,
                             end: failure.end,
                         },
                     )
-                    .into_error()
-                })?
+                    .into_error())
+                }
+            }
         }
     };
     Ok(ParsedModule {
@@ -171,6 +186,34 @@ pub(crate) fn parse_expr_with_syntax(
 #[cfg(test)]
 pub(crate) fn parse_module_items(source: &str, filename: &str) -> Result<Vec<ModuleItem>> {
     Ok(parse_module(source, filename)?.module.body)
+}
+
+/// Parses `source` with the named front end (`"swc"` or `"oxc"`) and returns a
+/// dump of the IR and the comment table, for differential tests of the front
+/// ends. Not part of the API.
+#[doc(hidden)]
+pub fn debug_parse(source: &str, filename: &str, front_end: &str) -> Result<String> {
+    use std::fmt::Write;
+    let front_end = crate::utils::frontend::FrontEnd::parse(front_end)
+        .ok_or_else(|| anyhow!("unknown front end {front_end}"))?;
+    let parsed =
+        crate::utils::frontend::with_front_end(front_end, || parse_module(source, filename))?;
+    let mut out = format!("{:#?}\n", parsed.module);
+    let (leading, trailing) = parsed.comments.borrow_all();
+    for (name, table) in [("leading", &*leading), ("trailing", &*trailing)] {
+        let mut keys: Vec<_> = table.keys().copied().collect();
+        keys.sort();
+        for key in keys {
+            for comment in &table[&key] {
+                let _ = writeln!(
+                    out,
+                    "{name} @{} {:?} {:?} {:?}",
+                    key.0, comment.kind, comment.span, comment.text
+                );
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub fn normalize_js(code: &str, filename: &str) -> Result<String> {

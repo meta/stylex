@@ -496,35 +496,8 @@ fn finish_source_output(
     );
     let comments = SingleThreadedComments::default();
     let mut errors = Vec::new();
-    if crate::utils::frontend::current() == crate::utils::frontend::FrontEnd::Oxc {
-        crate::utils::frontend::parse_module_oxc(
-            &parsed_file,
-            &comments,
-            grammar.syntax,
-            grammar.source_type,
-        )
-        .map_err(|failure| {
-            anyhow!(
-                "annotation preservation produced invalid syntax: {}",
-                failure.message
-            )
-        })?;
-    } else {
-        with_bounded_file_parser(
-            &parsed_file,
-            grammar.syntax,
-            EsVersion::Es2022,
-            Some(&comments),
-            &mut errors,
-            |parser| parser_modes::parse_source(parser, grammar.source_type),
-        )
-        .map_err(|error| {
-            anyhow!(
-                "annotation preservation produced invalid syntax: {}",
-                error.kind().msg()
-            )
-        })?;
-    }
+    reparse_output(&parsed_file, &comments, &mut errors, grammar)
+        .map_err(|message| anyhow!("annotation preservation produced invalid syntax: {message}"))?;
     if !errors.is_empty() {
         bail!("annotation preservation produced recovered syntax errors");
     }
@@ -612,6 +585,39 @@ fn finish_source_output(
     Ok(output)
 }
 
+/// Parses emitted code with the transform's front end (oxc falls back to the
+/// SWC Flow parser for Flow it cannot read, as for the input).
+fn reparse_output(
+    file: &SourceFile,
+    comments: &SingleThreadedComments,
+    errors: &mut Vec<swc_ecma_parser::error::Error>,
+    grammar: ParseOptions,
+) -> std::result::Result<(Module, SourceType), String> {
+    if crate::utils::frontend::current() == crate::utils::frontend::FrontEnd::Oxc {
+        match crate::utils::frontend::parse_module_oxc(
+            file,
+            comments,
+            grammar.syntax,
+            grammar.source_type,
+        ) {
+            Ok(parsed) => return Ok(parsed),
+            Err(failure) if !crate::utils::frontend::falls_back(grammar.syntax) => {
+                return Err(failure.message)
+            }
+            Err(_) => {}
+        }
+    }
+    with_bounded_file_parser(
+        file,
+        grammar.syntax,
+        EsVersion::Es2022,
+        Some(comments),
+        errors,
+        |parser| parser_modes::parse_source(parser, grammar.source_type),
+    )
+    .map_err(|error| error.kind().msg().into_owned())
+}
+
 fn verify_output_typed(
     code: &str,
     file: &SourceFile,
@@ -627,32 +633,9 @@ fn verify_output_typed(
     );
     let mut errors = Vec::new();
     let generated_comments = SingleThreadedComments::default();
-    let (mut parsed, actual_source_type) = if crate::utils::frontend::current()
-        == crate::utils::frontend::FrontEnd::Oxc
-    {
-        crate::utils::frontend::parse_module_oxc(
-            &generated,
-            &generated_comments,
-            grammar.syntax,
-            grammar.source_type,
-        )
-        .map_err(|failure| anyhow!("source edit produced invalid syntax: {}", failure.message))?
-    } else {
-        with_bounded_file_parser(
-            &generated,
-            grammar.syntax,
-            EsVersion::Es2022,
-            Some(&generated_comments),
-            &mut errors,
-            |parser| parser_modes::parse_source(parser, grammar.source_type),
-        )
-        .map_err(|error| {
-            anyhow!(
-                "source edit produced invalid syntax: {}",
-                error.kind().msg()
-            )
-        })?
-    };
+    let (mut parsed, actual_source_type) =
+        reparse_output(&generated, &generated_comments, &mut errors, grammar)
+            .map_err(|message| anyhow!("source edit produced invalid syntax: {message}"))?;
     if grammar.source_type != SourceType::Unambiguous && grammar.source_type != actual_source_type {
         bail!("source edits changed the original script/module mode");
     }

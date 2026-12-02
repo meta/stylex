@@ -69,6 +69,25 @@ pub(crate) struct ParseFailure {
     pub end: usize,
 }
 
+/// Flow input that oxc rejected and the SWC Flow parser handled instead
+/// (process-wide count, for parity reports).
+static FLOW_FALLBACKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn record_flow_fallback() {
+    FLOW_FALLBACKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many parses fell back to the SWC Flow parser so far.
+pub fn flow_fallbacks() -> usize {
+    FLOW_FALLBACKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether a failed oxc parse of input in this grammar falls back to SWC.
+pub(crate) fn falls_back(syntax: Syntax) -> bool {
+    matches!(syntax, Syntax::Flow(_))
+}
+
+#[cfg(feature = "frontend-oxc")]
 fn dialect(syntax: Syntax) -> stylex_frontend_oxc::Dialect {
     match syntax {
         Syntax::Es(_) => stylex_frontend_oxc::Dialect::JavaScript,
@@ -78,6 +97,7 @@ fn dialect(syntax: Syntax) -> stylex_frontend_oxc::Dialect {
     }
 }
 
+#[cfg(feature = "frontend-oxc")]
 fn source_type(source_type: SourceType) -> stylex_frontend_oxc::SourceType {
     match source_type {
         SourceType::Module => stylex_frontend_oxc::SourceType::Module,
@@ -86,8 +106,23 @@ fn source_type(source_type: SourceType) -> stylex_frontend_oxc::SourceType {
     }
 }
 
+#[cfg(not(feature = "frontend-oxc"))]
+pub(crate) fn parse_module_oxc(
+    _file: &SourceFile,
+    _comments: &SingleThreadedComments,
+    _syntax: Syntax,
+    _mode: SourceType,
+) -> Result<(Module, SourceType), ParseFailure> {
+    Err(ParseFailure {
+        message: "the oxc front end is not built (cargo feature `frontend-oxc`)".into(),
+        start: 0,
+        end: 0,
+    })
+}
+
 /// Parses `file` with the oxc front end, under the same stack and nesting
 /// bounds as the SWC parser.
+#[cfg(feature = "frontend-oxc")]
 pub(crate) fn parse_module_oxc(
     file: &SourceFile,
     comments: &SingleThreadedComments,
