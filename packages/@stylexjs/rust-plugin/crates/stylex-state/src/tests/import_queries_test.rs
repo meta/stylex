@@ -1,4 +1,4 @@
-use swc_core::atoms::Atom;
+use stylex_oxc_ast::Atom;
 
 use stylex_enums::core::TransformationCycle;
 use stylex_structures::named_import_source::{ImportSources, NamedImportSource};
@@ -47,15 +47,9 @@ fn a_name_bound_by_any_of_the_kinds_asked_about_answers_yes() {
 
   state.insert_stylex_api_import(ImportKind::Props, Atom::from("props"));
 
-  assert!(state.any_stylex_api_import_contains(
-    &[ImportKind::Attrs, ImportKind::Props],
-    &Atom::from("props")
-  ));
-  assert!(!state.any_stylex_api_import_contains(
-    &[ImportKind::Attrs, ImportKind::Create],
-    &Atom::from("props")
-  ));
-  assert!(!state.any_stylex_api_import_contains(&[], &Atom::from("props")));
+  assert!(state.any_stylex_api_import_contains(&[ImportKind::Attrs, ImportKind::Props], "props"));
+  assert!(!state.any_stylex_api_import_contains(&[ImportKind::Attrs, ImportKind::Create], "props"));
+  assert!(!state.any_stylex_api_import_contains(&[], "props"));
 }
 
 #[test]
