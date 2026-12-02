@@ -271,6 +271,35 @@ redeclarations or duplicate `__proto__`). A few TypeScript checks oxc's parser
 makes and SWC does not are ignored, as they leave the tree unchanged.
 `tests/front_end_early_errors.rs` compares both front ends on over 600 cases.
 
+## Emission
+
+The emitter edits the authored text; it never reprints untouched code.
+
+- The transform keeps an emit log (`EmitLog`, crates/stylex-transform): the
+  authored expressions it replaced (original span, and the address of the
+  slot holding the new node), the expressions it changed in place (span),
+  and the JSX opening elements whose attributes it rewrote (span).
+- For each changed statement or module item that holds logged nodes, the
+  planner finds their compiled counterparts, puts them into a copy of the
+  authored item, and checks the copy equals the compiled item. If it does,
+  the item's edits are only those nodes (`src/utils/source_guided.rs`);
+  nothing else in it is printed. This adapts oj_stylex's splice emission
+  (edits planned at the rewritten nodes) to a core that rewrites an AST:
+  the equality check, not the log, is what makes it safe. Any other change
+  goes through the general typed planner, as before.
+- Statement boundaries: a statement whose new text starts with `(`, `[`, a
+  template, a regex or a sign gets a `;` after the nearest surviving
+  statement before it when that one could continue (also through unbraced
+  `if`, loop and label bodies, and past removed statements).
+- The source map is built only for `sourceMaps` or an input map.
+- Output check: the whole output is reparsed and compared with the compiled
+  module when some change went through the general planner (an item the log
+  does not explain, or an inserted item other than a generated import or
+  `const`). `__verifyOutput` (`true`/`false`) or `STYLEX_VERIFY_OUTPUT`
+  (`1`, `0`, `auto`) override that; the test scripts set `1`, so the parity
+  suite and the Node suites always check. `__guidedEmit: false` (or
+  `STYLEX_GUIDED_EMIT=0`) sends every change through the general planner.
+
 ## Parity gates
 
 1. Differential IR test (`examples/frontend_diff.rs`): parse with both, compare
