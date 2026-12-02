@@ -26,18 +26,26 @@ Parity:
 - Printer: every printed node captured from the test suites (1,435) and every
   node of 2,524 parsed files byte-identical to SWC codegen.
 
-Speed (`examples/bench_frontends.rs`, median of 10 per file, single thread,
-files both front ends compile identically):
+Coverage: the default build hands some input to SWC (Flow syntax oxc rejects
+or misreads, raw `>`/`}` in JSX text, input past the nesting bounds, the rare
+TypeScript namespace shapes the binder leaves to SWC's resolver). The oxc-only
+build has no such fallback, so its column is the pure oxc result.
 
-| Corpus | Files | SWC ms/file | oxc ms/file |
-| --- | --- | --- | --- |
-| stylex repo files | 730 | 3.957 | 3.629 |
-| Babel-suite sources | 485 | 0.152 | 0.146 |
+Speed (`examples/bench_frontends.rs --features bench-mimalloc`, the addon's
+allocator, median of 10 per file, single thread, warm, front-end order
+alternated, two whole-corpus runs; only files both front ends compile, all to
+identical code):
+
+| Corpus | Files (excluded) | SWC ms/file | oxc ms/file | oxc / SWC |
+| --- | --- | --- | --- | --- |
+| stylex repo files | 730 (52) | 3.02 to 3.04 | 2.83 to 2.90 | 0.94 to 0.95 |
+| Babel-suite sources, default options | 485 (222) | 0.116 to 0.118 | 0.112 to 0.114 | 0.96 to 0.97 |
 
 Parsing is about 10% of a compile; the shared core and emitter take the rest.
-oxc parses about 3.9x faster than SWC, but lowering to the IR costs about
-twice oxc's parse, so parse plus lowering plus binding is about 17% cheaper
-than SWC's parse plus resolver.
+oxc parses about 3x faster than SWC. Lowering to the IR costs about as much
+again (0.9x to 1.6x oxc's parse, by corpus), so parse plus lowering plus
+binding is about 20% cheaper than SWC's parse plus resolver. These are
+single-thread warm numbers on the measured corpora, not build throughput.
 
 Addon size (release cdylib, `--features node`): #2008 head 17,891,896 bytes;
 both front ends 19,182,904; oxc only 15,521,080 (13% smaller than #2008).
@@ -244,6 +252,10 @@ it to the SWC parser, which gives SWC's own answer; an oxc-only build reports
 SWC's message for input past its parser stack. Below the bounds the IR nesting
 check stays the exact gate, so accept and reject match SWC. The bounds shrink
 when the caller leaves less than the 256 MiB stack the root crate parses on.
+The pre-parse scan is conservative: in an oxc-only build, a large file whose
+brackets nest deeply only in appearance (for example, thousands of literal `(`
+in JSX text or strings the scan cannot classify) is rejected, where SWC
+accepts it. The default build hands such a file to SWC.
 
 The same walk applies the early errors SWC's parser reports and oxc's parser
 leaves to `oxc_semantic`, which the front end does not run

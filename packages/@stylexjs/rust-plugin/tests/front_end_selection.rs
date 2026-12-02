@@ -78,6 +78,9 @@ fn flow_type_arguments_compile_like_swc() {
         "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T>({root: {color: 'red'}}).root;",
         "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create<A, B>({root: {color: 'blue'}});",
         "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create<T>({root: {color: 'green'}});",
+        "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T> ({root: {color: 'red'}}).root;",
+        "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T>\n({root: {color: 'red'}}).root;",
+        "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T> /* c */ ({root: {color: 'red'}}).root;",
     ] {
         let swc = transform_source(source, "a.js", &options(Some("swc"))).unwrap();
         let oxc = transform_source(source, "a.js", &options(Some("oxc"))).unwrap();

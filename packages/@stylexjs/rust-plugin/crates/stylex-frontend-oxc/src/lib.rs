@@ -403,21 +403,25 @@ mod flow_ambiguity_tests {
       "f<T>(x) + y;",
       "f<Array<T>>(x);",
       "f<T>`x`;",
+      "f<T> (x).y;",
+      "f<T>\n(x).y;",
+      "f<T> /* c */ (x).y;",
     ] {
       assert!(!parse(source, Dialect::Flow), "{source}");
       assert!(parse(source, Dialect::JavaScript), "{source}");
     }
     assert!(!parse("t.color<string>(value);", Dialect::Flow));
     assert!(parse("t.color<string>(value);", Dialect::JavaScript));
-    assert!(parse("a < b; c > (d);", Dialect::Flow));
+    assert!(parse("a < b; c > d;", Dialect::Flow));
   }
 }
 
 /// Flow call and tagged-template type arguments (`f<T>(x)`, `f<A, B>(x).y`,
 /// `` f<T>`x` ``) are also valid JavaScript (`(f < T) > (x)`, a sequence of
 /// comparisons, ...), so oxc accepts them with another meaning. Conservative
-/// token check for Flow input: a `>`, `>>` or `>>>` directly followed by `(` or
-/// a template, after some `<` earlier in the file. A match sends the file to
+/// token check for Flow input: a `>`, `>>` or `>>>` followed by `(` or a
+/// template (whitespace and comments allowed between), after some `<` earlier
+/// in the file. A match sends the file to
 /// the SWC Flow parser, which is the reference for Flow input, so a false
 /// positive costs time, never correctness.
 fn flow_type_argument_tokens(tokens: &[oxc_parser::Token]) -> Option<oxc_span::Span> {
@@ -429,7 +433,6 @@ fn flow_type_argument_tokens(tokens: &[oxc_parser::Token]) -> Option<oxc_span::S
       Kind::LAngle | Kind::ShiftLeft => seen_open = true,
       Kind::RAngle | Kind::ShiftRight | Kind::ShiftRight3
         if seen_open
-          && a.end() == b.start()
           && matches!(
             b.kind(),
             Kind::LParen | Kind::NoSubstitutionTemplate | Kind::TemplateHead
