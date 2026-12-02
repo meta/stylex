@@ -80,7 +80,12 @@ impl<'a> CallbackScope<'a> {
       callback,
       _arena: Rc::clone(&self.arena),
     };
-    Rc::new(move |this, args| (held.callback)(this, args))
+    // The closure must own all of `held`: naming only `held.callback` would
+    // capture that field alone (disjoint capture) and drop the arena here.
+    Rc::new(move |this, args| {
+      let held = &held;
+      (held.callback)(this, args)
+    })
   }
 
   /// How many holders the arena has (the transform's own, the scopes and the functions the

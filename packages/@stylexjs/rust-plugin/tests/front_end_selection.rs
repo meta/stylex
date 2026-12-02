@@ -113,3 +113,41 @@ fn typescript_namespace_shapes_compile() {
         assert!(!output.metadata_stylex.is_empty(), "{shape}");
     }
 }
+
+/// Input diagnostics the parser tolerates (as SWC accepted the input) do not
+/// fail the output check either.
+#[test]
+fn tolerated_typescript_diagnostics_pass_the_output_check() {
+    let source = "declare let a = 1;\nimport * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {color: 'red'}});\n";
+    let options: StyleXTransformOptions = serde_json::from_value(serde_json::json!({
+        "runtimeInjection": true,
+        "__verifyOutput": true,
+    }))
+    .unwrap();
+    let output = transform_source(source, "a.ts", &options).unwrap_or_else(|error| panic!("{error:#}"));
+    assert!(output.code.contains("declare let a = 1;"), "{}", output.code);
+}
+
+/// JavaScript comparisons that only look like Flow call type arguments compile.
+#[test]
+fn comparisons_that_look_like_type_arguments_compile() {
+    for (source, filename) in [
+        ("const a = 1 < 2;\nconst b = 3 > (1);", "a.js"),
+        ("const view = <div/>; const b = 8 >> (1);", "a.jsx"),
+    ] {
+        let output = transform_source(source, filename, &options(None))
+            .unwrap_or_else(|error| panic!("{source}: {error:#}"));
+        assert_eq!(output.code, source);
+    }
+}
+
+/// Any number of raw `>` or `}` characters in JSX text compile.
+#[test]
+fn many_raw_jsx_text_brackets_compile() {
+    for count in [64, 65, 300] {
+        let source = format!("const view = <div>{}{}</div>;", ">".repeat(count), "}".repeat(count));
+        let output = transform_source(&source, "a.js", &options(None))
+            .unwrap_or_else(|error| panic!("{count}: {error:#}"));
+        assert_eq!(output.code, source);
+    }
+}

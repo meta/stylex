@@ -81,7 +81,7 @@ impl ParseError {
 
 /// oxc parser checks the compiler's earlier parser (SWC) did not make, so
 /// input it accepted still compiles. They do not change the tree.
-fn tolerated(error: &oxc_diagnostics::OxcDiagnostic) -> bool {
+pub(crate) fn tolerated(error: &oxc_diagnostics::OxcDiagnostic) -> bool {
   matches!(
     &*error.message,
     "Initializers are not allowed in ambient contexts."
@@ -237,9 +237,6 @@ pub struct ParsedProgram<'a> {
   pub flow: Option<flow::FlowSource>,
 }
 
-/// How many raw `>` or `}` characters in JSX text a parse tolerates (each costs a reparse).
-const MAX_RAW_JSX_TEXT_CHARS: usize = 64;
-
 /// The offset of a raw `>` or `}` in JSX text that oxc refused (Babel 7 accepts them as text).
 fn raw_jsx_text_char(error: &oxc_diagnostics::OxcDiagnostic, text: &str) -> Option<usize> {
   if !error.message.starts_with("Unexpected token. Did you mean `{'") {
@@ -260,18 +257,18 @@ pub(crate) fn parse_source<'a>(
 ) -> oxc_parser::ParserReturn<'a> {
   let mut text = source;
   let mut masked: Option<String> = None;
-  let mut tolerated = 0;
   loop {
     let ret = oxc_parser::Parser::new(allocator, text, source_type)
       .with_options(options)
       .with_config(oxc_parser::config::TokensParserConfig)
       .parse();
-    if source_type.is_jsx() && tolerated < MAX_RAW_JSX_TEXT_CHARS {
+    // Each raw character found masks one byte of `source` and the parse runs
+    // again, so the loop ends (it costs one parse per such character).
+    if source_type.is_jsx() {
       if let Some(at) = ret.diagnostics.iter().find_map(|error| raw_jsx_text_char(error, text)) {
         let buffer = masked.get_or_insert_with(|| source.to_owned());
         buffer.replace_range(at..at + 1, "x");
         text = allocator.alloc_str(buffer);
-        tolerated += 1;
         continue;
       }
     }

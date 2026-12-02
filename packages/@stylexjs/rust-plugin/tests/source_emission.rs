@@ -252,3 +252,34 @@ fn a_removed_statement_does_not_join_its_neighbors_after_an_unbraced_body() {
         assert!(!code.contains("touch()\n["), "{code}");
     }
 }
+
+/// The finalize pass drops empty statements nested in functions; the emitter
+/// must emit that change, and the output check must accept it.
+#[test]
+fn nested_empty_statements_removed_by_the_core_are_emitted() {
+    let source = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {color: 'red'}});\nfunction f() {;}\n";
+    for verify in [true, false] {
+        let options: StyleXTransformOptions = serde_json::from_value(serde_json::json!({
+            "runtimeInjection": true,
+            "__verifyOutput": verify,
+        }))
+        .unwrap();
+        let code = transform_source(source, "/x/c.js", &options).unwrap().code;
+        assert!(!code.contains("{;}"), "{code}");
+        assert!(code.contains("function f()"), "{code}");
+    }
+}
+
+/// An authored runtime import that gains a specifier is emitted with it.
+#[test]
+fn an_augmented_authored_runtime_import_is_emitted() {
+    let source = "import inject from '@stylexjs/stylex/lib/stylex-inject';\nimport * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {color: 'red'}});\n";
+    let options: StyleXTransformOptions = serde_json::from_value(serde_json::json!({
+        "runtimeInjection": true,
+        "__verifyOutput": false,
+    }))
+    .unwrap();
+    let code = transform_source(source, "/x/c.js", &options).unwrap().code;
+    let declared = code.contains("import _inject") || code.contains("_inject from") || code.contains("as _inject");
+    assert!(!code.contains("var _inject2 = _inject;") || declared, "{code}");
+}

@@ -2706,6 +2706,19 @@ fn is_string_statement(item: &Statement<'_>) -> bool {
 /// Drain `state.pending_module_items` and splice every queued [`PendingInsertion`] into `module_body` according to its slot.
 /// oxc keeps the directive prologue in `Program::directives`, so a body this walks holds no
 /// directive the parser read; the string-statement checks below only see generated ones.
+/// The spans of authored imports a pending insertion will add specifiers to
+/// (`InsertionSlot::AugmentImport`), for the emitter's record of changes.
+pub fn augmented_import_spans(state: &StateManager<'_>) -> Vec<Span> {
+  state
+    .pending_module_items
+    .iter()
+    .filter_map(|insertion| match insertion.slot {
+      InsertionSlot::AugmentImport(span) => Some(span),
+      _ => None,
+    })
+    .collect()
+}
+
 pub fn flush_pending_insertions<'a>(
   state: &mut StateManager<'a>,
   module_body: &mut ArenaVec<'a, Statement<'a>>,

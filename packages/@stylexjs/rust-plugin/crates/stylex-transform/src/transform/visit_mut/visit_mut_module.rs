@@ -1360,6 +1360,10 @@ impl<'a> StyleXTransform<'a> {
     self.visit_mut_module_items_impl(&mut module.body);
 
     let runtime_injection = self.state.options.runtime_injection.is_some();
+    // An authored import that gains specifiers changes in place.
+    for span in stylex_state::state_manager::augmented_import_spans(&self.state) {
+      self.emit_log.touch(span);
+    }
     flush_pending_insertions(&mut self.state, &mut module.body, runtime_injection);
   }
 
