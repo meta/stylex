@@ -3034,7 +3034,7 @@ dependencies = [
  "pretty_env_logger",
  "rustc-hash",
  "stylex_ast",
- "stylex_swc_core",
+ "stylex_oxc_ast",
  "stylex_utils",
 ]
 

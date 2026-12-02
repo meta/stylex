@@ -1,31 +1,38 @@
 use std::{cell::OnceCell, cmp::Reverse, rc::Rc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use swc_core::{
-  atoms::Atom,
-  common::{BytePos, DUMMY_SP, EqIgnoreSpan, Span, Spanned},
-  ecma::{
-    ast::{CallExpr, Callee, Expr, Module, ObjectLit},
-    visit::{Visit, VisitWith, noop_visit_type},
+use stylex_oxc_ast::{
+  AstBuilder, Atom, DUMMY_SP,
+  allocator::GetAllocator,
+  ast::{
+    CallExpression as CallExpr, Expression as Expr, ObjectExpression as ObjectLit, Program, TSType,
   },
+  ctxt::is_dummy,
+  span::{GetSpan, Span},
+  visit::{Visit, walk},
 };
 
-use stylex_ast::ast::keys::{
-  collect_object_lit_keys, namespace_name_from_prop_key, prop_as_key_value,
+use stylex_ast::ast::{
+  keys::{collect_object_lit_keys, namespace_name_from_prop_key, prop_as_key_value},
+  views::prop_name,
 };
-use stylex_utils::hash::stable_hash_wide;
+use stylex_utils::hash::{stable_hash_spanned, stable_hash_unspanned, stable_hash_wide};
+
+/// SWC's `BytePos`: an offset in the source the spans index.
+type BytePos = u32;
 
 /// A module-relative byte offset for same-file comparisons across source maps.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FileOffset(u32);
 
-/// The module start used to normalize source-map positions; absence must not default to zero.
+/// The module start used to normalize positions; absence must not default to zero.
+/// oxc offsets are already relative to the program's own text, whose start is its base.
 #[derive(Clone, Copy, Debug)]
 pub struct ModuleBase(BytePos);
 
 impl ModuleBase {
-  pub fn of(module: &Module) -> Self {
-    Self(module.span.lo)
+  pub fn of(module: &Program<'_>) -> Self {
+    Self(module.span.start)
   }
 }
 
@@ -45,7 +52,7 @@ impl FileOffset {
 
   /// Saturating offset arithmetic; production callers should use [`Self::of`] for its assertion.
   pub(crate) fn clamped(position: BytePos, base: ModuleBase) -> Self {
-    Self(position.0.saturating_sub(base.0.0))
+    Self(position.saturating_sub(base.0))
   }
 
   fn distance(self, other: Self) -> u32 {
@@ -77,23 +84,25 @@ struct IndexedCandidate {
   /// Sibling keys shared by candidates from the same object argument.
   sibling_keys: Rc<Vec<Atom>>,
   candidate_offset: FileOffset,
-  /// Callee shared by candidates from this object argument; ranks ahead of key overlap.
-  callee: Rc<Callee>,
+  /// The span-free key of the callee shared by candidates from this object argument; ranks
+  /// ahead of key overlap. SWC kept a clone of the callee and compared it with
+  /// `eq_ignore_span`, which this key decides the same way.
+  callee: u128,
 }
 
 impl KeySpanIndex {
-  pub fn build(module: &Module) -> Self {
+  pub fn build(module: &Program<'_>) -> Self {
     let mut index = Self {
       by_key: FxHashMap::default(),
       base: ModuleBase::of(module),
     };
 
-    module.visit_with(&mut index);
+    index.visit_program(module);
 
     index
   }
 
-  /// Resolves the authored key span, or [`DUMMY_SP`] for a missing or tied best candidate.
+  /// Resolves the authored key span, or `DUMMY_SP` for a missing or tied best candidate.
   pub fn resolve(&self, query: &NamespaceKeyQuery) -> Span {
     let candidates = match self.by_key.get(&Atom::from(query.namespace_key)) {
       Some(candidates) => candidates,
@@ -130,21 +139,21 @@ impl KeySpanIndex {
   }
 
   /// Records one candidate per key, using its last property and surviving value-object keys.
-  fn index_object(&mut self, call: &CallExpr, object: &ObjectLit) {
+  fn index_object(&mut self, call: &CallExpr<'_>, object: &ObjectLit<'_>) {
     let sibling_keys = Rc::new(collect_object_lit_keys(object).collect::<Vec<_>>());
 
     if sibling_keys.is_empty() {
       return;
     }
 
-    let candidate_lo = object_lo(object).unwrap_or(call.span.lo);
+    let candidate_lo = object_lo(object).unwrap_or(call.span.start);
     let candidate_offset = FileOffset::of(candidate_lo, self.base);
-    let callee = Rc::new(call.callee.clone());
+    let callee = stable_hash_unspanned(&call.callee);
     let mut in_this_object: FxHashMap<Atom, IndexedCandidate> = FxHashMap::default();
 
-    for prop in &object.props {
+    for prop in &object.properties {
       if let Some(key_value) = prop_as_key_value(prop)
-        && let Some(name) = namespace_name_from_prop_key(&key_value.key)
+        && let Some(name) = namespace_name_from_prop_key(prop_name(key_value))
       {
         in_this_object.insert(
           name,
@@ -153,7 +162,7 @@ impl KeySpanIndex {
             namespace_value_keys: object_lit_keys(&key_value.value).collect(),
             sibling_keys: Rc::clone(&sibling_keys),
             candidate_offset,
-            callee: Rc::clone(&callee),
+            callee,
           },
         );
       }
@@ -166,15 +175,16 @@ impl KeySpanIndex {
   }
 }
 
-impl Visit for KeySpanIndex {
-  noop_visit_type!();
+impl<'a> Visit<'a> for KeySpanIndex {
+  // SWC's `noop_visit_type!`: types hold no calls.
+  fn visit_ts_type(&mut self, _: &TSType<'a>) {}
 
-  fn visit_call_expr(&mut self, call: &CallExpr) {
+  fn visit_call_expression(&mut self, call: &CallExpr<'a>) {
     if let Some(object) = first_object_arg(call) {
       self.index_object(call, object);
     }
 
-    call.visit_children_with(self);
+    walk::walk_call_expression(self, call);
   }
 }
 
@@ -192,9 +202,7 @@ pub(crate) struct CandidateRank {
 impl IndexedCandidate {
   fn rank(&self, query: &NamespaceKeyQuery) -> CandidateRank {
     CandidateRank {
-      callee_match: query
-        .callee
-        .is_some_and(|callee| self.callee.as_ref().eq_ignore_span(callee)),
+      callee_match: query.callee.is_some_and(|callee| self.callee == callee),
       namespace_value_overlap: overlap(&self.namespace_value_keys, &query.namespace_value_keys),
       sibling_overlap: overlap(&self.sibling_keys, &query.sibling_keys),
       distance_from_target: Reverse(
@@ -223,26 +231,27 @@ pub struct NamespaceKeyQuery<'a> {
   pub namespace_value_keys: FxHashSet<Atom>,
   /// Module-relative object position, if known.
   pub target_offset: Option<FileOffset>,
-  /// Callee of the compiled call.
-  pub(crate) callee: Option<&'a Callee>,
+  /// The span-free key of the compiled call's callee.
+  pub(crate) callee: Option<u128>,
 }
 
 /// Shared lookup signals, cache digest, and lazily cloned expression for one compiled call.
-pub struct CallLookup<'a> {
-  call_expr: &'a CallExpr,
+pub struct CallLookup<'b, 'a> {
+  call_expr: &'b CallExpr<'a>,
   /// Object argument resolved once for all namespace queries.
-  object_arg: Option<&'a ObjectLit>,
+  object_arg: Option<&'b ObjectLit<'a>>,
   sibling_keys: Rc<FxHashSet<Atom>>,
   target_offset: Option<FileOffset>,
   digest: u128,
-  /// Deep-cloned call expression, initialized only when a fallback or cache miss needs it.
-  wrapped: OnceCell<Expr>,
+  callee: u128,
+  /// Arena clone of the call expression, made only when a fallback or cache miss needs it.
+  wrapped: OnceCell<&'a Expr<'a>>,
 }
 
-impl<'a> CallLookup<'a> {
+impl<'b, 'a> CallLookup<'b, 'a> {
   /// Builds call signals using the base of the module holding `call_expr`.
   /// An absent base disables proximity rather than measuring from zero.
-  pub fn new(call_expr: &'a CallExpr, module_base: Option<ModuleBase>) -> Self {
+  pub fn new(call_expr: &'b CallExpr<'a>, module_base: Option<ModuleBase>) -> Self {
     let object_arg = first_object_arg(call_expr);
     let sibling_keys: Rc<FxHashSet<Atom>> = Rc::new(
       object_arg
@@ -254,11 +263,12 @@ impl<'a> CallLookup<'a> {
       call_expr,
       object_arg,
       digest: call_digest(call_expr, object_arg, &sibling_keys),
+      callee: stable_hash_unspanned(&call_expr.callee),
       sibling_keys,
       target_offset: module_base.and_then(|base| {
         object_arg
           .and_then(object_lo)
-          .or_else(|| (!call_expr.span.is_dummy()).then_some(call_expr.span.lo))
+          .or_else(|| (!is_dummy(call_expr.span)).then_some(call_expr.span.start))
           .map(|lo| FileOffset::of(lo, base))
       }),
       wrapped: OnceCell::new(),
@@ -270,15 +280,20 @@ impl<'a> CallLookup<'a> {
     self.digest
   }
 
-  /// Returns the call expression, deep-cloned once on first use.
-  pub fn wrapped(&self) -> &Expr {
-    self
-      .wrapped
-      .get_or_init(|| Expr::Call(self.call_expr.clone()))
+  /// Returns the call expression, cloned into `b`'s arena (contexts kept) once on first use.
+  pub fn wrapped(&self, b: &AstBuilder<'a>) -> &'a Expr<'a> {
+    self.wrapped.get_or_init(|| {
+      b.allocator().alloc(Expr::CallExpression(
+        stylex_oxc_ast::allocator::Box::new_in(
+          stylex_oxc_ast::clone_keep(self.call_expr, b.allocator()),
+          b,
+        ),
+      ))
+    })
   }
 
   /// Builds a query for one namespace using the shared call signals.
-  pub fn query(&self, namespace_key: &'a str) -> NamespaceKeyQuery<'a> {
+  pub fn query<'q>(&self, namespace_key: &'q str) -> NamespaceKeyQuery<'q> {
     NamespaceKeyQuery {
       namespace_key,
       sibling_keys: Rc::clone(&self.sibling_keys),
@@ -287,15 +302,15 @@ impl<'a> CallLookup<'a> {
         .map(|object| namespace_value_keys(object, namespace_key))
         .unwrap_or_default(),
       target_offset: self.target_offset,
-      callee: Some(&self.call_expr.callee),
+      callee: Some(self.callee),
     }
   }
 }
 
 /// Hashes the call identity and sibling keys for the span cache.
 fn call_digest(
-  call_expr: &CallExpr,
-  object_arg: Option<&ObjectLit>,
+  call_expr: &CallExpr<'_>,
+  object_arg: Option<&ObjectLit<'_>>,
   sibling_keys: &FxHashSet<Atom>,
 ) -> u128 {
   // Sibling-set iteration order is not part of the cache identity.
@@ -304,50 +319,56 @@ fn call_digest(
 
   stable_hash_wide(&(
     "stylex-call-siblings:v1",
-    &call_expr.callee,
-    call_expr.span.lo.0,
-    call_expr.span.hi.0,
-    object_arg.map(|object| (object.span.lo.0, object.span.hi.0)),
+    stable_hash_spanned(&call_expr.callee),
+    call_expr.span.start,
+    call_expr.span.end,
+    object_arg.map(|object| (object.span.start, object.span.end)),
     sorted_sibling_keys,
   ))
 }
 
-fn first_object_arg(call_expr: &CallExpr) -> Option<&ObjectLit> {
-  match call_expr.args.first().map(|arg| arg.expr.as_ref()) {
-    Some(Expr::Object(object)) => Some(object),
+fn first_object_arg<'b, 'a>(call_expr: &'b CallExpr<'a>) -> Option<&'b ObjectLit<'a>> {
+  // SWC's `arg.expr` ignores a spread marker: `f(...{})` names the object too.
+  let argument = call_expr.arguments.first()?;
+  let expr = match argument {
+    stylex_oxc_ast::ast::Argument::SpreadElement(spread) => &spread.argument,
+    argument => argument.to_expression(),
+  };
+  match expr {
+    Expr::ObjectExpression(object) => Some(object),
     _ => None,
   }
 }
 
 /// Returns the authored object position, or `None` for a dummy span.
-fn object_lo(object: &ObjectLit) -> Option<BytePos> {
-  (!object.span.is_dummy()).then_some(object.span.lo)
+fn object_lo(object: &ObjectLit<'_>) -> Option<BytePos> {
+  (!is_dummy(object.span)).then_some(object.span.start)
 }
 
 /// Reads the first matching namespace's value-object keys, or an empty set.
 /// Compiled calls cannot repeat namespace names; authored candidates instead keep the last.
-fn namespace_value_keys(object: &ObjectLit, namespace_key: &str) -> FxHashSet<Atom> {
+fn namespace_value_keys(object: &ObjectLit<'_>, namespace_key: &str) -> FxHashSet<Atom> {
   // A first matching non-object value must not fall through to a later duplicate.
   object
-    .props
+    .properties
     .iter()
     .find(|prop| {
       prop_as_key_value(prop).is_some_and(|key_value| {
-        namespace_name_from_prop_key(&key_value.key)
-          .is_some_and(|name| name.as_ref() == namespace_key)
+        namespace_name_from_prop_key(prop_name(key_value))
+          .is_some_and(|name| name.as_str() == namespace_key)
       })
     })
     .and_then(prop_as_key_value)
-    .and_then(|key_value| match key_value.value.as_ref() {
-      Expr::Object(value) => Some(collect_object_lit_keys(value).collect()),
+    .and_then(|key_value| match &key_value.value {
+      Expr::ObjectExpression(value) => Some(collect_object_lit_keys(value).collect()),
       _ => None,
     })
     .unwrap_or_default()
 }
 
-fn object_lit_keys(value: &Expr) -> impl Iterator<Item = Atom> + '_ {
+fn object_lit_keys<'b>(value: &'b Expr<'_>) -> impl Iterator<Item = Atom> + 'b {
   let object = match value {
-    Expr::Object(object) => Some(object),
+    Expr::ObjectExpression(object) => Some(&**object),
     _ => None,
   };
 

@@ -44,7 +44,7 @@ impl EnvExpr {
 
   /// `null`.
   pub fn null() -> Self {
-    Self::new(|b| stylex_ast::ast::convertors::create_null_expr(b))
+    Self::new(stylex_ast::ast::convertors::create_null_expr)
   }
 
   /// The value, built in `b`'s arena.

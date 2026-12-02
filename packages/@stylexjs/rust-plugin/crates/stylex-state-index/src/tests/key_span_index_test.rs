@@ -2,38 +2,17 @@
 mod key_span_index {
 
   use rustc_hash::FxHashSet;
-  use swc_core::{
-    atoms::Atom,
-    common::{FileName, SourceMap, Span, sync::Lrc},
-    ecma::{
-      ast::{EsVersion, Module},
-      parser::{Parser, StringInput, Syntax, TsSyntax, lexer::Lexer},
-    },
+  use stylex_oxc_ast::{
+    Atom,
+    ast::Program,
+    span::Span,
+    testing::{parse_program, tsx},
   };
 
   use crate::key_span_index::{FileOffset, KeySpanIndex, NamespaceKeyQuery};
 
-  fn parse(source: &str) -> Module {
-    parse_into(&Default::default(), FileName::Anon, source)
-  }
-
-  /// Parses into the caller's source map, allowing fixtures with nonzero module bases.
-  fn parse_into(source_map: &Lrc<SourceMap>, name: FileName, source: &str) -> Module {
-    let source_file = source_map.new_source_file(name.into(), source.to_owned());
-    let lexer = Lexer::new(
-      Syntax::Typescript(TsSyntax {
-        tsx: true,
-        ..Default::default()
-      }),
-      EsVersion::EsNext,
-      StringInput::from(&*source_file),
-      None,
-    );
-
-    match Parser::new_from(lexer).parse_module() {
-      Ok(module) => module,
-      Err(error) => panic!("failed to parse the fixture: {:?}", error),
-    }
+  fn parse(source: &str) -> Program<'static> {
+    parse_program(source, tsx())
   }
 
   fn keys(names: &[&str]) -> FxHashSet<Atom> {
@@ -47,7 +26,7 @@ mod key_span_index {
     value_keys: &[&str],
     target_offset: Option<u32>,
   ) -> NamespaceKeyQuery<'a> {
-    // Fresh fixture maps start at BytePos(1), so target text indices are file offsets.
+    // oxc offsets are file offsets, so target text indices are file offsets.
     NamespaceKeyQuery {
       namespace_key: key,
       sibling_keys: std::rc::Rc::new(keys(siblings)),
@@ -67,11 +46,14 @@ mod key_span_index {
     source[..offset].matches('\n').count() + 1
   }
 
-  /// Returns the 1-based span line; fixture maps start at BytePos(1).
+  /// Returns the 1-based span line.
   fn line_at(source: &str, span: Span) -> usize {
-    assert!(!span.is_dummy(), "the lookup resolved no position");
+    assert!(
+      !stylex_oxc_ast::ctxt::is_dummy(span),
+      "the lookup resolved no position"
+    );
 
-    let offset = span.lo.0 as usize - 1;
+    let offset = span.start as usize;
 
     source[..offset].matches('\n').count() + 1
   }
