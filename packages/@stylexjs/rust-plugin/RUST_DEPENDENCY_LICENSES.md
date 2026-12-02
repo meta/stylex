@@ -234,29 +234,29 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 | static_assertions 1.1.0 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | string_enum 1.0.2 | Apache-2.0 | 59d8f0ba |
 | strsim 0.11.1 | MIT | fe2a9817 |
-| stylex_ast 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_atoms 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_constants 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_css 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_css_parser 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_diagnostics 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_enums 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_evaluator 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_js 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_macros 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_nested_config 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_path_resolver 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_regex 0.19.2 | MIT | fe2a9817, aa0000a0 |
+| stylex_ast 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_atoms 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_constants 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_css 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_css_parser 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_diagnostics 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_enums 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_evaluator 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_js 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_macros 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_nested_config 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_path_resolver 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_regex 0.19.2 | MIT | fe2a9817, b31dab0e |
 | stylex_rust_compiler 0.19.1 | MIT | fe2a9817 |
-| stylex_state 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_state_index 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_structures 0.19.2 | MIT | fe2a9817, aa0000a0 |
+| stylex_state 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_state_index 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_structures 0.19.2 | MIT | fe2a9817, b31dab0e |
 | stylex_styleq 0.19.2 | MIT | fe2a9817 |
-| stylex_swc_core 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_transform 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_types 0.19.2 | MIT | fe2a9817, aa0000a0 |
-| stylex_utils 0.19.2 | MIT | fe2a9817, aa0000a0 |
+| stylex_swc_core 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_transform 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_types 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_utils 0.19.2 | MIT | fe2a9817, b31dab0e |
 | swc_allocator 5.0.1 | Apache-2.0 | 59d8f0ba |
 | swc_atoms 10.0.1 | Apache-2.0 | 59d8f0ba |
 | swc_common 27.0.0 | Apache-2.0 | 59d8f0ba |
@@ -909,7 +909,7 @@ icu_collator 2.3.1, icu_collator_data 2.3.0, icu_collections 2.3.0, icu_locale_c
   Copyright © 2020-2024 Unicode, Inc.
 ```
 
-## Text aa0000a0
+## Text b31dab0e
 
 Packages: stylex_ast 0.19.2, stylex_atoms 0.19.2, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_diagnostics 0.19.2, stylex_enums 0.19.2, stylex_evaluator 0.19.2, stylex_frontend_oxc 0.19.2, stylex_js 0.19.2, stylex_macros 0.19.2, stylex_nested_config 0.19.2, stylex_path_resolver 0.19.2, stylex_regex 0.19.2, stylex_state 0.19.2, stylex_state_index 0.19.2, stylex_structures 0.19.2, stylex_swc_core 0.19.2, stylex_transform 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2
 
@@ -956,7 +956,7 @@ value scanner as its own dependency-free crate.
 - **Licence:** Apache-2.0
 
 The oxc front end's printer
-([`crates/stylex-frontend-oxc/src/print/emit`](./crates/stylex-frontend-oxc/src/print/emit))
+([`crates/stylex-frontend-oxc/src/print/emit`](./stylex-frontend-oxc/src/print/emit))
 reproduces `swc_ecma_codegen` 33.0.0's output byte for byte, so its layout rules
 follow that crate's emitter.
 

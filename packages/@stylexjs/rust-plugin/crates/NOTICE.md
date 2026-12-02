@@ -41,7 +41,7 @@ value scanner as its own dependency-free crate.
 - **Licence:** Apache-2.0
 
 The oxc front end's printer
-([`crates/stylex-frontend-oxc/src/print/emit`](./crates/stylex-frontend-oxc/src/print/emit))
+([`crates/stylex-frontend-oxc/src/print/emit`](./stylex-frontend-oxc/src/print/emit))
 reproduces `swc_ecma_codegen` 33.0.0's output byte for byte, so its layout rules
 follow that crate's emitter.
 
