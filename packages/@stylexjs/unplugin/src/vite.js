@@ -104,10 +104,12 @@ function attachViteHooks(plugin) {
       }
     },
     resolveId(id) {
-      if (devMode === 'full' && id.includes('virtual:stylex:runtime'))
-        return id;
-      if (devMode === 'css-only' && id.includes('virtual:stylex:css-only'))
-        return id;
+      if (devMode === 'full' && id.includes('virtual:stylex:runtime')) {
+        return '\0virtual:stylex:runtime';
+      }
+      if (devMode === 'css-only' && id.includes('virtual:stylex:css-only')) {
+        return '\0virtual:stylex:css-only';
+      }
       return null;
     },
     load(id) {
