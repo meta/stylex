@@ -23,6 +23,7 @@ mod comments;
 pub mod ctxt;
 mod early_errors;
 pub mod emit;
+pub mod frame;
 mod limits;
 pub mod line_index;
 mod lower;

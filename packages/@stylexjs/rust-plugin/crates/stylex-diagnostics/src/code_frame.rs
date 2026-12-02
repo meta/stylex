@@ -275,6 +275,20 @@ pub fn build_code_frame_error<'a>(
   state: &mut impl DiagnosticState,
 ) -> &'a str {
   record_fault(fault_expression, state);
+  if let Some(hook) = FRAME_CAPTURE.get()
+    && let Ok((code_frame, span)) =
+      get_span_from_source_code(wrapped_expression, fault_expression, state)
+  {
+    let rendered = render_frame(&code_frame, span, error_message);
+    capture_frame(
+      *hook,
+      &code_frame,
+      span,
+      fault_expression,
+      state,
+      Some((error_message, &rendered)),
+    );
+  }
   // A host that catches the error renders its own code frame from the
   // recorded span; nothing is printed to stderr then.
   if stylex_macros::stylex_error::is_panic_stderr_suppressed() {
@@ -328,9 +342,101 @@ pub fn get_span_from_source_code(
   // Panic boundary: locating a span re-reads, re-prints, and re-parses the
   // module purely to improve diagnostics; a panic anywhere in there must
   // degrade to "no code frame", never abort the compilation.
-  locate_span_with_panic_boundary(|| {
+  let located = locate_span_with_panic_boundary(|| {
     get_span_from_source_code_impl(wrapped_expression, target_expression, state)
-  })
+  });
+  if let (Some(hook), Ok((code_frame, span))) = (FRAME_CAPTURE.get(), located.as_ref()) {
+    capture_frame(*hook, code_frame, *span, target_expression, state, None);
+  }
+  located
+}
+
+/// What a frame-capture hook receives (a test hook, see
+/// [`install_frame_capture`]): the fault expression, the text the frame
+/// quotes, the span found in it (offsets into that text), its line, and for
+/// a reported error the message and the frame SWC's emitter prints.
+pub struct FrameCapture<'a> {
+  pub target: &'a Expr,
+  /// The binding whose declaration the frame shows instead (see
+  /// [`frame_declaration_of`]).
+  pub declaration: Option<&'a str>,
+  pub file_name: &'a str,
+  pub source: &'a str,
+  pub span: Option<(u32, u32)>,
+  pub line: Option<usize>,
+  pub message: Option<&'a str>,
+  pub rendered: Option<&'a str>,
+}
+
+static FRAME_CAPTURE: OnceLock<fn(&FrameCapture<'_>)> = OnceLock::new();
+
+/// Installs a hook that sees every located code frame (for comparing the
+/// oxc code-frame port with this one). Test use only: with a hook, an error
+/// is also located and rendered when the host renders its own frame (into
+/// a buffer, nothing is printed).
+pub fn install_frame_capture(hook: fn(&FrameCapture<'_>)) {
+  let _ = FRAME_CAPTURE.set(hook);
+}
+
+fn capture_frame(
+  hook: fn(&FrameCapture<'_>),
+  code_frame: &CodeFrame,
+  span: Span,
+  target: &Expr,
+  state: &impl DiagnosticState,
+  error: Option<(&str, &str)>,
+) {
+  let Some((_, Some(source))) = state.get_seen_module_source_code() else {
+    return;
+  };
+  let file_name = FileName::Custom(state.get_filename().to_owned());
+  let Some(file) = code_frame.registered_source_file(&file_name, source) else {
+    return;
+  };
+  let offsets = (!span.is_dummy() && span.lo >= file.start_pos && span.hi <= file.end_pos)
+    .then(|| (span.lo.0 - file.start_pos.0, span.hi.0 - file.start_pos.0));
+  let declaration = framed_declaration_of(target, state);
+  hook(&FrameCapture {
+    target,
+    declaration: declaration.as_deref(),
+    file_name: state.get_filename(),
+    source,
+    span: offsets,
+    line: offsets.and_then(|_| code_frame.try_get_span_line_number(span)),
+    message: error.map(|(message, _)| message),
+    rendered: error.map(|(_, rendered)| rendered),
+  });
+}
+
+/// The frame `emit_error` prints, rendered into a string.
+fn render_frame(code_frame: &CodeFrame, span: Span, message: &str) -> String {
+  #[derive(Clone, Default)]
+  struct Shared(Arc<std::sync::Mutex<Vec<u8>>>);
+  impl std::io::Write for Shared {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+      self.0.lock().map_or(Ok(bytes.len()), |mut b| {
+        b.extend_from_slice(bytes);
+        Ok(bytes.len())
+      })
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+      Ok(())
+    }
+  }
+  let buffer = Shared::default();
+  let handler = Handler::with_emitter_writer(
+    Box::new(buffer.clone()),
+    Some(code_frame.source_map.clone()),
+  );
+  let frame = CodeFrame {
+    source_map: code_frame.source_map.clone(),
+    handler,
+  };
+  let _ = catch_diagnostic_unwind(AssertUnwindSafe(|| {
+    frame.create_error(span, message).emit()
+  }));
+  let bytes = buffer.0.lock().map(|b| b.clone()).unwrap_or_default();
+  String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Runs a span-locating closure behind the diagnostic panic boundary,
