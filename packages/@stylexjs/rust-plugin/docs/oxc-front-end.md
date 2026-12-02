@@ -240,9 +240,9 @@ How:
   unbound (`Binder::needs_swc_resolver`) goes to SWC's resolver, or is an
   error without it.
 - Size of the release addon (`cargo rustc --release --lib --crate-type cdylib
-  --features node`, fat LTO, linux-x64, measured on this branch): both front
-  ends 18,391,480 bytes (18,611,832 before A3, which also linked SWC's plugin
-  support); oxc only 14,706,424 bytes, without the oxc printer yet.
+  --features node`, fat LTO, linux-x64): both front ends 19,164,472 bytes
+  (19,381,112 before A3, which also linked SWC's plugin support); oxc only
+  15,502,520 bytes, oxc printer included.
 - Printing in the oxc-only build goes through the oxc printer
   (`stylex_frontend_oxc::print`): the emitter's generated nodes (a node it
   cannot print is an error, as there is no SWC codegen to fall back to),
