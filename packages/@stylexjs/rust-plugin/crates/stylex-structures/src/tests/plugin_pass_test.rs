@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::plugin_pass::PluginPass;
-use swc_core::common::FileName;
+use stylex_oxc_ast::FileName;
 
 /// `test_default` is a convenience alias for fixture-based construction.
 #[test]

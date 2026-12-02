@@ -1,4 +1,4 @@
-use swc_core::atoms::Atom;
+use stylex_oxc_ast::Atom;
 
 #[derive(Debug, PartialEq, Eq, Clone, Hash)]
 pub enum NonNullProp {

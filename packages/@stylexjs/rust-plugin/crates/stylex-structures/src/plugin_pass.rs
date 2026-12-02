@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use swc_core::common::FileName;
+use stylex_oxc_ast::FileName;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginPass {

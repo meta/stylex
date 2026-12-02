@@ -264,6 +264,79 @@ impl<'a, H: Hasher> Visit<'a> for ContextHasher<'_, H> {
   }
 }
 
+/// A 128-bit key that is equal for two expressions exactly when SWC's derived `Eq` (which
+/// compares spans too) would call them equal: the [`stable_hash_unspanned`] key plus the span of
+/// every node, in source order.
+pub fn stable_hash_spanned(expr: &Expression<'_>) -> u128 {
+  let mut hasher = WideHasher::new();
+  stable_hash_unspanned(expr).hash(&mut hasher);
+  let mut spans = SpanHasher { state: &mut hasher };
+  spans.visit_expression(expr);
+  hasher.finish_wide()
+}
+
+/// Feeds the span of every node of a subtree to a hasher, in source order.
+struct SpanHasher<'h, H: Hasher> {
+  state: &'h mut H,
+}
+
+impl<'a, H: Hasher> Visit<'a> for SpanHasher<'_, H> {
+  fn enter_node(&mut self, kind: stylex_oxc_ast::oxc::AstKind<'a>) {
+    let span = stylex_oxc_ast::span::GetSpan::span(&kind);
+    span.start.hash(self.state);
+    span.end.hash(self.state);
+  }
+}
+
+/// An expression held by reference that compares and hashes the way SWC's owned `Expr` did:
+/// structurally, spans and contexts included. For keys and `PartialEq` of values that hold an
+/// arena node.
+#[derive(Clone, Copy)]
+pub struct ExprKey<'a> {
+  pub expr: &'a Expression<'a>,
+  key: u128,
+}
+
+impl<'a> ExprKey<'a> {
+  pub fn new(expr: &'a Expression<'a>) -> Self {
+    Self {
+      expr,
+      key: stable_hash_spanned(expr),
+    }
+  }
+
+  /// The 128-bit key.
+  pub fn key(&self) -> u128 {
+    self.key
+  }
+}
+
+impl PartialEq for ExprKey<'_> {
+  fn eq(&self, other: &Self) -> bool {
+    self.key == other.key
+  }
+}
+
+impl Eq for ExprKey<'_> {}
+
+impl Hash for ExprKey<'_> {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.key.hash(state);
+  }
+}
+
+impl std::fmt::Debug for ExprKey<'_> {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    std::fmt::Debug::fmt(self.expr, f)
+  }
+}
+
+/// SWC's `Expr == Expr` for two arena references: the same node, or the same code at the same
+/// positions with the same contexts.
+pub fn expr_eq(left: &Expression<'_>, right: &Expression<'_>) -> bool {
+  std::ptr::eq(left, right) || stable_hash_spanned(left) == stable_hash_spanned(right)
+}
+
 /// Tags for the nodes whose hash must not depend on which enum holds them.
 const CALL_TAG: u8 = 0xC0;
 const STATIC_MEMBER_TAG: u8 = 0xC1;

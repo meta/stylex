@@ -1,14 +1,19 @@
 //! Tests for EnvEntry accessors and JSFunction construction and invocation.
 
 use crate::stylex_env::*;
-use swc_core::ecma::ast::{Expr, Lit};
+use stylex_ast::ast::convertors::{create_number_expr, create_string_expr};
+use stylex_oxc_ast::{AstBuilder, ast::Expression as Expr, clone_keep, testing::test_allocator};
 
-fn make_str_expr(s: &str) -> Expr {
-  Expr::Lit(Lit::from(s))
+fn make_str_expr(s: &str) -> EnvExpr {
+  EnvExpr::string(s)
 }
 
-fn make_num_expr(v: f64) -> Expr {
-  Expr::Lit(Lit::from(v))
+fn make_num_expr(v: f64) -> EnvExpr {
+  EnvExpr::number(v)
+}
+
+fn builder() -> &'static AstBuilder<'static> {
+  Box::leak(Box::new(AstBuilder::new(test_allocator())))
 }
 
 #[test]
@@ -19,13 +24,13 @@ fn env_entry_as_expr_returns_some_for_expr() {
 
 #[test]
 fn env_entry_as_expr_returns_none_for_function() {
-  let entry = EnvEntry::Function(JSFunction::new(|_| make_num_expr(0.0)));
+  let entry = EnvEntry::Function(JSFunction::new(|b, _| create_number_expr(b, 0.0)));
   assert!(entry.as_expr().is_none());
 }
 
 #[test]
 fn env_entry_as_function_returns_some_for_function() {
-  let entry = EnvEntry::Function(JSFunction::new(|_| make_num_expr(0.0)));
+  let entry = EnvEntry::Function(JSFunction::new(|b, _| create_number_expr(b, 0.0)));
   assert!(entry.as_function().is_some());
 }
 
@@ -37,7 +42,7 @@ fn env_entry_as_function_returns_none_for_expr() {
 
 #[test]
 fn env_entry_is_function_true() {
-  let entry = EnvEntry::Function(JSFunction::new(|_| make_num_expr(0.0)));
+  let entry = EnvEntry::Function(JSFunction::new(|b, _| create_number_expr(b, 0.0)));
   assert!(entry.is_function());
 }
 
@@ -49,20 +54,38 @@ fn env_entry_is_function_false() {
 
 #[test]
 fn js_function_call_works() {
-  let f = JSFunction::new(|args| {
+  let f = JSFunction::new(|b, args| {
     if args.is_empty() {
-      make_num_expr(0.0)
+      create_number_expr(b, 0.0)
     } else {
-      args[0].clone()
+      clone_keep(
+        &args[0],
+        stylex_oxc_ast::allocator::GetAllocator::allocator(b),
+      )
     }
   });
-  let result = f.call(vec![make_str_expr("input")]);
-  assert!(matches!(result, Expr::Lit(Lit::Str(_))));
+  let b = builder();
+  let result = f.call(b, vec![create_string_expr(b, "input")]);
+  assert!(matches!(result, Expr::StringLiteral(_)));
+}
+
+#[test]
+fn an_env_expression_is_built_in_the_reading_arena() {
+  let b = builder();
+  let built = make_str_expr("hello").build(b);
+  assert!(matches!(&built, Expr::StringLiteral(s) if s.value == "hello"));
+  assert!(matches!(make_num_expr(2.0).build(b), Expr::NumericLiteral(n) if n.value == 2.0));
+  assert!(matches!(
+    EnvExpr::boolean(true).build(b),
+    Expr::BooleanLiteral(_)
+  ));
+  assert!(matches!(EnvExpr::null().build(b), Expr::NullLiteral(_)));
+  assert_eq!(format!("{:?}", make_str_expr("x")), "EnvExpr(<value>)");
 }
 
 #[test]
 fn js_function_debug_format() {
-  let f = JSFunction::new(|_| make_num_expr(0.0));
+  let f = JSFunction::new(|b, _| create_number_expr(b, 0.0));
   let debug = format!("{:?}", f);
   assert_eq!(debug, "JSFunction(<closure>)");
 }
@@ -117,9 +140,9 @@ fn host_entries_are_functions_only_when_callable() {
 
 #[test]
 fn js_function_identity_names_the_instance_not_its_behavior() {
-  let first = JSFunction::new(|_| make_num_expr(1.0));
+  let first = JSFunction::new(|b, _| create_number_expr(b, 1.0));
   let clone = first.clone();
-  let other = JSFunction::new(|_| make_num_expr(1.0));
+  let other = JSFunction::new(|b, _| create_number_expr(b, 1.0));
   assert!(first.same_instance(&clone));
   assert_eq!(first.identity(), clone.identity());
   assert!(!first.same_instance(&other));

@@ -1,11 +1,11 @@
 //! Exhaustive builder tests for `CoreStyleXOptions`.
 
+use crate::stylex_env::EnvExpr;
 use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
 use stylex_enums::{
   property_validation_mode::PropertyValidationMode, style_resolution::StyleResolution,
 };
-use swc_core::ecma::ast::{Expr, Lit};
 
 use crate::{
   core_stylex_options::CoreStyleXOptions,
@@ -22,10 +22,11 @@ fn core_stylex_options_direct_setters_cover_all_fields() {
   let mut env = IndexMap::new();
   env.insert(
     "token".to_string(),
-    EnvEntry::Expr(Expr::Lit(Lit::from("value"))),
+    EnvEntry::Expr(EnvExpr::string("value")),
   );
 
-  let debug_file_path = JSFunction::new(|_| Expr::Lit(Lit::from("debug-path")));
+  let debug_file_path =
+    JSFunction::new(|b, _| stylex_ast::ast::convertors::create_string_expr(b, "debug-path"));
   let import_sources = vec![
     ImportSources::Regular("stylex".to_string()),
     ImportSources::Named(NamedImportSource {

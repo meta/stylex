@@ -17,12 +17,7 @@ indexmap.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 stylex_macros = { path = "../stylex-macros" }
-swc_core = { workspace = true, features = [
-  "common",
-  "ecma_ast",
-  "ecma_utils",
-  "swc_atoms",
-] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
 
 [dev-dependencies]
 

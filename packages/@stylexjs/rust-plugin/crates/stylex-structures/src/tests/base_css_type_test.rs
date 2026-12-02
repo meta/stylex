@@ -1,44 +1,49 @@
-//! Tests for `BaseCSSType`, its `From` impls and the CSS-value reader.
+//! Tests for `BaseCSSType`, its conversions and the CSS-value reader.
+//! SWC's tests built objects by hand; these parse the same objects from source.
 
 use crate::base_css_type::{BaseCSSType, get_css_value};
-use stylex_ast::ast::convertors::{create_number_expr, create_string_expr};
-use stylex_ast::ast::factories::{create_key_value_prop, create_object_lit, create_string_lit};
+use stylex_ast::ast::{
+  factories::create_object_expression,
+  views::{PropName, as_key_value, prop_name},
+};
 use stylex_enums::value_with_default::ValueWithDefault;
-use swc_core::common::DUMMY_SP;
-use swc_core::ecma::ast::{Expr, KeyValueProp, Number, ObjectLit, Prop, PropName, PropOrSpread};
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{Expression as Expr, ObjectExpression, ObjectProperty},
+  testing::{parse_expr, test_allocator},
+};
 
 // ---------- helpers ----------
 
-fn obj_with(props: Vec<(&str, Expr)>) -> ObjectLit {
-  create_object_lit(
-    props
-      .into_iter()
-      .map(|(k, v)| create_key_value_prop(k, v))
-      .collect(),
-  )
+fn builder() -> &'static AstBuilder<'static> {
+  Box::leak(Box::new(AstBuilder::new(test_allocator())))
 }
 
-fn unwrap_props(expr: Expr) -> Vec<KeyValueProp> {
-  match expr {
-    Expr::Object(o) => o
-      .props
-      .into_iter()
-      .map(|p| match p {
-        PropOrSpread::Prop(prop) => match *prop {
-          Prop::KeyValue(kv) => kv,
-          _ => panic!("expected key-value prop"),
-        },
-        _ => panic!("expected non-spread prop"),
-      })
-      .collect(),
-    _ => panic!("expected object expression"),
+/// The object literal `source` spells.
+fn object(source: &str) -> &'static ObjectExpression<'static> {
+  let expr: &'static Expr<'static> = Box::leak(Box::new(parse_expr(&format!("({source})"))));
+  match expr.without_parentheses() {
+    Expr::ObjectExpression(object) => object,
+    other => panic!("`{source}` is not an object: {other:?}"),
   }
 }
 
-fn key_of(kv: &KeyValueProp) -> String {
-  match &kv.key {
+/// The first property of the object literal `source` spells.
+fn declaration(source: &str) -> &'static ObjectProperty<'static> {
+  match as_key_value(&object(source).properties[0]) {
+    Some(prop) => prop,
+    None => panic!("`{source}` does not start with a key-value property"),
+  }
+}
+
+fn from_object(source: &str) -> BaseCSSType {
+  BaseCSSType::from_object(builder(), object(source))
+}
+
+fn key_of(kv: &ObjectProperty<'_>) -> String {
+  match prop_name(kv) {
     PropName::Str(s) => s.value.as_str().unwrap_or("").to_string(),
-    PropName::Ident(i) => i.sym.to_string(),
+    PropName::Ident(i) => i.name.to_string(),
     _ => panic!("unexpected key kind"),
   }
 }
@@ -47,29 +52,37 @@ fn key_of(kv: &KeyValueProp) -> String {
 
 #[test]
 fn value_to_props_number_custom_key() {
-  let props = BaseCSSType::value_to_props(ValueWithDefault::Number(7.0), Some("custom".into()));
-  let kv = unwrap_props(Expr::Object(create_object_lit(props)))
-    .pop()
-    .unwrap();
-  assert_eq!(key_of(&kv), "custom");
+  let b = builder();
+  let props = BaseCSSType::value_to_props(b, ValueWithDefault::Number(7.0), Some("custom".into()));
+  let Expr::ObjectExpression(object) = create_object_expression(b, props) else {
+    panic!("not an object")
+  };
+  let kv = as_key_value(object.properties.last().unwrap()).unwrap();
+  assert_eq!(key_of(kv), "custom");
 }
 
-// ---------- From<BaseCSSType> for Expr ----------
+// ---------- to_expr ----------
 
-// ---------- From<ObjectLit> for BaseCSSType ----------
+#[test]
+fn a_css_type_writes_its_syntax_and_value() {
+  let css = from_object("{ syntax: '<color>', value: { default: 'red', '@media x': 'blue' } }");
+  let Expr::ObjectExpression(object) = css.to_expr(builder()) else {
+    panic!("not an object")
+  };
+  let keys: Vec<String> = object
+    .properties
+    .iter()
+    .map(|prop| key_of(as_key_value(prop).unwrap()))
+    .collect();
+  assert_eq!(keys, vec!["syntax", "value"]);
+}
+
+// ---------- from_object ----------
 
 #[test]
 fn from_object_lit_accepts_nested_value_map() {
-  let nested = obj_with(vec![("hover", Expr::Lit(create_string_lit("blue")))]);
-  let value_obj = obj_with(vec![
-    ("default", Expr::Lit(create_string_lit("red"))),
-    ("states", Expr::Object(nested)),
-  ]);
-  let outer = obj_with(vec![
-    ("syntax", Expr::Lit(create_string_lit("<color>"))),
-    ("value", Expr::Object(value_obj)),
-  ]);
-  let css: BaseCSSType = outer.into();
+  let css =
+    from_object("{ syntax: '<color>', value: { default: 'red', states: { hover: 'blue' } } }");
   if let ValueWithDefault::Map(map) = &css.value {
     assert!(map.contains_key("states"));
     if let Some(ValueWithDefault::Map(nested_map)) = map.get("states") {
@@ -85,168 +98,62 @@ fn from_object_lit_accepts_nested_value_map() {
 #[test]
 #[should_panic(expected = "Value must")]
 fn from_object_lit_panics_on_non_lit_non_object_value() {
-  // Use an Ident expr → not a Lit, not an Object → hits the catch-all panic.
-  let outer = obj_with(vec![
-    ("syntax", Expr::Lit(create_string_lit("<color>"))),
-    (
-      "value",
-      Expr::Ident(stylex_ast::ast::factories::create_ident("noSuchThing")),
-    ),
-  ]);
-  let _: BaseCSSType = outer.into();
-}
-
-fn null_lit_expr() -> Expr {
-  Expr::Lit(swc_core::ecma::ast::Lit::Null(swc_core::ecma::ast::Null {
-    span: swc_core::common::DUMMY_SP,
-  }))
-}
-
-fn ident_expr() -> Expr {
-  Expr::Ident(stylex_ast::ast::factories::create_ident("bad"))
+  // An identifier is not a literal and not an object, so it hits the catch-all panic.
+  from_object("{ syntax: '<color>', value: noSuchThing }");
 }
 
 #[test]
 #[should_panic(expected = "Expected a string value")]
 fn from_object_lit_panics_when_promoted_lit_is_not_string() {
-  // value: Null (a literal but not a string) → promote path fails string
-  // conversion → VALUE_MUST_BE_STRING.
-  let outer = obj_with(vec![
-    ("syntax", Expr::Lit(create_string_lit("<color>"))),
-    ("value", null_lit_expr()),
-  ]);
-  let _: BaseCSSType = outer.into();
+  // value: null (a literal but not a string) fails string conversion: VALUE_MUST_BE_STRING.
+  from_object("{ syntax: '<color>', value: null }");
 }
 
 #[test]
 #[should_panic(expected = "Expected a string value")]
 fn from_object_lit_panics_when_deeply_nested_value_is_null_lit() {
-  // value: { default: { hover: null } } → inner-lit path → string conversion fails.
-  let inner_inner = obj_with(vec![("hover", null_lit_expr())]);
-  let value_obj = obj_with(vec![
-    ("default", Expr::Lit(create_string_lit("red"))),
-    ("states", Expr::Object(inner_inner)),
-  ]);
-  let outer = obj_with(vec![
-    ("syntax", Expr::Lit(create_string_lit("<color>"))),
-    ("value", Expr::Object(value_obj)),
-  ]);
-  let _: BaseCSSType = outer.into();
+  from_object("{ syntax: '<color>', value: { default: 'red', states: { hover: null } } }");
 }
 
 #[test]
 #[should_panic(expected = "Value must be a string")]
 fn from_object_lit_panics_when_deeply_nested_value_is_non_lit_non_object() {
-  // value: { default: ..., states: { hover: <ident> } } → catch-all panic in
-  // inner loop.
-  let inner_inner = obj_with(vec![("hover", ident_expr())]);
-  let value_obj = obj_with(vec![
-    ("default", Expr::Lit(create_string_lit("red"))),
-    ("states", Expr::Object(inner_inner)),
-  ]);
-  let outer = obj_with(vec![
-    ("syntax", Expr::Lit(create_string_lit("<color>"))),
-    ("value", Expr::Object(value_obj)),
-  ]);
-  let _: BaseCSSType = outer.into();
+  from_object("{ syntax: '<color>', value: { default: 'red', states: { hover: bad } } }");
 }
 
 #[test]
 #[should_panic(expected = "Expected a string value")]
 fn from_object_lit_panics_when_mid_level_value_is_null_lit() {
-  // value: { default: null } → middle Lit branch → string conversion fails.
-  let value_obj = obj_with(vec![("default", null_lit_expr())]);
-  let outer = obj_with(vec![
-    ("syntax", Expr::Lit(create_string_lit("<color>"))),
-    ("value", Expr::Object(value_obj)),
-  ]);
-  let _: BaseCSSType = outer.into();
+  from_object("{ syntax: '<color>', value: { default: null } }");
 }
 
-// The catch-alls below must name the node kind, not `Expr::get_type` (always `Unknown`).
+// The catch-alls below must name the node kind.
 
 #[test]
 #[should_panic(expected = "Value must be a string or object, but got: Identifier")]
 fn from_object_lit_panics_when_mid_level_value_is_non_lit_non_object() {
-  // value: { default: <ident> } → catch-all panic in middle loop.
-  let value_obj = obj_with(vec![("default", ident_expr())]);
-  let outer = obj_with(vec![
-    ("syntax", Expr::Lit(create_string_lit("<color>"))),
-    ("value", Expr::Object(value_obj)),
-  ]);
-  let _: BaseCSSType = outer.into();
+  from_object("{ syntax: '<color>', value: { default: bad } }");
 }
 
 #[test]
 #[should_panic(expected = "Value must be a string, but got: Identifier")]
 fn from_object_lit_panics_when_deep_level_value_is_non_lit() {
-  // value: { default: { '@media x': <ident> } } → the innermost catch-all.
-  let inner = obj_with(vec![("@media x", ident_expr())]);
-  let value_obj = obj_with(vec![("default", Expr::Object(inner))]);
-  let outer = obj_with(vec![
-    ("syntax", Expr::Lit(create_string_lit("<color>"))),
-    ("value", Expr::Object(value_obj)),
-  ]);
-  let _: BaseCSSType = outer.into();
+  from_object("{ syntax: '<color>', value: { default: { '@media x': bad } } }");
 }
 
 mod get_css_value_tests {
   use super::*;
 
-  use swc_core::ecma::ast::{
-    Ident, IdentName, KeyValueProp, ObjectLit, Prop, PropName, PropOrSpread,
-  };
-
-  /// The property `key: value`, however the key is written.
-  fn keyed(key: PropName, value: Expr) -> PropOrSpread {
-    PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-      key,
-      value: Box::new(value),
-    })))
-  }
-
-  /// The key `name`, written bare.
-  fn bare_key(name: &str) -> PropName {
-    PropName::Ident(IdentName {
-      span: DUMMY_SP,
-      sym: name.into(),
-    })
-  }
-
-  /// The pair `name: value`, as an object property.
-  fn pair(name: &str, value: Expr) -> PropOrSpread {
-    keyed(bare_key(name), value)
-  }
-
-  /// The shorthand `name`, which JavaScript reads as the pair `name: name`.
-  fn shorthand(name: &str) -> PropOrSpread {
-    PropOrSpread::Prop(Box::new(Prop::Shorthand(Ident::from(name))))
-  }
-
-  /// A declaration whose value is the object `props` build.
-  fn declaration_of(props: Vec<PropOrSpread>) -> KeyValueProp {
-    KeyValueProp {
-      key: PropName::Ident(IdentName {
-        span: DUMMY_SP,
-        sym: "width".into(),
-      }),
-      value: Box::new(Expr::Object(ObjectLit {
-        span: DUMMY_SP,
-        props,
-      })),
-    }
-  }
-
   // ---------- key spellings agree (shorthands still refused: they name identifiers) ----------
 
   /// What `get_css_value` answers: the value's kind, or the panic message.
   /// The panic hook swap is safe because `cargo nextest` runs each case in its own process.
-  fn outcome_of(declaration: KeyValueProp) -> Result<String, String> {
+  fn outcome_of(declaration: &'static ObjectProperty<'static>) -> Result<String, String> {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
 
     let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-      let (expr, css_type) = get_css_value(declaration);
+      let (expr, css_type) = get_css_value(builder(), declaration);
       format!("{} typed={}", expr_kind(&expr), css_type.is_some())
     }));
 
@@ -256,11 +163,11 @@ mod get_css_value_tests {
   }
 
   /// The kind of an expression, named the way a reader of a failure needs it.
-  fn expr_kind(expr: &Expr) -> String {
+  fn expr_kind(expr: &Expr<'_>) -> String {
     match expr {
-      Expr::Ident(ident) => format!("ident {}", ident.sym),
-      Expr::Lit(_) => "literal".to_owned(),
-      Expr::Object(_) => "object".to_owned(),
+      Expr::Identifier(ident) => format!("ident {}", ident.name),
+      expr if expr.is_literal() => "literal".to_owned(),
+      Expr::ObjectExpression(_) => "object".to_owned(),
       other => format!("other {:?}", std::mem::discriminant(other)),
     }
   }
@@ -279,122 +186,53 @@ mod get_css_value_tests {
 
   #[test]
   fn a_shorthand_syntax_answers_what_its_pair_answers() {
-    let short = outcome_of(declaration_of(vec![
-      shorthand("syntax"),
-      pair("value", create_number_expr(10.0)),
-    ]));
-    let spelled = outcome_of(declaration_of(vec![
-      pair("syntax", Expr::Ident(Ident::from("syntax"))),
-      pair("value", create_number_expr(10.0)),
-    ]));
+    let short = outcome_of(declaration("{ width: { syntax, value: 10 } }"));
+    let spelled = outcome_of(declaration("{ width: { syntax: syntax, value: 10 } }"));
 
     assert_eq!(short, spelled);
+  }
+
+  #[test]
+  fn a_plain_value_comes_back_untyped() {
+    assert_eq!(
+      outcome_of(declaration("{ width: 10 }")),
+      Ok("literal typed=false".to_owned())
+    );
+    assert_eq!(
+      outcome_of(declaration("{ width: { value: 10 } }")),
+      Ok("object typed=false".to_owned())
+    );
   }
 }
 
 mod get_css_value_panic_tests {
   use super::*;
-  use swc_core::ecma::ast::{
-    Function, GetterProp, IdentName, KeyValueProp, ObjectLit, Prop, PropName, PropOrSpread,
-    SpreadElement,
-  };
 
   #[test]
   #[should_panic]
   fn syntax_obj_with_num_key_prop_hits_false_branch() {
     // A numeric key in the syntax object panics in the conversion.
-    let syntax_prop = PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-      key: PropName::Ident(IdentName {
-        span: DUMMY_SP,
-        sym: "syntax".into(),
-      }),
-      value: Box::new(create_string_expr("<length>")),
-    })));
-    let num_key_prop = PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-      key: PropName::Num(Number {
-        span: DUMMY_SP,
-        value: 42.0,
-        raw: None,
-      }),
-      value: Box::new(create_number_expr(10.0)),
-    })));
-    let value_prop = PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-      key: PropName::Ident(IdentName {
-        span: DUMMY_SP,
-        sym: "value".into(),
-      }),
-      value: Box::new(create_number_expr(10.0)),
-    })));
-    let obj = ObjectLit {
-      span: DUMMY_SP,
-      props: vec![syntax_prop, num_key_prop, value_prop],
-    };
-    let kv = KeyValueProp {
-      key: PropName::Ident(IdentName {
-        span: DUMMY_SP,
-        sym: "width".into(),
-      }),
-      value: Box::new(Expr::Object(obj)),
-    };
-    get_css_value(kv);
+    get_css_value(
+      builder(),
+      declaration("{ width: { syntax: '<length>', 42: 10, value: 10 } }"),
+    );
   }
 
   #[test]
   #[should_panic]
   fn panics_on_spread_inside_syntax_obj_find() {
-    let syntax_prop = PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-      key: PropName::Ident(IdentName {
-        span: DUMMY_SP,
-        sym: "syntax".into(),
-      }),
-      value: Box::new(create_string_expr("<length>")),
-    })));
-    let spread = PropOrSpread::Spread(SpreadElement {
-      dot3_token: DUMMY_SP,
-      expr: Box::new(create_number_expr(1.0)),
-    });
-    let obj = ObjectLit {
-      span: DUMMY_SP,
-      props: vec![syntax_prop, spread],
-    };
-    let kv = KeyValueProp {
-      key: PropName::Ident(IdentName {
-        span: DUMMY_SP,
-        sym: "width".into(),
-      }),
-      value: Box::new(Expr::Object(obj)),
-    };
-    get_css_value(kv);
+    get_css_value(
+      builder(),
+      declaration("{ width: { syntax: '<length>', ...1 } }"),
+    );
   }
+
   #[test]
   #[should_panic]
   fn panics_on_getter_beside_a_syntax_key() {
-    let syntax_prop = PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-      key: PropName::Ident(IdentName {
-        span: DUMMY_SP,
-        sym: "syntax".into(),
-      }),
-      value: Box::new(create_string_expr("<length>")),
-    })));
-    let getter = PropOrSpread::Prop(Box::new(Prop::Getter(GetterProp {
-      span: DUMMY_SP,
-      key: PropName::Ident(IdentName {
-        span: DUMMY_SP,
-        sym: "value".into(),
-      }),
-      function: Box::new(Function::default()),
-    })));
-    let obj = ObjectLit {
-      span: DUMMY_SP,
-      props: vec![syntax_prop, getter],
-    };
-    let kv = KeyValueProp {
-      key: PropName::Ident(IdentName {
-        span: DUMMY_SP,
-        sym: "width".into(),
-      }),
-      value: Box::new(Expr::Object(obj)),
-    };
-    get_css_value(kv);
+    get_css_value(
+      builder(),
+      declaration("{ width: { syntax: '<length>', get value() {} } }"),
+    );
   }
 }

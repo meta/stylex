@@ -2820,7 +2820,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "stylex_macros",
- "stylex_swc_core",
+ "stylex_oxc_ast",
 ]
 
 [[package]]
@@ -3050,7 +3050,7 @@ dependencies = [
  "stylex_constants",
  "stylex_enums",
  "stylex_macros",
- "stylex_swc_core",
+ "stylex_oxc_ast",
  "stylex_utils",
 ]
 

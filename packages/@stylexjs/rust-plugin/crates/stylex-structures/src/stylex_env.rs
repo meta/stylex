@@ -1,18 +1,66 @@
 use std::{fmt, rc::Rc};
 
-use swc_core::ecma::ast::Expr;
+use stylex_oxc_ast::{AstBuilder, ast::Expression};
 
 /// An entry in the `env` configuration map: a static value, a native function (embedders
 /// without a JavaScript host), or a live value owned by a [`HostEnv`].
 #[derive(Clone, Debug)]
 pub enum EnvEntry {
-  Expr(Expr),
+  Expr(EnvExpr),
   Function(JSFunction),
   Host(HostValue),
 }
 
+/// A static `env` value. Options outlive every file's arena, so the value is kept as a recipe
+/// that builds the expression in the arena of the file that reads it (SWC kept an owned `Expr`
+/// and cloned it on each read).
+#[derive(Clone)]
+pub struct EnvExpr {
+  build: Rc<dyn for<'a> Fn(&AstBuilder<'a>) -> Expression<'a>>,
+}
+
+impl EnvExpr {
+  pub fn new(build: impl for<'a> Fn(&AstBuilder<'a>) -> Expression<'a> + 'static) -> Self {
+    Self {
+      build: Rc::new(build),
+    }
+  }
+
+  /// A string value.
+  pub fn string(value: impl Into<String>) -> Self {
+    let value = value.into();
+    Self::new(move |b| stylex_ast::ast::convertors::create_string_expr(b, &value))
+  }
+
+  /// A number value.
+  pub fn number(value: f64) -> Self {
+    Self::new(move |b| stylex_ast::ast::convertors::create_number_expr(b, value))
+  }
+
+  /// A boolean value.
+  pub fn boolean(value: bool) -> Self {
+    Self::new(move |b| stylex_ast::ast::convertors::create_bool_expr(b, value))
+  }
+
+  /// `null`.
+  pub fn null() -> Self {
+    Self::new(|b| stylex_ast::ast::convertors::create_null_expr(b))
+  }
+
+  /// The value, built in `b`'s arena.
+  pub fn build<'a>(&self, b: &AstBuilder<'a>) -> Expression<'a> {
+    (self.build)(b)
+  }
+}
+
+impl fmt::Debug for EnvExpr {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "EnvExpr(<value>)")
+  }
+}
+
 impl EnvEntry {
-  pub fn as_expr(&self) -> Option<&Expr> {
+  pub fn as_expr(&self) -> Option<&EnvExpr> {
     match self {
       EnvEntry::Expr(e) => Some(e),
       _ => None,
@@ -43,11 +91,14 @@ impl EnvEntry {
   }
 }
 
-/// A compile-time function from the `env` config.
+/// A compile-time function from the `env` config. It is handed the arguments and the builder
+/// of the file that calls it, and builds its result there.
 #[derive(Clone)]
 pub struct JSFunction {
-  inner: Rc<dyn Fn(Vec<Expr>) -> Expr>,
+  inner: Rc<JSFunctionBody>,
 }
+
+type JSFunctionBody = dyn for<'a> Fn(&AstBuilder<'a>, Vec<Expression<'a>>) -> Expression<'a>;
 
 impl std::fmt::Debug for JSFunction {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -56,14 +107,16 @@ impl std::fmt::Debug for JSFunction {
 }
 
 impl JSFunction {
-  pub fn new(inner: impl Fn(Vec<Expr>) -> Expr + 'static) -> Self {
+  pub fn new(
+    inner: impl for<'a> Fn(&AstBuilder<'a>, Vec<Expression<'a>>) -> Expression<'a> + 'static,
+  ) -> Self {
     Self {
       inner: Rc::new(inner),
     }
   }
 
-  pub fn call(&self, args: Vec<Expr>) -> Expr {
-    (self.inner)(args)
+  pub fn call<'a>(&self, b: &AstBuilder<'a>, args: Vec<Expression<'a>>) -> Expression<'a> {
+    (self.inner)(b, args)
   }
 
   /// Identity token, equal for clones; hold a clone while a cache keys on it so the

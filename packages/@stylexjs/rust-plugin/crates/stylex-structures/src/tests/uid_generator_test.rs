@@ -56,10 +56,14 @@ fn test_clear_thread_unique() {
 #[test]
 fn test_generate_ident_returns_valid_ident() {
   let uid = UidGenerator::new("id", CounterMode::Local);
-  let ident = uid.generate_ident();
-  assert_eq!(ident.sym.as_ref(), "_id");
-  let ident2 = uid.generate_ident();
-  assert_eq!(ident2.sym.as_ref(), "_id2");
+  let ident = uid.generate_ident(&stylex_oxc_ast::AstBuilder::new(
+    stylex_oxc_ast::testing::test_allocator(),
+  ));
+  assert_eq!(ident.name.as_str(), "_id");
+  let ident2 = uid.generate_ident(&stylex_oxc_ast::AstBuilder::new(
+    stylex_oxc_ast::testing::test_allocator(),
+  ));
+  assert_eq!(ident2.name.as_str(), "_id2");
 }
 
 #[test]

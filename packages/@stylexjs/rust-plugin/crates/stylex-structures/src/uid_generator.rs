@@ -10,7 +10,7 @@ use std::{
 use rustc_hash::FxHashMap;
 use stylex_enums::counter_mode::CounterMode;
 use stylex_macros::stylex_panic;
-use swc_core::ecma::ast::Ident;
+use stylex_oxc_ast::{AstBuilder, ast::IdentifierReference};
 
 use once_cell::sync::Lazy;
 
@@ -141,10 +141,11 @@ impl UidGenerator {
   }
 
   /// Generates a unique identifier.
-  pub fn generate_ident(&self) -> Ident {
+  /// A fresh name as an identifier with no context.
+  pub fn generate_ident<'a>(&self, b: &AstBuilder<'a>) -> IdentifierReference<'a> {
     let unique_name = self.generate();
 
-    Ident::from(unique_name.as_str())
+    stylex_ast::ast::factories::create_ident(b, unique_name.as_str())
   }
 }
 
