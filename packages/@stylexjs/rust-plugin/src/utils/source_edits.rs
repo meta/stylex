@@ -664,7 +664,9 @@ fn reparse_output(
             None,
         ) {
             Ok(parsed) => return Ok((parsed.module, parsed.source_type)),
-            Err(failure) if !crate::utils::frontend::falls_back(grammar.syntax) => {
+            Err(failure)
+                if !crate::utils::frontend::falls_back_for(grammar.syntax, &failure.message) =>
+            {
                 return Err(crate::utils::frontend::flow_needs_swc(
                     grammar.syntax,
                     failure.message,

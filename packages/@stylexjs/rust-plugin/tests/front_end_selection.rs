@@ -55,3 +55,16 @@ fn flow_oxc_rejects_names_the_missing_swc_flow_parser() {
         );
     }
 }
+
+/// Babel 7 accepts a raw `>` or `}` in JSX text. oxc stops there, so the oxc
+/// front end hands such a file to the SWC parser when it is built.
+#[cfg(feature = "frontend-swc")]
+#[test]
+fn raw_jsx_text_brackets_fall_back_to_swc_in_every_grammar() {
+    for filename in ["a.js", "a.tsx"] {
+        let source = "export const a = <div>a > b } c</div>;";
+        let swc = transform_source(source, filename, &options(Some("swc"))).unwrap();
+        let oxc = transform_source(source, filename, &options(Some("oxc"))).unwrap();
+        assert_eq!(oxc.code, swc.code, "{filename}");
+    }
+}

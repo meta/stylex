@@ -125,6 +125,16 @@ pub(crate) fn falls_back(syntax: Syntax) -> bool {
     cfg!(feature = "frontend-swc") && matches!(syntax, Syntax::Flow(_))
 }
 
+/// Whether this failed oxc parse falls back to SWC: Flow input oxc rejects,
+/// and, in any grammar, a raw `>` or `}` in JSX text. Babel 7 accepts those
+/// (SWC reports them as recovered errors the root ignores); oxc stops there.
+pub(crate) fn falls_back_for(syntax: Syntax, message: &str) -> bool {
+    falls_back(syntax)
+        || (cfg!(feature = "frontend-swc")
+            && (message.contains("Did you mean `{'>'}`")
+                || message.contains("Did you mean `{'}'}`")))
+}
+
 /// The message for Flow input oxc rejected in a build without the SWC Flow
 /// parser.
 pub(crate) fn flow_needs_swc(syntax: Syntax, message: String) -> String {
