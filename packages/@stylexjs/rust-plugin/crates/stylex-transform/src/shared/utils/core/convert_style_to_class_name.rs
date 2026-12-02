@@ -17,7 +17,186 @@ use stylex_utils::{
 
 /// Compiles a resolved property/value pair into its class name and injected rule.
 /// `None` when the *transformed* value is blank (e.g. `color:`); a blank `content` becomes `""`.
+///
+/// The answer is a pure function of the property, the values (by JS identity), the three
+/// condition lists and five options, so it is kept per thread across files ([`rule_cache`]).
+/// A compile that refuses (panics) is not kept and refuses again the next time.
 pub(crate) fn convert_style_to_class_name(
+  obj_entry: (&str, &PreRuleValue),
+  pseudos: &mut [String],
+  at_rules: &mut [String],
+  const_rules: &mut [String],
+  state: &mut dyn StyleState,
+) -> Option<(RuleKey, ClassName, InjectableStyle)> {
+  let (key, raw_value) = obj_entry;
+  if !matches!(raw_value, PreRuleValue::Raw(_) | PreRuleValue::Vec(_)) {
+    return compile_style_class_name(obj_entry, pseudos, at_rules, const_rules, state);
+  }
+  let memo_key = match rule_cache::lookup(
+    key,
+    raw_value,
+    pseudos,
+    at_rules,
+    const_rules,
+    state.options(),
+  ) {
+    Ok(answer) => {
+      return answer.map(|(class_name, rule)| (RuleKey::from(key), class_name, rule));
+    },
+    Err(memo_key) => memo_key,
+  };
+  // A compile that refuses unwinds past here, and nothing is kept.
+  let compiled = compile_style_class_name(obj_entry, pseudos, at_rules, const_rules, state);
+  rule_cache::keep(
+    memo_key,
+    compiled
+      .as_ref()
+      .map(|(_, class_name, rule)| (class_name.clone(), rule.clone())),
+  );
+  compiled
+}
+
+/// The per-thread memo behind [`convert_style_to_class_name`], as oj_stylex keeps compiled
+/// declarations across files (`shared/generate_rule.rs`).
+pub(crate) mod rule_cache {
+  use std::cell::RefCell;
+
+  use rustc_hash::FxHashMap;
+  use stylex_enums::style_resolution::StyleResolution;
+  use stylex_structures::{
+    pre_rule_value::PreRuleValue, raw_value::TRawValue, stylex_state_options::StyleXStateOptions,
+  };
+  use stylex_types::structures::{injectable_style::InjectableStyle, style_key::ClassName};
+
+  pub(crate) type Answer = Option<(ClassName, InjectableStyle)>;
+
+  /// Past this many entries the memo starts over, which bounds its memory.
+  pub(crate) const MAX_ENTRIES: usize = 1 << 16;
+
+  #[derive(Default)]
+  struct Memo {
+    entries: FxHashMap<Box<[u8]>, Answer>,
+    key: Vec<u8>,
+  }
+
+  thread_local! {
+    static MEMO: RefCell<Memo> = RefCell::new(Memo::default());
+  }
+
+  fn push_str(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&(text.len() as u64).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+  }
+
+  fn push_raw(out: &mut Vec<u8>, value: &TRawValue) {
+    match value {
+      TRawValue::String(text) => {
+        out.push(b's');
+        push_str(out, text);
+      },
+      TRawValue::Number(number) => {
+        out.push(b'n');
+        out.extend_from_slice(&number.to_bits().to_le_bytes());
+      },
+    }
+  }
+
+  fn push_list(out: &mut Vec<u8>, list: &[String]) {
+    out.extend_from_slice(&(list.len() as u64).to_le_bytes());
+    for item in list {
+      push_str(out, item);
+    }
+  }
+
+  /// Every input the compile reads, each with its length, so distinct inputs never share a key.
+  /// The options are the five the compile reads: the class name prefix, `styleResolution`,
+  /// `enableLogicalStylesPolyfill`, `enableLegacyValueFlipping` and `enableFontSizePxToRem`.
+  pub(crate) fn write_key(
+    out: &mut Vec<u8>,
+    property: &str,
+    value: &PreRuleValue,
+    pseudos: &[String],
+    at_rules: &[String],
+    const_rules: &[String],
+    options: &StyleXStateOptions,
+  ) {
+    out.clear();
+    push_str(out, &options.class_name_prefix);
+    out.push(match options.style_resolution {
+      StyleResolution::ApplicationOrder => 0,
+      StyleResolution::PropertySpecificity => 1,
+      StyleResolution::LegacyExpandShorthands => 2,
+    });
+    out.push(
+      u8::from(options.enable_logical_styles_polyfill)
+        | u8::from(options.enable_legacy_value_flipping) << 1
+        | u8::from(options.enable_font_size_px_to_rem) << 2,
+    );
+    push_str(out, property);
+    match value {
+      PreRuleValue::Raw(raw) => {
+        out.push(b'r');
+        push_raw(out, raw);
+      },
+      PreRuleValue::Vec(values) => {
+        out.push(b'v');
+        out.extend_from_slice(&(values.len() as u64).to_le_bytes());
+        for raw in values {
+          push_raw(out, raw);
+        }
+      },
+      PreRuleValue::Value(_) | PreRuleValue::Null => unreachable!("only raw values are kept"),
+    }
+    push_list(out, pseudos);
+    push_list(out, at_rules);
+    push_list(out, const_rules);
+  }
+
+  /// The memo's answer for these inputs, else the key to [`keep`] the compiled answer under.
+  pub(crate) fn lookup(
+    property: &str,
+    value: &PreRuleValue,
+    pseudos: &[String],
+    at_rules: &[String],
+    const_rules: &[String],
+    options: &StyleXStateOptions,
+  ) -> Result<Answer, Vec<u8>> {
+    MEMO.with(|memo| {
+      let mut memo = memo.borrow_mut();
+      let mut key = std::mem::take(&mut memo.key);
+      write_key(&mut key, property, value, pseudos, at_rules, const_rules, options);
+      match memo.entries.get(key.as_slice()) {
+        Some(answer) => {
+          let answer = answer.clone();
+          memo.key = key;
+          Ok(answer)
+        },
+        None => Err(key),
+      }
+    })
+  }
+
+  /// Keeps `answer` under the key [`lookup`] gave.
+  pub(crate) fn keep(key: Vec<u8>, answer: Answer) {
+    MEMO.with(|memo| {
+      let mut memo = memo.borrow_mut();
+      if memo.entries.len() >= MAX_ENTRIES {
+        memo.entries.clear();
+      }
+      memo.entries.insert(key.as_slice().into(), answer);
+      memo.key = key;
+    });
+  }
+
+  /// Entries the memo holds on this thread, for tests.
+  #[cfg(test)]
+  pub(crate) fn len() -> usize {
+    MEMO.with(|memo| memo.borrow().entries.len())
+  }
+}
+
+/// [`convert_style_to_class_name`] without the memo.
+pub(crate) fn compile_style_class_name(
   obj_entry: (&str, &PreRuleValue),
   pseudos: &mut [String],
   at_rules: &mut [String],
