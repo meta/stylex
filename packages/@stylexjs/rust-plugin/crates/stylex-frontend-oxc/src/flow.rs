@@ -410,7 +410,7 @@ struct Blanker<'a> {
   comments: Vec<(u32, u32)>,
   facts: FlowFacts,
   /// Rewrites that change the length: original range and new text.
-  insertions: Vec<(Range<u32>, &'static str)>,
+  insertions: Vec<(Range<u32>, std::borrow::Cow<'static, str>)>,
   error: Option<FlowError>,
   /// Whether the statement before the one being visited could continue
   /// into the next line (it ends with an expression and no `;`).
@@ -792,13 +792,20 @@ impl Blanker<'_> {
     let mut copied = 0usize;
     for (range, replacement) in insertions {
       out.push_str(&text[copied..range.start as usize]);
+      if (range.start as usize) < copied {
+        return Err(FlowError::Unsupported {
+          what: "overlapping rewrites",
+          start: range.start,
+          end: range.end,
+        });
+      }
       edits.push((
         out.len() as u32,
         replacement.len() as u32,
         range.start,
         range.end - range.start,
       ));
-      out.push_str(replacement);
+      out.push_str(&replacement);
       copied = range.end as usize;
     }
     out.push_str(&text[copied..]);
@@ -844,8 +851,9 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       return Ok(());
     }
     match &**stmt {
-      S::Match { loc, .. } => {
-        self.unsupported("match statements", loc);
+      S::Match { loc, inner } => {
+        let guard = in_list && self.prev_continues;
+        self.convert_match(loc, inner, true, guard);
         Ok(())
       },
       S::RecordDeclaration { loc, .. } => {
@@ -871,8 +879,8 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
   fn expression(&mut self, expr: &'ast ast::expression::Expression<Loc, Loc>) -> R {
     use ast::expression::ExpressionInner as X;
     match &**expr {
-      X::Match { loc, .. } => {
-        self.unsupported("match expressions", loc);
+      X::Match { loc, inner } => {
+        self.convert_match(loc, inner, false, false);
         Ok(())
       },
       X::Record { loc, .. } => {
@@ -973,7 +981,9 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
         .get(keyword as usize..keyword as usize + 4)
         == Some(b"hook")
       {
-        self.insertions.push((keyword..keyword + 4, "function"));
+        self
+          .insertions
+          .push((keyword..keyword + 4, "function".into()));
       } else {
         self.unsupported("hook declarations in this form", loc);
         return Ok(());
@@ -1440,7 +1450,325 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
   }
 }
 
+/// A match case body: an expression (match expressions) or a statement
+/// (match statements).
+trait MatchBody {
+  fn body_loc(&self) -> &Loc;
+  fn visit(&self, blanker: &mut Blanker<'_>);
+  fn is_block(&self) -> bool;
+}
+
+impl MatchBody for ast::expression::Expression<Loc, Loc> {
+  fn body_loc(&self) -> &Loc {
+    (**self).loc()
+  }
+  fn visit(&self, blanker: &mut Blanker<'_>) {
+    let Ok(()) = blanker.expression(self);
+  }
+  fn is_block(&self) -> bool {
+    false
+  }
+}
+
+impl MatchBody for ast::statement::Statement<Loc, Loc> {
+  fn body_loc(&self) -> &Loc {
+    (**self).loc()
+  }
+  fn visit(&self, blanker: &mut Blanker<'_>) {
+    let in_list = std::mem::replace(&mut blanker.in_list, false);
+    let Ok(()) = blanker.statement(self);
+    blanker.in_list = in_list;
+  }
+  fn is_block(&self) -> bool {
+    matches!(&**self, ast::statement::StatementInner::Block { .. })
+  }
+}
+
 impl Blanker<'_> {
+  /// Rewrites a Flow `match` as an array of the argument and one arrow per
+  /// case, with the case's bindings as the arrow's parameters, so every
+  /// reference and binding keeps its scope:
+  ///
+  /// ```text
+  /// match (x) { 1 => a, {k: const v} if (v) => b }
+  /// [(x),  ({}=1) =>( a), ({k: v})=>((v), b)]
+  /// ```
+  ///
+  /// A constant pattern becomes the default of an empty object pattern
+  /// (`{}=1`), so it binds nothing and stays an expression. A statement
+  /// case's block becomes the arrow's body (with its guard as an `if`
+  /// around it), and a match statement becomes an expression statement.
+  /// `after_open_statement`: a match statement follows a statement that
+  /// could continue into it, so a `;` goes first. The text grows, so the
+  /// source carries an offset map. What has no
+  /// such form (bindings inside `|` alternatives, `as` or instance
+  /// patterns nested in another pattern, non-block statement bodies) is
+  /// unsupported.
+  fn convert_match<B: MatchBody>(
+    &mut self,
+    loc: &Loc,
+    m: &ast::match_::Match<Loc, Loc, B>,
+    statement: bool,
+    after_open_statement: bool,
+  ) {
+    let range = self.range(loc);
+    let keyword = self.range(&m.match_keyword_loc);
+    if self
+      .source
+      .as_bytes()
+      .get(keyword.start as usize..keyword.end as usize)
+      != Some(b"match")
+      || self.source.as_bytes().get(range.end as usize - 1) != Some(&b'}')
+    {
+      self.unsupported("match in this form", loc);
+      return;
+    }
+    // `[` would continue a previous statement that ends with an expression.
+    if after_open_statement {
+      self
+        .insertions
+        .push((keyword.start..keyword.start, ";".into()));
+    }
+    self.blank(keyword.clone());
+    self.write(keyword.start, "[");
+    let Ok(()) = self.expression(&m.arg);
+    // `(x) {` -> `(x),`
+    let len = self.bytes.len() as u32;
+    let mut at = self.end(m.arg.loc());
+    let open = loop {
+      match self.next_significant(at, len) {
+        Some(next) if self.bytes[next as usize] == b')' => at = next + 1,
+        Some(next) if self.bytes[next as usize] == b'{' => break next,
+        _ => {
+          self.unsupported("match in this form", loc);
+          return;
+        },
+      }
+    };
+    self.write(open, ",");
+    for case in m.cases.iter() {
+      if self.error.is_some() {
+        return;
+      }
+      if statement && !case.body.is_block() {
+        self.unsupported("match statement cases without a block", &case.loc);
+        return;
+      }
+      let pattern = self.range(case.pattern.loc());
+      // A leading `|` before the first alternative.
+      let mut pattern_start = pattern.start;
+      if let Some(bar) = self.prev_significant(pattern.start) {
+        if self.source.as_bytes()[bar as usize] == b'|' && bar > open {
+          self.blank(bar..bar + 1);
+          pattern_start = bar;
+        }
+      }
+      self
+        .insertions
+        .push((pattern_start..pattern_start, "(".into()));
+      if self.match_pattern(&case.pattern, true).is_err() {
+        self.unsupported("match patterns in this form", case.pattern.loc());
+        return;
+      }
+      let body = self.range(case.body.body_loc());
+      let after_pattern = match &case.guard {
+        Some(guard) => self.end(guard.loc()),
+        None => pattern.end,
+      };
+      // The guard's location excludes its parentheses.
+      let mut after_pattern = after_pattern;
+      while let Some(next) = self.next_significant(after_pattern, body.start) {
+        if self.source.as_bytes()[next as usize] != b')' {
+          break;
+        }
+        after_pattern = next + 1;
+      }
+      let Some(arrow) = self.find_token(after_pattern, body.start, "=>") else {
+        self.unsupported("match in this form", &case.loc);
+        return;
+      };
+      match &case.guard {
+        Some(guard) => {
+          let Some(if_kw) = self.find_token(pattern.end, self.start(guard.loc()), "if") else {
+            self.unsupported("match in this form", &case.loc);
+            return;
+          };
+          self.blank(if_kw..if_kw + 2);
+          let Ok(()) = self.expression(guard);
+          if statement {
+            // `P if (g) => {...}` -> `(P)=>{ if (g)    {...}}`
+            self
+              .insertions
+              .push((pattern.end..pattern.end, ")=>{".into()));
+            self.write(if_kw, "if");
+            self.blank(arrow..arrow + 2);
+          } else {
+            // `P if (g) => e` -> `(P)=>(   (g), e)`
+            self
+              .insertions
+              .push((pattern.end..pattern.end, ")=>(".into()));
+            self.write(arrow, ", ");
+          }
+        },
+        None => {
+          self.insertions.push((pattern.end..pattern.end, ")".into()));
+          if !statement {
+            self.insertions.push((arrow + 2..arrow + 2, "(".into()));
+          }
+        },
+      }
+      case.body.visit(self);
+      let close = match (&case.guard, statement) {
+        (Some(_), true) => "}",
+        (_, false) => ")",
+        (None, true) => "",
+      };
+      let len = self.bytes.len() as u32;
+      let comma = self
+        .next_significant(body.end, len)
+        .is_some_and(|i| self.bytes[i as usize] == b',');
+      let text = format!("{close}{}", if comma { "" } else { "," });
+      if !text.is_empty() {
+        self.insertions.push((body.end..body.end, text.into()));
+      }
+    }
+    self.write(range.end - 1, "]");
+    if statement {
+      self.insertions.push((range.end..range.end, ";".into()));
+    }
+  }
+
+  /// The offset of `token` as the next significant text after `from`
+  /// (before `limit`), if it is.
+  fn find_token(&self, from: u32, limit: u32, token: &str) -> Option<u32> {
+    let at = self.next_significant(from, limit)?;
+    self.source.as_bytes()[at as usize..]
+      .starts_with(token.as_bytes())
+      .then_some(at)
+  }
+
+  /// Rewrites a match pattern as a destructuring pattern (see
+  /// `convert_match`). `top`: the pattern is a whole case pattern (the
+  /// arrow's parameter list), where `as` and instance patterns may add a
+  /// parameter.
+  fn match_pattern(
+    &mut self,
+    pattern: &ast::match_pattern::MatchPattern<Loc, Loc>,
+    top: bool,
+  ) -> Result<(), ()> {
+    use ast::match_pattern::MatchPattern as P;
+    let range = self.range(pattern.loc());
+    match pattern {
+      P::WildcardPattern { .. } => {
+        if top {
+          self.blank(range);
+        } else {
+          self.insertions.push((range, "{}".into()));
+        }
+      },
+      P::NumberPattern { .. }
+      | P::BigIntPattern { .. }
+      | P::StringPattern { .. }
+      | P::BooleanPattern { .. }
+      | P::NullPattern { .. }
+      | P::UnaryPattern { .. }
+      | P::IdentifierPattern { .. }
+      | P::MemberPattern { .. } => {
+        self
+          .insertions
+          .push((range.start..range.start, "{}=".into()));
+      },
+      P::BindingPattern { inner, .. } => {
+        let id = self.start(&inner.id.loc);
+        self.blank(range.start..id);
+      },
+      P::ObjectPattern { inner, .. } => self.match_object(inner)?,
+      P::ArrayPattern { inner, .. } => {
+        for element in inner.elements.iter() {
+          self.match_pattern(&element.pattern, false)?;
+        }
+        if let Some(rest) = &inner.rest {
+          self.match_rest(rest);
+        }
+      },
+      P::OrPattern { inner, .. } => {
+        if !inner.patterns.iter().all(is_constant_pattern) {
+          return Err(());
+        }
+        // A leading `|` is part of the pattern.
+        if self.source.as_bytes()[range.start as usize] == b'|' {
+          self.blank(range.start..range.start + 1);
+        }
+        self
+          .insertions
+          .push((range.start..range.start, "{}=(".into()));
+        for pair in inner.patterns.windows(2) {
+          let from = self.end(pair[0].loc());
+          let to = self.start(pair[1].loc());
+          let bar = self.find_token(from, to, "|").ok_or(())?;
+          self.write(bar, ",");
+        }
+        self.insertions.push((range.end..range.end, ")".into()));
+      },
+      P::AsPattern { inner, .. } if top => {
+        self.match_pattern(&inner.pattern, true)?;
+        let from = self.end(inner.pattern.loc());
+        let as_kw = self.find_token(from, range.end, "as").ok_or(())?;
+        self.write(as_kw, ", ");
+        if let ast::match_pattern::as_pattern::Target::Binding { pattern, .. } = &inner.target {
+          let id = self.start(&pattern.id.loc);
+          let kind = self.next_significant(as_kw + 2, id).ok_or(())?;
+          self.blank(kind..id);
+        }
+      },
+      P::InstancePattern { inner, .. } if top => {
+        use ast::match_pattern::InstancePatternConstructor as C;
+        let constructor = match &inner.constructor {
+          C::IdentifierConstructor(ident) => self.range(&ident.loc),
+          C::MemberConstructor(member) => self.range(&member.loc),
+        };
+        self
+          .insertions
+          .push((constructor.start..constructor.start, "{}=".into()));
+        self
+          .insertions
+          .push((constructor.end..constructor.end, ",".into()));
+        self.match_object(&inner.properties.1)?;
+      },
+      P::AsPattern { .. } | P::InstancePattern { .. } => return Err(()),
+    }
+    Ok(())
+  }
+
+  fn match_object(
+    &mut self,
+    object: &ast::match_pattern::ObjectPattern<Loc, Loc>,
+  ) -> Result<(), ()> {
+    use ast::match_pattern::object_pattern::Property;
+    for property in object.properties.iter() {
+      match property {
+        Property::Valid { property, .. } => self.match_pattern(&property.pattern, false)?,
+        Property::InvalidShorthand { .. } => return Err(()),
+      }
+    }
+    if let Some(rest) = &object.rest {
+      self.match_rest(rest);
+    }
+    Ok(())
+  }
+
+  /// `...const rest` -> `...rest`; a bare `...` is blanked.
+  fn match_rest(&mut self, rest: &ast::match_pattern::RestPattern<Loc, Loc>) {
+    let range = self.range(&rest.loc);
+    match &rest.argument {
+      Some((_, binding)) => {
+        let id = self.start(&binding.id.loc);
+        self.blank(range.start + 3..id);
+      },
+      None => self.blank(range),
+    }
+  }
+
   /// SWC reads arrow parameters as expressions and converts them, which
   /// spans them differently from function parameters: an object or array
   /// pattern does not cover its annotation, a name with an annotation and a
@@ -1559,6 +1887,23 @@ fn object_key_loc(key: &ast::expression::object::Key<Loc, Loc>) -> &Loc {
     Key::PrivateName(name) => &name.loc,
     Key::Computed(computed) => &computed.loc,
   }
+}
+
+/// Whether a match pattern is a constant (a literal or a reference), with no
+/// bindings.
+fn is_constant_pattern(pattern: &ast::match_pattern::MatchPattern<Loc, Loc>) -> bool {
+  use ast::match_pattern::MatchPattern as P;
+  matches!(
+    pattern,
+    P::NumberPattern { .. }
+      | P::BigIntPattern { .. }
+      | P::StringPattern { .. }
+      | P::BooleanPattern { .. }
+      | P::NullPattern { .. }
+      | P::UnaryPattern { .. }
+      | P::IdentifierPattern { .. }
+      | P::MemberPattern { .. }
+  )
 }
 
 /// Whether a statement is Flow-only and blanked whole.
@@ -1693,5 +2038,38 @@ mod tests {
     assert_eq!(map.original(0), 0);
     assert_eq!(map.original(9), 5);
     assert_eq!(map.original(hook.text.len() as u32), 34);
+  }
+
+  #[test]
+  fn rewrites_match_as_arrows_with_the_case_bindings() {
+    let out = |source: &str| to_javascript(source).unwrap().text;
+    assert_eq!(
+      out("const v = match (x) { 1 => 'a', _ => 'b' };"),
+      "const v = [     (x) , ({}=1) =>( 'a'), ( ) =>( 'b'), ];"
+    );
+    assert_eq!(
+      out("const v = match (x) { {k: const v} if (v > 1) => v, [const a, ...const r] => a };"),
+      "const v = [     (x) , ({k:       v})=>(    (v > 1) ,  v), ([      a, ...      r]) =>( a), ];"
+    );
+    assert_eq!(
+      out("const v = match (x) { | A.B | 'c' => 1 };"),
+      "const v = [     (x) , ({}=(  A.B , 'c')) =>( 1), ];"
+    );
+    assert_eq!(
+      out("match (x) {\n  1 => { f(); }\n  const y if (y) => { g(y); }\n}"),
+      "[     (x) ,\n  ({}=1) => { f(); },\n  (      y)=>{ if (y)    { g(y); }},\n];"
+    );
+    // A match statement after a statement that could continue.
+    assert_eq!(
+      out("a\nmatch (x) { _ => {} }"),
+      "a\n;[     (x) , ( ) => {}, ];"
+    );
+    let map = to_javascript("const v = match (x) { 1 => 'a' };")
+      .unwrap()
+      .map
+      .unwrap();
+    // `x` keeps its offset; `'a'` comes after the inserted `{}=` and `(`.
+    assert_eq!(map.original(17), 17);
+    assert_eq!(map.original(33), 27);
   }
 }

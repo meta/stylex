@@ -558,13 +558,19 @@ mod flow_ambiguity_tests {
         "{source}: Flow input read as comparisons"
       );
       let js = first_expr(source, Dialect::JavaScript).expect(source);
-      assert!(matches!(js, ir::Expr::Bin(_) | ir::Expr::Seq(_)), "{source}");
+      assert!(
+        matches!(js, ir::Expr::Bin(_) | ir::Expr::Seq(_)),
+        "{source}"
+      );
     }
     assert!(matches!(
       first_expr("f<T>`x`;", Dialect::Flow),
       Some(ir::Expr::TaggedTpl(_))
     ));
-    assert!(parse("const v = stylex.create<T>({root: {color: 'red'}}).root;", Dialect::Flow));
+    assert!(parse(
+      "const v = stylex.create<T>({root: {color: 'red'}}).root;",
+      Dialect::Flow
+    ));
     assert!(parse("a < b; c > d;", Dialect::Flow));
   }
 }

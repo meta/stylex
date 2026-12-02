@@ -93,6 +93,8 @@ fn main() {
           *outcomes
             .entry(if out.map.is_some() {
               "ok (offset map)".into()
+            } else if out.text == source {
+              "ok (no Flow syntax)".into()
             } else {
               "ok".into()
             })
