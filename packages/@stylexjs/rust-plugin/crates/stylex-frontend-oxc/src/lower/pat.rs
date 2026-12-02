@@ -53,13 +53,12 @@ impl Lowerer<'_> {
         if ctx == PatCtx::Arrow {
           if let Some(ann) = type_ann_oxc {
             ident.span = self.span_of(id.span.start, ann.span.end);
-          } else if optional {
-            if let Some(q) = self
+          } else if optional
+            && let Some(q) = self
               .token_after(id.span.end)
               .filter(|t| self.token_text(t) == "?")
-            {
-              ident.span = self.span_of(id.span.start, q.end());
-            }
+          {
+            ident.span = self.span_of(id.span.start, q.end());
           }
         }
         ir::Pat::Ident(ir::BindingIdent {

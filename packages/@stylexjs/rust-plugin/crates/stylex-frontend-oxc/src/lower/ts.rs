@@ -667,16 +667,16 @@ impl Lowerer<'_> {
 
   pub(crate) fn lower_ts_as(&mut self, expr: &ast::TSAsExpression<'_>) -> LResult<ir::Expr> {
     let inner = self.lower_box_expr(&expr.expression)?;
-    if let T::TSTypeReference(reference) = &expr.type_annotation {
-      if let ast::TSTypeName::IdentifierReference(id) = &reference.type_name {
-        if id.name == "const" && reference.type_arguments.is_none() && self.text(id.span) == "const"
-        {
-          return Ok(ir::Expr::TsConstAssertion(ir::TsConstAssertion {
-            span: self.span(expr.span),
-            expr: inner,
-          }));
-        }
-      }
+    if let T::TSTypeReference(reference) = &expr.type_annotation
+      && let ast::TSTypeName::IdentifierReference(id) = &reference.type_name
+      && id.name == "const"
+      && reference.type_arguments.is_none()
+      && self.text(id.span) == "const"
+    {
+      return Ok(ir::Expr::TsConstAssertion(ir::TsConstAssertion {
+        span: self.span(expr.span),
+        expr: inner,
+      }));
     }
     Ok(ir::Expr::TsAs(ir::TsAsExpr {
       span: self.span(expr.span),
@@ -707,13 +707,12 @@ impl Lowerer<'_> {
       type_params: None,
       ..
     }) = &*type_ann
+      && &*id.sym == "const"
     {
-      if &*id.sym == "const" {
-        return Ok(ir::Expr::TsConstAssertion(ir::TsConstAssertion {
-          span: self.span(expr.span),
-          expr: inner,
-        }));
-      }
+      return Ok(ir::Expr::TsConstAssertion(ir::TsConstAssertion {
+        span: self.span(expr.span),
+        expr: inner,
+      }));
     }
     Ok(ir::Expr::TsTypeAssertion(ir::TsTypeAssertion {
       span: self.span(expr.span),
