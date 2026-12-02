@@ -5,16 +5,15 @@
 `c605c112`). With it, comb compiles StyleX modules with this compiler
 (`stylex_swc_plugin::transform_source_with_resolver`) on the oxc front end instead of
 `oj_stylex`. `oj_stylex` stays the default, and its `assemble` still writes the stylesheet.
-A second feature, `stylex-rust-oxc`, does the same with this compiler's oxc-only build
-(`default-features = false, features = ["frontend-oxc"]`), which links no SWC parser,
-resolver, codegen or transforms.
+`stylex-rust-oxc` is the same feature under its earlier name. The compiler parses with oxc
+only and links no SWC parser, resolver, codegen or transforms.
 
 ## What maps
 
 - Options. The plugin's babel-plugin options (with `@stylexjs/unplugin`'s defaults, paths
   joined to the app root, `dev` from the build) go to this compiler as they are, plus
   `sourceMaps` and `__frontEnd`. `__frontEnd` is `oxc` unless the plugin's compiler options set
-  it to `"swc"` (refused in the oxc-only build). The plugin takes it out of the options
+  it to `"swc"`, which the compiler refuses (its SWC front end was removed). The plugin takes it out of the options
   `oj_stylex` sees, since `oj_stylex` refuses unknown options.
 - Module resolution. comb compiles in a virtual namespace (`/r0/…/r31/<module id>`) and reads
   files through an `FsProvider`. The feature implements `ImportResolver` with `oj_stylex`'s

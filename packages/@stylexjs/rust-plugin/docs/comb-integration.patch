@@ -38,15 +38,15 @@ index 958cfd3..924cef2 100644
  tokio = { version = "1", features = ["fs"] }
 +# The StyleX Rust compiler (facebook/stylex `packages/@stylexjs/rust-plugin`), for the
 +# `stylex-rust` feature. LOCAL ONLY: a path on this machine until it is published.
-+stylex_rust_compiler = { path = "../../../../stylex/packages/@stylexjs/rust-plugin", optional = true, default-features = false, features = ["frontend-oxc"] }
++stylex_rust_compiler = { path = "../../../../stylex/packages/@stylexjs/rust-plugin", optional = true, default-features = false }
 +
 +[features]
 +# Compile modules with the StyleX Rust compiler on its oxc front end instead of `oj_stylex`
-+# (`src/rust.rs`). The stylesheet is still `oj_stylex`'s. Its default build: both front ends, so
-+# `__frontEnd: "swc"` works and Flow and raw-JSX-text files fall back to the SWC parser.
-+stylex-rust = ["stylex-rust-oxc", "stylex_rust_compiler/frontend-swc"]
-+# The same with the compiler's oxc-only build: it links no SWC parser, resolver, codegen or
-+# transforms. Files the oxc front end hands to SWC (Flow, raw brackets in JSX text) fail.
++# (`src/rust.rs`). The stylesheet is still `oj_stylex`'s. The compiler parses with oxc only
++# (its SWC front end was removed); Flow syntax oxc cannot read fails.
++stylex-rust = ["stylex-rust-oxc"]
++# The same feature under its earlier name: the compiler links no SWC parser, resolver,
++# codegen or transforms.
 +stylex-rust-oxc = ["dep:stylex_rust_compiler"]
  
  # `../clippy.toml` lists ambient access; it is denied only in cached code (`comb_plan/tests/purity.rs`).

@@ -8,7 +8,7 @@ use stylex_oxc_ast::{
   clone_keep,
   ctxt::is_dummy,
   reference_of_id,
-  span::{GetSpan, Span},
+  span::Span,
   visit::walk_mut,
 };
 

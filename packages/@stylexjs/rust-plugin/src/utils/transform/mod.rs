@@ -553,7 +553,7 @@ fn transform_on_stack<'a>(
     let maps = options.bool_option("sourceMaps", false);
 
     let started = std::time::Instant::now();
-    let text: &str = allocator.alloc_str(source);
+    let text: &str = allocator.alloc_str(&text_to_parse(source, dialect));
     let parsed = crate::utils::parser::parse(allocator, text, dialect, source_type)?;
     let mut program = parsed.program;
     let resolved_source_type = match parsed.source_type {
@@ -680,6 +680,15 @@ fn transform_on_stack<'a>(
         warnings: core_warnings,
         source_map,
     })
+}
+
+/// The text oxc parses for `source`: the hook for a front end that rewrites
+/// the input first (Flow, whose types oxc cannot read). The emitter splices its
+/// edits into `source` at the parse's byte offsets, so a rewrite must keep the
+/// offset of every byte the compiler can change or copy (Flow types blanked to
+/// whitespace of the same length, for example). Today the text is `source`.
+fn text_to_parse(source: &str, _dialect: Dialect) -> std::borrow::Cow<'_, str> {
+    std::borrow::Cow::Borrowed(source)
 }
 
 /// When the emitter reparses its output to check it reproduces the compiled

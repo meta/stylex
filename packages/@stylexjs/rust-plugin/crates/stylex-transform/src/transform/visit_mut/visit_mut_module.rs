@@ -17,9 +17,9 @@ use stylex_oxc_ast::{
     UnaryOperator, UpdateExpression, VariableDeclaration, VariableDeclarationKind,
     VariableDeclarator,
   },
-  span::{GetSpan, Span},
+  span::Span,
   syntax::scope::ScopeFlags,
-  visit::{Visit, VisitMut, walk},
+  visit::{Visit, walk},
 };
 use stylex_state::state_writers::{fill_call_positions, fill_top_level_expressions};
 

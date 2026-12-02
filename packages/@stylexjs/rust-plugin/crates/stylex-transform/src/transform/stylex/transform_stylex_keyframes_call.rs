@@ -7,7 +7,6 @@ use stylex_macros::stylex_panic;
 use stylex_oxc_ast::{
   AstBuilder,
   ast::{Expression as Expr, VariableDeclarator as VarDeclarator},
-  span::GetSpan,
 };
 
 use crate::{

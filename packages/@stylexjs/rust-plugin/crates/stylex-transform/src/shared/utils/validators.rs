@@ -715,19 +715,6 @@ fn or_refuse_unexported<'a>(
   }
 }
 
-/// SWC's `Expr::Lit`.
-fn is_lit(expr: &Expr<'_>) -> bool {
-  matches!(
-    expr,
-    Expr::StringLiteral(_)
-      | Expr::NumericLiteral(_)
-      | Expr::BigIntLiteral(_)
-      | Expr::BooleanLiteral(_)
-      | Expr::NullLiteral(_)
-      | Expr::RegExpLiteral(_)
-  )
-}
-
 /// Refuses a dynamic style function whose parameters are not all plain names. SWC held a
 /// defaulted parameter as `Pat::Assign` and a rest parameter as `Pat::Rest`, so both refuse.
 pub(crate) fn validate_dynamic_style_params<'a>(

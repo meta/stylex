@@ -107,24 +107,6 @@ pub(crate) fn parse<'a>(
     })
 }
 
-/// Parses code the compiler printed (no input bounds or early errors).
-pub(crate) fn parse_printed<'a>(
-    allocator: &'a Allocator,
-    source: &'a str,
-    dialect: Dialect,
-    source_type: SourceType,
-) -> Result<ParsedProgram<'a>> {
-    stacker::maybe_grow(PARSER_STACK_RED_ZONE, PARSER_STACK_SIZE, || {
-        stylex_frontend_oxc::parse_printed_program(
-            allocator,
-            source,
-            dialect,
-            source_type.front_end(),
-        )
-        .map_err(parse_failure)
-    })
-}
-
 /// The values of the `parser` option this build accepts, default first.
 pub(crate) const PARSERS: &[&str] = &["oxc"];
 
