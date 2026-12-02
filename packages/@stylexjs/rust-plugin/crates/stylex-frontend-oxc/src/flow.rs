@@ -80,10 +80,60 @@ pub struct FlowFacts {
   /// (SWC reads arrow parameters as expressions first). Name range and the
   /// end SWC gives it.
   pub name_spans: Vec<(u32, u32, u32)>,
+  /// Type syntax the lowering keeps in the IR as opaque types (a type
+  /// reference named by the original text, see `lower::flow_types`), where
+  /// the SWC Flow parser keeps a type: annotations on bindings.
+  pub annotations: Vec<AnnotationFact>,
+  /// Return annotations (with any `%checks`): the end of the parameter list
+  /// and the annotation from its colon.
+  pub returns: Vec<(u32, Range<u32>)>,
+  /// Type parameters of functions and arrows (keyed by the start of the
+  /// parameter list) and of classes (keyed by the class start): `<...>`.
+  pub type_params: Vec<(u32, Range<u32>)>,
+  /// Type arguments of calls, `new`, tagged templates and JSX elements:
+  /// `<...>`, sorted by start.
+  pub type_args: Vec<Range<u32>>,
+  /// Casts: `x as T`, `x as const`, `x satisfies T`, `(x: T)`.
+  pub casts: Vec<CastFact>,
+  /// Class property annotations, keyed by the start of the key.
+  pub property_annotations: Vec<(u32, Range<u32>)>,
   /// Component declarations, rewritten as functions with one parameter per
   /// prop. The lowering gathers the props into one object pattern, as the
   /// SWC Flow parser does.
   pub components: Vec<ComponentFact>,
+}
+
+/// A binding's annotation or `?`.
+#[derive(Debug, Clone)]
+pub struct AnnotationFact {
+  /// The binding as the JavaScript spans it.
+  pub start: u32,
+  pub end: u32,
+  /// The annotation, from its colon.
+  pub annotation: Option<Range<u32>>,
+  pub optional: bool,
+}
+
+/// What a cast is written as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastKind {
+  /// `x as T`, and `(x: T)` (the SWC Flow parser reads both as `as`).
+  As,
+  AsConst,
+  Satisfies,
+}
+
+/// A Flow cast.
+#[derive(Debug, Clone)]
+pub struct CastFact {
+  /// The operand as the JavaScript spans it (with its parentheses).
+  pub start: u32,
+  pub end: u32,
+  pub kind: CastKind,
+  /// The type (or `const`).
+  pub ty: Range<u32>,
+  /// The end of the cast.
+  pub cast_end: u32,
 }
 
 /// A Flow component declaration.
@@ -139,6 +189,21 @@ impl FlowFacts {
       .map(|s| s.extended)
       .max()
       .unwrap_or(end)
+  }
+
+  /// The annotation fact of the binding spanning `start..end`.
+  pub fn annotation(&self, start: u32, end: u32) -> Option<&AnnotationFact> {
+    let index = self
+      .annotations
+      .binary_search_by_key(&(start, end), |a| (a.start, a.end))
+      .ok()?;
+    Some(&self.annotations[index])
+  }
+
+  /// The entry keyed by `key` in a sorted keyed list.
+  pub fn keyed(list: &[(u32, Range<u32>)], key: u32) -> Option<Range<u32>> {
+    let index = list.binary_search_by_key(&key, |e| e.0).ok()?;
+    Some(list[index].1.clone())
   }
 
   /// The component declaration starting at `start`, if any.
@@ -259,6 +324,13 @@ pub enum FlowError {
     start: u32,
     end: u32,
   },
+  /// Input Flow's parser accepts and the SWC Flow parser rejects, with
+  /// SWC's message.
+  Invalid {
+    message: &'static str,
+    start: u32,
+    end: u32,
+  },
 }
 
 impl FlowError {
@@ -268,14 +340,15 @@ impl FlowError {
       FlowError::Unsupported { what, .. } => {
         format!("Flow {what} is not supported by the oxc front end")
       },
+      FlowError::Invalid { message, .. } => (*message).to_owned(),
     }
   }
 
   pub fn range(&self) -> (u32, u32) {
     match self {
-      FlowError::Parse { start, end, .. } | FlowError::Unsupported { start, end, .. } => {
-        (*start, *end)
-      },
+      FlowError::Parse { start, end, .. }
+      | FlowError::Unsupported { start, end, .. }
+      | FlowError::Invalid { start, end, .. } => (*start, *end),
     }
   }
 }
@@ -393,6 +466,7 @@ pub fn to_javascript(source: &str) -> Result<FlowSource, FlowError> {
     prev_continues: false,
     in_list: false,
     in_param: false,
+    class_start: None,
   };
   let Ok(()) = blanker.program(&program);
   if let Some(error) = blanker.error {
@@ -419,6 +493,8 @@ struct Blanker<'a> {
   in_list: bool,
   /// Whether the pattern being visited is a function parameter.
   in_param: bool,
+  /// The start of the class being visited, for its type parameters.
+  class_start: Option<u32>,
 }
 
 type R = Result<(), Infallible>;
@@ -434,6 +510,17 @@ impl Blanker<'_> {
 
   fn range(&self, loc: &Loc) -> Range<u32> {
     self.start(loc)..self.end(loc)
+  }
+
+  /// Input the SWC Flow parser rejects with `message` (at `range`).
+  fn invalid(&mut self, message: &'static str, range: Range<u32>) {
+    if self.error.is_none() {
+      self.error = Some(FlowError::Invalid {
+        message,
+        start: range.start,
+        end: range.end,
+      });
+    }
   }
 
   fn unsupported(&mut self, what: &'static str, loc: &Loc) {
@@ -628,7 +715,7 @@ impl Blanker<'_> {
   /// Blanks `as T`, `as const` or `satisfies T` after `operand` up to the
   /// end of `whole`. The operand's location excludes any parentheses around
   /// it, so the operator is found after them.
-  fn blank_postfix_operator(&mut self, operand: &Loc, whole: &Loc) {
+  fn blank_postfix_operator(&mut self, operand: &Loc, whole: &Loc, kind: CastKind, ty: Range<u32>) {
     let end = self.end(whole);
     let mut start = self.start(operand);
     let mut at = self.end(operand);
@@ -648,6 +735,13 @@ impl Blanker<'_> {
           start,
           end: operand_end,
           extended: end,
+        });
+        self.facts.casts.push(CastFact {
+          start,
+          end: operand_end,
+          kind,
+          ty,
+          cast_end: end,
         });
         return;
       }
@@ -774,6 +868,15 @@ impl Blanker<'_> {
     facts.prefixes.dedup_by_key(|p| p.0);
     facts.name_spans.sort_unstable();
     facts.components.sort_unstable_by_key(|c| c.start);
+    facts.annotations.sort_unstable_by_key(|a| (a.start, a.end));
+    facts.annotations.dedup_by_key(|a| (a.start, a.end));
+    facts.returns.sort_unstable_by_key(|r| r.0);
+    facts.type_params.sort_unstable_by_key(|t| t.0);
+    facts.type_args.sort_unstable_by_key(|t| t.start);
+    facts
+      .casts
+      .sort_unstable_by_key(|c| (c.start, c.end, c.cast_end));
+    facts.property_annotations.sort_unstable_by_key(|p| p.0);
     let text = String::from_utf8(bytes).map_err(|_| FlowError::Parse {
       message: "the rewritten Flow input is not UTF-8".into(),
       start: 0,
@@ -824,6 +927,22 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
 
   fn normalize_type(type_: &'ast Loc) -> &'ast Loc {
     type_
+  }
+
+  fn for_in_left_declaration(
+    &mut self,
+    left: &'ast (Loc, ast::statement::VariableDeclaration<Loc, Loc>),
+  ) -> R {
+    self.annotated_loop_head(&left.1);
+    ast_visitor::for_in_left_declaration_default(self, left)
+  }
+
+  fn for_of_left_declaration(
+    &mut self,
+    left: &'ast (Loc, ast::statement::VariableDeclaration<Loc, Loc>),
+  ) -> R {
+    self.annotated_loop_head(&left.1);
+    ast_visitor::for_of_left_declaration_default(self, left)
   }
 
   fn statement_list(&mut self, stmts: &'ast [ast::statement::Statement<Loc, Loc>]) -> R {
@@ -902,21 +1021,50 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
 
   fn type_params(
     &mut self,
-    _kind: &TypeParamsContext,
+    kind: &TypeParamsContext,
     tparams: &'ast ast::types::TypeParams<Loc, Loc>,
   ) -> R {
-    self.blank_loc(&tparams.loc);
+    let range = self.range(&tparams.loc);
+    self.blank(range.clone());
+    let len = self.bytes.len() as u32;
+    match kind {
+      // Keyed by the parameter list that follows.
+      TypeParamsContext::Function | TypeParamsContext::ComponentDeclaration => {
+        if let Some(open) = self.next_significant(range.end, len) {
+          self.facts.type_params.push((open, range));
+        }
+      },
+      TypeParamsContext::Class => {
+        if let Some(class) = self.class_start {
+          self.facts.type_params.push((class, range));
+        }
+      },
+      _ => {},
+    }
     Ok(())
   }
 
   fn type_args(&mut self, targs: &'ast ast::types::TypeArgs<Loc, Loc>) -> R {
-    self.blank_loc(&targs.loc);
+    // `extends B<T>`: SWC keeps them as the class's super type arguments.
+    let range = self.range(&targs.loc);
+    self.blank(range.clone());
+    self.facts.type_args.push(range);
     Ok(())
   }
 
   fn call_type_args(&mut self, targs: &'ast ast::expression::CallTypeArgs<Loc, Loc>) -> R {
-    self.blank_loc(&targs.loc);
+    let range = self.range(&targs.loc);
+    self.blank(range.clone());
+    self.facts.type_args.push(range);
     Ok(())
+  }
+
+  fn class_(&mut self, loc: &'ast Loc, cls: &'ast ast::class::Class<Loc, Loc>) -> R {
+    let start = self.start(loc);
+    let saved = self.class_start.replace(start);
+    let result = ast_visitor::class_default(self, loc, cls);
+    self.class_start = saved;
+    result
   }
 
   fn predicate(&mut self, pred: &'ast ast::types::Predicate<Loc, Loc>) -> R {
@@ -989,14 +1137,29 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
         return Ok(());
       }
     }
-    if function.predicate.is_some() {
+    let params_end = self.end(&function.params.loc);
+    let mut annotation: Option<Range<u32>> = match &function.return_ {
+      ast::function::ReturnAnnot::Missing(_) => None,
+      ast::function::ReturnAnnot::Available(annot) => Some(self.range(&annot.loc)),
+      ast::function::ReturnAnnot::TypeGuard(guard) => Some(self.range(&guard.loc)),
+    };
+    if let Some(pred) = &function.predicate {
       // `function f(x): %checks {` has no return annotation, so the colon is
       // left between the parameters and the predicate.
-      let params_end = self.end(&function.params.loc);
-      if let Some(pred) = &function.predicate {
-        let pred_start = self.start(&pred.loc);
-        self.blank_next_if(params_end, pred_start, b':');
+      let pred = self.range(&pred.loc);
+      if annotation.is_none() {
+        if let Some(colon) = self.next_significant(params_end, pred.start) {
+          if self.bytes[colon as usize] == b':' {
+            self.blank(colon..colon + 1);
+            annotation = Some(colon..pred.end);
+          }
+        }
+      } else if let Some(range) = &mut annotation {
+        range.end = range.end.max(pred.end);
       }
+    }
+    if let Some(range) = annotation {
+      self.facts.returns.push((params_end, range));
     }
     ast_visitor::function_default(self, loc, function)
   }
@@ -1008,8 +1171,23 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
     let _ = loc;
     self.expression(&expr.expression)?;
     let from = self.start(&expr.annot.loc);
-    let to = self.end(expr.annot.annotation.loc());
-    self.blank(from..to);
+    let ty = self.range(expr.annot.annotation.loc());
+    // The operand with any parentheses of its own: from the first byte
+    // after the cast's `(` to the last before the colon.
+    let open = self.start(loc);
+    if let (Some(start), Some(last)) = (
+      self.next_significant(open + 1, from),
+      self.prev_significant(from),
+    ) {
+      self.facts.casts.push(CastFact {
+        start,
+        end: last + 1,
+        kind: CastKind::As,
+        ty: ty.clone(),
+        cast_end: ty.end,
+      });
+    }
+    self.blank(from..ty.end);
     Ok(())
   }
 
@@ -1019,7 +1197,8 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
     expr: &'ast ast::expression::AsExpression<Loc, Loc>,
   ) -> R {
     self.expression(&expr.expression)?;
-    self.blank_postfix_operator(expr.expression.loc(), loc);
+    let ty = self.range(expr.annot.annotation.loc());
+    self.blank_postfix_operator(expr.expression.loc(), loc, CastKind::As, ty);
     Ok(())
   }
 
@@ -1029,7 +1208,8 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
     expr: &'ast ast::expression::AsConstExpression<Loc, Loc>,
   ) -> R {
     self.expression(&expr.expression)?;
-    self.blank_postfix_operator(expr.expression.loc(), loc);
+    let end = self.end(loc);
+    self.blank_postfix_operator(expr.expression.loc(), loc, CastKind::AsConst, end - 5..end);
     Ok(())
   }
 
@@ -1039,7 +1219,8 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
     expr: &'ast ast::expression::TSSatisfies<Loc, Loc>,
   ) -> R {
     self.expression(&expr.expression)?;
-    self.blank_postfix_operator(expr.expression.loc(), loc);
+    let ty = self.range(expr.annot.annotation.loc());
+    self.blank_postfix_operator(expr.expression.loc(), loc, CastKind::Satisfies, ty);
     Ok(())
   }
 
@@ -1090,6 +1271,11 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       self.unsupported("TypeScript class members", &prop.loc);
       return Ok(());
     }
+    if let ast::types::AnnotationOrHint::Available(annot) = &prop.annot {
+      let key = self.start(object_key_loc(&prop.key));
+      let range = self.range(&annot.loc);
+      self.facts.property_annotations.push((key, range));
+    }
     ast_visitor::class_property_default(self, prop)
   }
 
@@ -1107,6 +1293,11 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
     if prop.ts_accessibility.is_some() || prop.override_ || prop.definite {
       self.unsupported("TypeScript class members", &prop.loc);
       return Ok(());
+    }
+    if let ast::types::AnnotationOrHint::Available(annot) = &prop.annot {
+      let key = self.start(&prop.key.loc);
+      let range = self.range(&annot.loc);
+      self.facts.property_annotations.push((key, range));
     }
     ast_visitor::class_private_field_default(self, prop)
   }
@@ -1420,12 +1611,28 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
             }
           }
           self.binding_suffix(start, suffix_start, range.end, in_param);
+          let end = self
+            .prev_significant(suffix_start)
+            .map_or(suffix_start, |i| i + 1);
+          self.facts.annotations.push(AnnotationFact {
+            start,
+            end,
+            annotation: Some(range),
+            optional,
+          });
         },
         ast::types::AnnotationOrHint::Missing(_) if optional => {
           let end = self.end(pattern.loc());
           if let Some(at) = self.prev_significant(end) {
             if self.source.as_bytes()[at as usize] == b'?' {
               self.binding_suffix(start, at, at + 1, in_param);
+              let end = self.prev_significant(at).map_or(at, |i| i + 1);
+              self.facts.annotations.push(AnnotationFact {
+                start,
+                end,
+                annotation: None,
+                optional: true,
+              });
             }
           }
         },
@@ -1485,6 +1692,28 @@ impl MatchBody for ast::statement::Statement<Loc, Loc> {
 }
 
 impl Blanker<'_> {
+  /// `for (const x: T of y)`: Flow's parser accepts an annotation on a loop
+  /// head's binding, the SWC Flow parser (like Babel) rejects it, with the
+  /// `for...of` message for `for...in` too.
+  fn annotated_loop_head(&mut self, decl: &ast::statement::VariableDeclaration<Loc, Loc>) {
+    for declarator in decl.declarations.iter() {
+      let annot = match &declarator.id {
+        ast::pattern::Pattern::Object { inner, .. } => &inner.annot,
+        ast::pattern::Pattern::Array { inner, .. } => &inner.annot,
+        ast::pattern::Pattern::Identifier { inner, .. } => &inner.annot,
+        ast::pattern::Pattern::Expression { .. } => continue,
+      };
+      if let ast::types::AnnotationOrHint::Available(annot) = annot {
+        let start = self.start(declarator.id.loc());
+        let end = self.end(&annot.loc);
+        self.invalid(
+          "The left-hand side of a 'for...of' statement cannot use a type annotation",
+          start..end,
+        );
+      }
+    }
+  }
+
   /// Rewrites a Flow `match` as an array of the argument and one arrow per
   /// case, with the case's bindings as the arrow's parameters, so every
   /// reference and binding keeps its scope:

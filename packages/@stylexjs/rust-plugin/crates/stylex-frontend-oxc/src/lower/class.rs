@@ -10,11 +10,21 @@ use super::{LResult, Lowerer};
 impl Lowerer<'_> {
   pub(crate) fn lower_class(&mut self, class: &ast::Class<'_>) -> LResult<ir::Class> {
     let decorators = self.lower_decorators(&class.decorators)?;
-    let type_params = self.lower_type_params_opt(class.type_parameters.as_deref())?;
+    let mut type_params = self.lower_type_params_opt(class.type_parameters.as_deref())?;
+    if let Some(flow) = self.flow
+      && type_params.is_none()
+    {
+      let key = self.original_offset(class.span.start);
+      type_params = crate::flow::FlowFacts::keyed(&flow.facts.type_params, key)
+        .map(|range| self.flow_type_params(&range));
+    }
     let (super_class, super_type_params) = match &class.heritage {
       Some(heritage) => (
         Some(self.lower_box_expr(&heritage.expression)?),
-        self.lower_type_args_opt(heritage.type_arguments.as_deref())?,
+        match self.lower_type_args_opt(heritage.type_arguments.as_deref())? {
+          Some(args) => Some(args),
+          None => self.flow_type_args_after(oxc_span::GetSpan::span(&heritage.expression).end),
+        },
       ),
       None => (None, None),
     };
@@ -207,7 +217,14 @@ impl Lowerer<'_> {
       Some(value) => Some(self.lower_box_expr(value)?),
       None => None,
     };
-    let type_ann = self.lower_type_ann_opt(prop.type_annotation.as_deref())?;
+    let mut type_ann = self.lower_type_ann_opt(prop.type_annotation.as_deref())?;
+    if let Some(flow) = self.flow
+      && type_ann.is_none()
+    {
+      let key = self.original_offset(oxc_span::GetSpan::span(&prop.key).start);
+      type_ann = crate::flow::FlowFacts::keyed(&flow.facts.property_annotations, key)
+        .map(|range| self.flow_type_ann(&range));
+    }
     if let ast::PropertyKey::PrivateIdentifier(id) = &prop.key {
       return Ok(ir::ClassMember::PrivateProp(ir::PrivateProp {
         span,

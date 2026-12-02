@@ -158,7 +158,10 @@ impl Lowerer<'_> {
       span: self.span(opening.span),
       attrs,
       self_closing: element.closing_element.is_none(),
-      type_args: self.lower_type_args_opt(opening.type_arguments.as_deref())?,
+      type_args: match self.lower_type_args_opt(opening.type_arguments.as_deref())? {
+        Some(args) => Some(args),
+        None => self.flow_type_args_after(oxc_span::GetSpan::span(&opening.name).end),
+      },
     };
     let children = self.lower_jsx_children(&element.children)?;
     let closing = element

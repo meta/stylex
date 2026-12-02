@@ -38,10 +38,20 @@ impl Lowerer<'_> {
     optional: bool,
     ctx: PatCtx,
   ) -> LResult<ir::Pat> {
-    let type_ann = match type_ann_oxc {
+    let mut type_ann = match type_ann_oxc {
       Some(ann) => Some(Box::new(self.lower_type_ann(ann)?)),
       None => None,
     };
+    let mut optional = optional;
+    // Flow: the blanked annotation and `?`, as the SWC Flow parser keeps them.
+    if type_ann_oxc.is_none()
+      && !matches!(pattern, ast::BindingPattern::AssignmentPattern(_))
+      && let Some((annotation, flow_optional)) =
+        self.flow_annotation(oxc_span::GetSpan::span(pattern))
+    {
+      type_ann = annotation;
+      optional |= flow_optional;
+    }
     let start = oxc_span::GetSpan::span(pattern).start;
     let extended = type_ann_oxc
       .filter(|_| ctx != PatCtx::Plain)
@@ -113,14 +123,26 @@ impl Lowerer<'_> {
     rest: &ast::BindingRestElement<'_>,
     type_ann: Option<&ast::TSTypeAnnotation<'_>>,
   ) -> LResult<ir::RestPat> {
+    let mut arg = self.lower_binding_pattern(&rest.argument, None, false)?;
+    let mut type_ann = match type_ann {
+      Some(ann) => Some(Box::new(self.lower_type_ann(ann)?)),
+      None => None,
+    };
+    // Flow `...x: T`: the SWC Flow parser puts the annotation on the rest
+    // element, not on its argument.
+    if type_ann.is_none() && self.flow.is_some() {
+      type_ann = match &mut arg {
+        ir::Pat::Ident(ident) => ident.type_ann.take(),
+        ir::Pat::Object(object) => object.type_ann.take(),
+        ir::Pat::Array(array) => array.type_ann.take(),
+        _ => None,
+      };
+    }
     Ok(ir::RestPat {
       span: self.span(rest.span),
       dot3_token: self.span_of(rest.span.start, rest.span.start + 3),
-      arg: Box::new(self.lower_binding_pattern(&rest.argument, None, false)?),
-      type_ann: match type_ann {
-        Some(ann) => Some(Box::new(self.lower_type_ann(ann)?)),
-        None => None,
-      },
+      arg: Box::new(arg),
+      type_ann,
     })
   }
 

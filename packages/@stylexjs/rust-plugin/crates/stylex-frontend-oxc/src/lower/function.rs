@@ -98,8 +98,20 @@ impl Lowerer<'_> {
     {
       params = self.flow_component_params(params, component)?;
     }
-    let type_params = self.lower_type_params_opt(func.type_parameters.as_deref())?;
-    let return_type = self.lower_type_ann_opt(func.return_type.as_deref())?;
+    let mut type_params = self.lower_type_params_opt(func.type_parameters.as_deref())?;
+    let mut return_type = self.lower_type_ann_opt(func.return_type.as_deref())?;
+    if let Some(flow) = self.flow {
+      if type_params.is_none() {
+        let key = self.original_offset(func.params.span.start);
+        type_params = crate::flow::FlowFacts::keyed(&flow.facts.type_params, key)
+          .map(|range| self.flow_type_params(&range));
+      }
+      if return_type.is_none() {
+        let key = self.original_offset(func.params.span.end);
+        return_type = crate::flow::FlowFacts::keyed(&flow.facts.returns, key)
+          .map(|range| self.flow_type_ann(&range));
+      }
+    }
     let body = match &func.body {
       Some(body) => Some(self.lower_function_body(body)?),
       None => None,
@@ -264,7 +276,14 @@ impl Lowerer<'_> {
     &mut self,
     arrow: &ast::ArrowFunctionExpression<'_>,
   ) -> LResult<ir::ArrowExpr> {
-    let type_params = self.lower_type_params_opt(arrow.type_parameters.as_deref())?;
+    let mut type_params = self.lower_type_params_opt(arrow.type_parameters.as_deref())?;
+    if let Some(flow) = self.flow
+      && type_params.is_none()
+    {
+      let key = self.original_offset(arrow.params.span.start);
+      type_params = crate::flow::FlowFacts::keyed(&flow.facts.type_params, key)
+        .map(|range| self.flow_type_params(&range));
+    }
     // SWC reads `async <T>(...)` parameters with the function parameter
     // rules, other arrow parameters as converted parenthesized expressions.
     let ctx = if arrow.r#async && arrow.type_parameters.is_some() {
@@ -279,7 +298,14 @@ impl Lowerer<'_> {
     if let Some(rest) = &arrow.params.rest {
       params.push(ir::Pat::Rest(self.lower_rest_param_pat(rest, ctx)?));
     }
-    let return_type = self.lower_type_ann_opt(arrow.return_type.as_deref())?;
+    let mut return_type = self.lower_type_ann_opt(arrow.return_type.as_deref())?;
+    if let Some(flow) = self.flow
+      && return_type.is_none()
+    {
+      let key = self.original_offset(arrow.params.span.end);
+      return_type = crate::flow::FlowFacts::keyed(&flow.facts.returns, key)
+        .map(|range| self.flow_type_ann(&range));
+    }
     let body = match &arrow.body {
       ast::ArrowFunctionBody::FunctionBody(body) => {
         ir::ArrowFunctionBody::FunctionBody(self.lower_function_body(body)?)

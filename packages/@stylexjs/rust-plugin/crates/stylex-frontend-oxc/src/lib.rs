@@ -259,7 +259,7 @@ fn parse(
       checks,
       phases,
     ),
-    Err(error @ flow::FlowError::Unsupported { .. }) => {
+    Err(error @ (flow::FlowError::Unsupported { .. } | flow::FlowError::Invalid { .. })) => {
       let (start, end) = error.range();
       Err(ParseError {
         message: error.message(),

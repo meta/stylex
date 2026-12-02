@@ -111,6 +111,37 @@ impl Lowerer<'_> {
   /// Lowers `expr`. `chain` is true for the members and calls of an optional
   /// chain, which the IR wraps in `OptChainExpr` nodes.
   fn lower_expr_in(&mut self, expr: &E<'_>, chain: bool) -> LResult<ir::Expr> {
+    if self.flow.is_some() {
+      let span = expr.span();
+      if self.flow_has_cast(span) {
+        // Claim the casts first: a child with the same span stays bare.
+        let mut placeholder = std::mem::take(&mut self.flow_casts_done);
+        let flow = self.flow.unwrap();
+        placeholder.resize(flow.facts.casts.len(), false);
+        let (start, end) = (
+          self.original_offset(span.start),
+          self.original_offset(span.end),
+        );
+        let mut claimed = Vec::new();
+        for (index, cast) in flow.facts.casts.iter().enumerate() {
+          if (cast.start, cast.end) == (start, end) && !placeholder[index] {
+            placeholder[index] = true;
+            claimed.push(index);
+          }
+        }
+        self.flow_casts_done = placeholder;
+        let lowered = self.lower_expr_in_plain(expr, chain)?;
+        // Release the claims and wrap.
+        for index in &claimed {
+          self.flow_casts_done[*index] = false;
+        }
+        return Ok(self.flow_casts(span, lowered));
+      }
+    }
+    self.lower_expr_in_plain(expr, chain)
+  }
+
+  fn lower_expr_in_plain(&mut self, expr: &E<'_>, chain: bool) -> LResult<ir::Expr> {
     Ok(match expr {
       E::BooleanLiteral(lit) => ir::Expr::Lit(ir::Lit::Bool(self.lower_bool(lit))),
       E::NullLiteral(lit) => ir::Expr::Lit(ir::Lit::Null(ir::Null {
@@ -202,7 +233,10 @@ impl Lowerer<'_> {
         span: self.span(tagged.span),
         ctxt: self.ctxt(),
         tag: self.lower_box_expr(&tagged.tag)?,
-        type_params: self.lower_type_args_opt(tagged.type_arguments.as_deref())?,
+        type_params: match self.lower_type_args_opt(tagged.type_arguments.as_deref())? {
+          Some(args) => Some(args),
+          None => self.flow_type_args_after(tagged.tag.span().end),
+        },
         tpl: Box::new(self.lower_tpl(&tagged.quasi)?),
       }),
       E::ThisExpression(this) => ir::Expr::This(ir::ThisExpr {
@@ -377,7 +411,10 @@ impl Lowerer<'_> {
 
   fn lower_call(&mut self, call: &ast::CallExpression<'_>, chain: bool) -> LResult<ir::Expr> {
     let chain = chain && (call.optional || chain_has_optional(&call.callee));
-    let type_args = self.lower_type_args_opt(call.type_arguments.as_deref())?;
+    let mut type_args = self.lower_type_args_opt(call.type_arguments.as_deref())?;
+    if type_args.is_none() {
+      type_args = self.flow_type_args_after(call.callee.span().end);
+    }
     if chain {
       let callee = Box::new(self.lower_expr_in(&call.callee, true)?);
       let args = self.lower_args(&call.arguments)?;
@@ -454,7 +491,10 @@ impl Lowerer<'_> {
 
   fn lower_new(&mut self, new: &ast::NewExpression<'_>) -> LResult<ir::Expr> {
     let callee = self.lower_box_expr(&new.callee)?;
-    let type_args = self.lower_type_args_opt(new.type_arguments.as_deref())?;
+    let mut type_args = self.lower_type_args_opt(new.type_arguments.as_deref())?;
+    if type_args.is_none() {
+      type_args = self.flow_type_args_after(new.callee.span().end);
+    }
     let head_end = new
       .type_arguments
       .as_ref()

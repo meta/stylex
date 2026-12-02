@@ -20,6 +20,7 @@ use crate::{Dialect, ParseError};
 
 mod class;
 mod expr;
+mod flow_types;
 mod function;
 mod jsx;
 mod lit;
@@ -53,6 +54,8 @@ pub(crate) struct Lowerer<'s> {
   /// Flow input rewritten as JavaScript (`crate::flow`): the original text,
   /// the offset map back to it and the facts the rewrite removed.
   pub(crate) flow: Option<FlowInput<'s>>,
+  /// Flow casts already put in the IR (by index in `FlowFacts::casts`).
+  pub(crate) flow_casts_done: Vec<bool>,
 }
 
 /// What the lowering of rewritten Flow input needs besides the text oxc
@@ -77,6 +80,7 @@ impl<'s> Lowerer<'s> {
       atoms: AtomStoreCell::default(),
       flow_guard: false,
       flow: None,
+      flow_casts_done: Vec::new(),
     }
   }
 
