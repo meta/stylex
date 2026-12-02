@@ -24,7 +24,8 @@ fn key(span: Span) -> Key {
 /// The log, indexed by original span.
 pub(super) struct Guide<'a> {
     /// Slot address of each replacement in the compiled module, and the span
-    /// of the authored node it replaced.
+    /// of the authored node it replaced. A stale or reused address can match
+    /// an unrelated node; the item equality check then rejects the guess.
     replaced: HashMap<usize, Key>,
     _log: std::marker::PhantomData<&'a EmitLog>,
     modified_exprs: HashSet<Key>,
@@ -152,10 +153,14 @@ impl Visit for Collect<'_, '_> {
     }
 
     fn visit_jsx_opening_element(&mut self, opening: &JSXOpeningElement) {
-        if !opening.span.is_dummy() && self.guide.modified_openings.contains(&key(opening.span)) {
-            self.openings
-                .entry(key(opening.span))
-                .or_insert_with(|| opening.clone());
+        if !opening.span.is_dummy()
+            && self.guide.modified_openings.contains(&key(opening.span))
+            && self
+                .openings
+                .insert(key(opening.span), opening.clone())
+                .is_some()
+        {
+            self.ambiguous = true;
         }
         opening.visit_children_with(self);
     }
@@ -201,6 +206,9 @@ impl TypedPlanner<'_> {
         if !explained || substitute.rewrites.is_empty() {
             return None;
         }
+        // Planning reserves source roots; a failed attempt must leave none.
+        let reserved = self.used_source_roots.clone();
+        let unguided = self.unguided;
         let mut edits = Vec::new();
         for rewrite in &substitute.rewrites {
             let planned = match rewrite {
@@ -210,13 +218,110 @@ impl TypedPlanner<'_> {
                         || old.self_closing != new.self_closing
                         || old.type_args != new.type_args
                     {
+                        self.used_source_roots = reserved;
+                        self.unguided = unguided;
                         return None;
                     }
                     self.jsx_attributes(old, new)
                 }
             };
-            edits.extend(planned.ok()?);
+            match planned {
+                Ok(planned) => edits.extend(planned),
+                Err(_) => {
+                    self.used_source_roots = reserved;
+                    self.unguided = unguided;
+                    return None;
+                }
+            }
         }
         Some(edits)
+    }
+}
+
+/// Finds statements followed, in the same list, by a statement whose edited
+/// text starts with a token that would continue them.
+struct AsiGuard<'p, 'a> {
+    planner: &'p TypedPlanner<'a>,
+    /// New text of each edit, by start offset, for edits that start risky.
+    texts: &'p HashMap<usize, &'p str>,
+    terminators: Vec<usize>,
+}
+
+impl AsiGuard<'_, '_> {
+    fn check(&mut self, previous: Root<'_>, next: Span) {
+        let Ok(next) = source_range(self.planner.file, next) else {
+            return;
+        };
+        let Some(text) = self.texts.get(&next.start) else {
+            return;
+        };
+        let Ok(range) = self.planner.statement_range(previous, next.start) else {
+            return;
+        };
+        if self.planner.needs_asi_terminator(previous, &range, text) {
+            self.terminators.push(range.end);
+        }
+    }
+}
+
+impl Visit for AsiGuard<'_, '_> {
+    fn visit_module_items(&mut self, items: &[ModuleItem]) {
+        for pair in items.windows(2) {
+            self.check(Root::Module(&pair[0]), pair[1].span());
+        }
+        items.visit_children_with(self);
+    }
+
+    fn visit_stmts(&mut self, statements: &[Stmt]) {
+        for pair in statements.windows(2) {
+            self.check(Root::Statement(&pair[0]), pair[1].span());
+        }
+        statements.visit_children_with(self);
+    }
+}
+
+fn starts_risky(text: &str) -> bool {
+    let text = text.trim_start();
+    matches!(text.chars().next(), Some('(' | '[' | '`' | '/'))
+        || text.starts_with('+') && !text.starts_with("++")
+        || text.starts_with('-') && !text.starts_with("--")
+}
+
+impl TypedPlanner<'_> {
+    /// An edit that makes a statement start with `(`, `[`, a template, a
+    /// regex or a sign would continue the statement before it when that one
+    /// has no semicolon: add one, as `list` does for items it moves.
+    pub(super) fn terminate_before_risky_starts(&self, original: &Module, edits: &mut Vec<TextEdit>) {
+        let texts: HashMap<usize, &str> = edits
+            .iter()
+            .filter(|edit| edit.end > edit.start && starts_risky(&edit.new_text))
+            .map(|edit| (edit.start, edit.new_text.as_str()))
+            .collect();
+        if texts.is_empty() {
+            return;
+        }
+        let mut guard = AsiGuard {
+            planner: self,
+            texts: &texts,
+            terminators: Vec::new(),
+        };
+        original.visit_with(&mut guard);
+        let mut terminators = guard.terminators;
+        let existing: HashSet<usize> = edits
+            .iter()
+            .filter(|edit| edit.start == edit.end && edit.new_text == ";")
+            .map(|edit| edit.start)
+            .collect();
+        terminators.sort_unstable();
+        terminators.dedup();
+        for position in terminators {
+            if !existing.contains(&position) {
+                edits.push(TextEdit {
+                    start: position,
+                    end: position,
+                    new_text: ";".into(),
+                });
+            }
+        }
     }
 }

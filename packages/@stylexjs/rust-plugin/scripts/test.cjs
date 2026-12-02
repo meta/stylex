@@ -61,7 +61,12 @@ for (const [command, args] of steps) {
   const result = spawnSync(command, args, {
     cwd: root,
     // Vendored deep-nesting tests need more than cargo test's 2 MiB thread stacks.
-    env: { RUST_MIN_STACK: String(16 * 1024 * 1024), ...process.env },
+    // Every emitted file is reparsed and checked against the compiled module.
+    env: {
+      RUST_MIN_STACK: String(16 * 1024 * 1024),
+      STYLEX_VERIFY_OUTPUT: '1',
+      ...process.env,
+    },
     stdio: 'inherit',
   });
   if (result.status !== 0) {

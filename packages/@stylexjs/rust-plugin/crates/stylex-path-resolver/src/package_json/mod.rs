@@ -74,47 +74,38 @@ pub fn get_package_json(
 }
 
 /// Process-wide memo of package names, keyed by `package.json` path and
-/// checked against the file's modification time and length on every use, so
-/// an edited file is read again. Bounded: cleared when it grows past
-/// `NAME_CACHE_CAP` entries.
+/// checked against the file's current contents on every use: the file is
+/// read each time, and only parsed again when its bytes changed. Bounded:
+/// cleared when it grows past `NAME_CACHE_CAP` entries.
 mod name_cache {
   use rustc_hash::FxHashMap;
   use std::path::{Path, PathBuf};
   use std::sync::Mutex;
-  use std::time::SystemTime;
 
-  const NAME_CACHE_CAP: usize = 4096;
-  type Stamp = (Option<SystemTime>, u64);
-  static CACHE: Mutex<Option<FxHashMap<PathBuf, (Stamp, Option<String>)>>> = Mutex::new(None);
+  const NAME_CACHE_CAP: usize = 512;
+  static CACHE: Mutex<Option<FxHashMap<PathBuf, (String, Option<String>)>>> = Mutex::new(None);
 
-  pub(super) fn stamp(file: &Path) -> Option<Stamp> {
-    let metadata = std::fs::metadata(file).ok()?;
-    Some((metadata.modified().ok(), metadata.len()))
-  }
-
-  pub(super) fn get(file: &Path, stamp: Stamp) -> Option<Option<String>> {
+  pub(super) fn get(file: &Path, text: &str) -> Option<Option<String>> {
     let cache = CACHE.lock().ok()?;
     let (cached, name) = cache.as_ref()?.get(file)?;
-    (*cached == stamp && stamp.0.is_some()).then(|| name.clone())
+    (cached == text).then(|| name.clone())
   }
 
-  pub(super) fn put(file: &Path, stamp: Stamp, name: Option<String>) {
-    if stamp.0.is_none() {
-      return;
-    }
+  pub(super) fn put(file: &Path, text: String, name: Option<String>) {
     if let Ok(mut cache) = CACHE.lock() {
       let cache = cache.get_or_insert_with(FxHashMap::default);
       if cache.len() >= NAME_CACHE_CAP {
         cache.clear();
       }
-      cache.insert(file.to_path_buf(), (stamp, name));
+      cache.insert(file.to_path_buf(), (text, name));
     }
   }
 }
 
 /// The `name` of the `package.json` closest to `path`, as
 /// `get_package_json(path, ..).0.name`, without parsing the file again while
-/// it is unchanged on disk.
+/// its contents are unchanged. Read and parse failures take
+/// `get_package_json`'s path, so they are reported as before.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn get_package_json_name(
   path: &Path,
@@ -124,18 +115,25 @@ pub fn get_package_json_name(
   let Some(file) = package_json_path else {
     return get_package_json(path, package_json_seen).0.name;
   };
-  if let Some(json) = package_json_seen.get(file.display().to_string().as_str()) {
+  let file_path = file.display().to_string();
+  if let Some(json) = package_json_seen.get(file_path.as_str()) {
     return json.name.clone();
   }
-  let stamp = name_cache::stamp(&file);
-  if let Some(name) = stamp.and_then(|stamp| name_cache::get(&file, stamp)) {
+  let Ok(text) = read_to_string(&file) else {
+    return get_package_json(path, package_json_seen).0.name;
+  };
+  if let Some(name) = name_cache::get(&file, &text) {
     return name;
   }
-  let name = get_package_json(path, package_json_seen).0.name;
-  if let Some(stamp) = stamp {
-    name_cache::put(&file, stamp, name.clone());
+  match serde_json::from_str::<PackageJsonExtended>(&text) {
+    Ok(json) => {
+      let name = json.name.clone();
+      name_cache::put(&file, text, name.clone());
+      package_json_seen.insert(file_path, json);
+      name
+    },
+    Err(_) => get_package_json(path, package_json_seen).0.name,
   }
-  name
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]

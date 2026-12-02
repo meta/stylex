@@ -94,13 +94,25 @@ pub fn source_range(file: &SourceFile, span: Span) -> Result<Range<usize>> {
     Ok(start..end)
 }
 
+/// When the emitter checks its output by reparsing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verify {
+    Always,
+    Never,
+    /// Only when some change went through the general planner: an item the
+    /// transform's log does not explain, or an inserted item. Output made only
+    /// of logged splices and removals is not reparsed.
+    Unguided,
+}
+
 /// What the emitter produces besides the code.
 #[derive(Clone, Copy, Debug)]
 pub struct EmitOptions<'a> {
     /// Build the source map (otherwise `map` is `null`).
     pub source_map: bool,
-    /// Reparse the whole output and check it reproduces the compiled module.
-    pub verify: bool,
+    /// When to reparse the whole output and check it reproduces the compiled
+    /// module.
+    pub verify: Verify,
     /// The transform's record of the authored nodes it rewrote. With it, a
     /// changed statement the record fully explains is emitted by splicing
     /// only those nodes (`source_guided.rs`).
@@ -111,7 +123,7 @@ impl Default for EmitOptions<'_> {
     fn default() -> Self {
         Self {
             source_map: true,
-            verify: true,
+            verify: Verify::Always,
             log: None,
         }
     }
@@ -568,12 +580,18 @@ fn finish_source_output(
     mut edits: Vec<TextEdit>,
     grammar: ParseOptions,
     options: EmitOptions<'_>,
+    unguided: bool,
 ) -> Result<SourcePreservingOutput> {
     edits.sort_by_key(|edit| (edit.start, edit.end));
+    let verify = match options.verify {
+        Verify::Always => true,
+        Verify::Never => false,
+        Verify::Unguided => unguided,
+    };
     let changes = annotation_changes(file, original, original_comments, &edits);
     if changes.is_empty() {
         let output = apply_source_edits_with(file, edits, options.source_map)?;
-        if options.verify {
+        if verify {
             verify_output_typed(
                 &output.code,
                 file,
@@ -671,7 +689,7 @@ fn finish_source_output(
     }
     edits.extend(outside);
     let output = apply_source_edits_with(file, edits, options.source_map)?;
-    if options.verify {
+    if verify {
         verify_output_typed(
             &output.code,
             file,

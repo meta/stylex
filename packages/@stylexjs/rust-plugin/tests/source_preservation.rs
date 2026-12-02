@@ -1156,3 +1156,67 @@ export function C(props) {
     assert!(!code.contains("sx="), "{code}");
     assert!(code.contains("x1e2nbdu"), "{code}");
 }
+
+/// Transforms `source` with the output check on, with and without guided
+/// emission, so both emitters must reproduce the compiled module.
+fn transform_checked(source: &str, filename: &str) -> Vec<String> {
+    [true, false]
+        .into_iter()
+        .map(|guided| {
+            let options: stylex_swc_plugin::StyleXTransformOptions =
+                serde_json::from_value(serde_json::json!({
+                    "sxPropName": "sx",
+                    "__verifyOutput": true,
+                    "__guidedEmit": guided,
+                }))
+                .unwrap();
+            stylex_swc_plugin::transform_source(source, filename, &options)
+                .unwrap_or_else(|error| panic!("guided {guided}: {error:#}"))
+                .code
+        })
+        .collect()
+}
+
+#[test]
+fn a_rewritten_statement_starting_with_a_parenthesis_gets_a_terminator_before_it() {
+    let source = r#"import * as stylex from '@stylexjs/stylex';
+const s = stylex.create({a: {color: 'red'}});
+export function f() {
+  touch()
+  stylex.props(s.a)
+}
+"#;
+    for code in transform_checked(source, "/x/asi.js") {
+        assert!(!code.contains("touch()\n  ("), "{code}");
+    }
+}
+
+#[test]
+fn optional_chains_keep_short_circuiting_through_every_link_shape() {
+    for chain in [
+        "list?.items!.map",
+        "(list?.items).map",
+        "list?.[0].items.map",
+        "list?.items.map",
+        "list?.get().map",
+    ] {
+        let source = format!(
+            r#"import * as stylex from '@stylexjs/stylex';
+const s = stylex.create({{a: {{color: 'red'}}}});
+export const C = ({{list}}: {{list: any}}) => (
+  <ul>
+    {{{chain}((d: string) => (
+      <li key={{d}} sx={{s.a}}>{{d}}</li>
+    ))}}
+  </ul>
+);
+"#
+        );
+        for code in transform_checked(&source, "/x/chain.tsx") {
+            // `(list?.items).map` ends its chain at the parentheses already.
+            if !chain.starts_with('(') {
+                assert!(!code.contains(".map)("), "{chain}: {code}");
+            }
+        }
+    }
+}

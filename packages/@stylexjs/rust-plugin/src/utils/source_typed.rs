@@ -314,10 +314,13 @@ pub(super) fn emit_with(
         comments: &ranges,
         used_source_roots: HashSet::new(),
         guide: options.log.and_then(guided::Guide::new),
+        unguided: false,
     };
     let before: Vec<_> = original.body.iter().map(Root::Module).collect();
     let after: Vec<_> = transformed.body.iter().map(Root::Module).collect();
-    let edits = planner.list(&before, &after, file.src.len())?;
+    let mut edits = planner.list(&before, &after, file.src.len())?;
+    planner.terminate_before_risky_starts(original, &mut edits);
+    let unguided = planner.unguided;
     finish_source_output(
         file,
         original,
@@ -326,6 +329,7 @@ pub(super) fn emit_with(
         edits,
         grammar,
         options,
+        unguided,
     )
 }
 
@@ -341,6 +345,8 @@ struct TypedPlanner<'a> {
     used_source_roots: HashSet<(u32, u32, &'static str)>,
     /// The transform's log of rewritten nodes, when the caller passed one.
     guide: Option<guided::Guide<'a>>,
+    /// Some change went through the general planner (see `Verify::Unguided`).
+    unguided: bool,
 }
 impl TypedPlanner<'_> {
     fn source_prefix(&self) -> &str {
@@ -1317,7 +1323,10 @@ impl TypedPlanner<'_> {
                 }
                 match planned.remove(&position) {
                     Some(guided) => edits.extend(guided),
-                    None => edits.extend(self.root(before[i], *item)?),
+                    None => {
+                        self.unguided = true;
+                        edits.extend(self.root(before[i], *item)?)
+                    }
                 }
             } else {
                 pending.push(*item)
@@ -1362,6 +1371,7 @@ impl TypedPlanner<'_> {
         }
     }
     fn insert(&mut self, position: usize, items: &[Root<'_>]) -> Result<TextEdit> {
+        self.unguided = true;
         let mut code = String::from("\n");
         for item in items {
             code.push_str(&self.generated(*item)?);

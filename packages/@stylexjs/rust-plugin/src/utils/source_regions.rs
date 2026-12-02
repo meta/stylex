@@ -699,6 +699,8 @@ fn continues_optional_chain(expr: &Expr) -> bool {
     match expr {
         Expr::OptChain(_) => true,
         Expr::Member(member) => continues_optional_chain(&member.obj),
+        // `a?.b!.c`: the non-null assertion is transparent to the chain.
+        Expr::TsNonNull(non_null) => continues_optional_chain(&non_null.expr),
         Expr::Call(call) => match &call.callee {
             Callee::Expr(callee) => continues_optional_chain(callee),
             _ => false,
@@ -774,6 +776,10 @@ where
         // Print it and reuse its parts instead.
         let chain_position = std::mem::take(&mut self.chain_position);
         let chain_link = chain_position && continues_optional_chain(node);
+        if chain_link && matches!(node, Expr::TsNonNull(_)) {
+            // Its operand is still a link of the same chain.
+            self.chain_position = true;
+        }
         if !chain_link && !node.span().is_dummy() && self.available(node.span()) {
             let mut finder = FindSourceExpr {
                 needle: node,

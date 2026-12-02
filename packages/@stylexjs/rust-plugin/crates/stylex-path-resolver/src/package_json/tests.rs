@@ -8,7 +8,7 @@ use std::{
 
 use super::{
   find_closest_node_modules, find_closest_package_json, find_closest_package_json_folder,
-  recursive_find_node_modules,
+  get_package_json_name, recursive_find_node_modules,
 };
 
 fn temp_dir(prefix: &str) -> PathBuf {
@@ -115,4 +115,19 @@ fn recursive_find_node_modules_handles_filesystem_root() {
   } else {
     assert!(result.is_empty());
   }
+}
+
+#[test]
+fn package_names_follow_the_file_contents_even_when_its_stamp_does_not_change() {
+  let root = temp_dir("package-json-name");
+  let manifest = root.join("package.json");
+  fs::write(&manifest, r#"{"name":"one"}"#).unwrap();
+  let name = |root: &Path| get_package_json_name(root, &mut Default::default());
+  assert_eq!(name(&root).as_deref(), Some("one"));
+  // Same length, written right away: the size and usually the mtime match.
+  fs::write(&manifest, r#"{"name":"two"}"#).unwrap();
+  assert_eq!(name(&root).as_deref(), Some("two"));
+  fs::write(&manifest, r#"{"version":"1"}"#).unwrap();
+  assert_eq!(name(&root), None);
+  cleanup(&root);
 }

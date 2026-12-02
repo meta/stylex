@@ -26,7 +26,7 @@ use crate::utils::parser::{bind_with_resolver, parse_module_bound, syntax_for_fi
 use crate::utils::syntax::Syntax;
 
 use options::{normalize_options, TransformState};
-use render::{emit_module_with_options, EmitOptions};
+use render::{emit_module_with_options, EmitOptions, Verify};
 
 /// Stack every later pass may use: the parser bounds input nesting, but the
 /// core, rendering, postflight checks and AST destruction all recurse over the
@@ -601,7 +601,7 @@ fn transform_on_stack(
                     .get("inputSourceMap")
                     .is_some_and(|map| map.is_object()),
             verify: verify_output(&options),
-            log: (!guided_emission_disabled()).then_some(&emit_log),
+            log: guided_emission(&options).then_some(&emit_log),
         };
         let emitted = emit_module_with_options(&parsed, &original_module, emit_options)?;
         phase_timing::add(phase_timing::EMIT, started);
@@ -627,28 +627,40 @@ fn transform_on_stack(
     })
 }
 
-/// Whether the emitter reparses its whole output to check it reproduces the
-/// compiled module: the internal `__verifyOutput` option, else
-/// `STYLEX_VERIFY_OUTPUT` (`1` or `0`). Off by default; test and CI runs turn
-/// it on.
-fn verify_output(options: &StyleXTransformOptions) -> bool {
+/// When the emitter reparses its output to check it reproduces the compiled
+/// module: the internal `__verifyOutput` option (`true` always, `false`
+/// never), else `STYLEX_VERIFY_OUTPUT` (`1`, `0` or `auto`), else only when some change
+/// went through the general planner rather than the transform's log
+/// ([`Verify::Unguided`]). The test scripts set `STYLEX_VERIFY_OUTPUT=1`.
+fn verify_output(options: &StyleXTransformOptions) -> Verify {
+    let always = |on: bool| if on { Verify::Always } else { Verify::Never };
     if let Some(value) = options
         .additional_options
         .get("__verifyOutput")
         .and_then(|value| value.as_bool())
     {
-        return value;
+        return always(value);
     }
     match std::env::var_os("STYLEX_VERIFY_OUTPUT") {
-        Some(value) => value != "0",
-        None => false,
+        Some(value) if value == "auto" => Verify::Unguided,
+        Some(value) => always(value != "0"),
+        None => Verify::Unguided,
     }
 }
 
-/// `STYLEX_GUIDED_EMIT=0` sends every changed module through the full
-/// planner, for comparisons.
-fn guided_emission_disabled() -> bool {
-    std::env::var_os("STYLEX_GUIDED_EMIT").is_some_and(|value| value == "0")
+/// Whether changed statements the transform's log explains are emitted by
+/// splicing only the logged nodes: the internal `__guidedEmit` option, else
+/// `STYLEX_GUIDED_EMIT` (`0` turns it off), else on. Off sends every change
+/// through the general planner, for comparisons and tests.
+fn guided_emission(options: &StyleXTransformOptions) -> bool {
+    if let Some(value) = options
+        .additional_options
+        .get("__guidedEmit")
+        .and_then(|value| value.as_bool())
+    {
+        return value;
+    }
+    std::env::var_os("STYLEX_GUIDED_EMIT").is_none_or(|value| value != "0")
 }
 
 pub fn transform_file(

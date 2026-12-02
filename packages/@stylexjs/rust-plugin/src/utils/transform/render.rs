@@ -6,7 +6,7 @@ use crate::utils::parser::ParsedModule;
 
 #[path = "../source_edits.rs"]
 pub(crate) mod source_edits;
-pub(super) use source_edits::{EmitOptions, SourcePreservingOutput};
+pub(super) use source_edits::{EmitOptions, SourcePreservingOutput, Verify};
 
 /// Output for a module the core cannot change; the caller must prove that.
 pub(super) fn emit_verbatim(
