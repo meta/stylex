@@ -2856,6 +2856,7 @@ version = "0.19.2"
 dependencies = [
  "anyhow",
  "dragonbox_ecma",
+ "indexmap",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",

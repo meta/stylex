@@ -9,21 +9,22 @@
 //!
 //! Differences from SWC that cannot change a context:
 //! - scopes materialize a mark only when a context is needed (SWC calls
-//!   `Mark::fresh` for every scope);
+//!   `Mark::fresh` for every scope), and contexts are plain numbers
+//!   (`Ctxt`) handed out by a counter, not marks;
 //! - `strict_mode` is not tracked: the root resolves a `Module`, which sets it
 //!   for the whole program;
 //! - the facts SWC's TypeScript namespace pass needs (`NamespaceLookupState`
 //!   there) are collected here with the same rules; the pass itself runs on
 //!   the lowered IR (`super::namespace`).
 
+use crate::ctxt::{Ctxt, CtxtCounter};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::GetSpan;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashMap;
-use swc_core::common::{DUMMY_SP, Mark, SyntaxContext};
-use swc_core::ecma::ast::Id;
-use swc_core::ecma::utils::ts_bindings::{TsLexicalNamespaceId, TsLexicalScopes};
+
+use super::ts_bindings::{Id, TsLexicalNamespaceId, TsLexicalScopes};
 
 use super::ScopeNode;
 use super::hoister::Hoister;
@@ -90,18 +91,20 @@ pub(super) type IdentSet<'a> =
 pub(super) struct Scope<'a> {
   pub(super) kind: ScopeKind,
   /// The scope's mark when it is fixed (top level, enum members).
-  fixed: Option<Mark>,
+  fixed: Option<Ctxt>,
   /// Materialized context, `empty` until first needed.
-  ctxt: SyntaxContext,
+  ctxt: Ctxt,
   pub(super) symbols: IdentMap<'a, DeclKind>,
   pub(super) types: IdentSet<'a>,
 }
 
 pub(super) struct Output {
-  pub(super) idents: FxHashMap<u32, SyntaxContext>,
-  pub(super) scopes: FxHashMap<(ScopeNode, u32), SyntaxContext>,
+  pub(super) idents: FxHashMap<u32, Ctxt>,
+  pub(super) scopes: FxHashMap<(ScopeNode, u32), Ctxt>,
   /// What SWC's namespace pass takes, when SWC would run it.
   pub(super) namespace_lookup: Option<NamespaceLookupFacts>,
+  /// Continues after the contexts handed out.
+  pub(super) counter: CtxtCounter,
 }
 
 /// SWC's `NamespaceLookupFacts`: what its TypeScript namespace pass takes
@@ -109,7 +112,7 @@ pub(super) struct Output {
 pub(crate) struct NamespaceLookupFacts {
   pub(crate) scopes: TsLexicalScopes,
   pub(crate) collect_type_scopes: bool,
-  pub(crate) alias_fallbacks: FxHashMap<Id, SyntaxContext>,
+  pub(crate) alias_fallbacks: FxHashMap<Id, Ctxt>,
 }
 
 /// SWC's `NamespaceLookupState` (`resolver/typescript/state.rs`).
@@ -119,15 +122,14 @@ struct NamespaceLookupState {
   collect_type_scopes: bool,
   required: bool,
   has_aliases: bool,
-  alias_fallbacks: FxHashMap<Id, SyntaxContext>,
+  alias_fallbacks: FxHashMap<Id, Ctxt>,
 }
 
 impl NamespaceLookupState {
   /// `NamespaceLookupState::namespace`: interns `(sym, ctxt)`; a second
   /// declaration of the same binding is a merge and needs the lookup.
-  fn namespace(&mut self, sym: &str, ctxt: SyntaxContext) -> TsLexicalNamespaceId {
-    let ident = swc_core::ecma::ast::Ident::new(sym.into(), DUMMY_SP, ctxt);
-    let (owner, inserted) = self.scopes.namespace(&ident);
+  fn namespace(&mut self, sym: &str, ctxt: Ctxt) -> TsLexicalNamespaceId {
+    let (owner, inserted) = self.scopes.namespace(&(sym.into(), ctxt));
     if !inserted {
       self.required = true;
     }
@@ -149,10 +151,9 @@ impl NamespaceLookupState {
 }
 
 pub(super) struct Resolver<'a> {
-  top_level_mark: Mark,
-  unresolved_mark: Mark,
+  counter: CtxtCounter,
   pub(super) handle_types: bool,
-  unresolved_ctxt: SyntaxContext,
+  unresolved_ctxt: Ctxt,
 
   /// The current scope chain; the last entry is the current scope.
   pub(super) scopes: Vec<Scope<'a>>,
@@ -168,23 +169,16 @@ pub(super) struct Resolver<'a> {
   namespace_owner: Option<TsLexicalNamespaceId>,
   pub(super) decl_kind: DeclKind,
 
-  idents: FxHashMap<u32, SyntaxContext>,
-  nodes: FxHashMap<(ScopeNode, u32), SyntaxContext>,
+  idents: FxHashMap<u32, Ctxt>,
+  nodes: FxHashMap<(ScopeNode, u32), Ctxt>,
   ns: NamespaceLookupState,
 }
 
-pub(super) fn resolve(
-  program: &Program<'_>,
-  unresolved_mark: Mark,
-  top_level_mark: Mark,
-  typescript: bool,
-) -> Output {
-  assert_ne!(unresolved_mark, Mark::root());
+pub(super) fn resolve(program: &Program<'_>, typescript: bool) -> Output {
   let mut resolver = Resolver {
-    top_level_mark,
-    unresolved_mark,
+    counter: CtxtCounter::default(),
     handle_types: typescript,
-    unresolved_ctxt: SyntaxContext::empty().apply_mark(unresolved_mark),
+    unresolved_ctxt: Ctxt::UNRESOLVED,
     scopes: Vec::with_capacity(32),
     pool: Vec::new(),
     ident_type: IdentType::Ref,
@@ -197,7 +191,7 @@ pub(super) fn resolve(
     nodes: FxHashMap::default(),
     ns: NamespaceLookupState::default(),
   };
-  resolver.push(ScopeKind::Fn, Some(top_level_mark));
+  resolver.push(ScopeKind::Fn, Some(Ctxt::TOP_LEVEL));
   resolver.visit_program(program);
   let namespace_lookup = resolver
     .ns
@@ -207,6 +201,7 @@ pub(super) fn resolve(
     idents: resolver.idents,
     scopes: resolver.nodes,
     namespace_lookup,
+    counter: resolver.counter,
   }
 }
 
@@ -224,12 +219,12 @@ struct Flags {
 impl<'a> Resolver<'a> {
   // ----- scopes -----
 
-  fn push(&mut self, kind: ScopeKind, fixed: Option<Mark>) {
+  fn push(&mut self, kind: ScopeKind, fixed: Option<Ctxt>) {
     let (symbols, types) = self.pool.pop().unwrap_or_default();
     self.scopes.push(Scope {
       kind,
       fixed,
-      ctxt: SyntaxContext::empty(),
+      ctxt: Ctxt::EMPTY,
       symbols,
       types,
     });
@@ -249,17 +244,18 @@ impl<'a> Resolver<'a> {
   }
 
   /// `Scope::ctxt`.
-  fn scope_ctxt(&mut self, index: usize) -> SyntaxContext {
-    let top_level_mark = self.top_level_mark;
+  fn scope_ctxt(&mut self, index: usize) -> Ctxt {
     let scope = &mut self.scopes[index];
-    if scope.ctxt == SyntaxContext::empty() {
-      let mark = scope.fixed.unwrap_or_else(|| Mark::fresh(top_level_mark));
-      scope.ctxt = SyntaxContext::empty().apply_mark(mark);
+    if scope.ctxt == Ctxt::EMPTY {
+      scope.ctxt = match scope.fixed {
+        Some(fixed) => fixed,
+        None => self.counter.fresh(),
+      };
     }
     scope.ctxt
   }
 
-  fn current_ctxt(&mut self) -> SyntaxContext {
+  fn current_ctxt(&mut self) -> Ctxt {
     self.scope_ctxt(self.scopes.len() - 1)
   }
 
@@ -281,10 +277,9 @@ impl<'a> Resolver<'a> {
     if let Some(owner) = self.namespace_owner
       && self.namespace_owner == flags.namespace_owner
     {
-      let unresolved_mark = self.unresolved_mark;
       let scope = self.current();
       // Enum members deliberately share the unresolved context.
-      if scope.fixed != Some(unresolved_mark)
+      if scope.fixed != Some(Ctxt::UNRESOLVED)
         && (!scope.symbols.is_empty() || !scope.types.is_empty())
       {
         let ctxt = self.current_ctxt();
@@ -386,7 +381,7 @@ impl<'a> Resolver<'a> {
   /// `Resolver::try_resolving_as_type`.
   fn try_resolving_as_type(&mut self, sym: Ident<'a>, start: u32) {
     if let Some(ctxt) = self.idents.get(&start)
-      && ctxt.outer() == self.unresolved_mark
+      && *ctxt == Ctxt::UNRESOLVED
     {
       self.idents.remove(&start);
     }
@@ -1397,11 +1392,10 @@ impl<'a> Visit<'a> for Resolver<'a> {
   /// `visit_mut_ts_enum_decl`.
   fn visit_ts_enum_declaration(&mut self, it: &TSEnumDeclaration<'a>) {
     self.modify(it.id.name, it.id.span.start, DeclKind::Lexical);
-    let unresolved_mark = self.unresolved_mark;
     self.with_child(ScopeKind::Block, |child| {
       // Enum members share the unresolved context.
       let scope = child.current();
-      scope.fixed = Some(unresolved_mark);
+      scope.fixed = Some(Ctxt::UNRESOLVED);
       for member in &it.body.members {
         let name = match &member.id {
           TSEnumMemberName::Identifier(id) => Some(id.name),

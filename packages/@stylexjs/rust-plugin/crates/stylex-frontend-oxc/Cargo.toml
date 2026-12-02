@@ -21,6 +21,7 @@ oxc_codegen = "=0.158.0"
 oxc_diagnostics = "=0.158.0"
 dragonbox_ecma = "0.1.12"
 rustc-hash = { workspace = true }
+indexmap = "2.10.0"
 # Already in the graph through the root crate: the depth limits shrink when
 # less stack is left than the root crate provides.
 stacker = { workspace = true }

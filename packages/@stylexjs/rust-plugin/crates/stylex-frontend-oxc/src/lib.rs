@@ -18,6 +18,7 @@ use swc_core::common::{SourceFile, comments::SingleThreadedComments};
 use swc_core::ecma::ast as ir;
 
 pub mod bind;
+pub mod ctxt;
 mod comments;
 mod early_errors;
 mod limits;
