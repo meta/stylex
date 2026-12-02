@@ -263,7 +263,7 @@ impl<'s, 'a> Planner<'s, 'a> {
           (ArrowFunctionBody::FunctionBody(ob), ArrowFunctionBody::FunctionBody(nb))
             if ob.span == nb.span =>
           {
-            bail!("the emitter does not plan the statements of an arrow body with comments")
+            self.body(ob, nb)
           },
           (ArrowFunctionBody::FunctionBody(_), _) | (_, ArrowFunctionBody::FunctionBody(_)) => {
             self.legacy_expr(before, after)
@@ -277,7 +277,18 @@ impl<'s, 'a> Planner<'s, 'a> {
             a.name == b.name && a.span == b.span
           }) =>
       {
-        bail!("the emitter does not plan the statements of a function with comments")
+        // `function_body`: the header must stay; the body is planned by
+        // statement.
+        if !same::same_function_header(old, new) {
+          bail!("source preserving emission cannot rewrite an unsupported function header");
+        }
+        match (&old.body, &new.body) {
+          (Some(ob), Some(nb)) if ob.span == nb.span => self.body(ob, nb),
+          (None, None) => Ok(Vec::new()),
+          _ => bail!(
+            "source preserving emission cannot replace a function body without a retained source container"
+          ),
+        }
       },
       (E::JSXElement(old), E::JSXElement(new)) => self.jsx_element(old, new),
       (E::JSXFragment(old), E::JSXFragment(new))
@@ -711,6 +722,120 @@ impl<'s, 'a> Planner<'s, 'a> {
     let mut edits = self.jsx_attributes(&before.opening_element, &after.opening_element)?;
     edits.extend(self.jsx_children(&before.children, &after.children)?);
     Ok(edits)
+  }
+}
+
+impl<'s, 'a> Planner<'s, 'a> {
+  /// A retained function body: its directives stay, its statements are
+  /// planned as a list (`list` over the body).
+  fn body(&mut self, old: &FunctionBody<'a>, new: &FunctionBody<'a>) -> Result<Vec<TextEdit>> {
+    if old.directives.len() != new.directives.len()
+      || !old
+        .directives
+        .iter()
+        .zip(&new.directives)
+        .all(|(a, b)| oxc_span::ContentEq::content_eq(a, b) && a.span == b.span)
+    {
+      bail!("source edits must preserve the original directive prologue");
+    }
+    self.statements(
+      &old.directives,
+      &old.statements,
+      &new.statements,
+      old.span.end as usize - 1,
+    )
+  }
+
+  /// `list` for a statement list inside a planned node: new statements are
+  /// matched to authored ones by span and kind (a dummy span is generated,
+  /// a second copy of an authored statement is printed); the rest are
+  /// inserted or removed by the list rules, and changed matches are
+  /// planned by `root`.
+  fn statements(
+    &mut self,
+    directives: &[Directive<'a>],
+    old: &[Statement<'a>],
+    new: &[Statement<'a>],
+    end: usize,
+  ) -> Result<Vec<TextEdit>> {
+    let items = super::infos(directives, old);
+    let offset = directives.len();
+    let mut kept: Vec<Option<usize>> = Vec::with_capacity(new.len());
+    let mut used = rustc_hash::FxHashSet::default();
+    let mut previous = None;
+    for stmt in new {
+      let span = stmt.span();
+      if is_dummy(span) {
+        kept.push(None);
+        continue;
+      }
+      let index = old
+        .iter()
+        .position(|o| o.span() == span && std::mem::discriminant(o) == std::mem::discriminant(stmt))
+        .context("new list item has an untrusted snippet span; mark its root DUMMY_SP")?;
+      if !used.insert(index) {
+        kept.push(None);
+        continue;
+      }
+      if previous.is_some_and(|p| index <= p) {
+        bail!("source-preserving emission does not reorder original statements/attributes");
+      }
+      previous = Some(index);
+      kept.push(Some(index));
+    }
+    let mut inserts = Vec::new();
+    let mut run_start = None;
+    for (position, matched) in kept.iter().enumerate() {
+      match matched {
+        None => {
+          run_start.get_or_insert(position);
+        },
+        Some(index) => {
+          if let Some(start) = run_start.take() {
+            inserts.push((items[offset + index].span.start, &new[start..position]));
+          }
+        },
+      }
+    }
+    if let Some(start) = run_start {
+      inserts.push((end as u32, &new[start..]));
+    }
+    let removes = (0..old.len())
+      .filter(|i| !used.contains(i))
+      .map(|i| old[i].span())
+      .collect();
+    let list = super::List { items, end };
+    let (mut edits, _) = super::list_edits(self, &list, &super::ListOps { inserts, removes })?;
+    for (stmt, matched) in new.iter().zip(&kept) {
+      if let Some(index) = matched
+        && !same::same_stmt(&old[*index], stmt)
+      {
+        edits.extend(self.root(&old[*index], stmt)?);
+      }
+    }
+    Ok(edits)
+  }
+
+  /// `root` for a changed statement inside a planned node.
+  fn root(&mut self, old: &Statement<'a>, new: &Statement<'a>) -> Result<Vec<TextEdit>> {
+    match (old, new) {
+      (Statement::ExpressionStatement(o), Statement::ExpressionStatement(n)) => {
+        self.expr(&o.expression, &n.expression)
+      },
+      (Statement::ReturnStatement(o), Statement::ReturnStatement(n)) => {
+        match (&o.argument, &n.argument) {
+          (Some(a), Some(b)) => self.expr(a, b),
+          _ => bail!("the emitter does not plan this return statement change"),
+        }
+      },
+      (Statement::ThrowStatement(o), Statement::ThrowStatement(n)) => {
+        self.expr(&o.argument, &n.argument)
+      },
+      (Statement::BlockStatement(o), Statement::BlockStatement(n)) if o.span == n.span => {
+        self.statements(&[], &o.body, &n.body, o.span.end as usize - 1)
+      },
+      _ => bail!("the emitter does not plan this statement change"),
+    }
   }
 }
 

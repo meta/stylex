@@ -236,13 +236,35 @@ impl<'a> Visit<'a> for DeclarationFinder<'_> {
       self.found = Some(it.span);
       return;
     }
+    // SWC's order: decorators, body, then the superclass.
     for decorator in &it.decorators {
       self.visit_decorator(decorator);
     }
+    self.visit_class_body(&it.body);
     if let Some(heritage) = &it.heritage {
       self.visit_expression(&heritage.expression);
     }
-    self.visit_class_body(&it.body);
+  }
+
+  fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
+    self.visit_property_key(&it.key);
+    self.visit_formal_parameters(&it.value.params);
+    for decorator in &it.decorators {
+      self.visit_decorator(decorator);
+    }
+    if let Some(body) = &it.value.body {
+      self.visit_function_body(body);
+    }
+  }
+
+  fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+    self.visit_property_key(&it.key);
+    if let Some(value) = &it.value {
+      self.visit_expression(value);
+    }
+    for decorator in &it.decorators {
+      self.visit_decorator(decorator);
+    }
   }
 
   fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
@@ -316,6 +338,19 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
       }
       for decorator in &it.decorators {
         self.visit_decorator(decorator);
+      }
+    }
+
+    // A method's decorators are its function's in the IR, visited after
+    // the key and the parameters.
+    fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
+      self.visit_property_key(&it.key);
+      self.visit_formal_parameters(&it.value.params);
+      for decorator in &it.decorators {
+        self.visit_decorator(decorator);
+      }
+      if let Some(body) = &it.value.body {
+        self.visit_function_body(body);
       }
     }
 

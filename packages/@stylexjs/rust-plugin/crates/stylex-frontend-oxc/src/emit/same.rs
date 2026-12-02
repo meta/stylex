@@ -171,3 +171,18 @@ pub(crate) fn same_arrow_header(
     )
     && same_annotation(a.return_type.as_deref(), b.return_type.as_deref())
 }
+
+/// `function_headers_equal`: everything of a function but its body.
+pub(crate) fn same_function_header(a: &Function<'_>, b: &Function<'_>) -> bool {
+  a.span == b.span
+    && a.r#async == b.r#async
+    && a.generator == b.generator
+    && a.params.content_eq(&b.params)
+    && params_spans(&a.params) == params_spans(&b.params)
+    && same_opt(
+      a.type_parameters.as_deref(),
+      b.type_parameters.as_deref(),
+      same_type_params,
+    )
+    && same_annotation(a.return_type.as_deref(), b.return_type.as_deref())
+}

@@ -195,3 +195,22 @@ fn the_search_walks_like_swc() {
     Some(36)
   );
 }
+
+#[test]
+fn methods_and_declarations_walk_like_swc() {
+  // Re-review: a method's key comes before its decorators, and the
+  // declaration search visits a class body before its heritage.
+  let alloc = Allocator::default();
+  let source = "class C { @dec(bad()) [bad()]() {} }";
+  let module = FrameModule::parse(&alloc, source, Dialect::TypeScript, SourceType::Module).unwrap();
+  let target = oxc_parser::Parser::new(&alloc, "bad()", oxc_span::SourceType::mjs())
+    .parse_expression()
+    .unwrap();
+  assert_eq!(
+    module.find_expression(&alloc, &target).map(|s| s.start),
+    Some(23)
+  );
+  let source = "class C extends (class Target {}) { m() { class Target {} } }";
+  let module = FrameModule::parse(&alloc, source, Dialect::JavaScript, SourceType::Module).unwrap();
+  assert_eq!(module.find_declaration("Target").map(|s| s.start), Some(42));
+}

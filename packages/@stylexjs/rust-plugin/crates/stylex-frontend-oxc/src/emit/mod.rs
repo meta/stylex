@@ -215,7 +215,7 @@ pub(crate) struct List {
   pub(crate) end: usize,
 }
 
-fn infos(directives: &[Directive<'_>], body: &[Statement<'_>]) -> Vec<ItemInfo> {
+pub(crate) fn infos(directives: &[Directive<'_>], body: &[Statement<'_>]) -> Vec<ItemInfo> {
   directives
     .iter()
     .map(|d| Item::Directive(d).into())
@@ -489,6 +489,9 @@ fn annotation_changes(
   struct Targets<'g> {
     gaps: &'g [Range<usize>],
     targets: Vec<Option<Range<usize>>>,
+    /// On the spine of an optional chain, where calls are the IR's
+    /// `OptCall`, which is no target.
+    spine: bool,
   }
   impl Targets<'_> {
     fn target(&mut self, span: Span) {
@@ -506,9 +509,46 @@ fn annotation_changes(
     }
   }
   impl<'a> Visit<'a> for Targets<'_> {
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+      // Only calls and members continue a chain's spine.
+      let saved = self.spine;
+      if !matches!(
+        it,
+        Expression::CallExpression(_)
+          | Expression::StaticMemberExpression(_)
+          | Expression::ComputedMemberExpression(_)
+          | Expression::PrivateFieldExpression(_)
+          | Expression::TSNonNullExpression(_)
+      ) {
+        self.spine = false;
+      }
+      walk::walk_expression(self, it);
+      self.spine = saved;
+    }
+    fn visit_chain_expression(&mut self, it: &ChainExpression<'a>) {
+      let saved = std::mem::replace(&mut self.spine, true);
+      walk::walk_chain_expression(self, it);
+      self.spine = saved;
+    }
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-      self.target(it.span);
-      walk::walk_call_expression(self, it);
+      if !self.spine {
+        self.target(it.span);
+      }
+      let saved = self.spine;
+      self.visit_expression(&it.callee);
+      self.spine = false;
+      if let Some(args) = &it.type_arguments {
+        self.visit_ts_type_parameter_instantiation(args);
+      }
+      self.visit_arguments(&it.arguments);
+      self.spine = saved;
+    }
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+      let saved = self.spine;
+      self.visit_expression(&it.object);
+      self.spine = false;
+      self.visit_expression(&it.expression);
+      self.spine = saved;
     }
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
       self.target(it.span);
@@ -530,6 +570,7 @@ fn annotation_changes(
   let mut collector = Targets {
     gaps: &gaps,
     targets: vec![None; annotations.len()],
+    spine: false,
   };
   collector.visit_program(program);
   annotations
@@ -645,13 +686,13 @@ fn apply_annotation_changes(
   Ok(())
 }
 
-struct ListOps<'e, 'a> {
-  inserts: Vec<(u32, &'e [Statement<'a>])>,
-  removes: Vec<Span>,
+pub(crate) struct ListOps<'e, 'a> {
+  pub(crate) inserts: Vec<(u32, &'e [Statement<'a>])>,
+  pub(crate) removes: Vec<Span>,
 }
 
 /// `list` for the insertions and removals in one statement list.
-fn list_edits(
+pub(crate) fn list_edits(
   planner: &plan::Planner<'_, '_>,
   list: &List,
   ops: &ListOps<'_, '_>,

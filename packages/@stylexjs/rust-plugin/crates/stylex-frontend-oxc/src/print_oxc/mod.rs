@@ -609,6 +609,10 @@ impl P<'_> {
 
   /// A callee, tag or chain object in postfix position.
   fn callee_expr(&mut self, e: &Expression<'_>, chain: bool) -> R {
+    // A copied subtree is its text (parenthesized), whatever its kind.
+    if self.reused(ReuseKind::Expr, e.address()) {
+      return Ok(());
+    }
     if let Expression::NewExpression(n) = e {
       self.new_expr(n)
     } else {
@@ -711,6 +715,7 @@ impl P<'_> {
     }
     let mut two_dots = false;
     match object {
+      _ if self.reused(ReuseKind::Expr, object.address()) => {},
       Expression::NewExpression(n) => self.new_expr(n)?,
       Expression::NumericLiteral(n) => two_dots = self.num_lit_expr(n, Prec::Postfix, true),
       object => self.expr(object)?,

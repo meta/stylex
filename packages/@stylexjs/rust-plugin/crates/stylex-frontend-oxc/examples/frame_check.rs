@@ -134,4 +134,7 @@ fn main() {
   println!(
     "records {records} span+line same {same_span} differ {differ_span} not-raised {not_raised} parse-failed {parse_failed}; rendered same {rendered_same} differ {rendered_differ}"
   );
+  if differ_span + rendered_differ + not_raised + parse_failed > 0 {
+    std::process::exit(1);
+  }
 }
