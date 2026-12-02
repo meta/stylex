@@ -4,7 +4,8 @@
 //!
 //! cargo run --release -p stylex_frontend_oxc --features bench-mimalloc --example flow_bench -- <list-file> [iterations]
 //!
-//! Single thread, warm; each number is the median of `iterations` runs (10
+//! Single thread with the compiler's 256 MiB parser stack, warm; each number
+//! is the median of `iterations` runs (10
 //! by default) per file, summed over files every mode parses. Modes:
 //!
 //! - `swc`: the SWC Flow parser (`Syntax::Flow`, as the compiler configures
@@ -53,6 +54,16 @@ fn swc_syntax() -> swc_ecma_parser::Syntax {
 }
 
 fn main() {
+  // The compiler parses on a thread with a 256 MiB stack; so does this.
+  std::thread::Builder::new()
+    .stack_size(256 << 20)
+    .spawn(run)
+    .unwrap()
+    .join()
+    .unwrap();
+}
+
+fn run() {
   let args: Vec<String> = std::env::args().skip(1).collect();
   let list = std::fs::read_to_string(&args[0]).expect("list");
   let iterations: usize = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(10);

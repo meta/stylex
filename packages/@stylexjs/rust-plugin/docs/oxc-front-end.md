@@ -341,25 +341,28 @@ as Flow does:
   results note). The 2 files not compared have annotated `for`-`of` heads,
   which both front ends reject with SWC's message.
 Speed (`crates/stylex-frontend-oxc/examples/flow_bench.rs --features
-bench-mimalloc`, median of 10 per file, one thread pinned, warm; parse to the
-IR, no binding; files both parse):
+bench-mimalloc`, median of 10 per file, one thread pinned, the compiler's
+256 MiB parser stack, warm; parse to the IR, no binding; files both parse):
 
 | Corpus | Files | SWC Flow parser | oxc front end | through Flow's parser always | Flow's parser alone |
 | --- | --- | --- | --- | --- | --- |
-| react-native sample (7.0 KiB mean) | 932 | 0.0865 ms | 0.357 ms | 0.439 ms | 0.271 ms |
-| Babel-suite sources (0.3 KiB mean) | 706 | 0.0028 ms | 0.0032 ms | 0.0138 ms | 0.0097 ms |
-| Synthesized Flow + StyleX (1.0 KiB mean) | 698 | 0.0202 ms | 0.0948 ms | 0.0947 ms | 0.0584 ms |
+| react-native sample (7.0 KiB mean) | 932 | 0.092 ms | 0.337 ms | 0.444 ms | 0.300 ms |
+| Babel-suite sources (0.3 KiB mean) | 706 | 0.0029 ms | 0.0033 ms | 0.0147 ms | 0.0102 ms |
+| Synthesized Flow + StyleX (1.0 KiB mean) | 698 | 0.022 ms | 0.103 ms | 0.103 ms | 0.061 ms |
 
 - The fast path (oxc on the text as it is) took 186 react-native files and
   704 Babel-suite files; none had Flow syntax. On files with Flow syntax its
   failed attempt costs little, as oxc stops at the first error.
-- Flow's parser is about 3x slower than the SWC Flow parser on these files;
-  it dominates the Flow path. Blanking adds about 0.02 ms per react-native
+- Flow's parser is about 3x slower than the SWC Flow parser on these files
+  and dominates the Flow path. Blanking adds about 0.02 ms per react-native
   file.
 - Whole compile (`examples/bench_frontends.rs`, same settings): synthesized
-  Flow + StyleX files 0.339 ms against 0.243 ms with SWC (1.40x); react-native
-  files, which have no StyleX and only parse, 0.418 ms against 0.174 ms
-  (2.41x); Babel-suite sources 0.101 ms against 0.102 ms (0.99x).
+  Flow + StyleX files 0.347 ms against 0.250 ms with SWC (1.39x);
+  react-native files, which have no StyleX and only parse, 0.451 ms against
+  0.178 ms (2.53x); Babel-suite sources 0.104 ms against 0.104 ms (1.00x).
+- `to_javascript` on a smaller stack than the input needs (16 MiB plus
+  128 bytes per byte) allocates a stack per call, which costs about
+  0.01 ms (measured on the 8 MiB main thread).
 
 - `examples/flow_diff.rs` (IR, comment ranges, `--bind`),
   `examples/flow_transform_diff.rs` (code, map, metadata, errors, warnings)
