@@ -19,11 +19,22 @@ fn dialect_for(path: &str) -> stylex_frontend_oxc::Dialect {
 fn swc_syntax(path: &str) -> swc_ecma_parser::Syntax {
   use swc_ecma_parser::{EsSyntax, Syntax, TsSyntax};
   if path.ends_with(".tsx") {
-    Syntax::Typescript(TsSyntax { tsx: true, decorators: true, ..Default::default() })
+    Syntax::Typescript(TsSyntax {
+      tsx: true,
+      decorators: true,
+      ..Default::default()
+    })
   } else if path.ends_with(".ts") {
-    Syntax::Typescript(TsSyntax { decorators: true, ..Default::default() })
+    Syntax::Typescript(TsSyntax {
+      decorators: true,
+      ..Default::default()
+    })
   } else {
-    Syntax::Es(EsSyntax { jsx: true, decorators: true, ..Default::default() })
+    Syntax::Es(EsSyntax {
+      jsx: true,
+      decorators: true,
+      ..Default::default()
+    })
   }
 }
 
@@ -41,18 +52,36 @@ fn main() {
   let args: Vec<String> = std::env::args().skip(1).collect();
   let list = std::fs::read_to_string(&args[0]).expect("list");
   let iters: usize = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(5);
-  let (mut t_parse, mut t_lower, mut t_swc, mut n, mut bytes) = (0u128, 0u128, 0u128, 0usize, 0usize);
+  let (mut t_parse, mut t_lower, mut t_swc, mut n, mut bytes) =
+    (0u128, 0u128, 0u128, 0usize, 0usize);
   for path in list.lines().filter(|l| !l.is_empty()) {
-    let Ok(src) = std::fs::read_to_string(path) else { continue };
+    let Ok(src) = std::fs::read_to_string(path) else {
+      continue;
+    };
     let cm: Lrc<SourceMap> = Default::default();
     let file = cm.new_source_file(FileName::Real(path.into()).into(), src.clone());
     let dialect = dialect_for(path);
     // Skip files either side rejects.
-    if stylex_frontend_oxc::parse_module(&file, &SingleThreadedComments::default(), dialect, stylex_frontend_oxc::SourceType::Module).is_err() {
+    if stylex_frontend_oxc::parse_module(
+      &file,
+      &SingleThreadedComments::default(),
+      dialect,
+      stylex_frontend_oxc::SourceType::Module,
+      None,
+    )
+    .is_err()
+    {
       continue;
     }
     let syntax = swc_syntax(path);
-    let swc_ok = swc_ecma_parser::parse_file_as_module(&file, syntax, Default::default(), Some(&SingleThreadedComments::default()), &mut vec![]).is_ok();
+    let swc_ok = swc_ecma_parser::parse_file_as_module(
+      &file,
+      syntax,
+      Default::default(),
+      Some(&SingleThreadedComments::default()),
+      &mut vec![],
+    )
+    .is_ok();
     if !swc_ok {
       continue;
     }
@@ -67,18 +96,33 @@ fn main() {
       }
       .with_module(true);
       let ret = oxc_parser::Parser::new(&alloc, &src, st)
-        .with_options(oxc_parser::ParseOptions { preserve_parens: true, ..Default::default() })
+        .with_options(oxc_parser::ParseOptions {
+          preserve_parens: true,
+          ..Default::default()
+        })
         .parse();
       std::hint::black_box(&ret.program);
     });
     t_lower += best(iters, || {
       let c = SingleThreadedComments::default();
-      let r = stylex_frontend_oxc::parse_module(&file, &c, dialect, stylex_frontend_oxc::SourceType::Module);
+      let r = stylex_frontend_oxc::parse_module(
+        &file,
+        &c,
+        dialect,
+        stylex_frontend_oxc::SourceType::Module,
+        None,
+      );
       std::hint::black_box(&r.is_ok());
     });
     t_swc += best(iters, || {
       let c = SingleThreadedComments::default();
-      let r = swc_ecma_parser::parse_file_as_module(&file, syntax, Default::default(), Some(&c), &mut vec![]);
+      let r = swc_ecma_parser::parse_file_as_module(
+        &file,
+        syntax,
+        Default::default(),
+        Some(&c),
+        &mut vec![],
+      );
       std::hint::black_box(&r.is_ok());
     });
   }
