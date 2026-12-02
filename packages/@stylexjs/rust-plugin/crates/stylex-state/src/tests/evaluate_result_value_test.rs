@@ -24,31 +24,41 @@ mod string_key {}
 
 mod accessors {
   use indexmap::IndexMap;
-  use swc_core::ecma::ast::{Expr, KeyValueProp};
+  use stylex_oxc_ast::ast::{Expression, ObjectProperty};
+  use stylex_utils::hash::ExprKey;
 
-  use stylex_ast::ast::factories::{create_ident, create_key_value_prop_ident};
-
-  use crate::tests::prelude::string_expr;
+  use crate::tests::prelude::{expr_ref, string_expr};
   use crate::{evaluate_result_value::EvaluateResultValue, theme_ref::ThemeRef};
 
-  fn every_readable_variant() -> Vec<EvaluateResultValue> {
-    let mut map: IndexMap<Expr, Vec<KeyValueProp>> = IndexMap::new();
+  fn first_property(object: &'static Expression<'static>) -> &'static ObjectProperty<'static> {
+    let Expression::ObjectExpression(object) = object else {
+      panic!("the fixture is not an object: {object:?}");
+    };
+    match object.properties.first() {
+      Some(stylex_oxc_ast::ast::ObjectPropertyKind::ObjectProperty(prop)) => prop,
+      other => panic!("the fixture does not start with a property: {other:?}"),
+    }
+  }
+
+  fn every_readable_variant() -> Vec<EvaluateResultValue<'static>> {
+    let mut map: IndexMap<ExprKey<'static>, Vec<&'static ObjectProperty<'static>>> =
+      IndexMap::new();
 
     map.insert(
-      Expr::Ident(create_ident("base")),
-      vec![create_key_value_prop_ident("color", string_expr("red"))],
+      ExprKey::new(expr_ref("base")),
+      vec![first_property(expr_ref("{ color: 'red' }"))],
     );
 
     vec![
       EvaluateResultValue::Null,
-      EvaluateResultValue::Expr(string_expr("red")),
+      EvaluateResultValue::Expr(Box::leak(Box::new(string_expr("red")))),
       EvaluateResultValue::Vec(vec![EvaluateResultValue::Null]),
       EvaluateResultValue::Map(map),
       EvaluateResultValue::ThemeRef(ThemeRef::new("vars.stylex.js", "vars", "x")),
     ]
   }
 
-  fn count_answering(accessor: impl Fn(&EvaluateResultValue) -> bool) -> usize {
+  fn count_answering(accessor: impl Fn(&EvaluateResultValue<'static>) -> bool) -> usize {
     every_readable_variant()
       .iter()
       .filter(|value| accessor(value))
@@ -82,83 +92,42 @@ mod when_marker {
   use std::rc::Rc;
 
   use indexmap::IndexMap;
-  use swc_core::{
-    common::DUMMY_SP,
-    ecma::ast::{
-      ComputedPropName, Expr, KeyValueProp, Lit, Prop, PropName, PropOrSpread, SpreadElement, Str,
-    },
-  };
-
-  use stylex_ast::ast::convertors::create_bool_expr;
-  use stylex_ast::ast::factories::{create_ident, create_object_lit, create_str_key_value_prop};
   use stylex_types::traits::WhenMarkerValue;
 
+  use crate::tests::prelude::expr_ref;
   use crate::{evaluate_result_value::EvaluateResultValue, theme_ref::ThemeRef};
 
-  fn string_value(text: &str) -> EvaluateResultValue {
-    EvaluateResultValue::Expr(Expr::Lit(Lit::Str(Str {
-      span: DUMMY_SP,
-      value: text.into(),
-      raw: None,
-    })))
+  fn value(code: &str) -> EvaluateResultValue<'static> {
+    EvaluateResultValue::Expr(expr_ref(code))
   }
 
-  fn object_value(props: Vec<PropOrSpread>) -> EvaluateResultValue {
-    EvaluateResultValue::Expr(Expr::Object(create_object_lit(props)))
-  }
-
-  fn compiled_marker() -> Vec<PropOrSpread> {
-    vec![
-      create_str_key_value_prop("$$css", create_bool_expr(true)),
-      create_str_key_value_prop("x1marker", create_bool_expr(true)),
-    ]
+  fn compiled_marker() -> EvaluateResultValue<'static> {
+    value("{ '$$css': true, 'x1marker': true }")
   }
 
   #[test]
   fn a_literal_marker_is_read_as_written() {
-    assert_eq!(string_value("x1marker").as_str_value(), Some("x1marker"));
+    assert_eq!(value("'x1marker'").as_str_value(), Some("x1marker"));
   }
 
   #[test]
   fn an_object_without_the_compiled_flag_names_no_marker() {
-    assert_eq!(
-      object_value(vec![create_str_key_value_prop(
-        "x1marker",
-        create_bool_expr(true)
-      )])
-      .first_css_key(),
-      None
-    );
+    assert_eq!(value("{ 'x1marker': true }").first_css_key(), None);
   }
 
   #[test]
   fn shapes_a_compiled_object_never_carries_are_stepped_over() {
-    let props = vec![
-      PropOrSpread::Spread(SpreadElement {
-        dot3_token: DUMMY_SP,
-        expr: Box::new(Expr::Ident(create_ident("base"))),
-      }),
-      create_str_key_value_prop("$$css", create_bool_expr(true)),
-      PropOrSpread::Prop(Box::new(Prop::Shorthand(create_ident("shorthand")))),
-      PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-        key: PropName::Computed(ComputedPropName {
-          span: DUMMY_SP,
-          expr: Box::new(Expr::Ident(create_ident("computed"))),
-        }),
-        value: Box::new(create_bool_expr(true)),
-      }))),
-      create_str_key_value_prop("x1marker", create_bool_expr(true)),
-    ];
+    let object = value("{ ...base, '$$css': true, shorthand, [computed]: true, 'x1marker': true }");
 
-    assert_eq!(object_value(props).first_css_key(), Some("x1marker"));
+    assert_eq!(object.first_css_key(), Some("x1marker"));
   }
 
   #[test]
   fn an_evaluated_value_never_carries_a_class_name_prefix() {
     for value in [
       EvaluateResultValue::Null,
-      string_value("x1marker"),
-      object_value(compiled_marker()),
+      value("'x1marker'"),
+      compiled_marker(),
       EvaluateResultValue::ThemeRef(ThemeRef::new("markers.stylex.js", "marker", "x")),
     ] {
       assert_eq!(value.class_name_prefix(), None);

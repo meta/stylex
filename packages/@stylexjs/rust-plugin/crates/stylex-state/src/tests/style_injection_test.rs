@@ -1,15 +1,18 @@
 use indexmap::IndexMap;
 use std::rc::Rc;
 
-use swc_core::{
-  common::DUMMY_SP,
-  ecma::ast::{
-    CallExpr, Callee, Decl, Expr, ExprStmt, Lit, ModuleDecl, ModuleItem, Stmt, Str, VarDecl,
-    VarDeclKind,
+use stylex_oxc_ast::{
+  DUMMY_SP,
+  allocator::Vec as ArenaVec,
+  ast::{
+    CallExpression, Expression, ExpressionStatement, Statement, VariableDeclaration,
+    VariableDeclarationKind,
   },
+  print::expression_text,
+  testing::{es_jsx, parse_program, test_allocator},
 };
 
-use stylex_ast::ast::factories::{create_ident, wrap_in_paren};
+use stylex_ast::ast::factories::{arena_box, create_ident, create_ident_call_expr, wrap_in_paren};
 use stylex_structures::core_stylex_options::CoreStyleXOptions;
 use stylex_structures::named_import_source::{NamedImportSource, RuntimeInjectionState};
 use stylex_structures::stylex_state_options::StyleXStateOptions;
@@ -19,17 +22,19 @@ use stylex_utils::hash::stable_hash_unspanned;
 
 use log::Level;
 
-use crate::state_manager::{InsertionSlot, StateManager, flush_pending_insertions};
+use crate::state_manager::{
+  InsertionSlot, StateManager, add_import_expression, flush_pending_insertions,
+};
 use crate::tests::capturing_logger::logged_at;
-use crate::tests::prelude::{make_var_declarator, object_expr, string_expr};
+use crate::tests::prelude::{builder, make_var_declarator, object_expr, string_expr};
 use crate::types::InjectableStylesMap;
 
 fn options(runtime_injection: Option<RuntimeInjectionState>) -> StyleXStateOptions {
   StyleXStateOptions::default().with_runtime_injection(runtime_injection)
 }
 
-fn state_with(runtime_injection: Option<RuntimeInjectionState>) -> StateManager {
-  StateManager::for_test(None, options(runtime_injection))
+fn state_with(runtime_injection: Option<RuntimeInjectionState>) -> StateManager<'static> {
+  StateManager::for_test(test_allocator(), None, options(runtime_injection))
 }
 
 fn regular_style(class_name: &str, css: &str, rtl: Option<&str>) -> InjectableStylesMap {
@@ -64,25 +69,29 @@ fn const_style(class_name: &str, const_key: &str, const_value: &str) -> Injectab
   styles
 }
 
-fn call_expr(callee: &str) -> CallExpr {
-  CallExpr {
-    span: DUMMY_SP,
-    callee: Callee::Expr(Box::new(Expr::Ident(create_ident(callee)))),
-    args: vec![],
-    type_args: None,
-    ctxt: Default::default(),
-  }
+fn call_expr(callee: &str) -> CallExpression<'static> {
+  create_ident_call_expr(builder(), callee, vec![])
 }
 
-fn body_shapes(body: &[ModuleItem]) -> Vec<&'static str> {
+fn ident_expr(name: &str) -> Expression<'static> {
+  let b = builder();
+  Expression::Identifier(arena_box(b, create_ident(b, name)))
+}
+
+/// A copy of `expr` that keeps its spans and contexts (SWC's `Expr::clone`).
+fn copy(expr: &Expression<'static>) -> Expression<'static> {
+  stylex_oxc_ast::clone_keep(expr, test_allocator())
+}
+
+fn body_shapes(body: &[Statement<'_>]) -> Vec<&'static str> {
   body
     .iter()
     .map(|item| match item {
-      ModuleItem::ModuleDecl(ModuleDecl::Import(_)) => "import",
-      ModuleItem::Stmt(Stmt::Decl(Decl::Var(_))) => "var",
-      ModuleItem::Stmt(Stmt::Expr(expr_stmt)) => match expr_stmt.expr.as_ref() {
-        Expr::Lit(Lit::Str(_)) => "directive",
-        Expr::Call(_) => "call",
+      Statement::ImportDeclaration(_) => "import",
+      Statement::VariableDeclaration(_) => "var",
+      Statement::ExpressionStatement(expr_stmt) => match &expr_stmt.expression {
+        Expression::StringLiteral(_) => "directive",
+        Expression::CallExpression(_) => "call",
         _ => "expr",
       },
       _ => "other",
@@ -90,36 +99,48 @@ fn body_shapes(body: &[ModuleItem]) -> Vec<&'static str> {
     .collect()
 }
 
-fn directive(text: &str) -> ModuleItem {
-  ModuleItem::Stmt(Stmt::Expr(ExprStmt {
-    span: DUMMY_SP,
-    expr: Box::new(string_expr(text)),
-  }))
+fn body(items: Vec<Statement<'static>>) -> ArenaVec<'static, Statement<'static>> {
+  ArenaVec::from_iter_in(items, &test_allocator())
 }
 
-fn import_item(source: &str) -> ModuleItem {
-  ModuleItem::ModuleDecl(ModuleDecl::Import(swc_core::ecma::ast::ImportDecl {
-    span: DUMMY_SP,
-    specifiers: vec![],
-    src: Box::new(Str {
-      span: DUMMY_SP,
-      value: source.into(),
-      raw: None,
-    }),
-    type_only: false,
-    with: None,
-    phase: swc_core::ecma::ast::ImportPhase::Evaluation,
-  }))
+/// A generated directive: a string statement in the body. A parsed one would land in
+/// `Program::directives` instead.
+fn directive(text: &str) -> Statement<'static> {
+  let b = builder();
+  Statement::ExpressionStatement(arena_box(
+    b,
+    ExpressionStatement::new(DUMMY_SP, string_expr(text), b),
+  ))
 }
 
-fn var_item(name: &str, init: Expr) -> ModuleItem {
-  ModuleItem::Stmt(Stmt::Decl(Decl::Var(Box::new(VarDecl {
-    span: DUMMY_SP,
-    kind: VarDeclKind::Const,
-    declare: false,
-    decls: vec![make_var_declarator(name, init)],
-    ctxt: Default::default(),
-  }))))
+fn import_item(source: &str) -> Statement<'static> {
+  add_import_expression(builder(), source)
+}
+
+fn queued(item: Statement<'static>) -> &'static Statement<'static> {
+  test_allocator().alloc(item)
+}
+
+fn var_item(name: &str, init: Expression<'static>) -> Statement<'static> {
+  let b = builder();
+  Statement::VariableDeclaration(arena_box(
+    b,
+    VariableDeclaration::new(
+      DUMMY_SP,
+      VariableDeclarationKind::Const,
+      ArenaVec::from_iter_in([make_var_declarator(name, init)], b),
+      false,
+      b,
+    ),
+  ))
+}
+
+/// The first statement of `source`, parsed.
+fn parsed_item(source: &str) -> Statement<'static> {
+  match parse_program(source, es_jsx()).body.into_iter().next() {
+    Some(statement) => statement,
+    None => panic!("the fixture `{source}` holds no statement"),
+  }
 }
 
 #[test]
@@ -206,7 +227,7 @@ fn the_metadata_is_the_reported_rules_deduplicated_in_first_report_order() {
 #[test]
 fn a_style_is_recorded_without_the_runtime_helpers() {
   let mut state = state_with(None);
-  let mut body = vec![var_item("styles", object_expr())];
+  let mut body = body(vec![var_item("styles", object_expr())]);
 
   state.register_styles(
     &call_expr("create"),
@@ -226,11 +247,11 @@ fn a_style_is_recorded_without_the_runtime_helpers() {
 fn a_style_is_injected_in_front_of_its_own_declarator() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
-  let mut body = vec![
+  let mut body = body(vec![
     import_item("react"),
-    var_item("styles", ast.clone()),
+    var_item("styles", copy(&ast)),
     var_item("other", string_expr("unrelated")),
-  ];
+  ]);
 
   state.register_styles(
     &call_expr("create"),
@@ -251,7 +272,10 @@ fn a_style_is_injected_in_front_of_its_own_declarator() {
 fn a_directive_prologue_stays_at_the_top() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
-  let mut body = vec![directive("use strict"), var_item("styles", ast.clone())];
+  let mut body = body(vec![
+    directive("use strict"),
+    var_item("styles", copy(&ast)),
+  ]);
 
   state.register_styles(
     &call_expr("create"),
@@ -269,7 +293,7 @@ fn a_directive_prologue_stays_at_the_top() {
 fn the_runtime_helpers_are_imported_once() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
-  let mut body = vec![var_item("styles", ast.clone())];
+  let mut body = body(vec![var_item("styles", copy(&ast))]);
 
   state.register_styles(
     &call_expr("create"),
@@ -307,7 +331,7 @@ fn every_runtime_injection_shape_imports_the_helpers() {
   ] {
     let mut state = state_with(Some(injection));
     let ast = object_expr();
-    let mut body = vec![var_item("styles", ast.clone())];
+    let mut body = body(vec![var_item("styles", copy(&ast))]);
 
     state.register_styles(
       &call_expr("create"),
@@ -358,7 +382,7 @@ fn a_directional_rule_and_a_constant_carry_their_extra_parts() {
 fn a_constant_with_a_text_value_keeps_its_text() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
-  let mut body = vec![var_item("consts", ast.clone())];
+  let mut body = body(vec![var_item("consts", copy(&ast))]);
 
   state.register_styles(
     &call_expr("defineConsts"),
@@ -376,7 +400,7 @@ fn a_constant_with_a_text_value_keeps_its_text() {
 fn a_constant_that_holds_nothing_writes_no_key_and_no_value() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
-  let mut body = vec![var_item("consts", ast.clone())];
+  let mut body = body(vec![var_item("consts", copy(&ast))]);
 
   state.register_styles(
     &call_expr("defineConsts"),
@@ -392,11 +416,11 @@ fn a_constant_that_holds_nothing_writes_no_key_and_no_value() {
   assert!(!injected_text(&body).contains("constVal"));
 }
 
-fn injected_text(body: &[ModuleItem]) -> String {
+fn injected_text(body: &[Statement<'_>]) -> String {
   body
     .iter()
     .filter_map(|item| match item {
-      ModuleItem::Stmt(Stmt::Expr(statement)) => Some(format!("{:?}", statement.expr)),
+      Statement::ExpressionStatement(statement) => Some(expression_text(&statement.expression)),
       _ => None,
     })
     .collect::<Vec<_>>()
@@ -408,7 +432,7 @@ fn a_fallback_shape_is_injected_in_front_of_too() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
   let fallback = string_expr("fallback");
-  let mut body = vec![var_item("styles", fallback.clone())];
+  let mut body = body(vec![var_item("styles", copy(&fallback))]);
 
   state.register_styles(
     &call_expr("create"),
@@ -448,13 +472,13 @@ fn the_nested_rules_come_first_and_are_carried_once() {
 #[test]
 fn styles_registered_against_a_shape_the_walk_cannot_read_say_so() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
-  let mut body = vec![var_item("styles", Expr::Ident(create_ident("elsewhere")))];
+  let mut body = body(vec![var_item("styles", ident_expr("elsewhere"))]);
 
   let messages = logged_at(Level::Warn, || {
     state.register_styles(
       &call_expr("create"),
       &regular_style("x1e2nbdu", ".x1e2nbdu{color:red}", None),
-      &Expr::Ident(create_ident("elsewhere")),
+      &ident_expr("elsewhere"),
       None,
     );
   });
@@ -470,7 +494,7 @@ fn styles_registered_against_a_shape_the_walk_cannot_read_say_so() {
     state.register_styles(
       &call_expr("create"),
       &regular_style("x1t137rt", ".x1t137rt{display:block}", None),
-      &wrap_in_paren(Expr::Ident(create_ident("elsewhere"))),
+      &wrap_in_paren(builder(), ident_expr("elsewhere")),
       None,
     );
   });
@@ -489,11 +513,11 @@ fn styles_registered_against_a_shape_the_walk_cannot_read_say_so() {
 fn a_hoisted_call_is_injected_in_front_of_the_object_it_left() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let hoisted = object_expr();
-  let reference = Expr::Ident(create_ident("_styles"));
-  let mut body = vec![
-    var_item("_styles", hoisted.clone()),
-    var_item("read", Expr::Ident(create_ident("_styles"))),
-  ];
+  let reference = ident_expr("_styles");
+  let mut body = body(vec![
+    var_item("_styles", copy(&hoisted)),
+    var_item("read", ident_expr("_styles")),
+  ]);
 
   state.register_styles(
     &call_expr("create"),
@@ -514,10 +538,10 @@ fn a_hoisted_call_is_injected_in_front_of_the_object_it_left() {
 fn the_first_statement_holding_the_styles_takes_the_injection() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
-  let mut body = vec![
-    var_item("first", ast.clone()),
-    var_item("second", ast.clone()),
-  ];
+  let mut body = body(vec![
+    var_item("first", copy(&ast)),
+    var_item("second", copy(&ast)),
+  ]);
 
   state.register_styles(
     &call_expr("create"),
@@ -539,7 +563,7 @@ fn one_shape_is_injected_in_front_of_once() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
   let styles = regular_style("x1e2nbdu", ".x1e2nbdu{color:red}", None);
-  let mut body = vec![var_item("styles", ast.clone())];
+  let mut body = body(vec![var_item("styles", copy(&ast))]);
 
   state.register_styles(
     &call_expr("create"),
@@ -568,11 +592,11 @@ fn one_shape_is_injected_in_front_of_once() {
 #[test]
 fn an_atom_style_is_injected_after_the_import_block() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
-  let mut body = vec![
+  let mut body = body(vec![
     directive("use client"),
     import_item("react"),
     var_item("component", object_expr()),
-  ];
+  ]);
 
   state.register_atom_styles(&regular_style("x1e2nbdu", ".x1e2nbdu{color:red}", None));
 
@@ -587,7 +611,7 @@ fn an_atom_style_is_injected_after_the_import_block() {
 #[test]
 fn an_atom_style_is_recorded_without_the_runtime_helpers() {
   let mut state = state_with(None);
-  let mut body = vec![var_item("component", object_expr())];
+  let mut body = body(vec![var_item("component", object_expr())]);
 
   state.register_atom_styles(&regular_style("x1e2nbdu", ".x1e2nbdu{color:red}", None));
 
@@ -601,7 +625,7 @@ fn an_atom_style_is_recorded_without_the_runtime_helpers() {
 #[test]
 fn an_atom_style_carries_its_right_to_left_half() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
-  let mut body = vec![var_item("component", object_expr())];
+  let mut body = body(vec![var_item("component", object_expr())]);
 
   state.register_atom_styles(&regular_style(
     "x1e2nbdu",
@@ -617,11 +641,11 @@ fn an_atom_style_carries_its_right_to_left_half() {
 #[test]
 fn a_theme_import_is_queued_once() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
-  let mut body = vec![var_item("component", object_expr())];
+  let mut body = body(vec![var_item("component", object_expr())]);
 
-  state.queue_theme_import_if_absent(import_item("./vars.stylex.js"));
-  state.queue_theme_import_if_absent(import_item("./vars.stylex.js"));
-  state.queue_theme_import_if_absent(import_item("./other.stylex.js"));
+  state.queue_theme_import_if_absent(queued(import_item("./vars.stylex.js")));
+  state.queue_theme_import_if_absent(queued(import_item("./vars.stylex.js")));
+  state.queue_theme_import_if_absent(queued(import_item("./other.stylex.js")));
 
   flush_pending_insertions(&mut state, &mut body, true);
 
@@ -631,9 +655,9 @@ fn a_theme_import_is_queued_once() {
 #[test]
 fn theme_imports_are_kept_without_the_runtime_helpers() {
   let mut state = state_with(None);
-  let mut body = vec![var_item("component", object_expr())];
+  let mut body = body(vec![var_item("component", object_expr())]);
 
-  state.queue_theme_import_if_absent(import_item("./vars.stylex.js"));
+  state.queue_theme_import_if_absent(queued(import_item("./vars.stylex.js")));
 
   flush_pending_insertions(&mut state, &mut body, false);
 
@@ -643,11 +667,14 @@ fn theme_imports_are_kept_without_the_runtime_helpers() {
 #[test]
 fn a_prepended_import_goes_above_the_runtime_helpers() {
   let mut state = state_with(None);
-  let mut body = vec![import_item("react"), var_item("component", object_expr())];
+  let mut body = body(vec![
+    import_item("react"),
+    var_item("component", object_expr()),
+  ]);
 
   state.queue_insertion(
     InsertionSlot::PrependImport,
-    import_item("@stylexjs/stylex"),
+    queued(import_item("@stylexjs/stylex")),
   );
 
   flush_pending_insertions(&mut state, &mut body, false);
@@ -658,7 +685,7 @@ fn a_prepended_import_goes_above_the_runtime_helpers() {
 #[test]
 fn a_body_with_nothing_queued_is_left_alone() {
   let mut state = state_with(None);
-  let mut body = vec![var_item("component", object_expr())];
+  let mut body = body(vec![var_item("component", object_expr())]);
 
   flush_pending_insertions(&mut state, &mut body, true);
 
@@ -668,7 +695,7 @@ fn a_body_with_nothing_queued_is_left_alone() {
 #[test]
 fn a_module_of_only_imports_takes_the_injection_at_the_end() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
-  let mut body = vec![import_item("react"), import_item("./styles")];
+  let mut body = body(vec![import_item("react"), import_item("./styles")]);
 
   state.register_atom_styles(&regular_style("x1e2nbdu", ".x1e2nbdu{color:red}", None));
 
@@ -684,12 +711,7 @@ fn a_module_of_only_imports_takes_the_injection_at_the_end() {
 fn a_default_exported_object_takes_its_injection_in_front() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
-  let mut body = vec![ModuleItem::ModuleDecl(ModuleDecl::ExportDefaultExpr(
-    swc_core::ecma::ast::ExportDefaultExpr {
-      span: DUMMY_SP,
-      expr: Box::new(ast.clone()),
-    },
-  ))];
+  let mut body = body(vec![parsed_item("export default {};")]);
 
   state.register_styles(
     &call_expr("create"),
@@ -707,18 +729,7 @@ fn a_default_exported_object_takes_its_injection_in_front() {
 fn an_exported_declarator_takes_its_injection_in_front() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
-  let mut body = vec![ModuleItem::ModuleDecl(ModuleDecl::ExportDecl(
-    swc_core::ecma::ast::ExportDecl {
-      span: DUMMY_SP,
-      decl: Decl::Var(Box::new(VarDecl {
-        span: DUMMY_SP,
-        kind: VarDeclKind::Const,
-        declare: false,
-        decls: vec![make_var_declarator("styles", ast.clone())],
-        ctxt: Default::default(),
-      })),
-    },
-  ))];
+  let mut body = body(vec![parsed_item("export const styles = {};")]);
 
   state.register_styles(
     &call_expr("create"),
@@ -735,7 +746,7 @@ fn an_exported_declarator_takes_its_injection_in_front() {
 #[test]
 fn a_style_with_no_declarator_left_is_still_recorded() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
-  let mut body = vec![var_item("unrelated", Expr::Ident(create_ident("other")))];
+  let mut body = body(vec![var_item("unrelated", ident_expr("other"))]);
 
   state.register_styles(
     &call_expr("create"),
@@ -756,6 +767,7 @@ fn the_treeshake_setting_is_read_off_the_project() {
   assert!(!state_with(None).get_treeshake_compensation());
 
   let state = StateManager::for_test(
+    test_allocator(),
     None,
     StyleXStateOptions {
       core: CoreStyleXOptions {
@@ -773,28 +785,28 @@ mod rewriting_the_call {
   use std::rc::Rc;
 
   use indexmap::IndexMap;
-  use swc_core::{
-    common::DUMMY_SP,
-    ecma::ast::{CallExpr, Callee, Expr},
+  use stylex_oxc_ast::{
+    Ctxt, CtxtCarrier,
+    ast::{CallExpression, Expression},
   };
 
-  use stylex_ast::ast::factories::create_ident;
+  use stylex_ast::ast::factories::{arena_box, create_ident, create_ident_call_expr};
   use stylex_enums::top_level_expression::TopLevelExpressionKind;
   use stylex_structures::top_level_expression::TopLevelExpression;
   use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
   use stylex_types::structures::injectable_style::InjectableStyle;
 
-  use crate::tests::prelude::{make_var_declarator, object_expr, string_expr, test_state as state};
+  use crate::tests::prelude::{
+    builder, ident, make_var_declarator, object_expr, string_expr, test_state as state,
+  };
   use crate::types::{InjectableStylesMap, StylesObjectMap};
 
-  fn create_call() -> CallExpr {
-    CallExpr {
-      span: DUMMY_SP,
-      callee: Callee::Expr(Box::new(Expr::Ident(create_ident("create")))),
-      args: vec![],
-      type_args: None,
-      ctxt: Default::default(),
-    }
+  fn create_call() -> CallExpression<'static> {
+    create_ident_call_expr(builder(), "create", vec![])
+  }
+
+  fn call_expr(call: &CallExpression<'static>) -> Expression<'static> {
+    Expression::CallExpression(arena_box(builder(), super::copy_call(call)))
   }
 
   fn one_style() -> InjectableStylesMap {
@@ -817,7 +829,7 @@ mod rewriting_the_call {
     let mut state = state();
     let call = create_call();
 
-    state.push_declaration(make_var_declarator("styles", Expr::Call(call.clone())));
+    state.push_declaration(&make_var_declarator("styles", call_expr(&call)));
     state.register_styles(&call, &one_style(), &object_expr(), None);
 
     let Some(declarator) = state.declarations().first() else {
@@ -825,7 +837,10 @@ mod rewriting_the_call {
     };
 
     assert!(
-      matches!(declarator.init.as_deref(), Some(Expr::Object(_))),
+      matches!(
+        declarator.init.as_ref(),
+        Some(Expression::ObjectExpression(_))
+      ),
       "the declarator still holds the call"
     );
   }
@@ -837,7 +852,7 @@ mod rewriting_the_call {
 
     state.insert_style_var(
       "styles".to_string(),
-      make_var_declarator("styles", Expr::Call(call.clone())),
+      &make_var_declarator("styles", call_expr(&call)),
     );
     state.register_styles(&call, &one_style(), &object_expr(), None);
 
@@ -846,7 +861,10 @@ mod rewriting_the_call {
     };
 
     assert!(
-      matches!(declarator.init.as_deref(), Some(Expr::Object(_))),
+      matches!(
+        declarator.init.as_ref(),
+        Some(Expression::ObjectExpression(_))
+      ),
       "the style variable still holds the call"
     );
   }
@@ -858,7 +876,7 @@ mod rewriting_the_call {
 
     state.push_top_level_expression(TopLevelExpression(
       TopLevelExpressionKind::Stmt,
-      Expr::Call(call.clone()),
+      state.allocator().alloc(call_expr(&call)),
       Some("styles".into()),
     ));
     state.register_styles(&call, &one_style(), &object_expr(), None);
@@ -868,7 +886,7 @@ mod rewriting_the_call {
     };
 
     assert!(
-      matches!(expression.1, Expr::Object(_)),
+      matches!(expression.1, Expression::ObjectExpression(_)),
       "the top-level expression is still the call"
     );
   }
@@ -878,55 +896,49 @@ mod rewriting_the_call {
     let mut state = state();
     let declarator = make_var_declarator("styles", string_expr("compiled"));
 
-    state.insert_style_var("styles".to_string(), declarator);
-    assert!(!state.is_style_var_ident(&create_ident("styles")));
+    state.insert_style_var("styles".to_string(), &declarator);
+    assert!(!state.is_style_var_ident(&ident("styles")));
 
     state
       .style_map
       .insert("styles".to_string(), Rc::new(StylesObjectMap::new()));
-    assert!(state.is_style_var_ident(&create_ident("styles")));
+    assert!(state.is_style_var_ident(&ident("styles")));
 
     state
       .style_map
       .insert("other".to_string(), Rc::new(StylesObjectMap::new()));
-    assert!(!state.is_style_var_ident(&create_ident("other")));
+    assert!(!state.is_style_var_ident(&ident("other")));
   }
 
   #[test]
   fn a_name_that_shadows_a_style_variable_is_not_that_variable() {
-    use swc_core::{common::SyntaxContext, ecma::ast::Ident};
-
     let mut state = state();
 
     state.insert_style_var(
       "styles".to_string(),
-      make_var_declarator("styles", object_expr()),
+      &make_var_declarator("styles", object_expr()),
     );
     state
       .style_map
       .insert("styles".to_string(), Rc::new(StylesObjectMap::new()));
 
-    let shadowed = Ident {
-      span: DUMMY_SP,
-      sym: "styles".into(),
-      optional: false,
-      ctxt: SyntaxContext::from_u32(1),
-    };
+    let shadowed = create_ident(builder(), "styles");
+    shadowed.set_ctxt(Ctxt::from_u32(1));
 
     assert!(!state.is_style_var_ident(&shadowed));
   }
+}
+
+/// A copy of `call` that keeps its spans and contexts.
+fn copy_call(call: &CallExpression<'static>) -> CallExpression<'static> {
+  stylex_oxc_ast::clone_keep(call, test_allocator())
 }
 
 #[test]
 fn a_default_exported_value_that_is_not_an_object_anchors_no_injection() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
   let ast = object_expr();
-  let mut body = vec![ModuleItem::ModuleDecl(ModuleDecl::ExportDefaultExpr(
-    swc_core::ecma::ast::ExportDefaultExpr {
-      span: DUMMY_SP,
-      expr: Box::new(Expr::Ident(create_ident("styles"))),
-    },
-  ))];
+  let mut body = body(vec![parsed_item("export default styles;")]);
 
   state.register_styles(
     &call_expr("create"),
@@ -941,95 +953,61 @@ fn a_default_exported_value_that_is_not_an_object_anchors_no_injection() {
 }
 
 mod finding_the_object_a_statement_holds {
-  use swc_core::{
-    common::{
-      DUMMY_SP, FileName, SourceFile, SourceMap, SyntaxContext, input::StringInput, sync::Lrc,
-    },
-    ecma::{
-      ast::{
-        AssignExpr, AssignOp, AssignTarget, Class, ClassDecl, ClassMember, ClassProp, Decl, Expr,
-        ExprStmt, IdentName, ModuleItem, PropName, PropOrSpread, SimpleAssignTarget, Stmt,
-      },
-      parser::{Parser, Syntax, TsSyntax, lexer::Lexer},
-    },
+  use stylex_oxc_ast::{
+    ast::{Expression, ObjectPropertyKind, Statement},
+    testing::{parse_program, ts},
   };
 
+  use stylex_ast::ast::convertors::create_null_expr;
   use stylex_ast::ast::factories::{
-    create_arrow_expression, create_binding_ident, create_call_expr, create_cond_expr,
-    create_expr_or_spread, create_ident, create_ident_key_value_prop, create_null_lit,
-    create_object_expression,
+    arena_box, create_arrow_expression, create_call_expr, create_cond_expr, create_expr_or_spread,
+    create_ident, create_ident_key_value_prop, create_object_expression,
   };
   use stylex_structures::named_import_source::RuntimeInjectionState;
 
   use super::{
-    body_shapes, call_expr, object_expr, regular_style, state_with, string_expr, var_item,
+    body, body_shapes, builder, call_expr, copy, object_expr, regular_style, state_with,
+    string_expr, var_item,
   };
   use crate::state_manager::flush_pending_insertions;
 
-  fn object_holding(value: Expr) -> Expr {
-    create_object_expression(vec![create_ident_key_value_prop("s", value)])
+  fn object_holding(value: Expression<'static>) -> Expression<'static> {
+    create_object_expression(
+      builder(),
+      vec![create_ident_key_value_prop(builder(), "s", value)],
+    )
   }
 
-  fn call_holding(value: Expr) -> Expr {
-    Expr::Call(create_call_expr(
-      Expr::Ident(create_ident("wrap")),
-      vec![create_expr_or_spread(value)],
+  fn call_holding(value: Expression<'static>) -> Expression<'static> {
+    let b = builder();
+    Expression::CallExpression(arena_box(
+      b,
+      create_call_expr(
+        b,
+        Expression::Identifier(arena_box(b, create_ident(b, "wrap"))),
+        vec![create_expr_or_spread(value)],
+      ),
     ))
   }
 
-  fn branch_holding(value: Expr) -> Expr {
-    create_cond_expr(string_expr("on"), value, Expr::Lit(create_null_lit()))
+  fn branch_holding(value: Expression<'static>) -> Expression<'static> {
+    let b = builder();
+    create_cond_expr(b, string_expr("on"), value, create_null_expr(b))
   }
 
-  fn class_field_item(value: Expr) -> ModuleItem {
-    ModuleItem::Stmt(Stmt::Decl(Decl::Class(ClassDecl {
-      ident: create_ident("C"),
-      declare: false,
-      class: Box::new(Class {
-        span: DUMMY_SP,
-        decorators: vec![],
-        body: vec![ClassMember::ClassProp(ClassProp {
-          span: DUMMY_SP,
-          key: PropName::Ident(IdentName::new("p".into(), DUMMY_SP)),
-          value: Some(Box::new(value)),
-          type_ann: None,
-          is_static: false,
-          decorators: vec![],
-          accessibility: None,
-          is_abstract: false,
-          is_optional: false,
-          is_override: false,
-          readonly: false,
-          declare: false,
-          definite: false,
-        })],
-        super_class: None,
-        is_abstract: false,
-        type_params: None,
-        super_type_params: None,
-        implements: vec![],
-        ctxt: SyntaxContext::empty(),
-      }),
-    })))
+  /// `class C { p = {}; }`; the field holds the same shape as [`object_expr`].
+  fn class_field_item() -> Statement<'static> {
+    super::parsed_item("class C { p = {}; }")
   }
 
-  fn assignment_item(value: Expr) -> ModuleItem {
-    ModuleItem::Stmt(Stmt::Expr(ExprStmt {
-      span: DUMMY_SP,
-      expr: Box::new(Expr::Assign(AssignExpr {
-        span: DUMMY_SP,
-        op: AssignOp::Assign,
-        left: AssignTarget::Simple(SimpleAssignTarget::Ident(create_binding_ident(
-          create_ident("s"),
-        ))),
-        right: Box::new(value),
-      })),
-    }))
+  /// `s = {};`; the right side holds the same shape as [`object_expr`].
+  fn assignment_item() -> Statement<'static> {
+    super::parsed_item("s = {};")
   }
 
-  fn placed_shapes(item: ModuleItem, ast: &Expr) -> Vec<&'static str> {
+  fn placed_shapes(item: Statement<'static>, ast: &Expression<'static>) -> Vec<&'static str> {
     let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
-    let mut body = vec![item];
+    let mut body = body(vec![item]);
 
     state.register_styles(
       &call_expr("create"),
@@ -1043,21 +1021,8 @@ mod finding_the_object_a_statement_holds {
     body_shapes(&body)
   }
 
-  fn parse_body(source: &str) -> Vec<ModuleItem> {
-    let source_map: Lrc<SourceMap> = Default::default();
-    let file: Lrc<SourceFile> =
-      source_map.new_source_file(FileName::Anon.into(), source.to_string());
-    let mut parser = Parser::new_from(Lexer::new(
-      Syntax::Typescript(TsSyntax::default()),
-      Default::default(),
-      StringInput::from(&*file),
-      None,
-    ));
-
-    match parser.parse_module() {
-      Ok(module) => module.body,
-      Err(error) => panic!("the case source failed to parse: {error:?}"),
-    }
+  fn parse_body(source: &str) -> stylex_oxc_ast::allocator::Vec<'static, Statement<'static>> {
+    parse_program(source, ts()).body
   }
 
   #[test]
@@ -1115,7 +1080,7 @@ mod finding_the_object_a_statement_holds {
     let ast = object_expr();
 
     assert_eq!(
-      placed_shapes(var_item("all", object_holding(ast.clone())), &ast),
+      placed_shapes(var_item("all", object_holding(copy(&ast))), &ast),
       vec!["import", "var", "call", "var"]
     );
   }
@@ -1125,7 +1090,7 @@ mod finding_the_object_a_statement_holds {
     let ast = object_expr();
 
     assert_eq!(
-      placed_shapes(var_item("all", call_holding(ast.clone())), &ast),
+      placed_shapes(var_item("all", call_holding(copy(&ast))), &ast),
       vec!["import", "var", "call", "var"]
     );
   }
@@ -1135,7 +1100,7 @@ mod finding_the_object_a_statement_holds {
     let ast = object_expr();
 
     assert_eq!(
-      placed_shapes(var_item("all", branch_holding(ast.clone())), &ast),
+      placed_shapes(var_item("all", branch_holding(copy(&ast))), &ast),
       vec!["import", "var", "call", "var"]
     );
   }
@@ -1145,7 +1110,7 @@ mod finding_the_object_a_statement_holds {
     let ast = object_expr();
 
     assert_eq!(
-      placed_shapes(class_field_item(ast.clone()), &ast),
+      placed_shapes(class_field_item(), &ast),
       vec!["import", "var", "call", "other"]
     );
   }
@@ -1155,7 +1120,7 @@ mod finding_the_object_a_statement_holds {
     let ast = object_expr();
 
     assert_eq!(
-      placed_shapes(assignment_item(ast.clone()), &ast),
+      placed_shapes(assignment_item(), &ast),
       vec!["import", "var", "call", "expr"]
     );
   }
@@ -1163,7 +1128,7 @@ mod finding_the_object_a_statement_holds {
   #[test]
   fn a_long_chain_of_wrapping_calls_still_takes_the_injection() {
     let ast = object_expr();
-    let mut held = ast.clone();
+    let mut held = copy(&ast);
 
     for _ in 0..500 {
       held = call_holding(held);
@@ -1178,10 +1143,18 @@ mod finding_the_object_a_statement_holds {
   #[test]
   fn an_object_holding_an_arrow_is_still_read_through() {
     let ast = object_expr();
-    let held = create_object_expression(vec![
-      create_ident_key_value_prop("render", create_arrow_expression(string_expr("class"))),
-      create_ident_key_value_prop("s", ast.clone()),
-    ]);
+    let b = builder();
+    let held = create_object_expression(
+      b,
+      vec![
+        create_ident_key_value_prop(
+          b,
+          "render",
+          create_arrow_expression(b, string_expr("class")),
+        ),
+        create_ident_key_value_prop(b, "s", copy(&ast)),
+      ],
+    );
 
     assert_eq!(
       placed_shapes(var_item("all", call_holding(held)), &ast),
@@ -1192,15 +1165,16 @@ mod finding_the_object_a_statement_holds {
   #[test]
   fn a_wide_object_the_hash_copies_is_still_read_through() {
     let ast = object_expr();
-    let mut props: Vec<PropOrSpread> = (0..200)
-      .map(|index| create_ident_key_value_prop(&format!("p{index}"), string_expr("value")))
+    let b = builder();
+    let mut props: Vec<ObjectPropertyKind<'static>> = (0..200)
+      .map(|index| create_ident_key_value_prop(b, &format!("p{index}"), string_expr("value")))
       .collect();
 
-    props.push(create_ident_key_value_prop("s", ast.clone()));
+    props.push(create_ident_key_value_prop(b, "s", copy(&ast)));
 
     assert_eq!(
       placed_shapes(
-        var_item("all", call_holding(create_object_expression(props))),
+        var_item("all", call_holding(create_object_expression(b, props))),
         &ast
       ),
       vec!["import", "var", "call", "var"]
@@ -1213,7 +1187,7 @@ mod finding_the_object_a_statement_holds {
 
     assert_eq!(
       placed_shapes(
-        var_item("render", create_arrow_expression(ast.clone())),
+        var_item("render", create_arrow_expression(builder(), copy(&ast))),
         &ast
       ),
       vec!["import", "var", "var"]
@@ -1224,8 +1198,8 @@ mod finding_the_object_a_statement_holds {
   fn a_name_below_the_object_that_matched_is_not_looked_for() {
     let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
     let name = string_expr("xhwkjnl-B");
-    let styles = object_holding(name.clone());
-    let mut body = vec![var_item("styles", styles.clone())];
+    let styles = object_holding(copy(&name));
+    let mut body = body(vec![var_item("styles", copy(&styles))]);
 
     state.register_styles(
       &call_expr("keyframes"),
@@ -1249,7 +1223,7 @@ mod finding_the_object_a_statement_holds {
   fn a_name_a_statement_holds_takes_the_injection_in_front() {
     let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
     let name = string_expr("xhwkjnl-B");
-    let mut body = vec![var_item("fade", call_holding(name.clone()))];
+    let mut body = body(vec![var_item("fade", call_holding(copy(&name)))]);
 
     state.register_styles(
       &call_expr("keyframes"),
@@ -1266,62 +1240,65 @@ mod finding_the_object_a_statement_holds {
 
 mod style_var_registration_order {
   use super::*;
+  use stylex_ast::ast::factories::{create_binding_ident, create_var_declarator};
   use stylex_enums::top_level_expression::TopLevelExpressionKind;
+  use stylex_oxc_ast::{Ctxt, CtxtCarrier, ast::VariableDeclarator, span::Span};
   use stylex_structures::top_level_expression::TopLevelExpression;
-  use stylex_utils::hash::stable_hash_unspanned_call;
-  use swc_core::common::{BytePos, Span, SyntaxContext};
-  use swc_core::ecma::ast::{BindingIdent, Ident, Pat, VarDeclarator};
+  use stylex_utils::hash::{expr_eq, stable_hash_unspanned_call};
 
-  fn create_call(lo: u32) -> CallExpr {
-    CallExpr {
-      span: Span::new(BytePos(lo), BytePos(lo + 20)),
-      callee: Callee::Expr(Box::new(Expr::Ident(create_ident("create")))),
-      args: vec![swc_core::ecma::ast::ExprOrSpread {
-        spread: None,
-        expr: Box::new(string_expr("styles")),
-      }],
-      type_args: None,
-      ctxt: Default::default(),
-    }
+  fn create_call(lo: u32) -> CallExpression<'static> {
+    let mut call = create_ident_call_expr(
+      builder(),
+      "create",
+      vec![stylex_ast::ast::factories::create_string_expr_or_spread(
+        builder(),
+        "styles",
+      )],
+    );
+    call.span = Span::new(lo, lo + 20);
+    call
   }
 
-  fn declarator(name: &str, ctxt: u32, init: Expr) -> VarDeclarator {
-    VarDeclarator {
-      span: DUMMY_SP,
-      name: Pat::Ident(BindingIdent {
-        id: Ident::new(name.into(), DUMMY_SP, SyntaxContext::from_u32(ctxt)),
-        type_ann: None,
-      }),
-      init: Some(Box::new(init)),
-      definite: false,
-    }
+  fn as_expr(call: &CallExpression<'static>) -> Expression<'static> {
+    Expression::CallExpression(arena_box(builder(), copy_call(call)))
   }
 
-  fn discovered(call: &CallExpr, name: &str, predecessor: bool) -> StateManager {
+  fn declarator(name: &str, ctxt: u32, init: Expression<'static>) -> VariableDeclarator<'static> {
+    let b = builder();
+    let binding = create_binding_ident(b, name);
+    binding.set_ctxt(Ctxt::from_u32(ctxt));
+    create_var_declarator(b, binding, init)
+  }
+
+  fn discovered(
+    call: &CallExpression<'static>,
+    name: &str,
+    predecessor: bool,
+  ) -> StateManager<'static> {
     let mut state = state_with(None);
-    let call_expr = Expr::Call(call.clone());
-    state.push_declaration(declarator(name, 1, call_expr.clone()));
+    let call_expr = as_expr(call);
+    state.push_declaration(&declarator(name, 1, copy(&call_expr)));
     state.push_top_level_expression(TopLevelExpression(
       TopLevelExpressionKind::Stmt,
-      call_expr,
+      test_allocator().alloc(call_expr),
       Some(name.into()),
     ));
     state.add_call_expression(call);
     if predecessor {
-      state.insert_style_var(name.to_string(), declarator(name, 2, object_expr()));
+      state.insert_style_var(name.to_string(), &declarator(name, 2, object_expr()));
     }
     state
   }
 
-  fn compiled() -> Expr {
+  fn compiled() -> Expression<'static> {
     object_expr()
   }
 
-  fn snapshot(state: &StateManager, call: &CallExpr) -> String {
+  fn snapshot(state: &StateManager<'static>, call: &CallExpression<'static>) -> String {
     let key = stable_hash_unspanned_call(call);
     let mut style_vars: Vec<_> = state.style_vars.iter().collect();
     style_vars.sort_by(|a, b| a.0.cmp(b.0));
-    format!(
+    without_node_ids(&format!(
       "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{}",
       style_vars,
       state.call_index_candidates(key),
@@ -1331,7 +1308,25 @@ mod style_var_registration_order {
       state.reported_rules(),
       state.evaluation_input_revision(),
       state.pending_module_items.len(),
-    )
+    ))
+  }
+
+  /// `text` without the builder's node ids. They count the nodes one builder made, so two
+  /// states built the same way by different builders could print them apart.
+  fn without_node_ids(text: &str) -> String {
+    const OPEN: &str = "node_id: Cell { value: NodeId(";
+    const CLOSE: &str = ") }";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(OPEN) {
+      out.push_str(&rest[..at]);
+      let tail = &rest[at + OPEN.len()..];
+      rest = tail
+        .find(CLOSE)
+        .map_or("", |close| &tail[close + CLOSE.len()..]);
+    }
+    out.push_str(rest);
+    out
   }
 
   #[derive(Clone, Copy)]
@@ -1345,37 +1340,45 @@ mod style_var_registration_order {
     OtherNameHoldingCall,
   }
 
-  fn prepared(call: &CallExpr, prior: Prior) -> StateManager {
+  fn prepared(call: &CallExpression<'static>, prior: Prior) -> StateManager<'static> {
     let mut state = discovered(call, "styles", false);
-    let call_expr = Expr::Call(call.clone());
+    let call_expr = as_expr(call);
     match prior {
       Prior::None => {},
       Prior::SameNameCompiled => {
-        state.insert_style_var("styles".to_string(), declarator("styles", 2, compiled()));
+        state.insert_style_var("styles".to_string(), &declarator("styles", 2, compiled()));
       },
       Prior::SameNameHoldingCall => {
-        state.insert_style_var("styles".to_string(), declarator("styles", 2, call_expr));
+        state.insert_style_var("styles".to_string(), &declarator("styles", 2, call_expr));
       },
       Prior::OtherNameHoldingCall => {
-        state.insert_style_var("other".to_string(), declarator("other", 3, call_expr));
+        state.insert_style_var("other".to_string(), &declarator("other", 3, call_expr));
       },
     }
     state
   }
 
-  fn original_sequence(state: &mut StateManager, call: &CallExpr, styles: &InjectableStylesMap) {
+  fn original_sequence(
+    state: &mut StateManager<'static>,
+    call: &CallExpression<'static>,
+    styles: &InjectableStylesMap,
+  ) {
     state.insert_style_var(
       "styles".to_string(),
-      declarator("styles", 1, Expr::Call(call.clone())),
+      &declarator("styles", 1, as_expr(call)),
     );
     state.register_styles(call, styles, &compiled(), None);
   }
 
-  fn guarded_sequence(state: &mut StateManager, call: &CallExpr, styles: &InjectableStylesMap) {
+  fn guarded_sequence(
+    state: &mut StateManager<'static>,
+    call: &CallExpression<'static>,
+    styles: &InjectableStylesMap,
+  ) {
     let key = stable_hash_unspanned_call(call);
     if !styles.is_empty() && state.style_var_for_call_keyed(call, || key).is_none() {
       state.register_styles(call, styles, &compiled(), None);
-      state.insert_style_var("styles".to_string(), declarator("styles", 1, compiled()));
+      state.insert_style_var("styles".to_string(), &declarator("styles", 1, compiled()));
     } else {
       original_sequence(state, call, styles);
     }
@@ -1434,7 +1437,7 @@ mod style_var_registration_order {
 
       let mut unguarded = prepared(&call, prior);
       unguarded.register_styles(&call, &styles, &compiled(), None);
-      unguarded.insert_style_var("styles".to_string(), declarator("styles", 1, compiled()));
+      unguarded.insert_style_var("styles".to_string(), &declarator("styles", 1, compiled()));
 
       assert_ne!(snapshot(&original, &call), snapshot(&unguarded, &call));
     }
@@ -1446,7 +1449,7 @@ mod style_var_registration_order {
     let mut state = discovered(&call, "styles", false);
     state.insert_style_var(
       "styles".to_string(),
-      declarator("styles", 2, Expr::Call(call.clone())),
+      &declarator("styles", 2, as_expr(&call)),
     );
     state.register_styles(&call, &IndexMap::new(), &compiled(), None);
 
@@ -1475,13 +1478,15 @@ mod style_var_registration_order {
     let mut state = discovered(&call, "styles", false);
     state.insert_style_var(
       "styles".to_string(),
-      declarator("styles", 1, Expr::Call(call.clone())),
+      &declarator("styles", 1, as_expr(&call)),
     );
     state.register_styles(&call, &IndexMap::new(), &compiled(), None);
 
-    assert_eq!(
-      state.style_vars["styles"].init.as_deref(),
-      Some(&Expr::Call(call.clone()))
+    assert!(
+      state.style_vars["styles"]
+        .init
+        .as_ref()
+        .is_some_and(|init| expr_eq(init, &as_expr(&call)))
     );
   }
 }

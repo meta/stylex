@@ -1,31 +1,46 @@
 use super::CallExpressionState;
-use stylex_ast::ast::factories::{create_ident, create_ident_name};
-use swc_core::{
-  common::{BytePos, DUMMY_SP, Span},
-  ecma::ast::{CallExpr, Callee, Expr, MemberExpr, MemberProp},
+use stylex_oxc_ast::{
+  CloneKeep, DUMMY_SP,
+  allocator::Allocator,
+  ast::{CallExpression, Expression, MemberExpression},
+  span::Span,
+  testing::{parse_expr, test_allocator},
 };
-fn member(span: Span) -> MemberExpr {
-  MemberExpr {
-    span,
-    obj: Box::new(Expr::Ident(create_ident("env"))),
-    prop: MemberProp::Ident(create_ident_name("method")),
+
+fn member_named(name: &str, span: Span) -> MemberExpression<'static> {
+  let mut member = parse_expr(&format!("env.{name}")).into_member_expression();
+  match &mut member {
+    MemberExpression::StaticMemberExpression(member) => member.span = span,
+    other => panic!("the fixture is not a static member: {other:?}"),
   }
+  member
 }
-fn call(member: &MemberExpr, span: Span) -> CallExpr {
-  CallExpr {
-    span,
-    ctxt: Default::default(),
-    callee: Callee::Expr(Box::new(Expr::Member(member.clone()))),
-    args: Vec::new(),
-    type_args: None,
-  }
+
+fn member(span: Span) -> MemberExpression<'static> {
+  member_named("method", span)
 }
+
+fn call(
+  allocator: &'static Allocator,
+  member: &MemberExpression<'static>,
+  span: Span,
+) -> CallExpression<'static> {
+  let Expression::CallExpression(call) = parse_expr("env.method()") else {
+    panic!("the fixture is not a call");
+  };
+  let mut call = call.unbox();
+  call.span = span;
+  call.callee = Expression::from(member.clone_keep(allocator));
+  call
+}
+
 #[test]
 fn callee_span_prefilter_skips_hashing_an_unrecorded_real_site() {
+  let allocator = test_allocator();
   let mut index = CallExpressionState::default();
-  let actual = member(Span::new(BytePos(10), BytePos(20)));
-  index.add_call_expression(&call(&actual, Span::new(BytePos(10), BytePos(22))));
-  let read = member(Span::new(BytePos(30), BytePos(40)));
+  let actual = member(Span::new(10, 20));
+  index.add_call_expression(allocator, &call(allocator, &actual, Span::new(10, 22)));
+  let read = member(Span::new(30, 40));
   for _ in 0..100 {
     assert!(!index.is_member_callee(&read));
   }
@@ -41,24 +56,27 @@ fn callee_span_prefilter_skips_hashing_an_unrecorded_real_site() {
     "candidate sites still confirm structural identity"
   );
 }
+
 #[test]
 fn callee_span_prefilter_generated_members_keep_structural_confirmation() {
+  let allocator = test_allocator();
   let mut index = CallExpressionState::default();
   let generated = member(DUMMY_SP);
-  index.add_call_expression(&call(&generated, DUMMY_SP));
+  index.add_call_expression(allocator, &call(allocator, &generated, DUMMY_SP));
   assert!(index.is_member_callee(&generated));
   assert_eq!(index.member_hash_queries.get(), 1);
-  let mut different = generated;
-  different.prop = MemberProp::Ident(create_ident_name("other"));
+  let different = member_named("other", DUMMY_SP);
   assert!(!index.is_member_callee(&different));
 }
+
 #[test]
 fn callee_span_prefilter_forgets_a_replaced_real_site() {
+  let allocator = test_allocator();
   let mut index = CallExpressionState::default();
-  let actual = member(Span::new(BytePos(10), BytePos(20)));
-  let call = call(&actual, Span::new(BytePos(10), BytePos(22)));
-  index.add_call_expression(&call);
-  index.replace_call_expression(&call, &Expr::Ident(create_ident("result")));
+  let actual = member(Span::new(10, 20));
+  let call = call(allocator, &actual, Span::new(10, 22));
+  index.add_call_expression(allocator, &call);
+  index.replace_call_expression(allocator, &call, &parse_expr("result"));
   assert!(!index.is_member_callee(&actual));
   assert_eq!(
     index.member_hash_queries.get(),

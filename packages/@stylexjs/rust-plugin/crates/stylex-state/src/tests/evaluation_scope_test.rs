@@ -2,14 +2,14 @@ use super::*;
 
 use std::rc::Rc;
 use std::sync::Arc;
-use swc_core::{
-  common::{DUMMY_SP, FileName, SourceMap, SyntaxContext},
-  ecma::ast::{
-    BindingIdent, CallExpr, Callee, IdentName, ImportDecl, ImportNamedSpecifier, ImportPhase,
-    ImportSpecifier, Lit, MemberExpr, ModuleDecl, ModuleItem, Str,
-  },
+use stylex_oxc_ast::{
+  Ctxt, CtxtCarrier,
+  ast::IdentifierReference,
+  binding_from,
+  testing::{es_jsx, parse_program, test_allocator},
 };
 
+use stylex_ast::ast::factories::{arena_box, create_ident, create_static_member_expr};
 use stylex_enums::declaration_type::DeclarationType;
 use stylex_structures::fold_ceilings::MAX_FOLDED_ENTRIES_LIMIT;
 use stylex_structures::named_import_source::ImportSources;
@@ -18,102 +18,91 @@ use stylex_structures::stylex_state_options::StyleXStateOptions;
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
 use stylex_types::structures::injectable_style::InjectableStyle;
 
-fn state() -> StateManager {
-  StateManager::for_test(None, StyleXStateOptions::default())
+fn state() -> StateManager<'static> {
+  StateManager::for_test(test_allocator(), None, StyleXStateOptions::default())
 }
 
-fn ident(name: &str) -> Ident {
-  Ident::new(name.into(), DUMMY_SP, SyntaxContext::empty())
+fn builder() -> &'static AstBuilder<'static> {
+  Box::leak(Box::new(AstBuilder::new(test_allocator())))
 }
 
-fn scoped(name: &str, scope: u32) -> Ident {
-  Ident::new(name.into(), DUMMY_SP, SyntaxContext::from_u32(scope))
+fn ident(name: &str) -> IdentifierReference<'static> {
+  create_ident(builder(), name)
 }
 
-fn declarator(name: &Ident, init: Option<Expr>) -> VarDeclarator {
-  VarDeclarator {
-    span: DUMMY_SP,
-    name: Pat::Ident(BindingIdent {
-      id: name.clone(),
-      type_ann: None,
-    }),
-    init: init.map(Box::new),
-    definite: false,
+fn scoped(name: &str, scope: u32) -> IdentifierReference<'static> {
+  let ident = ident(name);
+  ident.set_ctxt(Ctxt::from_u32(scope));
+  ident
+}
+
+fn ident_expr(name: &IdentifierReference<'static>) -> Expr<'static> {
+  Expr::Identifier(arena_box(builder(), clone_keep(name, test_allocator())))
+}
+
+fn declarator(
+  name: &IdentifierReference<'static>,
+  init: Option<Expr<'static>>,
+) -> VarDeclarator<'static> {
+  let b = builder();
+  VarDeclarator::new(
+    DUMMY_SP,
+    BindingPattern::BindingIdentifier(arena_box(b, binding_from(b, name))),
+    None,
+    init,
+    false,
+    b,
+  )
+}
+
+fn number(value: f64) -> Expr<'static> {
+  create_number_expr(builder(), value)
+}
+
+fn dotted(object: &str, property: &str) -> Expr<'static> {
+  Expr::from(create_static_member_expr(
+    builder(),
+    ident_expr(&ident(object)),
+    property,
+  ))
+}
+
+/// `import { local } from 'source'`, the local binding carrying `local`'s context.
+fn import_of(source: &str, local: &IdentifierReference<'static>) -> ImportDecl<'static> {
+  let program = parse_program(
+    &format!("import {{ {} }} from '{source}';", local.name),
+    es_jsx(),
+  );
+  let Some(Statement::ImportDeclaration(import)) = program.body.into_iter().next() else {
+    panic!("the fixture is not an import");
+  };
+  let import = import.unbox();
+  for specifier in import.specifiers.iter().flatten() {
+    local_binding_of(specifier).set_ctxt(local.ctxt());
   }
+  import
 }
 
-fn number(value: f64) -> Expr {
-  Expr::Lit(Lit::Num(swc_core::ecma::ast::Number {
-    span: DUMMY_SP,
-    value,
-    raw: None,
-  }))
+fn import_item(source: &str) -> &'static Statement<'static> {
+  let b = builder();
+  test_allocator().alloc(add_import_expression(b, source))
 }
 
-fn dotted(object: &str, property: &str) -> Expr {
-  Expr::Member(MemberExpr {
-    span: DUMMY_SP,
-    obj: Box::new(Expr::Ident(ident(object))),
-    prop: MemberProp::Ident(IdentName {
-      span: DUMMY_SP,
-      sym: property.into(),
-    }),
-  })
+fn a_call_on_a_member() -> Expr<'static> {
+  let b = builder();
+  Expr::CallExpression(arena_box(
+    b,
+    create_call_expr(b, dotted("stylex", "create"), vec![]),
+  ))
 }
 
-fn import_of(source: &str, local: &Ident) -> ImportDecl {
-  ImportDecl {
-    span: DUMMY_SP,
-    specifiers: vec![ImportSpecifier::Named(ImportNamedSpecifier {
-      span: DUMMY_SP,
-      local: local.clone(),
-      imported: None,
-      is_type_only: false,
-    })],
-    src: Box::new(Str {
-      span: DUMMY_SP,
-      value: source.into(),
-      raw: None,
-    }),
-    type_only: false,
-    with: None,
-    phase: ImportPhase::Evaluation,
-  }
-}
-
-fn import_item(source: &str) -> ModuleItem {
-  ModuleItem::ModuleDecl(ModuleDecl::Import(ImportDecl {
-    span: DUMMY_SP,
-    specifiers: vec![],
-    src: Box::new(Str {
-      span: DUMMY_SP,
-      value: source.into(),
-      raw: None,
-    }),
-    type_only: false,
-    with: None,
-    phase: ImportPhase::Evaluation,
-  }))
-}
-
-fn a_call_on_a_member() -> Expr {
-  Expr::Call(CallExpr {
-    span: DUMMY_SP,
-    callee: Callee::Expr(Box::new(dotted("stylex", "create"))),
-    args: vec![],
-    type_args: None,
-    ctxt: SyntaxContext::empty(),
-  })
-}
-
-fn call_and_member(call: &Expr) -> (&CallExpr, &MemberExpr) {
-  let Expr::Call(call_expr) = call else {
+fn call_and_member<'b>(
+  call: &'b Expr<'static>,
+) -> (&'b CallExpr<'static>, &'b MemberExpr<'static>) {
+  let Expr::CallExpression(call_expr) = call else {
     unreachable!("the builder writes a call")
   };
-  let Callee::Expr(callee) = &call_expr.callee else {
-    unreachable!("the builder writes an expression callee")
-  };
-  let Expr::Member(member) = &**callee else {
+  let Some(member) = call_expr.callee.as_member_expression() else {
     unreachable!("the builder writes a member callee")
   };
 
@@ -131,12 +120,12 @@ fn rule(class_name: &str, css: &str) -> (RuleKey, Rc<InjectableStyleKind>) {
   )
 }
 
-fn carried(snapshot: &EvaluationSnapshot) -> Vec<String> {
+fn carried(snapshot: &EvaluationSnapshot<'static>) -> Vec<String> {
   snapshot
     .declarations()
     .iter()
-    .filter_map(|declarator| match &declarator.name {
-      Pat::Ident(binding) => Some(binding.id.sym.to_string()),
+    .filter_map(|declarator| match &declarator.id {
+      BindingPattern::BindingIdentifier(binding) => Some(binding.name.to_string()),
       _ => None,
     })
     .collect()
@@ -146,9 +135,9 @@ fn carried(snapshot: &EvaluationSnapshot) -> Vec<String> {
 fn a_snapshot_carries_the_names_it_was_asked_for_and_no_others() {
   let mut module = state();
 
-  module.push_declaration(declarator(&ident("wanted"), Some(number(1.0))));
-  module.push_declaration(declarator(&ident("unwanted"), Some(number(2.0))));
-  module.push_declaration(declarator(&ident("also_unwanted"), Some(number(3.0))));
+  module.push_declaration(&declarator(&ident("wanted"), Some(number(1.0))));
+  module.push_declaration(&declarator(&ident("unwanted"), Some(number(2.0))));
+  module.push_declaration(&declarator(&ident("also_unwanted"), Some(number(3.0))));
 
   let snapshot = module.evaluation_snapshot_for([ident("wanted").to_id()]);
 
@@ -160,10 +149,10 @@ fn a_snapshot_carries_the_names_it_was_asked_for_and_no_others() {
 fn a_snapshot_follows_what_a_carried_declaration_reads() {
   let mut module = state();
 
-  module.push_declaration(declarator(&ident("a"), Some(Expr::Ident(ident("b")))));
-  module.push_declaration(declarator(&ident("b"), Some(Expr::Ident(ident("c")))));
-  module.push_declaration(declarator(&ident("c"), Some(number(1.0))));
-  module.push_declaration(declarator(&ident("elsewhere"), Some(number(2.0))));
+  module.push_declaration(&declarator(&ident("a"), Some(ident_expr(&ident("b")))));
+  module.push_declaration(&declarator(&ident("b"), Some(ident_expr(&ident("c")))));
+  module.push_declaration(&declarator(&ident("c"), Some(number(1.0))));
+  module.push_declaration(&declarator(&ident("elsewhere"), Some(number(2.0))));
 
   let snapshot = module.evaluation_snapshot_for([ident("a").to_id()]);
   let mut names = carried(&snapshot);
@@ -186,9 +175,9 @@ fn a_name_nothing_declares_is_answered_and_carries_nothing() {
 fn a_dotted_property_name_is_not_followed() {
   let mut module = state();
 
-  module.push_declaration(declarator(&ident("a"), Some(dotted("x", "b"))));
-  module.push_declaration(declarator(&ident("x"), Some(number(1.0))));
-  module.push_declaration(declarator(&ident("b"), Some(number(2.0))));
+  module.push_declaration(&declarator(&ident("a"), Some(dotted("x", "b"))));
+  module.push_declaration(&declarator(&ident("x"), Some(number(1.0))));
+  module.push_declaration(&declarator(&ident("b"), Some(number(2.0))));
 
   let snapshot = module.evaluation_snapshot_for([ident("a").to_id()]);
   let mut names = carried(&snapshot);
@@ -202,8 +191,8 @@ fn an_import_that_binds_a_reached_name_is_carried() {
   let mut module = state();
   let tokens = ident("tokens");
 
-  module.push_top_import(import_of("./tokens.stylex.js", &tokens));
-  module.push_top_import(import_of("./other.js", &ident("other")));
+  module.push_top_import(&import_of("./tokens.stylex.js", &tokens));
+  module.push_top_import(&import_of("./other.js", &ident("other")));
 
   let snapshot = module.evaluation_snapshot_for([tokens.to_id()]);
   let spawned = snapshot.spawn().expect("the walk completed");
@@ -218,8 +207,8 @@ fn a_shadowing_binding_resolves_to_itself() {
   let outer = ident("value");
   let inner = scoped("value", 1);
 
-  module.push_declaration(declarator(&outer, Some(number(1.0))));
-  module.push_declaration(declarator(&inner, Some(number(2.0))));
+  module.push_declaration(&declarator(&outer, Some(number(1.0))));
+  module.push_declaration(&declarator(&inner, Some(number(2.0))));
 
   let snapshot = module.evaluation_snapshot_for([inner.to_id()]);
   let spawned = snapshot.spawn().expect("the walk completed");
@@ -241,8 +230,8 @@ fn a_walk_that_hits_its_bound_is_terminal() {
     + 32;
 
   for step in 0..length {
-    let next = Expr::Ident(ident(&format!("n{}", step + 1)));
-    module.push_declaration(declarator(&ident(&format!("n{}", step)), Some(next)));
+    let next = ident_expr(&ident(&format!("n{}", step + 1)));
+    module.push_declaration(&declarator(&ident(&format!("n{}", step)), Some(next)));
   }
 
   let snapshot = module.evaluation_snapshot_for([ident("n0").to_id()]);
@@ -275,8 +264,8 @@ fn a_chain_inside_the_bound_is_carried_whole() {
   let length = MIN_SNAPSHOT_BINDINGS / 2;
 
   for step in 0..length {
-    let next = Expr::Ident(ident(&format!("n{}", step + 1)));
-    module.push_declaration(declarator(&ident(&format!("n{}", step)), Some(next)));
+    let next = ident_expr(&ident(&format!("n{}", step + 1)));
+    module.push_declaration(&declarator(&ident(&format!("n{}", step)), Some(next)));
   }
 
   let snapshot = module.evaluation_snapshot_for([ident("n0").to_id()]);
@@ -397,7 +386,7 @@ fn a_snapshot_shares_the_safety_records() {
 #[test]
 fn a_snapshot_shares_the_promotion_heap() {
   let module = state();
-  let allocation: Rc<dyn std::any::Any> = Rc::new(7u8);
+  let allocation: HeapRc<'static> = Rc::new(7u8);
   let reference = HostRef {
     owner: 1,
     id: Rc::from("ref-1"),
@@ -431,10 +420,9 @@ fn a_snapshot_shares_the_promotion_heap() {
 #[test]
 fn a_snapshot_keeps_the_source_and_its_byte_bound() {
   let mut module = state();
-  let source_map = SourceMap::default();
-  let source = source_map.new_source_file(
-    Arc::new(FileName::Custom("snapshot_fixture.js".to_owned())),
-    "const a = 1;".to_owned(),
+  let source = SourceFile::new(
+    FileName::Custom("snapshot_fixture.js".to_owned()),
+    "const a = 1;",
   );
 
   module.set_input_source_file(Arc::clone(&source));
@@ -727,8 +715,8 @@ fn only_a_reached_names_root_record_is_carried() {
   let wanted = ident("wanted");
   let unwanted = ident("unwanted");
 
-  module.push_declaration(declarator(&wanted, Some(number(1.0))));
-  module.push_declaration(declarator(&unwanted, Some(number(2.0))));
+  module.push_declaration(&declarator(&wanted, Some(number(1.0))));
+  module.push_declaration(&declarator(&unwanted, Some(number(2.0))));
   module.adopt_module_root_bindings([wanted.to_id(), unwanted.to_id()].into_iter().collect());
 
   let spawned = module
@@ -773,7 +761,7 @@ fn an_invocation_against_a_snapshot_reports_only_its_own_output() {
   let mut module = state();
   let (existing, existing_style) = rule("x1existing", ".x{color:red}");
 
-  module.push_declaration(declarator(&ident("token"), Some(number(1.0))));
+  module.push_declaration(&declarator(&ident("token"), Some(number(1.0))));
   module
     .other_injected_css_rules
     .insert(existing, existing_style);
@@ -805,12 +793,12 @@ fn a_thousand_unreached_declarations_populate_neither_captured_map() {
   let mut module = state();
   let reached = ident("reached");
 
-  module.add_function_name_declaration(reached.clone());
-  module.push_declaration(declarator(&reached, Some(number(1.0))));
+  module.add_function_name_declaration(&reached);
+  module.push_declaration(&declarator(&reached, Some(number(1.0))));
 
   for index in 0..1_000 {
-    module.add_function_name_declaration(ident(&format!("helper{index}")));
-    module.add_class_name_declaration(ident(&format!("Widget{index}")));
+    module.add_function_name_declaration(&ident(&format!("helper{index}")));
+    module.add_class_name_declaration(&ident(&format!("Widget{index}")));
   }
 
   assert_eq!(
@@ -850,14 +838,13 @@ fn a_thousand_unreached_declarations_populate_neither_captured_map() {
 #[test]
 fn opaque_fault_snapshots_keep_only_reached_ids_and_original_spans() {
   use crate::state_manager::{OpaqueDeclarationFault, OpaqueDeclarationKind};
-  use swc_core::common::{BytePos, Span};
 
   let mut module = state();
   let wanted = ident("value");
   let shadowed = scoped("value", 1);
   let fault = OpaqueDeclarationFault {
     kind: OpaqueDeclarationKind::VariableDeclarator,
-    span: Span::new(BytePos(31), BytePos(52)),
+    span: Span::new(31, 52),
   };
   let mut faults = FxHashMap::default();
   faults.insert(wanted.to_id(), fault);
@@ -865,7 +852,7 @@ fn opaque_fault_snapshots_keep_only_reached_ids_and_original_spans() {
     shadowed.to_id(),
     OpaqueDeclarationFault {
       kind: OpaqueDeclarationKind::Identifier,
-      span: Span::new(BytePos(71), BytePos(76)),
+      span: Span::new(71, 76),
     },
   );
   for index in 0..1_000 {
@@ -894,7 +881,7 @@ fn a_thousand_unreached_imports_carry_none_of_their_paths() {
 
   module.insert_stylex_import(ImportSources::Regular("@stylexjs/stylex".to_owned()));
   module.insert_import_path("@stylexjs/stylex".to_owned());
-  module.push_top_import(import_of("./tokens.stylex.js", &tokens));
+  module.push_top_import(&import_of("./tokens.stylex.js", &tokens));
   module.insert_import_path("./tokens.stylex.js".to_owned());
 
   for index in 0..1_000 {
@@ -1234,7 +1221,7 @@ fn an_effect_queued_by_an_immutable_operation_is_published_before_the_next_write
   local.file_evaluation_rule(first, first_style);
 
   {
-    let reader: &StateManager = &local;
+    let reader: &StateManager<'static> = &local;
     let mut produced = EvaluationEffects::new();
     let (nested, nested_style) = rule("K3", ".x{color:green}");
 
@@ -1507,7 +1494,7 @@ fn a_spawned_state_queues_onto_the_heap_it_shares_with_its_module() {
   let mut module = state();
   let reached = ident("reached");
 
-  module.push_declaration(declarator(&reached, Some(number(1.0))));
+  module.push_declaration(&declarator(&reached, Some(number(1.0))));
 
   let snapshot = module.evaluation_snapshot_for([reached.to_id()]);
   let spawned = snapshot.spawn().expect("the walk completed");

@@ -12,7 +12,7 @@ mod get_canonical_file_path {
   fn get_canonical_file_path_with_name() {
     let fixture_path = fixture_path("package_json_with_name");
 
-    let stage_manager = StateManager::default();
+    let stage_manager = StateManager::leaked_default();
 
     let canonical_path = stage_manager
       .get_canonical_file_path(fixture_path.to_str().unwrap(), &mut FxHashMap::default());
@@ -24,7 +24,7 @@ mod get_canonical_file_path {
   fn get_canonical_file_path_without_name() {
     let fixture_path = fixture_path("package_json_without_name");
 
-    let stage_manager = StateManager::default();
+    let stage_manager = StateManager::leaked_default();
 
     let canonical_path = stage_manager
       .get_canonical_file_path(fixture_path.to_str().unwrap(), &mut FxHashMap::default());
@@ -36,7 +36,7 @@ mod get_canonical_file_path {
   fn get_canonical_file_unknown_path() {
     let fixture_path = PathBuf::from("/unknown/path");
 
-    let stage_manager = StateManager::default();
+    let stage_manager = StateManager::leaked_default();
 
     let canonical_path = stage_manager
       .get_canonical_file_path(fixture_path.to_str().unwrap(), &mut FxHashMap::default());
@@ -48,7 +48,7 @@ mod get_canonical_file_path {
   fn get_canonical_file_from_unknown_root_dir() {
     let fixture_path = PathBuf::from("/unknown/path");
 
-    let mut stage_manager = StateManager::default();
+    let mut stage_manager = StateManager::leaked_default();
 
     stage_manager.options =
       stage_manager
@@ -70,7 +70,7 @@ mod get_canonical_file_path {
 
     let root_dir = fixture_path.parent().unwrap();
 
-    let mut stage_manager = StateManager::default();
+    let mut stage_manager = StateManager::leaked_default();
 
     stage_manager.options =
       stage_manager
@@ -91,8 +91,8 @@ mod get_canonical_file_path {
     );
   }
 
-  fn rooted(root_dir: &str) -> StateManager {
-    let mut state = StateManager::default();
+  fn rooted(root_dir: &str) -> StateManager<'static> {
+    let mut state = StateManager::leaked_default();
 
     state.options =
       state
