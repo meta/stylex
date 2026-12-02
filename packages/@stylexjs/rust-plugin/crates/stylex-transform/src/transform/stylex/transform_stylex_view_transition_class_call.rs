@@ -13,13 +13,14 @@ use crate::{
   StyleXTransform,
   shared::{
     transformers::stylex_view_transition_class::stylex_view_transition_class,
+    utils::style_validators::{assert_valid_properties, assert_valid_view_transition_class},
     utils::validators::{
-      argument_at, assert_valid_properties, assert_valid_view_transition_class,
-      folded_producer_object, is_view_transition_class_call, reported_at,
+      argument_at, folded_producer_object, is_view_transition_class_call, reported_at,
       validate_stylex_view_transition_class_indent,
     },
   },
   transform::stylex::visitor_utils::rule_call_eval_config,
+  transform::value_host::{AstHost, folded_object},
 };
 use stylex_ast::ast::convertors::init_call;
 use stylex_constants::constants::{
@@ -62,22 +63,26 @@ where
         &mut self.state,
       );
 
+      let mut host = AstHost::without_functions(&mut self.state);
+      let plain_node = folded_object(&plain_object, &mut host);
+
       // Matches Babel: the folded value is refused at the argument.
       let argument = first_arg.span();
       reported_at(argument, || {
-        assert_valid_view_transition_class(&plain_object, &mut self.state)
+        assert_valid_view_transition_class(Some(&plain_node), &mut host)
       });
       reported_at(argument, || {
         assert_valid_properties(
-          &plain_object,
+          Some(&plain_node),
           &*VALID_VIEW_TRANSITION_CLASS_PROPERTIES,
           VIEW_TRANSITION_CLASS_INVALID_PROPERTY,
-          &mut self.state,
+          &mut host,
         )
       });
 
       let (view_transition_class_name, injectable_style) =
-        stylex_view_transition_class(&plain_object, &mut self.state);
+        stylex_view_transition_class(&plain_node, host.state());
+      drop(host);
 
       let mut own_rules = IndexMap::new();
 

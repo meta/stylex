@@ -6,15 +6,14 @@ mod stylex_create {
   use stylex_ast::ast::convertors::create_string_expr;
   use swc_core::ecma::ast::{Expr, ExprOrSpread, KeyValueProp};
 
-  use crate::shared::transformers::stylex_create::stylex_create_set;
   use crate::transform::stylex::transform_stylex_atoms::INLINE_NAMESPACE;
+  use crate::transform::value_host::testing::create_set;
   use stylex_ast::ast::factories::{
     create_array_expression, create_key_value_prop, create_key_value_prop_ident,
     create_nested_object_prop, create_null_lit, create_object_expression,
     create_string_key_value_prop,
   };
   use stylex_constants::constants::common::COMPILED_KEY;
-  use stylex_evaluator::state::EvaluationState;
   use stylex_state::{
     evaluate_result_value::EvaluateResultValue,
     flat_compiled_styles_value::FlatCompiledStylesValue,
@@ -266,9 +265,8 @@ mod stylex_create {
   fn stylex_create(
     style_object: IndexMap<Expr, Vec<KeyValueProp>>,
   ) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
-    stylex_create_set(
+    create_set(
       &EvaluateResultValue::Map(style_object),
-      &mut EvaluationState::default(),
       &mut StateManager::for_test(None, StyleXStateOptions::default().with_debug(true)),
       &FunctionMap::default(),
     )

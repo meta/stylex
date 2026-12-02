@@ -10,7 +10,7 @@ transformation.
 ```rust,ignore
 use stylex_css_parser::{tokenParser, properties, last_media_query_wins_transform};
 use stylex_css_parser::css_types::{Color, Length, Calc};
-use swc_core::ecma::ast::{KeyValueProp, PropName, Expr, Lit};
+use stylex_values::{Key, KeyValue, Node};
 
 // Parse CSS values
 let color = Color::parse(); // CSS color parser
@@ -23,10 +23,7 @@ let box_shadow = properties::BoxShadow::parser();
 let border_radius = properties::BorderRadiusShorthand::parser();
 
 // Media query transformation
-let queries = &[KeyValueProp{
-  key: PropName::Ident("key".into()),
-  value: Box::new(Expr::Lit(Lit::Str("value".into()))),
-}];
+let queries = vec![KeyValue::new(Key::Ident("key".into()), Node::string("value"))];
 let transformed = last_media_query_wins_transform(queries);
 ```
 

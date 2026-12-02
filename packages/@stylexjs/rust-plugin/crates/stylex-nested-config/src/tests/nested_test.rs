@@ -1,16 +1,19 @@
-//! Tests for the SWC-aware nested-config converters.
+//! Tests for the nested-config converters. Inputs are written as SWC objects and
+//! converted the way the transform converts evaluated values.
 
 use crate::nested::{
   NestedVarsValue, flatten_nested_consts_config, flatten_nested_overrides_config, is_vars_leaf,
-  object_lit_to_nested_consts_config, object_lit_to_nested_string_config,
-  object_lit_to_nested_vars_config, to_vars_config_value, value_with_default_to_expr,
+  object_to_nested_consts_config, object_to_nested_string_config, object_to_nested_vars_config,
+  to_vars_config_value, value_with_default_to_node,
 };
 use indexmap::IndexMap;
 use stylex_ast::ast::convertors::create_number_expr;
 use stylex_ast::ast::factories::{create_key_value_prop, create_object_lit, create_string_lit};
+use stylex_ast::ast::values::Numbering;
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
 use stylex_structures::base_css_type::BaseCSSType;
 use stylex_structures::nested::{NestedConstsValue, NestedStringValue};
+use stylex_values::{Object, Value};
 use swc_core::ecma::ast::{Expr, Lit, ObjectLit};
 
 // ---------- helpers ----------
@@ -22,6 +25,11 @@ fn obj(props: Vec<(&str, Expr)>) -> ObjectLit {
       .map(|(k, v)| create_key_value_prop(k, v))
       .collect(),
   )
+}
+
+/// The folded object an evaluated object literal stands for.
+fn object(o: &ObjectLit) -> Object {
+  Numbering::default().object(o)
 }
 
 fn simple_css_type() -> BaseCSSType {
@@ -53,9 +61,9 @@ fn nested_vars_is_not_leaf_for_namespace() {
 // ---------- to_vars_config_value ----------
 
 #[test]
-fn to_vars_config_value_css_type_into_expr() {
+fn to_vars_config_value_css_type_into_object() {
   let e = to_vars_config_value(&NestedVarsValue::CssType(simple_css_type()));
-  assert!(matches!(e, Expr::Object(_)));
+  assert!(e.value.is_object());
 }
 
 // ---------- flatten_nested_*_config ----------
@@ -66,32 +74,32 @@ fn flatten_nested_overrides_config_csstype_uses_value_with_default() {
   top.insert("a".to_string(), NestedVarsValue::CssType(simple_css_type()));
   let out = flatten_nested_overrides_config(&top);
   assert!(out.contains_key("a"));
-  assert!(matches!(out.get("a"), Some(Expr::Object(_))));
+  assert!(out.get("a").is_some_and(|node| node.value.is_object()));
 }
 
-// ---------- object_lit_to_nested_*_config ----------
+// ---------- object_to_nested_*_config ----------
 
 #[test]
-fn object_lit_to_nested_vars_filters_unsupported_value_types() {
+fn object_to_nested_vars_filters_unsupported_value_types() {
   // Expr::Ident is not supported → filter_map returns None.
   let o = obj(vec![(
     "a",
     Expr::Ident(stylex_ast::ast::factories::create_ident("oops")),
   )]);
-  let m = object_lit_to_nested_vars_config(&o);
+  let m = object_to_nested_vars_config(&object(&o));
   assert!(m.is_empty());
 }
 
 // ---------- is_css_type_object / is_conditional_object ----------
 
-// ---------- value_with_default_to_expr ----------
+// ---------- value_with_default_to_node ----------
 
 #[test]
-fn value_with_default_to_expr_number_emits_string_expr() {
-  let e = value_with_default_to_expr(&ValueWithDefault::Number(2.5));
-  match e {
-    Expr::Lit(Lit::Str(s)) => assert!(s.value.as_str().unwrap().contains("2.5")),
-    _ => panic!("expected string expr"),
+fn value_with_default_to_node_number_emits_string() {
+  let e = value_with_default_to_node(&ValueWithDefault::Number(2.5));
+  match e.value {
+    Value::String(s) => assert!(s.contains("2.5")),
+    _ => panic!("expected a string"),
   }
 }
 
@@ -107,7 +115,7 @@ fn vars_config_handles_literal_value_kinds_via_conditional_object() {
     ("@media c", Expr::Lit(create_null_lit())),
   ]);
   let outer = obj(vec![("a", Expr::Object(inner))]);
-  let m = object_lit_to_nested_vars_config(&outer);
+  let m = object_to_nested_vars_config(&object(&outer));
   assert!(matches!(m.get("a"), Some(NestedVarsValue::Conditional(_))));
 }
 
@@ -122,7 +130,7 @@ fn vars_config_handles_unsupported_value_via_conditional_nested_value() {
     ),
   ]);
   let outer = obj(vec![("a", Expr::Object(inner))]);
-  let m = object_lit_to_nested_vars_config(&outer);
+  let m = object_to_nested_vars_config(&object(&outer));
   assert!(matches!(m.get("a"), Some(NestedVarsValue::Conditional(_))));
 }
 
@@ -186,11 +194,11 @@ fn flatten_nested_consts_leaf_panics_for_namespace() {
 }
 
 #[test]
-fn object_lit_to_nested_string_config_skips_non_str_non_object() {
+fn object_to_nested_string_config_skips_non_str_non_object() {
   // Number lit isn't supported in string-only nesting → filtered.
   let inner = obj(vec![("nope", create_number_expr(1.0))]);
   let outer = obj(vec![("n", Expr::Object(inner))]);
-  let m = object_lit_to_nested_string_config(&outer);
+  let m = object_to_nested_string_config(&object(&outer));
   // The outer key still maps to a Namespace; only the inner entry is filtered.
   if let Some(NestedStringValue::Namespace(map)) = m.get("n") {
     assert!(!map.contains_key("nope"));
@@ -200,12 +208,12 @@ fn object_lit_to_nested_string_config_skips_non_str_non_object() {
 }
 
 #[test]
-fn object_lit_to_nested_consts_config_skips_unsupported_value_types() {
+fn object_to_nested_consts_config_skips_unsupported_value_types() {
   let outer = obj(vec![(
     "x",
     Expr::Ident(stylex_ast::ast::factories::create_ident("oops")),
   )]);
-  let m = object_lit_to_nested_consts_config(&outer);
+  let m = object_to_nested_consts_config(&object(&outer));
   assert!(m.is_empty());
 }
 

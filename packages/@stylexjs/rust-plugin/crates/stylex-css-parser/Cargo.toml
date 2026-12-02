@@ -17,11 +17,11 @@ cssparser.workspace = true
 log.workspace = true
 rustc-hash.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
-swc_core = { workspace = true, features = ["common", "ecma_utils"] }
 thiserror.workspace = true
 
 stylex_macros = { path = "../stylex-macros" }
 stylex_utils = { path = "../stylex-utils" }
+stylex_values = { path = "../stylex-values" }
 
 [dev-dependencies]
 # The capturing test logger installs itself with `set_boxed_logger`.

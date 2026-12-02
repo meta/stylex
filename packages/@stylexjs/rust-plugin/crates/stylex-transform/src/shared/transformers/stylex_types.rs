@@ -1,11 +1,7 @@
 use indexmap::IndexMap;
 use phf::phf_map;
-use std::rc::Rc;
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
-use stylex_macros::stylex_panic;
-use stylex_state::functions::{FunctionConfig, FunctionType};
 use stylex_structures::base_css_type::BaseCSSType;
-use swc_core::ecma::ast::Expr;
 
 pub trait HasBase {
   fn new(value: ValueWithDefault) -> Self
@@ -335,85 +331,60 @@ impl From<Url> for BaseCSSType {
   }
 }
 
-fn angle(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = Angle::new(value).into();
-
-  base_css_type.into()
+fn angle(value: ValueWithDefault) -> BaseCSSType {
+  Angle::new(value).into()
 }
 
-fn color(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = Color::new(value).into();
-
-  base_css_type.into()
+fn color(value: ValueWithDefault) -> BaseCSSType {
+  Color::new(value).into()
 }
 
-fn image(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = Image::new(value).into();
-
-  base_css_type.into()
+fn image(value: ValueWithDefault) -> BaseCSSType {
+  Image::new(value).into()
 }
 
-fn integer(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = Integer::new(value).into();
-
-  base_css_type.into()
+fn integer(value: ValueWithDefault) -> BaseCSSType {
+  Integer::new(value).into()
 }
 
-fn length(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = Length::new(value).into();
-
-  base_css_type.into()
+fn length(value: ValueWithDefault) -> BaseCSSType {
+  Length::new(value).into()
 }
 
-fn length_percentage(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = LengthPercentage::new(value).into();
-
-  base_css_type.into()
+fn length_percentage(value: ValueWithDefault) -> BaseCSSType {
+  LengthPercentage::new(value).into()
 }
 
-fn num(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = Num::new(value).into();
-
-  base_css_type.into()
+fn num(value: ValueWithDefault) -> BaseCSSType {
+  Num::new(value).into()
 }
 
-fn resolution(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = Resolution::new(value).into();
-
-  base_css_type.into()
+fn resolution(value: ValueWithDefault) -> BaseCSSType {
+  Resolution::new(value).into()
 }
 
-fn percentage(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = Percentage::new(value).into();
-
-  base_css_type.into()
+fn percentage(value: ValueWithDefault) -> BaseCSSType {
+  Percentage::new(value).into()
 }
 
-fn time(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = Time::new(value).into();
-
-  base_css_type.into()
+fn time(value: ValueWithDefault) -> BaseCSSType {
+  Time::new(value).into()
 }
 
-fn transform_function(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = TransformFunction::new(value).into();
-
-  base_css_type.into()
+fn transform_function(value: ValueWithDefault) -> BaseCSSType {
+  TransformFunction::new(value).into()
 }
 
-fn transform_list(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = TransformList::new(value).into();
-
-  base_css_type.into()
+fn transform_list(value: ValueWithDefault) -> BaseCSSType {
+  TransformList::new(value).into()
 }
 
-fn url(value: ValueWithDefault) -> Expr {
-  let base_css_type: BaseCSSType = Url::new(value).into();
-
-  base_css_type.into()
+fn url(value: ValueWithDefault) -> BaseCSSType {
+  Url::new(value).into()
 }
 
-pub(crate) static FN_MAP: phf::Map<&'static str, fn(value: ValueWithDefault) -> Expr> = phf_map! {
+/// The `stylex.types` constructors by name; each declares a CSS type.
+pub(crate) static FN_MAP: phf::Map<&'static str, fn(value: ValueWithDefault) -> BaseCSSType> = phf_map! {
   "angle" => angle,
   "color" => color,
   "image" => image,
@@ -429,18 +400,3 @@ pub(crate) static FN_MAP: phf::Map<&'static str, fn(value: ValueWithDefault) -> 
   "url" => url,
 
 };
-
-pub(crate) fn get_types_fn() -> FunctionConfig {
-  FunctionConfig {
-    fn_ptr: FunctionType::StylexFnsFactory(
-      |prop_name| -> Rc<dyn Fn(ValueWithDefault) -> Expr + 'static> {
-        Rc::new(
-          *FN_MAP
-            .get(prop_name.as_str())
-            .unwrap_or_else(|| stylex_panic!(r#"Function "{}" not found"#, prop_name)),
-        )
-      },
-    ),
-    takes_path: false,
-  }
-}

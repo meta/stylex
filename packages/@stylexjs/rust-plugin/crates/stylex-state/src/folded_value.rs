@@ -2,53 +2,57 @@ use std::rc::Rc;
 
 use crate::flat_compiled_styles_value::FlatCompiledStylesValue;
 use indexmap::IndexMap;
-use stylex_ast::ast::convertors::{
-  convert_key_value_to_str, convert_str_lit_to_string, convert_tpl_to_string_lit, is_js_undefined,
-};
 use stylex_macros::{stylex_panic, stylex_unimplemented};
-use swc_core::ecma::ast::{Expr, Lit, ObjectLit};
+use stylex_structures::value_read::{key_name, string_text, template_text};
+use stylex_values::{Node, Object, OpaqueKind, Prop, Value};
 
 const PROTOTYPE_KEY: &str = "__proto__";
 
-/// Reads the names one object literal writes into `compiled_styles`, and answers the object it was told to inherit from.
+/// Reads the names one folded object writes into `compiled_styles`, and answers the object it was told to inherit from.
 pub fn read_declarations<'a>(
   compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
-  ObjectLit { props, .. }: &'a ObjectLit,
-) -> Option<&'a ObjectLit> {
+  object: &'a Object,
+) -> Option<&'a Object> {
   let mut prototype = None;
 
-  for prop in props.iter() {
-    let Some(key_value) = prop.as_prop().and_then(|p| p.as_key_value()) else {
+  for prop in object.props.iter() {
+    let Prop::KeyValue(key_value) = prop else {
       stylex_unimplemented!("Encountered a declaration the compiler cannot read.");
     };
+    if key_value.shorthand {
+      stylex_unimplemented!("Encountered a declaration the compiler cannot read.");
+    }
 
-    let key = convert_key_value_to_str(key_value);
+    let key = key_name(&key_value.key).into_owned();
 
     if key == PROTOTYPE_KEY {
-      prototype = key_value.value.as_object();
+      prototype = key_value.value.value.as_object();
       continue;
     }
 
-    compiled_styles.insert(key, Rc::new(folded_value(key_value.value.as_ref())));
+    compiled_styles.insert(key, Rc::new(folded_value(&key_value.value)));
   }
 
   prototype
 }
 
-/// What one folded expression holds.
+/// What one folded value holds.
 /// Every one of them is written back where the call was, so a kind dropped here is a declaration the runtime never applies or a constant a reader never sees.
-pub fn folded_value(expr: &Expr) -> FlatCompiledStylesValue {
-  match expr {
-    Expr::Lit(lit) => literal_value(lit),
+pub fn folded_value(node: &Node) -> FlatCompiledStylesValue {
+  match &node.value {
+    literal if literal.is_literal() => literal_value(literal),
 
-    Expr::Ident(ident) if is_js_undefined(ident) => FlatCompiledStylesValue::Undefined,
-
-    Expr::Tpl(tpl) => match convert_tpl_to_string_lit(tpl) {
-      Some(lit) => literal_value(&lit),
-      None => stylex_unimplemented!("Encountered a style value the compiler cannot read."),
+    Value::Undefined => FlatCompiledStylesValue::Undefined,
+    Value::Opaque(opaque) => match &opaque.kind {
+      OpaqueKind::Ident(name) if name == "undefined" => FlatCompiledStylesValue::Undefined,
+      OpaqueKind::Template(template) => match template_text(template) {
+        Some(text) => FlatCompiledStylesValue::String(text),
+        None => stylex_unimplemented!("Encountered a style value the compiler cannot read."),
+      },
+      _ => stylex_unimplemented!("Encountered a style value the compiler cannot read."),
     },
 
-    Expr::Object(object) => {
+    Value::Object(object) => {
       let mut nested: IndexMap<String, Rc<FlatCompiledStylesValue>> =
         IndexMap::with_capacity(object.props.len());
 
@@ -56,12 +60,11 @@ pub fn folded_value(expr: &Expr) -> FlatCompiledStylesValue {
 
       FlatCompiledStylesValue::Object(nested)
     },
-    Expr::Array(array) => FlatCompiledStylesValue::List(
-      array
-        .elems
+    Value::Array(items) => FlatCompiledStylesValue::List(
+      items
         .iter()
         .map(|element| match element {
-          Some(element) if element.spread.is_none() => Rc::new(folded_value(&element.expr)),
+          Some(element) if !element.spread => Rc::new(folded_value(&element.node)),
 
           _ => stylex_unimplemented!("Encountered a list element with no value of its own."),
         })
@@ -73,12 +76,14 @@ pub fn folded_value(expr: &Expr) -> FlatCompiledStylesValue {
   }
 }
 
-fn literal_value(lit: &Lit) -> FlatCompiledStylesValue {
-  match lit {
-    Lit::Str(text) => FlatCompiledStylesValue::String(convert_str_lit_to_string(text)),
-    Lit::Num(number) => FlatCompiledStylesValue::Number(number.value),
-    Lit::Bool(bool_lit) => FlatCompiledStylesValue::Bool(bool_lit.value),
-    Lit::Null(_) => FlatCompiledStylesValue::Null,
+fn literal_value(value: &Value) -> FlatCompiledStylesValue {
+  match value {
+    Value::String(_) | Value::IllFormedString(_) => {
+      FlatCompiledStylesValue::String(string_text(value).unwrap_or_default().to_owned())
+    },
+    Value::Number(number) => FlatCompiledStylesValue::Number(*number),
+    Value::Bool(value) => FlatCompiledStylesValue::Bool(*value),
+    Value::Null => FlatCompiledStylesValue::Null,
     _ => {
       stylex_panic!("Encountered a literal a style value cannot hold.");
     },

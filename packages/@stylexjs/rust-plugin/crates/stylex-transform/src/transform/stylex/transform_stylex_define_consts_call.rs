@@ -23,6 +23,7 @@ use crate::{
     },
   },
   transform::stylex::visitor_utils::build_env_only_eval_config,
+  transform::value_host::{AstHost, folded_object},
 };
 use stylex_evaluator::evaluate::evaluate_with_functions;
 
@@ -65,7 +66,11 @@ where
 
       self.state.export_id = export_id;
 
-      let (transformed_js_output, js_output) = stylex_define_consts(&value, &mut self.state);
+      let (transformed_js_output, js_output) = {
+        let mut host = AstHost::without_functions(&mut self.state);
+        let constants = folded_object(&value, &mut host);
+        stylex_define_consts(&constants, host.state())
+      };
 
       let result_ast = convert_values_to_ast(&transformed_js_output);
 

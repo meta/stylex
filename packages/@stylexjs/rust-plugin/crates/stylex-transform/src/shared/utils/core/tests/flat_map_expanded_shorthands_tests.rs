@@ -12,7 +12,7 @@ use stylex_structures::{
 
 use crate::shared::utils::core::flat_map_expanded_shorthands::flat_map_expanded_shorthands;
 use crate::tests::capturing_logger::logged_at;
-use crate::tests::support::expr;
+use crate::tests::support::value;
 
 fn options_with(mode: PropertyValidationMode) -> StyleXStateOptions {
   let mut options = StyleXStateOptions::default();
@@ -32,7 +32,7 @@ fn a_boolean_value_declares_nothing() {
   assert_eq!(
     expand(
       "color",
-      PreRuleValue::Expr(expr("true")),
+      PreRuleValue::Value(value("true").value),
       PropertyValidationMode::Throw
     )[0]
       .1,
@@ -46,7 +46,7 @@ fn a_boolean_value_declares_nothing() {
 fn refuses_a_literal_that_spells_no_text() {
   expand(
     "color",
-    PreRuleValue::Expr(expr("/re/")),
+    PreRuleValue::Value(value("/re/").value),
     PropertyValidationMode::Throw,
   );
 }
@@ -103,7 +103,7 @@ fn says_nothing_about_a_fallback_list_when_it_must_stay_silent() {
 fn refuses_an_unfolded_expression_when_it_must_throw() {
   expand(
     "margin",
-    PreRuleValue::Expr(expr("a + b")),
+    PreRuleValue::Value(value("a + b").value),
     PropertyValidationMode::Throw,
   );
 }
@@ -115,7 +115,7 @@ fn reports_an_unfolded_expression_when_it_must_warn() {
   let messages = logged_at(Level::Warn, || {
     pairs = expand(
       "margin",
-      PreRuleValue::Expr(expr("a + b")),
+      PreRuleValue::Value(value("a + b").value),
       PropertyValidationMode::Warn,
     );
   });
@@ -133,7 +133,7 @@ fn says_nothing_about_an_unfolded_expression_when_it_must_stay_silent() {
     assert!(
       expand(
         "margin",
-        PreRuleValue::Expr(expr("a + b")),
+        PreRuleValue::Value(value("a + b").value),
         PropertyValidationMode::Silent,
       )
       .is_empty()

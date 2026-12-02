@@ -7,6 +7,7 @@ mod stylex_define_consts_nested {
   use crate::{
     shared::transformers::stylex_define_consts_nested::stylex_define_consts_nested,
     shared::utils::core::stylex_nested_utils::UnflattenedCompiledStylesValue,
+    transform::value_host::{AstHost, folded_object},
   };
   use stylex_state::{evaluate_result_value::EvaluateResultValue, state_manager::StateManager};
 
@@ -44,7 +45,10 @@ mod stylex_define_consts_nested {
   #[test]
   fn handles_deeply_nested_constants() {
     let mut state = create_test_state_manager();
-    let (js_output, _) = stylex_define_consts_nested(&deeply_nested_consts_fixture(), &mut state);
+    let fixture = deeply_nested_consts_fixture();
+    let mut host = AstHost::without_functions(&mut state);
+    let constants = folded_object(&fixture, &mut host);
+    let (js_output, _) = stylex_define_consts_nested(&constants, host.state());
 
     let Some(UnflattenedCompiledStylesValue::Object(colors)) = js_output.get("colors") else {
       panic!("expected colors namespace")

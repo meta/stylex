@@ -1,32 +1,29 @@
-use crate::shared::transformers::named_rule::fold_to_rule_name;
+use crate::shared::style_host::StyleHost;
 use crate::shared::utils::object::{
   obj_map_keys_and_transform_values, preprocess_object_properties,
 };
 use stylex_constants::constants::messages::VALUES_MUST_BE_OBJECT;
 use stylex_css::css::{generate_ltr::generate_ltr, generate_rtl::generate_rtl};
 use stylex_macros::stylex_panic;
-use stylex_state::{
-  evaluate_result_value::EvaluateResultValue,
-  functions::{FunctionConfig, FunctionType},
-  state_manager::StateManager,
-};
 use stylex_structures::pair::{Pair, PairCow};
 use stylex_types::{
   enums::data_structures::injectable_style::InjectableStyleKind,
   structures::injectable_style::InjectableStyle,
 };
 use stylex_utils::{hash::create_hash, string::dashify};
+use stylex_values::Node;
 
 pub(crate) fn stylex_position_try(
-  styles: &EvaluateResultValue,
-  state: &mut StateManager,
+  styles: &Node,
+  host: &mut dyn StyleHost,
 ) -> (String, InjectableStyleKind) {
+  let state = host.state();
   // `classNamePrefix` is already defaulted to `x`; an empty one is honoured as empty.
   let class_name_prefix = state.options.class_name_prefix.clone();
 
-  let Some(styles) = styles.as_expr().filter(|expr| expr.is_object()) else {
+  if !styles.value.is_object() {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
-  };
+  }
 
   let entries = preprocess_object_properties(styles, state);
   let declarations =
@@ -60,15 +57,6 @@ pub(crate) fn stylex_position_try(
       priority: Some(0.0),
     }),
   )
-}
-
-pub(crate) fn get_position_try_fn() -> FunctionConfig {
-  FunctionConfig {
-    fn_ptr: FunctionType::StylexExprFn(|expr, state| {
-      fold_to_rule_name(expr, state, stylex_position_try)
-    }),
-    takes_path: false,
-  }
 }
 
 /// Maps directional keys, dedupes like `Object.fromEntries`, and sorts names in UTF-16 order.

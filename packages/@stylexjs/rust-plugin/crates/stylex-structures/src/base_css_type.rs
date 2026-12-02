@@ -1,17 +1,14 @@
 use indexmap::IndexMap;
-use std::borrow::Cow;
-use stylex_ast::ast::convertors::{
-  convert_key_value_to_str, convert_lit_to_string, get_key_values_from_object, key_value_name,
-};
 use stylex_ast::ast::factories::{
-  create_key_value_prop, create_object_expression, create_object_lit, create_string_key_value_prop,
+  create_key_value_prop, create_object_expression, create_string_key_value_prop,
 };
-use stylex_ast::ast::keys::try_namespace_name_from_prop_key;
 use stylex_constants::constants::messages::{SPREAD_NOT_SUPPORTED, VALUE_MUST_BE_STRING};
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
 use stylex_macros::{stylex_panic, stylex_unimplemented};
-use stylex_utils::swc::get_expr_node_kind;
-use swc_core::ecma::ast::{Expr, KeyValueProp, ObjectLit, Prop, PropOrSpread};
+use stylex_values::{Node, Object, Prop, Value};
+use swc_core::ecma::ast::{Expr, PropOrSpread};
+
+use crate::value_read::{key_name, key_name_lenient, key_values, literal_text};
 
 impl From<BaseCSSType> for Expr {
   fn from(instance: BaseCSSType) -> Self {
@@ -69,124 +66,105 @@ impl BaseCSSType {
 
 /// Splits a `defineVars` `{ syntax, value }` object into its value and `@property` type;
 /// a plain value comes back with no type.
-pub fn get_css_value(key_value: KeyValueProp) -> (Box<Expr>, Option<BaseCSSType>) {
-  let Some(obj) = key_value.value.as_object() else {
-    return (key_value.value, None);
+pub fn css_value_of(value: &Node) -> (&Node, Option<BaseCSSType>) {
+  let Some(obj) = value.value.as_object() else {
+    return (value, None);
   };
 
   // Without both `syntax` and `value` the object is an ordinary value.
-  let Some(value) = value_named(obj, "syntax").and_then(|_| value_named(obj, "value")) else {
-    return (key_value.value, None);
+  let Some(inner) = value_named(obj, "syntax").and_then(|_| value_named(obj, "value")) else {
+    return (value, None);
   };
 
-  (Box::new(value.into_owned()), Some(obj.clone().into()))
+  (inner, Some(BaseCSSType::from_object(obj)))
 }
 
 /// The value under `name` in `object`, for every key spelling (bare, quoted, computed,
 /// shorthand). A shorthand yields an identifier, which [`BaseCSSType`] still refuses.
-fn value_named<'object>(object: &'object ObjectLit, name: &str) -> Option<Cow<'object, Expr>> {
+fn value_named<'object>(object: &'object Object, name: &str) -> Option<&'object Node> {
   object.props.iter().find_map(|prop| match prop {
-    PropOrSpread::Spread(_) => stylex_unimplemented!("{}", SPREAD_NOT_SUPPORTED),
-    PropOrSpread::Prop(prop) => match prop.as_ref() {
-      Prop::Shorthand(ident) => {
-        (ident.sym == *name).then(|| Cow::Owned(Expr::Ident(ident.clone())))
-      },
-      // Bare, quoted and computed keys name the same property; non-static keys never match.
-      Prop::KeyValue(key_value) => try_namespace_name_from_prop_key(&key_value.key)
-        .is_some_and(|key| key == *name)
-        .then(|| Cow::Borrowed(key_value.value.as_ref())),
-      _ => stylex_unimplemented!("Unsupported prop type in CSS value"),
-    },
+    Prop::Spread => stylex_unimplemented!("{}", SPREAD_NOT_SUPPORTED),
+    // Bare, quoted and computed keys name the same property; non-static keys never match.
+    Prop::KeyValue(key_value) => key_name_lenient(&key_value.key)
+      .is_some_and(|key| key == name)
+      .then_some(&key_value.value),
+    Prop::Other => stylex_unimplemented!("Unsupported prop type in CSS value"),
   })
 }
 
-#[cfg(test)]
-#[path = "tests/base_css_type_test.rs"]
-mod tests;
+/// The text of a literal, or the refusal for a literal with none.
+fn literal_string(value: &Value) -> String {
+  match literal_text(value) {
+    Some(v) => v,
+    None => stylex_panic!("{}", VALUE_MUST_BE_STRING),
+  }
+}
 
-impl From<ObjectLit> for BaseCSSType {
-  fn from(obj: ObjectLit) -> BaseCSSType {
-    let key_values = get_key_values_from_object(&obj);
+impl BaseCSSType {
+  /// The CSS type a `{ syntax, value }` object declares.
+  pub fn from_object(obj: &Object) -> BaseCSSType {
+    let entries = key_values(obj);
     let mut syntax: Option<CSSSyntax> = None;
 
     let mut values: IndexMap<String, ValueWithDefault> = IndexMap::new();
 
-    for key_value in key_values {
-      let key = key_value_name(&key_value);
+    for key_value in entries {
+      let key = key_name(&key_value.key);
+      let value = &key_value.value.value;
 
       match key.as_ref() {
         "syntax" => {
-          syntax = key_value
-            .value
-            .as_lit()
-            .and_then(convert_lit_to_string)
+          syntax = value
+            .is_literal()
+            .then(|| literal_text(value))
+            .flatten()
             .map(|str_val| str_val.into())
         },
-        "value" => {
-          let obj_value = match key_value.value.as_ref() {
-            Expr::Object(obj) => obj,
-            Expr::Lit(obj) => {
-              let value = match convert_lit_to_string(obj) {
-                Some(v) => v,
-                None => stylex_panic!("{}", VALUE_MUST_BE_STRING),
-              };
+        "value" => match value {
+          Value::Object(obj_value) => {
+            for key_value in key_values(obj_value) {
+              let key = key_name(&key_value.key).into_owned();
 
-              let prop = create_string_key_value_prop("default", value.as_str());
+              match &key_value.value.value {
+                Value::Object(obj) => {
+                  let mut obj_map = IndexMap::new();
 
-              &create_object_lit(vec![prop])
-            },
-            _ => stylex_panic!(
-              "Value must be an object or string, but got: {}",
-              get_expr_node_kind(&key_value.value)
-            ),
-          };
+                  for key_value in key_values(obj) {
+                    let key = key_name(&key_value.key).into_owned();
 
-          for key_value in get_key_values_from_object(obj_value) {
-            let key = convert_key_value_to_str(&key_value);
-
-            match key_value.value.as_ref() {
-              Expr::Object(obj) => {
-                let mut obj_map = IndexMap::new();
-
-                let key_values = get_key_values_from_object(obj);
-
-                for key_value in key_values {
-                  let key = convert_key_value_to_str(&key_value);
-
-                  match key_value.value.as_ref() {
-                    Expr::Lit(lit) => {
-                      let value = match convert_lit_to_string(lit) {
-                        Some(v) => v,
-                        None => stylex_panic!("{}", VALUE_MUST_BE_STRING),
-                      };
-
-                      obj_map.insert(key, ValueWithDefault::String(value));
-                    },
-                    _ => stylex_panic!(
-                      "Value must be a string, but got: {}",
-                      get_expr_node_kind(&key_value.value)
-                    ),
+                    match &key_value.value.value {
+                      literal if literal.is_literal() => {
+                        obj_map.insert(key, ValueWithDefault::String(literal_string(literal)));
+                      },
+                      other => {
+                        stylex_panic!("Value must be a string, but got: {}", other.node_kind())
+                      },
+                    }
                   }
-                }
 
-                let value = ValueWithDefault::Map(obj_map);
-
-                values.insert(key, value);
-              },
-              Expr::Lit(lit) => {
-                let value = match convert_lit_to_string(lit) {
-                  Some(v) => v,
-                  None => stylex_panic!("{}", VALUE_MUST_BE_STRING),
-                };
-
-                values.insert(key, ValueWithDefault::String(value));
-              },
-              _ => stylex_panic!(
-                "Value must be a string or object, but got: {}",
-                get_expr_node_kind(&key_value.value)
-              ),
+                  values.insert(key, ValueWithDefault::Map(obj_map));
+                },
+                literal if literal.is_literal() => {
+                  values.insert(key, ValueWithDefault::String(literal_string(literal)));
+                },
+                other => stylex_panic!(
+                  "Value must be a string or object, but got: {}",
+                  other.node_kind()
+                ),
+              }
             }
-          }
+          },
+          // A plain value is the default.
+          literal if literal.is_literal() => {
+            values.insert(
+              "default".to_owned(),
+              ValueWithDefault::String(literal_string(literal)),
+            );
+          },
+          other => stylex_panic!(
+            "Value must be an object or string, but got: {}",
+            other.node_kind()
+          ),
         },
         _ => {
           stylex_panic!(r#"Key "{}" not support by BaseCSSType"#, key)
@@ -209,4 +187,40 @@ impl From<ObjectLit> for BaseCSSType {
       },
     }
   }
+
+  /// The `{ syntax, value }` object this type is written back as.
+  pub fn to_node(&self) -> Node {
+    let mut props = vec![(
+      "syntax".to_owned(),
+      Node::string(format!("{}", self.syntax)),
+    )];
+
+    props.extend(Self::value_to_pairs(self.value.clone(), None));
+
+    Node::made(Value::Object(Object::from_pairs(props)))
+  }
+
+  fn value_to_pairs(value: ValueWithDefault, top_key: Option<String>) -> Vec<(String, Node)> {
+    let key = top_key.unwrap_or(String::from("value"));
+    match value {
+      ValueWithDefault::Number(n) => vec![(key, Node::string(n.to_string()))],
+      ValueWithDefault::String(s) => vec![(key, Node::string(s))],
+      ValueWithDefault::Map(map) => {
+        let mut local_pairs = Vec::with_capacity(map.len());
+
+        for (key, val) in map {
+          local_pairs.extend(BaseCSSType::value_to_pairs(val, Some(key)));
+        }
+
+        vec![(
+          key,
+          Node::made(Value::Object(Object::from_pairs(local_pairs))),
+        )]
+      },
+    }
+  }
 }
+
+#[cfg(test)]
+#[path = "tests/base_css_type_test.rs"]
+mod tests;

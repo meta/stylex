@@ -3,12 +3,26 @@ mod stylex_define_vars_nested {
   use crate::{
     shared::transformers::stylex_define_vars_nested::stylex_define_vars_nested,
     shared::utils::core::stylex_nested_utils::UnflattenedCompiledStylesValue,
+    transform::value_host::{AstHost, folded_object},
   };
   use stylex_ast::ast::convertors::create_string_expr;
   use stylex_ast::ast::factories::{create_key_value_prop, create_object_expression};
   use stylex_state::{evaluate_result_value::EvaluateResultValue, state_manager::StateManager};
   use stylex_structures::stylex_options::StyleXOptions;
   use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
+
+  /// `stylex_define_vars_nested` on an evaluated object.
+  fn define_vars_nested(
+    value: &EvaluateResultValue,
+    state: &mut StateManager,
+  ) -> (
+    indexmap::IndexMap<String, UnflattenedCompiledStylesValue>,
+    stylex_state::types::InjectableStylesMap,
+  ) {
+    let mut host = AstHost::without_functions(state);
+    let variables = folded_object(value, &mut host);
+    stylex_define_vars_nested(&variables, host.state())
+  }
 
   fn create_test_state_manager() -> StateManager {
     let options = StyleXOptions::default()
@@ -54,7 +68,7 @@ mod stylex_define_vars_nested {
   #[test]
   fn handles_deeply_nested_tokens_3_levels() {
     let mut state = create_test_state_manager();
-    let (js_output, css_output) = stylex_define_vars_nested(&deeply_nested_fixture(), &mut state);
+    let (js_output, css_output) = define_vars_nested(&deeply_nested_fixture(), &mut state);
 
     let Some(UnflattenedCompiledStylesValue::Object(button)) = js_output.get("button") else {
       panic!("expected button namespace")

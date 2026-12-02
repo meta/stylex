@@ -1,4 +1,4 @@
-use swc_core::ecma::ast::Expr;
+use stylex_values::Value;
 
 use crate::raw_value::TRawValue;
 
@@ -6,7 +6,8 @@ use crate::raw_value::TRawValue;
 /// `Raw` keeps the JS type, which decides units: `width: 1` is `1px`, `width: '1'` is `1`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PreRuleValue {
-  Expr(Expr),
+  /// A folded value not yet read as a style value (positionTry and viewTransitionClass).
+  Value(Value),
   Raw(TRawValue),
   Vec(Vec<TRawValue>),
   Null,

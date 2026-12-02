@@ -74,7 +74,7 @@ pub(crate) fn convert_style_to_class_name(
         None => values,
       }
     },
-    PreRuleValue::Expr(_) | PreRuleValue::Null => stylex_panic!("{}", ILLEGAL_PROP_VALUE),
+    PreRuleValue::Value(_) | PreRuleValue::Null => stylex_panic!("{}", ILLEGAL_PROP_VALUE),
   };
 
   // Fallback arrays arrive without blanks, so an emptied array is also all-blank.

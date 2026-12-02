@@ -16,7 +16,7 @@ use swc_core::{
 };
 
 use super::{StyleObject, parse_compiled_styles, parse_nullable_object, parse_nullable_style};
-use crate::tests::support::expr;
+use crate::tests::support::{expr, value};
 
 fn read(code: &str) -> StyleObject {
   parse_nullable_style(
@@ -195,7 +195,7 @@ fn reads_each_kind_of_value_a_compiled_style_holds() {
 
   parse_nullable_object(
     &mut compiled,
-    &expr("{ color: 'xa', $$css: true, margin: null }"),
+    &value("{ color: 'xa', $$css: true, margin: null }"),
   );
 
   assert_eq!(
@@ -216,7 +216,7 @@ fn reads_each_kind_of_value_an_inline_style_holds() {
 
   parse_nullable_object(
     &mut inline,
-    &expr("{ opacity: 0.5, color: true, ':hover': { color: 'blue', margin: null } }"),
+    &value("{ opacity: 0.5, color: true, ':hover': { color: 'blue', margin: null } }"),
   );
 
   assert_eq!(
@@ -244,7 +244,7 @@ fn reads_each_kind_of_value_an_inline_style_holds() {
 fn reads_a_declaration_with_no_value() {
   let mut inline = styles();
 
-  parse_nullable_object(&mut inline, &expr("{ color: undefined, margin: null }"));
+  parse_nullable_object(&mut inline, &value("{ color: undefined, margin: null }"));
 
   assert_eq!(
     inline["color"].as_ref(),
@@ -259,7 +259,7 @@ fn reads_a_list_of_values() {
 
   parse_nullable_object(
     &mut inline,
-    &expr("{ color: ['red', 1, true, null, ['a']] }"),
+    &value("{ color: ['red', 1, true, null, ['a']] }"),
   );
 
   let FlatCompiledStylesValue::List(elements) = inline["color"].as_ref() else {
@@ -284,7 +284,7 @@ fn reads_a_list_of_values() {
 fn reads_a_list_holding_nothing() {
   let mut inline = styles();
 
-  parse_nullable_object(&mut inline, &expr("{ color: [] }"));
+  parse_nullable_object(&mut inline, &value("{ color: [] }"));
 
   assert_eq!(
     inline["color"].as_ref(),
@@ -295,7 +295,7 @@ fn reads_a_list_holding_nothing() {
 #[test]
 #[should_panic(expected = "Encountered a list element with no value of its own.")]
 fn refuses_a_list_element_with_no_value_of_its_own() {
-  parse_nullable_object(&mut styles(), &expr("{ color: ['a', , 'c'] }"));
+  parse_nullable_object(&mut styles(), &value("{ color: ['a', , 'c'] }"));
 }
 
 /// All three `__proto__` spellings; a non-object prototype leaves nothing to inherit.
@@ -309,7 +309,7 @@ fn leaves_out_the_name_that_sets_what_an_object_inherits_from() {
   ] {
     let mut inline = styles();
 
-    parse_nullable_object(&mut inline, &expr(source));
+    parse_nullable_object(&mut inline, &value(source));
 
     assert_eq!(inline.keys().cloned().collect::<Vec<_>>(), ["color"]);
   }
@@ -324,7 +324,7 @@ fn reads_the_names_a_style_inherits_after_its_own() {
 
   parse_nullable_object(
     &mut inline,
-    &expr("{ __proto__: { color: 'red', margin: '9px' }, margin: '1px' }"),
+    &value("{ __proto__: { color: 'red', margin: '9px' }, margin: '1px' }"),
   );
 
   assert_eq!(
@@ -343,7 +343,7 @@ fn reads_a_whole_chain_of_prototypes() {
 
   parse_nullable_object(
     &mut inline,
-    &expr("{ __proto__: { __proto__: { a: '1' }, b: '2' }, c: '3' }"),
+    &value("{ __proto__: { __proto__: { a: '1' }, b: '2' }, c: '3' }"),
   );
 
   assert_eq!(inline.keys().cloned().collect::<Vec<_>>(), ["c", "b", "a"]);
@@ -356,7 +356,7 @@ fn leaves_out_a_prototype_a_nested_object_was_given() {
 
   parse_nullable_object(
     &mut inline,
-    &expr("{ ':hover': { __proto__: { color: 'red' }, margin: '1px' } }"),
+    &value("{ ':hover': { __proto__: { color: 'red' }, margin: '1px' } }"),
   );
 
   let Some(nested) = object_of(&inline[":hover"]) else {
@@ -371,8 +371,8 @@ fn leaves_out_a_prototype_a_nested_object_was_given() {
 fn a_later_argument_wins_over_an_inherited_name() {
   let mut inline = styles();
 
-  parse_nullable_object(&mut inline, &expr("{ __proto__: { color: 'red' } }"));
-  parse_nullable_object(&mut inline, &expr("{ color: 'blue' }"));
+  parse_nullable_object(&mut inline, &value("{ __proto__: { color: 'red' } }"));
+  parse_nullable_object(&mut inline, &value("{ color: 'blue' }"));
 
   assert_eq!(
     inline["color"].as_ref(),
@@ -386,7 +386,7 @@ fn reads_an_object_inside_an_object() {
 
   parse_nullable_object(
     &mut inline,
-    &expr("{ ':hover': { ':focus': { color: 'red' } } }"),
+    &value("{ ':hover': { ':focus': { color: 'red' } } }"),
   );
 
   let nested = object_of(&inline[":hover"])
@@ -403,7 +403,7 @@ fn reads_an_object_inside_an_object() {
 fn reads_an_object_holding_nothing() {
   let mut inline = styles();
 
-  parse_nullable_object(&mut inline, &expr("{ ':hover': {} }"));
+  parse_nullable_object(&mut inline, &value("{ ':hover': {} }"));
 
   assert_eq!(object_of(&inline[":hover"]).map(IndexMap::len), Some(0));
 }
@@ -415,7 +415,7 @@ fn keeps_a_repeated_name_in_its_first_place() {
 
   parse_nullable_object(
     &mut inline,
-    &expr("{ opacity: 0.5, color: 'red', opacity: 1 }"),
+    &value("{ opacity: 0.5, color: 'red', opacity: 1 }"),
   );
 
   assert_eq!(
@@ -432,20 +432,20 @@ fn keeps_a_repeated_name_in_its_first_place() {
 #[test]
 #[should_panic(expected = "Encountered a declaration the compiler cannot read.")]
 fn refuses_a_property_that_is_not_a_key_value_pair() {
-  parse_nullable_object(&mut styles(), &expr("{ ...rest, color: 'xa' }"));
+  parse_nullable_object(&mut styles(), &value("{ ...rest, color: 'xa' }"));
 }
 
 /// Anything else was never evaluated, and would write the wrong class.
 #[test]
 #[should_panic(expected = "Encountered a style value the compiler cannot read.")]
 fn refuses_a_value_that_is_neither_a_literal_nor_an_object() {
-  parse_nullable_object(&mut styles(), &expr("{ color: name }"));
+  parse_nullable_object(&mut styles(), &value("{ color: name }"));
 }
 
 #[test]
 #[should_panic(expected = "Encountered a style argument that is not an object.")]
 fn refuses_a_compiled_style_that_is_not_an_object() {
-  parse_nullable_object(&mut styles(), &expr("[1, 2]"));
+  parse_nullable_object(&mut styles(), &value("[1, 2]"));
 }
 
 /// Anything else was not compiled, and merging it would write an unasked-for class.

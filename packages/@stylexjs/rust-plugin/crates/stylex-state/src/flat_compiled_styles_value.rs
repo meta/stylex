@@ -9,11 +9,8 @@ use stylex_utils::number::to_js_string;
 
 use std::rc::Rc;
 
-use swc_core::ecma::ast::Expr;
-
 use stylex_styleq::StyleqValue;
 
-use stylex_structures::base_css_type::BaseCSSType;
 use stylex_types::structures::injectable_style::InjectableStyle;
 
 use crate::types::FlatCompiledStyles;
@@ -33,7 +30,6 @@ pub enum FlatCompiledStylesValue {
   Undefined,
   InjectableStyle(InjectableStyle),
   Bool(bool),
-  Tuple(String, Box<Expr>, Option<BaseCSSType>),
 }
 
 /// `NaN` is the one value left where the two disagree, and it disagrees the other way -- two `NaN`s are never equal and always hash alike.
@@ -69,11 +65,6 @@ impl Hash for FlatCompiledStylesValue {
       FlatCompiledStylesValue::Null | FlatCompiledStylesValue::Undefined => {},
       FlatCompiledStylesValue::InjectableStyle(value) => value.hash(state),
       FlatCompiledStylesValue::Bool(value) => value.hash(state),
-      FlatCompiledStylesValue::Tuple(key, value, css_type) => {
-        key.hash(state);
-        value.hash(state);
-        css_type.hash(state);
-      },
     }
   }
 }
@@ -129,13 +120,6 @@ fn zero_without_a_sign(value: f64) -> f64 {
 }
 
 impl FlatCompiledStylesValue {
-  pub fn as_tuple(&self) -> Option<(&String, &Expr, &Option<BaseCSSType>)> {
-    match self {
-      FlatCompiledStylesValue::Tuple(key, value, css_type) => Some((key, value, css_type)),
-      _ => None,
-    }
-  }
-
   /// Whether this value is the number kind, and the number it holds.
   pub fn as_number(&self) -> Option<f64> {
     match self {

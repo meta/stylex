@@ -1,36 +1,40 @@
 use std::rc::Rc;
 
 use indexmap::IndexMap;
-use stylex_macros::stylex_panic;
-use swc_core::ecma::ast::{Expr, Lit, ObjectLit};
-
-use stylex_ast::ast::convertors::{
-  convert_key_value_to_str, convert_lit_to_string, get_key_values_from_object, key_value_name,
-};
 use stylex_constants::constants::{
   common::SPLIT_TOKEN,
-  messages::{EXPECTED_CSS_VAR, VALUES_MUST_BE_OBJECT, missing_default_value},
+  messages::{EXPECTED_CSS_VAR, missing_default_value},
 };
 use stylex_enums::value_with_default::ValueWithDefault;
-use stylex_state::{
-  flat_compiled_styles_value::FlatCompiledStylesValue,
-  types::{ClassPathsInNamespace, FlatCompiledStyles, InjectableStylesMap},
+use stylex_macros::stylex_panic;
+use stylex_state::types::{ClassPathsInNamespace, InjectableStylesMap};
+use stylex_structures::{
+  base_css_type::BaseCSSType,
+  value_read::{key_name, key_values, literal_text},
 };
 use stylex_types::{
   enums::data_structures::injectable_style::InjectableStyleKind,
   structures::injectable_style::InjectableStyle,
 };
 use stylex_utils::hash::create_hash;
+use stylex_values::{Node, Object, Value};
+
+/// One variable of a group: its hashed name, its value and its `@property` type.
+pub(crate) struct DefinedVar<'n> {
+  pub(crate) hash_name: String,
+  pub(crate) value: &'n Node,
+  pub(crate) css_type: Option<BaseCSSType>,
+}
 
 pub(crate) fn construct_css_variables_string(
-  variables: &FlatCompiledStyles,
+  variables: &IndexMap<String, DefinedVar<'_>>,
   theme_name_hash: &String,
   typed_variables: &mut InjectableStylesMap,
 ) -> InjectableStylesMap {
   let mut rules_by_at_rule = IndexMap::new();
 
-  for (key, value) in variables.iter() {
-    collect_vars_by_at_rules(key, value, &mut rules_by_at_rule, &[], typed_variables);
+  for (key, var) in variables.iter() {
+    collect_vars_by_at_rules(key, var, &mut rules_by_at_rule, &[], typed_variables);
   }
 
   let mut result: InjectableStylesMap = IndexMap::new();
@@ -61,14 +65,16 @@ pub(crate) fn construct_css_variables_string(
 
 pub(crate) fn collect_vars_by_at_rules(
   key: &String,
-  value: &FlatCompiledStylesValue,
+  var: &DefinedVar<'_>,
   collection: &mut ClassPathsInNamespace,
   at_rules: &[String],
   typed_variables: &mut InjectableStylesMap,
 ) {
-  let Some((hash_name, value, css_type)) = value.as_tuple() else {
-    stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
-  };
+  let DefinedVar {
+    hash_name,
+    value,
+    css_type,
+  } = var;
 
   if let Some(css_type) = css_type {
     let values = match css_type.value.as_map() {
@@ -92,17 +98,17 @@ pub(crate) fn collect_vars_by_at_rules(
     );
   }
 
-  match value {
-    Expr::Array(_) => stylex_panic!(
+  match &value.value {
+    Value::Array(_) => stylex_panic!(
       // Babel's wording (stylex-vars-utils.js).
       "Array is not supported in defineVars"
     ),
-    Expr::Lit(lit) => {
-      if let Lit::Null(_) = lit {
+    literal if literal.is_literal() => {
+      if let Value::Null = literal {
         return;
       }
 
-      let val = match convert_lit_to_string(lit) {
+      let val = match literal_text(literal) {
         Some(v) => v,
         None => stylex_panic!("{}", EXPECTED_CSS_VAR),
       };
@@ -120,15 +126,13 @@ pub(crate) fn collect_vars_by_at_rules(
         .or_default()
         .push(["--", hash_name.as_str(), ":", val.as_ref(), ";"].concat());
     },
-    Expr::Object(obj) => {
+    Value::Object(obj) => {
       if object_needs_a_default(obj) {
         stylex_panic!("{}", missing_default_value(key));
       }
 
-      let key_values = get_key_values_from_object(obj);
-
-      for key_value in key_values.iter() {
-        let at_rule = convert_key_value_to_str(key_value);
+      for key_value in key_values(obj) {
+        let at_rule = key_name(&key_value.key).into_owned();
 
         let extended_at_rules = if at_rule == "default" {
           at_rules.to_vec()
@@ -138,12 +142,14 @@ pub(crate) fn collect_vars_by_at_rules(
           new_at_rule
         };
 
-        let value = key_value.value.clone();
-
         // Pass the variable's own name down (not the at-rule), as the reference does.
         collect_vars_by_at_rules(
           key,
-          &FlatCompiledStylesValue::Tuple(hash_name.clone(), value, None),
+          &DefinedVar {
+            hash_name: hash_name.clone(),
+            value: &key_value.value,
+            css_type: None,
+          },
           collection,
           &extended_at_rules,
           typed_variables,
@@ -157,8 +163,8 @@ pub(crate) fn collect_vars_by_at_rules(
 /// Whether `value` or any nested object lacks a required `default`, as
 /// `normalizeDefineVarsValue` checks recursively. CSS types (`syntax` + `value`) are not
 /// at-rule maps and are not descended into.
-pub(crate) fn any_level_needs_a_default(value: &Expr) -> bool {
-  let Some(obj) = value.as_object() else {
+pub(crate) fn any_level_needs_a_default(value: &Node) -> bool {
+  let Some(obj) = value.value.as_object() else {
     return false;
   };
 
@@ -170,8 +176,8 @@ pub(crate) fn any_level_needs_a_default(value: &Expr) -> bool {
     return false;
   }
 
-  get_key_values_from_object(obj)
-    .iter()
+  key_values(obj)
+    .into_iter()
     .any(|key_value| any_level_needs_a_default(&key_value.value))
 }
 
@@ -183,15 +189,15 @@ struct DefaultBearingKeys {
 }
 
 impl DefaultBearingKeys {
-  fn of(obj: &ObjectLit) -> Self {
+  fn of(obj: &Object) -> Self {
     let mut found = Self {
       syntax: false,
       value: false,
       default: false,
     };
 
-    for key_value in get_key_values_from_object(obj).iter() {
-      match key_value_name(key_value).as_ref() {
+    for key_value in key_values(obj) {
+      match key_name(&key_value.key).as_ref() {
         "syntax" => found.syntax = true,
         "value" => found.value = true,
         "default" => found.default = true,
@@ -209,11 +215,11 @@ impl DefaultBearingKeys {
 }
 
 /// Whether `obj` is a CSS type — the `syntax` and `value` pair.
-fn is_css_type_object(obj: &ObjectLit) -> bool {
+fn is_css_type_object(obj: &Object) -> bool {
   DefaultBearingKeys::of(obj).is_css_type()
 }
 
-pub(crate) fn object_needs_a_default(obj: &ObjectLit) -> bool {
+pub(crate) fn object_needs_a_default(obj: &Object) -> bool {
   let found = DefaultBearingKeys::of(obj);
 
   !(found.default || found.is_css_type())

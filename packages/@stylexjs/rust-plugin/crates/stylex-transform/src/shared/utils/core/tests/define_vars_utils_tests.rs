@@ -1,25 +1,36 @@
 //! The CSS a variable group is written out as.
 
 use indexmap::IndexMap;
+use stylex_ast::ast::values::Numbering;
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
-use stylex_state::{
-  flat_compiled_styles_value::FlatCompiledStylesValue,
-  types::{ClassPathsInNamespace, InjectableStylesMap},
-};
+use stylex_state::types::{ClassPathsInNamespace, InjectableStylesMap};
 use stylex_structures::base_css_type::BaseCSSType;
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
+use stylex_values::Node;
 
-use crate::shared::utils::core::define_vars_utils::collect_vars_by_at_rules;
+use crate::shared::utils::core::define_vars_utils::{DefinedVar, collect_vars_by_at_rules};
 use crate::tests::support::expr;
 
-fn variable(code: &str) -> FlatCompiledStylesValue {
-  FlatCompiledStylesValue::Tuple("xhash".to_owned(), Box::new(expr(code)), None)
+/// A variable's value, folded from `code`, and its declared type.
+struct Variable(Node, Option<BaseCSSType>);
+
+impl Variable {
+  fn defined(&self) -> DefinedVar<'_> {
+    DefinedVar {
+      hash_name: "xhash".to_owned(),
+      value: &self.0,
+      css_type: self.1.clone(),
+    }
+  }
 }
 
-fn typed_variable(code: &str, value: ValueWithDefault) -> FlatCompiledStylesValue {
-  FlatCompiledStylesValue::Tuple(
-    "xhash".to_owned(),
-    Box::new(expr(code)),
+fn variable(code: &str) -> Variable {
+  Variable(Numbering::default().node(&expr(code)), None)
+}
+
+fn typed_variable(code: &str, value: ValueWithDefault) -> Variable {
+  Variable(
+    Numbering::default().node(&expr(code)),
     Some(BaseCSSType {
       value,
       syntax: CSSSyntax::Color,
@@ -28,12 +39,12 @@ fn typed_variable(code: &str, value: ValueWithDefault) -> FlatCompiledStylesValu
 }
 
 /// The declarations the value writes, keyed by the at-rule they belong under.
-fn collect(value: &FlatCompiledStylesValue) -> ClassPathsInNamespace {
+fn collect(value: &Variable) -> ClassPathsInNamespace {
   let mut collection = ClassPathsInNamespace::new();
 
   collect_vars_by_at_rules(
     &"cornerRadius".to_owned(),
-    value,
+    &value.defined(),
     &mut collection,
     &[],
     &mut InjectableStylesMap::new(),
@@ -56,12 +67,6 @@ fn refuses_a_literal_that_spells_no_text() {
 }
 
 #[test]
-#[should_panic(expected = "The values argument must be a plain object.")]
-fn refuses_a_value_that_is_not_a_variable() {
-  collect(&FlatCompiledStylesValue::Bool(true));
-}
-
-#[test]
 fn writes_nothing_for_a_value_that_did_not_fold() {
   assert!(collect(&variable("a + b")).is_empty());
 }
@@ -80,7 +85,7 @@ fn reads_the_initial_value_through_a_nested_default() {
 
   collect_vars_by_at_rules(
     &"colour".to_owned(),
-    &typed_variable("'red'", ValueWithDefault::Map(outer)),
+    &typed_variable("'red'", ValueWithDefault::Map(outer)).defined(),
     &mut ClassPathsInNamespace::new(),
     &[],
     &mut typed_variables,

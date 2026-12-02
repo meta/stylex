@@ -4,6 +4,7 @@
 mod stylex_position_try {
   use crate::shared::transformers::stylex_position_try::stylex_position_try;
   use crate::tests::support::expr;
+  use crate::transform::value_host::{AstHost, folded_object};
   use stylex_enums::style_resolution::StyleResolution;
   use stylex_state::{evaluate_result_value::EvaluateResultValue, state_manager::StateManager};
   use stylex_types::{
@@ -12,7 +13,10 @@ mod stylex_position_try {
   };
 
   fn compile_with_state(code: &str, state: &mut StateManager) -> (String, InjectableStyle) {
-    let (name, rule) = stylex_position_try(&EvaluateResultValue::Expr(expr(code)), state);
+    let value = EvaluateResultValue::Expr(expr(code));
+    let mut host = AstHost::without_functions(state);
+    let styles = folded_object(&value, &mut host);
+    let (name, rule) = stylex_position_try(&styles, &mut host);
     match rule {
       InjectableStyleKind::Regular(style) => (name, style),
       other => panic!("a fallback is a regular rule: {other:?}"),

@@ -51,13 +51,12 @@ mod multiple_levels_of_nesting {
     create_string_key_value_prop,
   };
   use stylex_state::functions::FunctionMap;
-  use stylex_evaluator::state::EvaluationState;
   use crate::shared::structures::tests::flatten_raw_style_objects_test::flatten_style_object_with_legacy_shorthand_expansion::{
     get_state,
     pre_rule_factory,
     pre_rule_set_factory,
   };
-  use crate::shared::utils::core::flatten_raw_style_object::flatten_raw_style_object;
+  use crate::transform::value_host::testing::flatten as flatten_raw_style_object;
 
   #[test]
   fn extra_deep_pseudo_within_a_media_query_modern_syntax() {
@@ -78,7 +77,6 @@ mod multiple_levels_of_nesting {
           ),
         ]),
       )],
-      &mut EvaluationState::new(),
       &mut get_state(),
       &FunctionMap::default(),
     );

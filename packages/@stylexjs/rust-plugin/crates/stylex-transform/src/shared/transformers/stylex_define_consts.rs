@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use stylex_ast::ast::convertors::{convert_key_value_to_str, get_key_values_from_object};
 use stylex_macros::stylex_panic;
+use stylex_structures::value_read::{key_name, key_values};
+use stylex_values::Node;
 
 use stylex_constants::constants::messages::{EXPORT_ID_NOT_SET, VALUES_MUST_BE_OBJECT};
 use stylex_state::{
-  evaluate_result_value::EvaluateResultValue,
   folded_value::folded_value,
   state_manager::StateManager,
   types::{FlatCompiledStyles, InjectableStylesMap},
@@ -17,10 +17,10 @@ use stylex_types::{
 use stylex_utils::hash::create_authored_or_hashed_key;
 
 pub(crate) fn stylex_define_consts(
-  constants: &EvaluateResultValue,
+  constants: &Node,
   state: &mut StateManager,
 ) -> (FlatCompiledStyles, InjectableStylesMap) {
-  let Some(constants) = constants.as_expr().and_then(|expr| expr.as_object()) else {
+  let Some(constants) = constants.value.as_object() else {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
   };
 
@@ -30,13 +30,13 @@ pub(crate) fn stylex_define_consts(
     None => stylex_panic!("{}", EXPORT_ID_NOT_SET),
   };
 
-  let key_values = get_key_values_from_object(constants);
+  let key_values = key_values(constants);
 
   let mut js_output = FlatCompiledStyles::with_capacity(key_values.len());
   let mut injectable_types = InjectableStylesMap::with_capacity(key_values.len());
 
   for key_value in key_values.iter() {
-    let key = convert_key_value_to_str(key_value);
+    let key = key_name(&key_value.key).into_owned();
     // Keep the authored value kind rather than stringifying it.
     let value = Rc::new(folded_value(&key_value.value));
 

@@ -4,6 +4,7 @@ mod stylex_create_theme {
   use indexmap::IndexMap;
 
   use crate::shared::transformers::stylex_create_theme::stylex_create_theme;
+  use crate::transform::value_host::{AstHost, folded_object, theme_vars_input};
 
   use stylex_state::{evaluate_result_value::EvaluateResultValue, state_manager::StateManager};
   use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
@@ -24,12 +25,13 @@ mod stylex_create_theme {
       }",
     ));
 
-    let (_, css_output) = stylex_create_theme(
-      &theme_vars,
-      &overrides,
-      &mut StateManager::default(),
-      &mut IndexMap::default(),
-    );
+    let mut state = StateManager::default();
+    let mut host = AstHost::without_functions(&mut state);
+    let theme_vars = theme_vars_input(&theme_vars, &mut host);
+    let overrides = folded_object(&overrides, &mut host);
+
+    let (_, css_output) =
+      stylex_create_theme(theme_vars, &overrides, &mut host, &mut IndexMap::default());
 
     assert_eq!(
       css_output

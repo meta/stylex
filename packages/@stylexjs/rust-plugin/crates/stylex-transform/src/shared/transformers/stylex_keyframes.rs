@@ -3,24 +3,17 @@ use std::borrow::Cow;
 use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
 use stylex_structures::pre_rule_value::PreRuleValue;
-use swc_core::ecma::ast::{Expr, Lit};
+use stylex_structures::value_read::{key_name, key_values};
+use stylex_values::{Node, Value};
 
-use crate::shared::transformers::named_rule::fold_to_rule_name;
+use crate::shared::style_host::StyleHost;
 use crate::shared::utils::{
   core::flat_map_expanded_shorthands::flat_map_expanded_shorthands,
   object::{obj_entries, obj_from_entries, obj_transform_values_then_map_keys},
-};
-use stylex_ast::ast::convertors::{
-  convert_key_value_to_str, get_key_values_from_object, normalize_expr,
+  values::node_to_str,
 };
 use stylex_constants::constants::messages::VALUES_MUST_BE_OBJECT;
 use stylex_css::css::{generate_ltr::generate_ltr, generate_rtl::generate_rtl};
-use stylex_state::resolution::convertors::convert_expr_to_str;
-use stylex_state::{
-  evaluate_result_value::EvaluateResultValue,
-  functions::{FunctionConfig, FunctionMap, FunctionType},
-  state_manager::StateManager,
-};
 use stylex_structures::{
   order_pair::OrderPair,
   pair::{Pair, PairCow},
@@ -37,30 +30,30 @@ use stylex_utils::{hash::create_hash, string::dashify};
 type KeyframeSteps = IndexMap<String, Vec<Pair>>;
 
 pub(crate) fn stylex_keyframes(
-  frames: &EvaluateResultValue,
-  state: &mut StateManager,
+  frames: &Node,
+  host: &mut dyn StyleHost,
 ) -> (String, InjectableStyleKind) {
-  let Some(frames) = frames.as_expr().and_then(|expr| expr.as_object()) else {
+  let Some(frames) = frames.value.as_object() else {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
   };
 
-  let key_values = get_key_values_from_object(frames);
+  let key_values = key_values(frames);
 
   // A repeated step merges; the last declaration wins. Shorthands are expanded once.
   let mut expanded_steps = KeyframeSteps::with_capacity(key_values.len());
 
   for key_value in key_values.iter() {
-    let step = convert_key_value_to_str(key_value);
-    let entries = expand_frame_shorthands(&key_value.value, state);
+    let step = key_name(&key_value.key).into_owned();
+    let entries = expand_frame_shorthands(&key_value.value, host);
 
     expanded_steps.insert(
       step,
-      obj_transform_values_then_map_keys(&entries, state, |key| dashify(key).into_owned()),
+      obj_transform_values_then_map_keys(&entries, host.state(), |key| dashify(key).into_owned()),
     );
   }
 
   // `classNamePrefix` is already defaulted to `x`; an empty one is honoured as empty.
-  let options = &state.options;
+  let options = &host.state().options;
   let class_name_prefix = &options.class_name_prefix;
 
   let ltr_string = construct_keyframes_obj(&expanded_steps, |pair| generate_ltr(pair, options));
@@ -122,16 +115,15 @@ fn construct_keyframes_obj(
   result
 }
 
-fn expand_frame_shorthands(frame: &Expr, state: &mut StateManager) -> IndexMap<String, TRawValue> {
+fn expand_frame_shorthands(frame: &Node, host: &mut dyn StyleHost) -> IndexMap<String, TRawValue> {
   let res: Vec<_> = obj_entries(frame)
-    .iter()
+    .into_iter()
     .flat_map(|pair| {
-      let key = convert_key_value_to_str(pair);
+      let key = key_name(&pair.key).into_owned();
       // Numbers stay numbers so `transform_value` can append the unit suffix.
-      let value = match normalize_expr(pair.value.as_ref()) {
-        Expr::Lit(Lit::Num(num)) => Some(PreRuleValue::number(num.value)),
-        _ => convert_expr_to_str(pair.value.as_ref(), state, &FunctionMap::default())
-          .map(PreRuleValue::string),
+      let value = match &pair.value.unparenthesized().value {
+        Value::Number(number) => Some(PreRuleValue::number(*number)),
+        _ => node_to_str(&pair.value, host).map(PreRuleValue::string),
       };
 
       // Non-string, non-number values (objects, arrays, `null`) declare nothing in a step.
@@ -139,7 +131,7 @@ fn expand_frame_shorthands(frame: &Expr, state: &mut StateManager) -> IndexMap<S
         return vec![];
       };
 
-      flat_map_expanded_shorthands((Cow::Owned(key), value), &state.options)
+      flat_map_expanded_shorthands((Cow::Owned(key), value), &host.state().options)
         .into_iter()
         .filter_map(|pair| {
           pair.1.as_ref()?;
@@ -152,13 +144,4 @@ fn expand_frame_shorthands(frame: &Expr, state: &mut StateManager) -> IndexMap<S
     .collect::<Vec<OrderPair>>();
 
   obj_from_entries(&res)
-}
-
-pub(crate) fn get_keyframes_fn() -> FunctionConfig {
-  FunctionConfig {
-    fn_ptr: FunctionType::StylexExprFn(|expr, state| {
-      fold_to_rule_name(expr, state, stylex_keyframes)
-    }),
-    takes_path: false,
-  }
 }

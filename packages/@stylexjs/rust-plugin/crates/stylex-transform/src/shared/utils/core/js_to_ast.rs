@@ -7,6 +7,7 @@ use stylex_ast::ast::convertors::{
 use stylex_macros::{stylex_unimplemented, stylex_unreachable};
 use swc_core::ecma::ast::{Expr, PropOrSpread};
 
+use crate::shared::utils::core::stylex_nested_utils::UnflattenedCompiledStylesValue;
 use stylex_ast::ast::factories::{create_key_value_prop, create_object_expression};
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue,
@@ -126,3 +127,22 @@ pub(crate) fn namespaces_to_object(namespaces: CompiledNamespaces<'_>) -> Expr {
 #[cfg(test)]
 #[path = "tests/js_to_ast_tests.rs"]
 mod tests;
+
+pub(crate) fn convert_unflattened_object_to_ast(
+  obj: &IndexMap<String, UnflattenedCompiledStylesValue>,
+) -> Expr {
+  create_object_expression(
+    obj
+      .iter()
+      .map(|(key, value)| create_key_value_prop(key, unflattened_value_to_ast(value)))
+      .collect(),
+  )
+}
+
+/// The expression one unflattened value is written back as.
+fn unflattened_value_to_ast(value: &UnflattenedCompiledStylesValue) -> Expr {
+  match value {
+    UnflattenedCompiledStylesValue::Object(map) => convert_unflattened_object_to_ast(map),
+    UnflattenedCompiledStylesValue::Leaf(value) => compiled_value_to_ast(value),
+  }
+}

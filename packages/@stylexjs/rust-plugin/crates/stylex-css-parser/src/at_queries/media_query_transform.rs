@@ -8,77 +8,60 @@ use super::media_query::{
 };
 use stylex_macros::stylex_panic;
 use stylex_utils::collections::{FxBuildHasher, FxIndexMap, IndexMapEntry};
-use swc_core::{
-  atoms::Wtf8Atom,
-  common::DUMMY_SP,
-  ecma::ast::{Expr, KeyValueProp, ObjectLit, Prop, PropName, PropOrSpread, Str},
-};
+use stylex_values::{Key, KeyValue, Node, Object, Prop, Value};
 
-/// The property's key as text; `None` for numeric, bigint or computed keys.
-fn key_value_str(key_value: &KeyValueProp) -> Option<&str> {
+/// The property's key as text; `None` for numeric, bigint or computed keys, and for a string
+/// key with a lone surrogate.
+fn key_value_str(key_value: &KeyValue) -> Option<&str> {
   match &key_value.key {
-    PropName::Str(s) => s.value.as_str(),
-    PropName::Ident(id) => Some(id.sym.as_str()),
+    Key::Str(name) | Key::Ident(name) => Some(name),
     _ => None,
   }
 }
 
 /// Entry point for the last-media-query-wins transform.
-pub fn last_media_query_wins_transform(styles: &[KeyValueProp]) -> Vec<KeyValueProp> {
+pub fn last_media_query_wins_transform(styles: Vec<KeyValue>) -> Vec<KeyValue> {
   dfs_process_queries(styles, 0)
 }
 
-/// Create an `ObjectLit` from key-value pairs.
-fn create_object_from_key_values(key_values: Vec<KeyValueProp>) -> ObjectLit {
-  let props = key_values
-    .into_iter()
-    .map(|kv| PropOrSpread::Prop(Box::new(Prop::KeyValue(kv))))
-    .collect();
-
-  ObjectLit {
-    span: DUMMY_SP,
-    props,
-  }
+/// Whether every property of `object` is written `key: value` (no spread, shorthand or method).
+fn only_key_values(object: &Object) -> bool {
+  object
+    .props
+    .iter()
+    .all(|prop| matches!(prop, Prop::KeyValue(key_value) if !key_value.shorthand))
 }
 
 /// DFS traversal with depth tracking (upstream `dfsProcessQueries`).
-fn dfs_process_queries(obj: &[KeyValueProp], depth: u32) -> Vec<KeyValueProp> {
+fn dfs_process_queries(obj: Vec<KeyValue>, depth: u32) -> Vec<KeyValue> {
   let mut result = Vec::with_capacity(obj.len());
 
-  for prop in obj {
-    match &*prop.value {
-      Expr::Object(obj_lit) => {
-        // An object with spreads/shorthands/methods is preserved unchanged so StyleX validation
-        // can still report the non-static value.
-        let mut key_values = Vec::with_capacity(obj_lit.props.len());
-        let mut only_key_values = true;
-        for obj_prop in &obj_lit.props {
-          if let PropOrSpread::Prop(p) = obj_prop
-            && let Prop::KeyValue(kv) = &**p
-          {
-            key_values.push(kv.clone());
-          } else {
-            only_key_values = false;
-            break;
-          }
-        }
+  for mut prop in obj {
+    match &mut prop.value.value {
+      // An object with spreads/shorthands/methods is preserved unchanged so StyleX validation
+      // can still report the non-static value.
+      Value::Object(object) if only_key_values(object) => {
+        let key_values = std::mem::take(&mut object.props)
+          .into_iter()
+          .filter_map(|prop| match prop {
+            Prop::KeyValue(key_value) => Some(key_value),
+            _ => None,
+          })
+          .collect();
 
-        if !only_key_values {
-          result.push(prop.clone());
-          continue;
-        }
+        let processed_values = dfs_process_queries(key_values, depth + 1);
 
-        let processed_values = dfs_process_queries(&key_values, depth + 1);
-        let transformed_obj = create_object_from_key_values(processed_values);
-
-        result.push(KeyValueProp {
-          key: prop.key.clone(),
-          value: Box::new(Expr::Object(transformed_obj)),
-        });
+        // The rewritten object is the compiler's own, as upstream builds a new one.
+        result.push(KeyValue::new(
+          prop.key,
+          Node::made(Value::Object(Object::new(
+            processed_values.into_iter().map(Prop::KeyValue).collect(),
+          ))),
+        ));
       },
       _ => {
         // Non-object values pass through, including `firstThatWorks` arrays.
-        result.push(prop.clone());
+        result.push(prop);
       },
     }
   }
@@ -110,7 +93,7 @@ impl PropertyKey {
   }
 }
 
-fn property_key(key_value: &KeyValueProp, index: usize) -> PropertyKey {
+fn property_key(key_value: &KeyValue, index: usize) -> PropertyKey {
   match key_value_str(key_value) {
     Some(name) if !name.is_empty() => PropertyKey::Named(name.to_owned()),
     _ => PropertyKey::Positional(index),
@@ -134,7 +117,7 @@ struct MediaEntry {
 ///
 /// TODO(upstream-report): record the facebook/stylex issue number here and in
 /// the ADR once the report drafted for it is filed.
-fn transform_media_queries_in_result(result: Vec<KeyValueProp>) -> Vec<KeyValueProp> {
+fn transform_media_queries_in_result(result: Vec<KeyValue>) -> Vec<KeyValue> {
   let is_media_key = |key: &str| key.starts_with("@media ");
 
   // Bail out before building the map so a level with no media key is returned as is.
@@ -145,7 +128,7 @@ fn transform_media_queries_in_result(result: Vec<KeyValueProp>) -> Vec<KeyValueP
     return result;
   }
 
-  let mut entries: FxIndexMap<PropertyKey, KeyValueProp> =
+  let mut entries: FxIndexMap<PropertyKey, KeyValue> =
     FxIndexMap::with_capacity_and_hasher(result.len(), FxBuildHasher);
   for (index, kv) in result.into_iter().enumerate() {
     entries.insert(property_key(&kv, index), kv);
@@ -190,21 +173,11 @@ fn transform_media_queries_in_result(result: Vec<KeyValueProp>) -> Vec<KeyValueP
 
     // Iterated rather than branched on, so the impossible `None` needs no arm.
     for (new_media_key, value) in rewritten.into_iter() {
-      // Atom taken before the key moves into the map, avoiding a second copy of a long name.
-      let key_atom = Wtf8Atom::from(new_media_key.as_str());
-
-      match entries.entry(PropertyKey::Named(new_media_key)) {
+      match entries.entry(PropertyKey::Named(new_media_key.clone())) {
         // Already present: keeps its position and takes this value.
         IndexMapEntry::Occupied(mut occupied) => occupied.get_mut().value = value,
         IndexMapEntry::Vacant(vacant) => {
-          vacant.insert(KeyValueProp {
-            key: PropName::Str(Str {
-              span: DUMMY_SP,
-              value: key_atom,
-              raw: None,
-            }),
-            value,
-          });
+          vacant.insert(KeyValue::new(Key::Str(new_media_key), value));
         },
       }
     }

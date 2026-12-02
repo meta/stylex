@@ -3,8 +3,10 @@ use std::rc::Rc;
 
 use indexmap::IndexMap;
 use stylex_ast::ast::convertors::{convert_lit_to_string, is_js_undefined, normalize_expr};
+use stylex_ast::ast::values::Numbering;
 use stylex_macros::stylex_unimplemented;
-use swc_core::ecma::ast::{Expr, Lit, MemberProp, ObjectLit};
+use stylex_values::{Element, Node, Object, Value};
+use swc_core::ecma::ast::{Expr, Lit, MemberProp};
 
 use stylex_evaluator::evaluate::evaluate_with_functions;
 
@@ -187,13 +189,23 @@ fn parse_compiled_styles(
     Ok(None) => stylex_unimplemented!("Encountered a style argument the compiler cannot read."),
     Err(error) => stylex_macros::stylex_panic!("{}", error.message),
   };
-  match normalize_expr(&value) {
-    Expr::Object(_) => {
-      parse_nullable_object(compiled_styles, &value);
+  // The data is read as plain values from here on.
+  read_compiled_styles(compiled_styles, &Numbering::default().node(&value))
+}
+
+/// The compiled style one materialized style argument holds: an object of
+/// declarations, or a list of them; `None` for anything else.
+fn read_compiled_styles(
+  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
+  value: &Node,
+) -> Option<StyleObject> {
+  match &value.unparenthesized().value {
+    Value::Object(_) => {
+      parse_nullable_object(compiled_styles, value);
       Some(StyleObject::style(std::mem::take(compiled_styles)))
     },
-    Expr::Array(array) => {
-      read_array(compiled_styles, array);
+    Value::Array(items) => {
+      read_array(compiled_styles, items);
       if compiled_styles.is_empty() {
         Some(StyleObject::Other)
       } else {
@@ -203,20 +215,21 @@ fn parse_compiled_styles(
     _ => None,
   }
 }
+
 /// Flattens materialized data once in authored order; null slots stay nullable.
 fn read_array(
   compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
-  array: &swc_core::ecma::ast::ArrayLit,
+  items: &[Option<Element>],
 ) {
-  for element in &array.elems {
+  for element in items {
     let Some(element) = element else {
       continue;
     };
-    match normalize_expr(&element.expr) {
-      Expr::Object(_) => parse_nullable_object(compiled_styles, &element.expr),
-      Expr::Array(array) => read_array(compiled_styles, array),
-      Expr::Lit(Lit::Null(_)) => {},
-      Expr::Ident(id) if is_js_undefined(id) => {},
+    match &element.node.unparenthesized().value {
+      Value::Object(_) => parse_nullable_object(compiled_styles, &element.node),
+      Value::Array(items) => read_array(compiled_styles, items),
+      Value::Null | Value::Undefined => {},
+      value if value.as_ident() == Some("undefined") => {},
       _ => {
         stylex_unimplemented!("Encountered an element of a style list the compiler cannot read.")
       },
@@ -226,10 +239,10 @@ fn read_array(
 
 fn parse_nullable_object(
   compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
-  expr: &Expr,
+  value: &Node,
 ) {
-  match expr {
-    Expr::Object(object) => {
+  match &value.value {
+    Value::Object(object) => {
       for (key, value) in declarations_of(object) {
         compiled_styles.insert(key, value);
       }
@@ -242,7 +255,7 @@ fn parse_nullable_object(
 
 /// Every declaration one style argument makes: own names (last write wins), then inherited
 /// prototype names it doesn't shadow.
-fn declarations_of(object: &ObjectLit) -> IndexMap<String, Rc<FlatCompiledStylesValue>> {
+fn declarations_of(object: &Object) -> IndexMap<String, Rc<FlatCompiledStylesValue>> {
   let mut declarations: IndexMap<String, Rc<FlatCompiledStylesValue>> =
     IndexMap::with_capacity(object.props.len());
   let mut prototype = read_declarations(&mut declarations, object);

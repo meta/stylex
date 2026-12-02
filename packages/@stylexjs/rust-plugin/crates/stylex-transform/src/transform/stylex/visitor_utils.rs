@@ -5,13 +5,8 @@ use swc_core::{
   ecma::ast::{CallExpr, Expr},
 };
 
-use crate::shared::{
-  transformers::{
-    stylex_keyframes::get_keyframes_fn, stylex_position_try::get_position_try_fn,
-    stylex_types::get_types_fn,
-  },
-  utils::validators::is_target_call,
-};
+use crate::shared::utils::validators::is_target_call;
+use crate::transform::stylex::style_fns::{get_keyframes_fn, get_position_try_fn, get_types_fn};
 use stylex_constants::constants::api_names::{
   STYLEX_ENV, STYLEX_FIRST_THAT_WORKS, STYLEX_KEYFRAMES, STYLEX_POSITION_TRY, STYLEX_TYPES,
   STYLEX_UNSTABLE_CONDITIONAL,

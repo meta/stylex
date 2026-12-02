@@ -2,12 +2,61 @@
 
 use stylex_state::{evaluate_result_value::EvaluateResultValue, state_manager::StateManager};
 
-use super::{
-  assert_valid_keyframes, assert_valid_position_try, assert_valid_properties,
-  assert_valid_view_transition_class, validate_conditional_styles, validate_theme_variables,
-};
 use crate::shared::enums::data_structures::theme_vars::ThemeVars;
+use crate::shared::utils::style_validators as plain;
 use crate::tests::support::expr;
+use crate::transform::value_host::{AstHost, materialized_node, theme_vars_input};
+
+// Each validator is called as the transform calls it: the evaluated value is
+// materialized and converted at the value boundary first.
+
+fn assert_valid_keyframes(value: &EvaluateResultValue, state: &mut StateManager) {
+  let mut host = AstHost::without_functions(state);
+  let node = materialized_node(value, &mut host);
+  plain::assert_valid_keyframes(node.as_ref(), &mut host);
+}
+
+fn assert_valid_position_try(value: &EvaluateResultValue, state: &mut StateManager) {
+  let mut host = AstHost::without_functions(state);
+  let node = materialized_node(value, &mut host);
+  plain::assert_valid_position_try(node.as_ref(), &mut host);
+}
+
+fn assert_valid_view_transition_class(value: &EvaluateResultValue, state: &mut StateManager) {
+  let mut host = AstHost::without_functions(state);
+  let node = materialized_node(value, &mut host);
+  plain::assert_valid_view_transition_class(node.as_ref(), &mut host);
+}
+
+fn assert_valid_properties(
+  value: &EvaluateResultValue,
+  valid_keys: &[&str],
+  message: &str,
+  state: &mut StateManager,
+) {
+  let mut host = AstHost::without_functions(state);
+  let node = materialized_node(value, &mut host);
+  plain::assert_valid_properties(node.as_ref(), valid_keys, message, &mut host);
+}
+
+fn validate_conditional_styles(
+  key_value: &swc_core::ecma::ast::KeyValueProp,
+  conditions: &[String],
+  state: &mut StateManager,
+) {
+  let mut host = AstHost::without_functions(state);
+  let key_values = host.key_values(std::slice::from_ref(key_value));
+  plain::validate_conditional_styles(&key_values[0], conditions, &mut host);
+}
+
+fn validate_theme_variables(
+  value: &EvaluateResultValue,
+  state: &StateManager,
+) -> (String, ThemeVars) {
+  let mut state = state.clone();
+  let mut host = AstHost::without_functions(&mut state);
+  plain::validate_theme_variables(theme_vars_input(value, &mut host))
+}
 
 fn folded(code: &str) -> EvaluateResultValue {
   EvaluateResultValue::Expr(expr(code))

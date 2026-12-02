@@ -15,11 +15,12 @@ use crate::{
   shared::{
     transformers::stylex_define_consts_nested::stylex_define_consts_nested,
     utils::{
-      core::stylex_nested_utils::convert_unflattened_object_to_ast,
+      core::js_to_ast::convert_unflattened_object_to_ast,
       validators::{argument_at, folded_style_object, validate_exported_define_call},
     },
   },
   transform::stylex::visitor_utils::{build_env_only_eval_config, is_call_to},
+  transform::value_host::{AstHost, folded_object},
 };
 use stylex_evaluator::evaluate::evaluate_with_functions;
 use stylex_state::state_manager::ImportKind;
@@ -71,7 +72,11 @@ where
 
     self.state.export_id = Some(gen_file_based_identifier(&file_name, &export_name, None));
 
-    let (transformed_js_output, js_output) = stylex_define_consts_nested(&value, &mut self.state);
+    let (transformed_js_output, js_output) = {
+      let mut host = AstHost::without_functions(&mut self.state);
+      let constants = folded_object(&value, &mut host);
+      stylex_define_consts_nested(&constants, host.state())
+    };
     let result_ast = convert_unflattened_object_to_ast(&transformed_js_output);
 
     self

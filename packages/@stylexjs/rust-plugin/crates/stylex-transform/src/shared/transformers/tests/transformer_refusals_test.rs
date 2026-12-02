@@ -4,20 +4,125 @@
 mod transformer_refusals {
   use indexmap::IndexMap;
 
-  use crate::shared::transformers::{
-    stylex_create::stylex_create_set, stylex_create_theme::stylex_create_theme,
-    stylex_create_theme_nested::stylex_create_theme_nested,
-    stylex_define_consts::stylex_define_consts,
-    stylex_define_consts_nested::stylex_define_consts_nested,
-    stylex_define_vars::stylex_define_vars, stylex_define_vars_nested::stylex_define_vars_nested,
-    stylex_keyframes::stylex_keyframes, stylex_position_try::stylex_position_try,
-    stylex_view_transition_class::stylex_view_transition_class,
-  };
+  use crate::shared::transformers as plain;
+  use crate::shared::utils::core::stylex_nested_utils::UnflattenedCompiledStylesValue;
   use crate::tests::support::expr;
-  use stylex_evaluator::state::EvaluationState;
-  use stylex_state::{
-    evaluate_result_value::EvaluateResultValue, functions::FunctionMap, state_manager::StateManager,
+  use crate::transform::value_host::{
+    AstHost, folded_object, nested_theme_vars_input, testing::create_set, theme_vars_input,
   };
+  use stylex_state::{
+    evaluate_result_value::EvaluateResultValue,
+    functions::FunctionMap,
+    state_manager::StateManager,
+    types::{FlatCompiledStyles, InjectableStylesMap},
+  };
+  use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
+
+  // Each producer is called as the transform calls it: the evaluated value
+  // goes through the value boundary first.
+
+  fn stylex_keyframes(
+    value: &EvaluateResultValue,
+    state: &mut StateManager,
+  ) -> (String, InjectableStyleKind) {
+    let mut host = AstHost::without_functions(state);
+    let node = folded_object(value, &mut host);
+    plain::stylex_keyframes::stylex_keyframes(&node, &mut host)
+  }
+
+  fn stylex_position_try(
+    value: &EvaluateResultValue,
+    state: &mut StateManager,
+  ) -> (String, InjectableStyleKind) {
+    let mut host = AstHost::without_functions(state);
+    let node = folded_object(value, &mut host);
+    plain::stylex_position_try::stylex_position_try(&node, &mut host)
+  }
+
+  fn stylex_view_transition_class(
+    value: &EvaluateResultValue,
+    state: &mut StateManager,
+  ) -> (String, InjectableStyleKind) {
+    let mut host = AstHost::without_functions(state);
+    let node = folded_object(value, &mut host);
+    plain::stylex_view_transition_class::stylex_view_transition_class(&node, host.state())
+  }
+
+  fn stylex_define_consts(
+    value: &EvaluateResultValue,
+    state: &mut StateManager,
+  ) -> (FlatCompiledStyles, InjectableStylesMap) {
+    let mut host = AstHost::without_functions(state);
+    let node = folded_object(value, &mut host);
+    plain::stylex_define_consts::stylex_define_consts(&node, host.state())
+  }
+
+  fn stylex_define_consts_nested(
+    value: &EvaluateResultValue,
+    state: &mut StateManager,
+  ) -> (
+    IndexMap<String, UnflattenedCompiledStylesValue>,
+    InjectableStylesMap,
+  ) {
+    let mut host = AstHost::without_functions(state);
+    let node = folded_object(value, &mut host);
+    plain::stylex_define_consts_nested::stylex_define_consts_nested(&node, host.state())
+  }
+
+  fn stylex_define_vars(
+    value: &EvaluateResultValue,
+    state: &mut StateManager,
+  ) -> (FlatCompiledStyles, InjectableStylesMap) {
+    let mut host = AstHost::without_functions(state);
+    let node = folded_object(value, &mut host);
+    plain::stylex_define_vars::stylex_define_vars(&node, host.state())
+  }
+
+  fn stylex_define_vars_nested(
+    value: &EvaluateResultValue,
+    state: &mut StateManager,
+  ) -> (
+    IndexMap<String, UnflattenedCompiledStylesValue>,
+    InjectableStylesMap,
+  ) {
+    let mut host = AstHost::without_functions(state);
+    let node = folded_object(value, &mut host);
+    plain::stylex_define_vars_nested::stylex_define_vars_nested(&node, host.state())
+  }
+
+  fn stylex_create_theme(
+    theme_vars: &EvaluateResultValue,
+    overrides: &EvaluateResultValue,
+    state: &mut StateManager,
+    typed_variables: &mut InjectableStylesMap,
+  ) -> (FlatCompiledStyles, InjectableStylesMap) {
+    let mut host = AstHost::without_functions(state);
+    let theme_vars = theme_vars_input(theme_vars, &mut host);
+    let overrides = folded_object(overrides, &mut host);
+    plain::stylex_create_theme::stylex_create_theme(
+      theme_vars,
+      &overrides,
+      &mut host,
+      typed_variables,
+    )
+  }
+
+  fn stylex_create_theme_nested(
+    theme_vars: &EvaluateResultValue,
+    overrides: &EvaluateResultValue,
+    state: &mut StateManager,
+    typed_variables: &mut InjectableStylesMap,
+  ) -> (FlatCompiledStyles, InjectableStylesMap) {
+    let mut host = AstHost::without_functions(state);
+    let theme_vars = nested_theme_vars_input(theme_vars, &mut host);
+    let overrides = folded_object(overrides, &mut host);
+    plain::stylex_create_theme_nested::stylex_create_theme_nested(
+      theme_vars,
+      &overrides,
+      &mut host,
+      typed_variables,
+    )
+  }
 
   fn folded(code: &str) -> EvaluateResultValue {
     EvaluateResultValue::Expr(expr(code))
@@ -82,9 +187,8 @@ mod transformer_refusals {
     #[test]
     #[should_panic(expected = "The values argument must be a plain object.")]
     fn is_refused_by_create() {
-      stylex_create_set(
+      create_set(
         &folded("{ base: { color: 'red' } }"),
-        &mut EvaluationState::default(),
         &mut StateManager::default(),
         &FunctionMap::default(),
       );

@@ -28,6 +28,7 @@ use stylex_structures::{
 };
 
 pub(crate) mod stylex;
+pub(crate) mod value_host;
 #[cfg(test)]
 mod tests;
 mod visit_mut;

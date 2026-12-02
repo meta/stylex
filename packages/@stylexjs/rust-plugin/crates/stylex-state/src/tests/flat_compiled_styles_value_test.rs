@@ -2,13 +2,6 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use swc_core::{
-  common::DUMMY_SP,
-  ecma::ast::{Expr, Lit, Str},
-};
-
-use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
-use stylex_structures::base_css_type::BaseCSSType;
 use stylex_types::structures::injectable_style::InjectableStyle;
 
 use crate::{flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles};
@@ -23,25 +16,6 @@ fn injectable() -> InjectableStyle {
     rtl: None,
     priority: Some(3000.0),
   }
-}
-
-fn css_type() -> BaseCSSType {
-  BaseCSSType {
-    value: ValueWithDefault::String("red".to_string()),
-    syntax: CSSSyntax::Color,
-  }
-}
-
-fn tuple_value() -> FlatCompiledStylesValue {
-  FlatCompiledStylesValue::Tuple(
-    "--x1abcdef".to_string(),
-    Box::new(Expr::Lit(Lit::Str(Str {
-      span: DUMMY_SP,
-      value: "red".into(),
-      raw: None,
-    }))),
-    Some(css_type()),
-  )
 }
 
 fn object_value() -> FlatCompiledStyles {
@@ -65,7 +39,6 @@ fn every_variant() -> Vec<FlatCompiledStylesValue> {
     FlatCompiledStylesValue::Undefined,
     FlatCompiledStylesValue::InjectableStyle(injectable()),
     FlatCompiledStylesValue::Bool(true),
-    tuple_value(),
   ]
 }
 

@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 
 use log::warn;
-use stylex_ast::ast::convertors::convert_lit_to_string;
 use stylex_css::order::structures::{
   application_order::ApplicationOrder, legacy_expand_shorthands_order::LegacyExpandShorthandsOrder,
   property_specificity_order::PropertySpecificityOrder,
@@ -11,11 +10,12 @@ use stylex_enums::{
 };
 use stylex_macros::stylex_panic;
 use stylex_structures::pre_rule_value::PreRuleValue;
+use stylex_structures::value_read::literal_text;
 use stylex_structures::{
   order::Order, order_pair::OrderPair, raw_value::TRawValue,
   stylex_state_options::StyleXStateOptions,
 };
-use swc_core::ecma::ast::{Expr, Lit};
+use stylex_values::Value;
 
 /// The declarations one authored property stands for.
 pub(crate) fn flat_map_expanded_shorthands(
@@ -41,14 +41,14 @@ pub(crate) fn flat_map_expanded_shorthands(
         },
       }
     },
-    PreRuleValue::Expr(expr) => match expr {
+    PreRuleValue::Value(value) => match value {
       // Numbers stay numbers; `transform_value` picks the unit per expanded property.
-      Expr::Lit(Lit::Num(num)) => Some(TRawValue::Number(num.value)),
+      Value::Number(number) => Some(TRawValue::Number(number)),
       // `null` declares nothing but keeps the property, so a later declaration is unset.
       // Booleans only get here from `keyframes`, `positionTry` and `viewTransitionClass` (no
       // validator) and are dropped. Other non-string literals (e.g. regex) are errors below.
-      Expr::Lit(Lit::Null(_) | Lit::Bool(_)) => None,
-      Expr::Lit(lit) => Some(TRawValue::String(match convert_lit_to_string(&lit) {
+      Value::Null | Value::Bool(_) => None,
+      literal if literal.is_literal() => Some(TRawValue::String(match literal_text(&literal) {
         Some(s) => s,
         None => stylex_panic!("Failed to convert literal value to string in shorthand expansion."),
       })),

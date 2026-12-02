@@ -40,6 +40,11 @@ pub(crate) fn expr(code: &str) -> Expr {
   expr_of(module(&format!("({code});")), code)
 }
 
+/// The folded value an evaluated expression stands for, converted as the transform converts it.
+pub(crate) fn value(code: &str) -> stylex_values::Node {
+  stylex_ast::ast::values::Numbering::default().node(&expr(code))
+}
+
 fn expr_of(module: Module, code: &str) -> Expr {
   let body = module.body;
 

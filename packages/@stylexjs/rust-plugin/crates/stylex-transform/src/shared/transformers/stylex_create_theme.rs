@@ -2,67 +2,68 @@ use std::{cmp::Ordering, rc::Rc};
 
 use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
-use stylex_structures::base_css_type::get_css_value;
+use stylex_structures::{
+  base_css_type::css_value_of,
+  value_read::{key_name, key_values},
+};
+use stylex_values::Node;
 
 use crate::shared::{
   enums::data_structures::theme_vars::ThemeVars,
+  style_host::StyleHost,
   utils::{
     core::define_vars_utils::{
-      collect_vars_by_at_rules, theme_override_priority, wrap_with_at_rules,
+      DefinedVar, collect_vars_by_at_rules, theme_override_priority, wrap_with_at_rules,
     },
-    validators::validate_theme_variables,
+    style_validators::{ThemeVarsInput, validate_theme_variables},
+    values::node_to_str,
   },
-};
-use stylex_ast::ast::convertors::{
-  convert_key_value_to_str, get_key_values_from_object, key_value_name,
 };
 use stylex_constants::constants::{
   common::COMPILED_KEY,
   messages::{EXPECTED_CSS_VAR, EXPRESSION_IS_NOT_A_STRING, THEME_VARS_MUST_BE_OBJECT},
 };
-use stylex_state::resolution::convertors::convert_expr_to_str;
 use stylex_state::{
-  evaluate_result_value::EvaluateResultValue,
   flat_compiled_styles_value::FlatCompiledStylesValue,
-  functions::FunctionMap,
-  state_manager::StateManager,
   types::{FlatCompiledStyles, InjectableStylesMap},
 };
 use stylex_types::structures::injectable_style::InjectableStyle;
 use stylex_utils::{collection::find_and_swap_remove, hash::create_hash};
 
+/// `host` resolves identifiers against an empty function map, as the reference reads theme
+/// variable names.
 pub(crate) fn stylex_create_theme(
-  theme_vars: &EvaluateResultValue,
-  variables: &EvaluateResultValue,
-  state: &mut StateManager,
+  theme_vars: ThemeVarsInput,
+  variables: &Node,
+  host: &mut dyn StyleHost,
   typed_variables: &mut InjectableStylesMap,
 ) -> (FlatCompiledStyles, InjectableStylesMap) {
   // Reads the group name and variable-name source; refuses non-groups.
-  let theme_group = validate_theme_variables(theme_vars, state);
+  let theme_group = validate_theme_variables(theme_vars);
 
-  stylex_create_theme_from_group(theme_group, variables, state, typed_variables)
+  stylex_create_theme_from_group(theme_group, variables, host, typed_variables)
 }
 
 /// [`stylex_create_theme`] for a caller that has already read the variable group.
 pub(crate) fn stylex_create_theme_from_group(
   theme_group: (String, ThemeVars),
-  variables: &EvaluateResultValue,
-  state: &mut StateManager,
+  variables: &Node,
+  host: &mut dyn StyleHost,
   typed_variables: &mut InjectableStylesMap,
 ) -> (FlatCompiledStyles, InjectableStylesMap) {
   let (var_group_hash, mut theme_vars) = theme_group;
 
   let mut rules_by_at_rule = IndexMap::new();
 
-  let variables_obj = match variables.as_expr().and_then(|expr| expr.as_object()) {
+  let variables_obj = match variables.value.as_object() {
     Some(obj) => obj,
     None => stylex_panic!("{}", THEME_VARS_MUST_BE_OBJECT),
   };
-  let mut variables_key_values = get_key_values_from_object(variables_obj);
+  let mut variables_key_values = key_values(variables_obj);
 
   // Sort by the authored key name, borrowed.
   variables_key_values.sort_unstable_by(|left, right| {
-    let (left, right) = (key_value_name(left), key_value_name(right));
+    let (left, right) = (key_name(&left.key), key_name(&right.key));
     // UTF-16 order equals byte order for ASCII.
     if left.is_ascii() && right.is_ascii() {
       left.as_bytes().cmp(right.as_bytes())
@@ -72,12 +73,12 @@ pub(crate) fn stylex_create_theme_from_group(
   });
 
   for key_value in variables_key_values.into_iter() {
-    let key = convert_key_value_to_str(&key_value);
+    let key = key_name(&key_value.key).into_owned();
 
     let theme_vars_str_value = match &mut theme_vars {
       ThemeVars::Object(theme_vars_key_values) => {
         let theme_vars_item = match find_and_swap_remove(theme_vars_key_values, |key_value| {
-          key_value_name(key_value) == key
+          key_name(&key_value.key) == key
         }) {
           Some(item) => item,
           None => stylex_panic!(
@@ -85,11 +86,7 @@ pub(crate) fn stylex_create_theme_from_group(
           ),
         };
 
-        match convert_expr_to_str(
-          theme_vars_item.value.as_ref(),
-          state,
-          &FunctionMap::default(),
-        ) {
+        match node_to_str(&theme_vars_item.value, host) {
           Some(s) => s,
           None => stylex_panic!("{}", EXPRESSION_IS_NOT_A_STRING),
         }
@@ -102,9 +99,13 @@ pub(crate) fn stylex_create_theme_from_group(
 
     let name_hash = theme_vars_str_value[6..theme_vars_str_value.len() - 1].to_string();
 
-    let css_value = get_css_value(key_value);
+    let (css_value, css_type) = css_value_of(&key_value.value);
 
-    let value = FlatCompiledStylesValue::Tuple(name_hash, css_value.0, css_value.1);
+    let value = DefinedVar {
+      hash_name: name_hash,
+      value: css_value,
+      css_type,
+    };
 
     collect_vars_by_at_rules(&key, &value, &mut rules_by_at_rule, &[], typed_variables);
   }
@@ -132,7 +133,7 @@ pub(crate) fn stylex_create_theme_from_group(
 
   let override_class_name = format!(
     "{}{}",
-    state.options.class_name_prefix,
+    host.state().options.class_name_prefix,
     create_hash(at_rules_string_for_hash.as_str())
   );
 

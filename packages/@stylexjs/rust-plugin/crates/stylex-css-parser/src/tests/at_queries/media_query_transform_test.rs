@@ -1,55 +1,22 @@
 use crate::at_queries::media_query_transform::last_media_query_wins_transform;
 use serde_json::{Value, json};
-use swc_core::{
-  atoms::Wtf8Atom,
-  common::DUMMY_SP,
-  ecma::ast::{Expr, KeyValueProp, ObjectLit, Prop, PropName, PropOrSpread, Str},
-};
+use stylex_values as sv;
 
-fn create_key_value_prop(key: &str, value: Value) -> KeyValueProp {
-  KeyValueProp {
-    key: PropName::Str(Str {
-      span: DUMMY_SP,
-      value: Wtf8Atom::from(key),
-      raw: None,
-    }),
-    value: Box::new(json_to_expr(value)),
-  }
+fn create_key_value_prop(key: &str, value: Value) -> sv::KeyValue {
+  sv::KeyValue::new(sv::Key::Str(key.to_owned()), json_to_node(value))
 }
 
-/// Convert JSON Value to SWC AST Expr
-fn json_to_expr(value: Value) -> Expr {
+/// Convert a JSON value to a folded value.
+fn json_to_node(value: Value) -> sv::Node {
   match value {
-    Value::String(s) => Expr::Lit(swc_core::ecma::ast::Lit::Str(Str {
-      span: DUMMY_SP,
-      value: Wtf8Atom::from(s),
-      raw: None,
-    })),
-    Value::Object(map) => {
-      let props = map
+    Value::String(s) => sv::Node::string(s),
+    Value::Object(map) => sv::Node::made(sv::Value::Object(sv::Object::new(
+      map
         .into_iter()
-        .map(|(k, v)| {
-          PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-            key: PropName::Str(Str {
-              span: DUMMY_SP,
-              value: Wtf8Atom::from(k),
-              raw: None,
-            }),
-            value: Box::new(json_to_expr(v)),
-          })))
-        })
-        .collect();
-
-      Expr::Object(ObjectLit {
-        span: DUMMY_SP,
-        props,
-      })
-    },
-    _ => Expr::Lit(swc_core::ecma::ast::Lit::Str(Str {
-      span: DUMMY_SP,
-      value: Wtf8Atom::from(value.to_string()),
-      raw: None,
-    })),
+        .map(|(k, v)| sv::Prop::KeyValue(create_key_value_prop(&k, v)))
+        .collect(),
+    ))),
+    _ => sv::Node::string(value.to_string()),
   }
 }
 
@@ -61,56 +28,44 @@ fn assert_transform(original: Value, expected: Value) {
   );
 }
 
-fn convert_atom_to_string(atom: &Wtf8Atom) -> String {
-  atom
-    .as_str()
-    .expect("Failed to convert Wtf8Atom to &str")
-    .to_string()
+/// The key's text, for string and identifier keys.
+fn key_text(key: &sv::Key) -> Option<String> {
+  match key {
+    sv::Key::Str(name) | sv::Key::Ident(name) => Some(name.clone()),
+    _ => None,
+  }
 }
 
-/// Convert KeyValueProps back to JSON.
-fn key_value_prop_to_json(props: &[KeyValueProp]) -> Value {
+/// Convert properties back to JSON.
+fn key_value_prop_to_json(props: &[sv::KeyValue]) -> Value {
   let mut map = serde_json::Map::new();
 
   for prop in props {
-    let key = match &prop.key {
-      PropName::Str(s) => convert_atom_to_string(&s.value),
-      PropName::Ident(id) => id.sym.to_string(),
-      _ => continue,
+    let Some(key) = key_text(&prop.key) else {
+      continue;
     };
 
-    let value = expr_to_json(&prop.value);
-    map.insert(key, value);
+    map.insert(key, node_to_json(&prop.value));
   }
 
   Value::Object(map)
 }
 
-/// Helper to convert SWC AST Expr back to JSON
-fn expr_to_json(expr: &Expr) -> Value {
-  match expr {
-    Expr::Lit(lit) => match lit {
-      swc_core::ecma::ast::Lit::Str(s) => Value::String(convert_atom_to_string(&s.value)),
-      _ => Value::String(format!("{:?}", lit)),
-    },
-    Expr::Object(obj) => {
+/// Convert a folded value back to JSON.
+fn node_to_json(node: &sv::Node) -> Value {
+  match &node.value {
+    sv::Value::String(s) => Value::String(s.clone()),
+    sv::Value::Object(obj) => {
       let mut result = serde_json::Map::new();
-      for prop in &obj.props {
-        if let PropOrSpread::Prop(p) = prop
-          && let Prop::KeyValue(kv) = &**p
-        {
-          let key = match &kv.key {
-            PropName::Str(s) => convert_atom_to_string(&s.value),
-            PropName::Ident(id) => id.sym.to_string(),
-            _ => continue,
-          };
-          let value = expr_to_json(&kv.value);
-          result.insert(key, value);
-        }
+      for kv in obj.key_values() {
+        let Some(key) = key_text(&kv.key) else {
+          continue;
+        };
+        result.insert(key, node_to_json(&kv.value));
       }
       Value::Object(result)
     },
-    _ => Value::String(format!("{:?}", expr)),
+    other => Value::String(format!("{:?}", other)),
   }
 }
 
@@ -816,7 +771,7 @@ mod media_query_transformer {
       vec![]
     };
 
-    let result = last_media_query_wins_transform(&input_props);
+    let result = last_media_query_wins_transform(input_props);
     let result_json = key_value_prop_to_json(&result);
     let result_str = serde_json::to_string(&result_json).unwrap();
 
@@ -837,23 +792,16 @@ fn single_media_query_moves_after_the_default() {
     }),
   )];
 
-  let result = last_media_query_wins_transform(&props);
-  let color = match &*result[0].value {
-    Expr::Object(object) => object,
+  let result = last_media_query_wins_transform(props);
+  let color = match &result[0].value.value {
+    sv::Value::Object(object) => object,
     _ => panic!("expected an object value"),
   };
 
   let keys: Vec<String> = color
-    .props
-    .iter()
-    .filter_map(|prop| match prop {
-      PropOrSpread::Prop(prop) => match &**prop {
-        Prop::KeyValue(kv) => match &kv.key {
-          PropName::Str(key) => Some(convert_atom_to_string(&key.value)),
-          _ => None,
-        },
-        _ => None,
-      },
+    .key_values()
+    .filter_map(|kv| match &kv.key {
+      sv::Key::Str(key) => Some(key.clone()),
       _ => None,
     })
     .collect();
@@ -871,7 +819,7 @@ fn single_media_query_moves_after_the_default() {
 // Computed bounds at double precision: https://github.com/Dwlad90/stylex-swc-plugin/issues/1267
 
 /// A style object as the props the transform takes.
-fn props_of(styles: Value) -> Vec<KeyValueProp> {
+fn props_of(styles: Value) -> Vec<sv::KeyValue> {
   match styles {
     Value::Object(obj) => obj
       .into_iter()
@@ -883,7 +831,7 @@ fn props_of(styles: Value) -> Vec<KeyValueProp> {
 
 /// The whole transformed object, keys and values both.
 fn transformed_styles(styles: Value) -> Value {
-  key_value_prop_to_json(&last_media_query_wins_transform(&props_of(styles)))
+  key_value_prop_to_json(&last_media_query_wins_transform(props_of(styles)))
 }
 
 /// The single property's entries in order, as pairs, since order is part of what is asserted.

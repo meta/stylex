@@ -2784,8 +2784,8 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "stylex_macros",
- "stylex_swc_core",
  "stylex_utils",
+ "stylex_values",
  "swc_malloc",
  "thiserror 2.0.21",
 ]
@@ -2910,6 +2910,7 @@ dependencies = [
  "stylex_macros",
  "stylex_structures",
  "stylex_swc_core",
+ "stylex_values",
 ]
 
 [[package]]
@@ -3007,6 +3008,7 @@ dependencies = [
  "stylex_swc_core",
  "stylex_types",
  "stylex_utils",
+ "stylex_values",
  "swc_malloc",
 ]
 
@@ -3101,6 +3103,7 @@ dependencies = [
  "stylex_transform",
  "stylex_types",
  "stylex_utils",
+ "stylex_values",
  "swc_compiler_base",
  "swc_ecma_parser",
  "swc_malloc",

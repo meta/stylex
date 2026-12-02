@@ -4,22 +4,22 @@ use indexmap::IndexMap;
 
 use stylex_macros::stylex_panic;
 use stylex_structures::pre_rule_value::PreRuleValue;
-use swc_core::ecma::ast::{Expr, KeyValueProp};
+use stylex_structures::value_read::{key_name, key_values};
+use stylex_values::{KeyValue, Node};
 
 use crate::shared::utils::core::flat_map_expanded_shorthands::flat_map_expanded_shorthands;
-use stylex_ast::ast::convertors::{convert_key_value_to_str, get_key_values_from_object};
 use stylex_state::state_manager::StateManager;
 use stylex_structures::{order_pair::OrderPair, pair::Pair, raw_value::TRawValue};
 
 use super::css::common::transform_value_cached;
 
-pub(crate) fn obj_entries(obj: &Expr) -> Vec<KeyValueProp> {
-  let object = match obj.as_object() {
+pub(crate) fn obj_entries(obj: &Node) -> Vec<&KeyValue> {
+  let object = match obj.value.as_object() {
     Some(o) => o,
     None => stylex_panic!("Object expected"),
   };
 
-  get_key_values_from_object(object)
+  key_values(object)
 }
 
 pub(crate) fn obj_from_entries(entries: &[OrderPair]) -> IndexMap<String, TRawValue> {
@@ -79,16 +79,19 @@ pub(crate) fn obj_transform_values_then_map_keys(
 }
 
 pub(crate) fn preprocess_object_properties(
-  style: &Expr,
+  style: &Node,
   state: &mut StateManager,
 ) -> IndexMap<String, TRawValue> {
   let res: Vec<OrderPair> = obj_entries(style)
-    .iter()
+    .into_iter()
     .flat_map(|pair| {
-      let key = convert_key_value_to_str(pair);
+      let key = key_name(&pair.key).into_owned();
 
       flat_map_expanded_shorthands(
-        (Cow::Owned(key), PreRuleValue::Expr(*pair.value.clone())),
+        (
+          Cow::Owned(key),
+          PreRuleValue::Value(pair.value.value.clone()),
+        ),
         &state.options,
       )
       .into_iter()

@@ -42,6 +42,7 @@ stylex_structures = { path = "../stylex-structures" }
 stylex_styleq = { path = "../stylex-styleq" }
 stylex_types = { path = "../stylex-types" }
 stylex_utils = { path = "../stylex-utils" }
+stylex_values = { path = "../stylex-values" }
 swc_core = { workspace = true, features = ["common", "ecma_utils"] }
 
 [dev-dependencies]

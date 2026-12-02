@@ -13,12 +13,16 @@ use crate::{
   StyleXTransform,
   shared::{
     transformers::stylex_keyframes::stylex_keyframes,
-    utils::validators::{
-      argument_at, assert_valid_keyframes, folded_style_object, is_keyframes_call, reported_at,
-      validate_stylex_keyframes_indent,
+    utils::{
+      style_validators::assert_valid_keyframes,
+      validators::{
+        argument_at, folded_style_object, is_keyframes_call, reported_at,
+        validate_stylex_keyframes_indent,
+      },
     },
   },
   transform::stylex::visitor_utils::rule_call_eval_config,
+  transform::value_host::{AstHost, folded_object},
 };
 use stylex_ast::ast::convertors::init_call;
 use stylex_constants::constants::api_names::STYLEX_KEYFRAMES;
@@ -60,11 +64,15 @@ where
         )
       });
 
+      let mut host = AstHost::without_functions(&mut self.state);
+      let frames = folded_object(&value, &mut host);
+
       reported_at(var_decl.span, || {
-        assert_valid_keyframes(&value, &mut self.state)
+        assert_valid_keyframes(Some(&frames), &mut host)
       });
 
-      let (animation_name, injectable_style) = stylex_keyframes(&value, &mut self.state);
+      let (animation_name, injectable_style) = stylex_keyframes(&frames, &mut host);
+      drop(host);
 
       let mut injected_styles = IndexMap::new();
 

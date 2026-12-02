@@ -7,11 +7,9 @@ use swc_core::{
 
 use crate::{
   StyleXTransform,
+  shared::utils::style_validators::validate_theme_variables,
   shared::{
-    transformers::{
-      stylex_create_theme::stylex_create_theme_from_group, stylex_keyframes::get_keyframes_fn,
-      stylex_position_try::get_position_try_fn, stylex_types::get_types_fn,
-    },
+    transformers::stylex_create_theme::stylex_create_theme_from_group,
     utils::{
       core::{
         dev_class_name::{convert_theme_to_dev_styles, convert_theme_to_test_styles},
@@ -19,14 +17,15 @@ use crate::{
       },
       validators::{
         argument_at, is_create_theme_call, reported_at, validate_stylex_create_theme_indent,
-        validate_theme_variables,
       },
     },
   },
+  transform::stylex::style_fns::{get_keyframes_fn, get_position_try_fn, get_types_fn},
   transform::stylex::visitor_utils::{
     apply_unstable_conditional, insert_stylex_identifier_entry, register_env_in_namespace_fold,
     register_stylex_helper, register_stylex_identifier,
   },
+  transform::value_host::{AstHost, folded_object, theme_vars_input},
 };
 use stylex_constants::constants::{
   api_names::{STYLEX_CREATE_THEME, STYLEX_KEYFRAMES, STYLEX_TYPES},
@@ -167,16 +166,20 @@ where
       };
 
       // Matches Babel: the override shape is checked before the theme group, framed at the call.
+      let mut host = AstHost::without_functions(&mut self.state);
       let theme_group = reported_at(call.span, || {
-        validate_theme_variables(&variables, &self.state)
+        let variables = theme_vars_input(&variables, &mut host);
+        validate_theme_variables(variables)
       });
 
+      let overrides = folded_object(&overrides, &mut host);
       let (mut overrides_obj, inject_styles) = stylex_create_theme_from_group(
         theme_group,
         &overrides,
-        &mut self.state,
+        &mut host,
         &mut IndexMap::default(),
       );
+      drop(host);
 
       let var_name = self.call_var_name(call);
 
