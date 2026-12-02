@@ -97,8 +97,9 @@ impl<'a> StyleXTransform<'a> {
         }
 
         // Remove empty statements to avoid stray `;` in output.
+        let kept = &self.kept_empty_statements;
         let removed = |module_item: &Statement<'_>| {
-          matches!(module_item, Statement::EmptyStatement(..))
+          matches!(module_item, Statement::EmptyStatement(empty) if !kept.contains(&empty.span.start))
             || matches!(module_item, Statement::ExportDeclaration(export) if matches!(&export.declaration, stylex_oxc_ast::ast::Declaration::VariableDeclaration(var) if var.declarations.is_empty()))
         };
         // The emitter removes them from the authored text (a namespace's body

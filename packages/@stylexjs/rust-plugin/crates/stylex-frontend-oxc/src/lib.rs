@@ -151,6 +151,38 @@ pub mod testing {
   }
 }
 
+/// `component` or `declare` followed by a name on the next line
+/// (`component\nC() {}` split as `component\nC()\n{}`, `declare\nvar x`)
+/// is also valid JavaScript: an identifier statement, then the rest. Flow
+/// (like the SWC Flow parser and Babel) reads a declaration, so the fast
+/// path leaves such a file to Flow's parser.
+fn flow_keyword_before_line_break(
+  tokens: &[oxc_parser::Token],
+  source: &str,
+) -> Option<oxc_span::Span> {
+  use oxc_parser::Kind;
+  (0..tokens.len().saturating_sub(1)).find_map(|i| {
+    let (a, b) = (tokens[i], tokens[i + 1]);
+    // At the start of a statement: first, on a new line, or after `;`, `{`
+    // or `}` (not a property name after `.`).
+    let statement_start = match i.checked_sub(1).map(|p| tokens[p].kind()) {
+      None => true,
+      Some(Kind::Dot | Kind::QuestionDot) => false,
+      Some(Kind::Semicolon | Kind::LCurly | Kind::RCurly) => true,
+      Some(_) => a.is_on_new_line(),
+    };
+    (statement_start
+      && a.kind().is_identifier_name()
+      && b.is_on_new_line()
+      && b.kind().is_identifier_name()
+      && matches!(
+        source.get(a.start() as usize..a.end() as usize),
+        Some("component" | "declare")
+      ))
+    .then(|| oxc_span::Span::new(a.start(), b.end()))
+  })
+}
+
 /// Flow call and tagged-template type arguments (`f<T>(x)`, `f<A, B>(x).y`,
 /// `` f<T>`x` ``) are also valid JavaScript (`(f < T) > (x)`, a sequence of
 /// comparisons, ...), so oxc accepts them with another meaning. Conservative
@@ -161,28 +193,53 @@ pub mod testing {
 fn flow_type_argument_tokens(tokens: &[oxc_parser::Token]) -> Option<oxc_span::Span> {
   use oxc_parser::Kind;
   // `new C<T>` (Flow allows constructor type arguments without parentheses):
-  // `new`, a name or a dotted name, then `<`.
+  // `new`, a callee (a name, `(...)`, `.name` or `[...]` links), then `<`.
   for (index, token) in tokens.iter().enumerate() {
     if token.kind() != Kind::New {
       continue;
     }
     let mut at = index + 1;
-    if !tokens
-      .get(at)
-      .is_some_and(|t| t.kind().is_identifier_name())
-    {
-      continue;
-    }
-    at += 1;
-    while tokens.get(at).is_some_and(|t| t.kind() == Kind::Dot)
-      && tokens
-        .get(at + 1)
-        .is_some_and(|t| t.kind().is_identifier_name())
-    {
-      at += 2;
-    }
-    if let Some(open) = tokens.get(at).filter(|t| t.kind() == Kind::LAngle) {
-      return Some(oxc_span::Span::new(token.start(), open.end()));
+    let mut callee = false;
+    loop {
+      let Some(next) = tokens.get(at) else { break };
+      match next.kind() {
+        Kind::LParen | Kind::LBrack if !callee || next.kind() == Kind::LBrack => {
+          // A balanced group: the parenthesized callee, or a computed link.
+          let (open, close) = if next.kind() == Kind::LParen {
+            (Kind::LParen, Kind::RParen)
+          } else {
+            (Kind::LBrack, Kind::RBrack)
+          };
+          let mut depth = 0usize;
+          while let Some(t) = tokens.get(at) {
+            if t.kind() == open {
+              depth += 1;
+            } else if t.kind() == close {
+              depth -= 1;
+              if depth == 0 {
+                break;
+              }
+            }
+            at += 1;
+          }
+          at += 1;
+          callee = true;
+        },
+        Kind::Dot if callee => {
+          if !tokens.get(at + 1).is_some_and(|t| t.kind().is_identifier_name()) {
+            break;
+          }
+          at += 2;
+        },
+        kind if !callee && kind.is_identifier_name() => {
+          at += 1;
+          callee = true;
+        },
+        Kind::LAngle if callee => {
+          return Some(oxc_span::Span::new(token.start(), next.end()));
+        },
+        _ => break,
+      }
     }
   }
   let mut seen_open = false;
@@ -325,6 +382,11 @@ pub fn parse_program<'a>(
     Ok(rewritten) => {
       let text: &'a str = allocator.alloc_str(&rewritten.text);
       let map = rewritten.map.clone();
+      // `export type` makes a file a module; blanked, it no longer shows.
+      let source_type = match source_type {
+        SourceType::Unambiguous if rewritten.facts.type_only_module_syntax => SourceType::Module,
+        other => other,
+      };
       parse_checked(allocator, text, dialect, source_type, Some(rewritten)).map_err(|mut error| {
         if let Some(map) = &map {
           error.start = map.original(error.start as u32) as usize;
@@ -334,13 +396,10 @@ pub fn parse_program<'a>(
       })
     },
     // Input Flow's parser rejects may still be JavaScript it does not know
-    // (newer syntax); oxc's error on the original is the file's error. When
-    // only the type-argument guard refused it, the JavaScript reading stands.
-    Err(flow::FlowError::Parse { .. }) if fast_error.message == FLOW_TYPE_ARGUMENTS => {
-      parse_checked_with(allocator, source, dialect, source_type, None, false)
-    },
+    // (newer syntax); oxc's error on the original is the file's error. A
+    // guard's error stands too: the JavaScript reading may be wrong.
     Err(flow::FlowError::Parse { .. }) => Err(fast_error),
-    Err(flow::FlowError::TooDeep) => Err(ParseError::resource_limit(0, 0)),
+    Err(flow::FlowError::TooDeep { at }) => Err(ParseError::resource_limit(at as usize, at as usize)),
     Err(error) => {
       let (start, end) = error.range();
       Err(ParseError {
@@ -352,6 +411,13 @@ pub fn parse_program<'a>(
   }
 }
 
+/// The guards' errors: oxc read Flow input as JavaScript, but Flow may read
+/// it otherwise (see `flow_type_argument_tokens` and
+/// `flow_keyword_before_line_break`). If Flow's parser rejects the file, the
+/// guard's error is the file's error.
+const FLOW_TYPE_ARGUMENTS: &str = "Flow type arguments read as comparisons in JavaScript";
+const GUARD_KEYWORD: &str = "a Flow declaration keyword reads as an identifier in JavaScript";
+
 /// Parses `source` with oxc and the compiler's checks. `flow`: the Flow
 /// rewrite `source` came from, if any (its type arguments are already gone,
 /// so the call guard does not run).
@@ -361,21 +427,6 @@ fn parse_checked<'a>(
   dialect: Dialect,
   source_type: SourceType,
   flow: Option<flow::FlowSource>,
-) -> Result<ParsedProgram<'a>, ParseError> {
-  parse_checked_with(allocator, source, dialect, source_type, flow, true)
-}
-
-/// The message of the Flow type-argument guard's refusal.
-const FLOW_TYPE_ARGUMENTS: &str = "Flow type arguments read as comparisons in JavaScript";
-
-/// `parse_checked`, with the Flow type-argument guard on or off.
-fn parse_checked_with<'a>(
-  allocator: &'a Allocator,
-  source: &'a str,
-  dialect: Dialect,
-  source_type: SourceType,
-  flow: Option<flow::FlowSource>,
-  guard: bool,
 ) -> Result<ParsedProgram<'a>, ParseError> {
   // Input past the bounds the compiler walks is still parsed when the parser
   // alone can read it, so the caller can report which nesting budget it
@@ -406,16 +457,21 @@ fn parse_checked_with<'a>(
       flow,
     });
   }
-  if dialect == Dialect::Flow
-    && flow.is_none()
-    && guard
-    && let Some(span) = flow_type_argument_tokens(&ret.tokens)
-  {
-    return Err(ParseError {
-      message: FLOW_TYPE_ARGUMENTS.into(),
-      start: span.start as usize,
-      end: span.end as usize,
-    });
+  if dialect == Dialect::Flow && flow.is_none() {
+    if let Some(span) = flow_keyword_before_line_break(&ret.tokens, source) {
+      return Err(ParseError {
+        message: GUARD_KEYWORD.into(),
+        start: span.start as usize,
+        end: span.end as usize,
+      });
+    }
+    if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
+      return Err(ParseError {
+        message: FLOW_TYPE_ARGUMENTS.into(),
+        start: span.start as usize,
+        end: span.end as usize,
+      });
+    }
   }
   {
     use oxc_ast_visit::Visit;

@@ -43,6 +43,10 @@ pub struct StyleXTransform<'a> {
   /// Where the transform rewrote authored nodes, for a source-preserving
   /// emitter that splices only those places.
   pub emit_log: EmitLog,
+  /// Starts of empty statements to keep: the `;`s a front end left where it
+  /// blanked syntax (Flow types) so the next statement does not continue
+  /// the previous one. They are authored text, not stray semicolons.
+  pub kept_empty_statements: rustc_hash::FxHashSet<u32>,
   /// The `stylex.when` helpers, built once per transform (see `stylex_when_map`).
   pub(crate) when_map: std::cell::OnceCell<WhenMap<'a>>,
 }
@@ -313,6 +317,7 @@ impl StyleXTransformBuilder {
     StyleXTransform {
       state,
       emit_log: EmitLog::default(),
+      kept_empty_statements: Default::default(),
       when_map: std::cell::OnceCell::new(),
     }
   }
@@ -335,6 +340,7 @@ impl<'a> StyleXTransform<'a> {
     StyleXTransform {
       state,
       emit_log: EmitLog::default(),
+      kept_empty_statements: Default::default(),
       when_map: std::cell::OnceCell::new(),
     }
   }

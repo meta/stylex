@@ -591,6 +591,19 @@ fn transform_on_stack<'a>(
     if let Some(flow) = &flow {
         stylex_frontend_oxc::flow_ast::apply(&mut program, allocator, text, flow);
     }
+    // The `;`s the Flow rewrite left as statement guards are authored text.
+    let kept_empty_statements: rustc_hash::FxHashSet<u32> = flow
+        .as_ref()
+        .map(|flow| {
+            let facts = &flow.facts;
+            facts
+                .semicolons
+                .iter()
+                .map(|(at, _)| *at)
+                .chain(facts.prologue_guards.iter().copied())
+                .collect()
+        })
+        .unwrap_or_default();
     phase_timing::add(phase_timing::BIND, started);
 
     // The authored program, parsed again from the text and bound the same way, when the
@@ -630,6 +643,7 @@ fn transform_on_stack<'a>(
             let mut core = StyleXTransform::new(allocator, plugin_pass, &mut params);
             core.state.set_callback_scope(scope);
             core.state.set_input_source_file(Arc::clone(&source_file));
+            core.kept_empty_statements = kept_empty_statements.clone();
             core.transform_program(&mut program);
             core.state.replay_queued_evaluation_effects();
             let metadata = core

@@ -438,6 +438,24 @@ fn check_flow_reprint(
     Ok(())
 }
 
+/// `check_flow_reprint` for the nodes `edits` replace: the emitter may reprint them.
+fn check_flow_replacements(
+    flow_unrestorable: Option<Option<&[std::ops::Range<u32>]>>,
+    edits: &[Edit<'_, '_>],
+) -> Result<()> {
+    if flow_unrestorable.is_none() {
+        return Ok(());
+    }
+    for edit in edits {
+        match edit {
+            Edit::ReplaceExpr { old, .. } => check_flow_reprint(flow_unrestorable, old.span())?,
+            Edit::ReplaceJsxOpening { old, .. } => check_flow_reprint(flow_unrestorable, old.span)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Whether a logged or touched span lies inside `span`.
 fn inside(keys: &[Key], span: Span) -> bool {
     let start = keys.partition_point(|key| key.0 < span.start);
@@ -585,6 +603,7 @@ pub(super) fn build<'p, 'a>(
                     _ => {}
                 }
             }
+            check_flow_replacements(flow_unrestorable, &substitute.edits)?;
             item_edits.extend(substitute.edits);
         }
         // Rewrites the transform did not log, outside every node a logged rewrite replaces:
@@ -605,6 +624,7 @@ pub(super) fn build<'p, 'a>(
             let mut general_edits: Vec<Edit<'p, 'a>> = Vec::new();
             match general_root(allocator, old, statement, &removed_set, &mut general_edits) {
                 Some(()) => {
+                    check_flow_replacements(flow_unrestorable, &general_edits)?;
                     if !pending.is_empty() {
                         edits.push(Edit::InsertItems {
                             at: span.start,

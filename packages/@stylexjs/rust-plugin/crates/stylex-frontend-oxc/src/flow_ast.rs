@@ -28,14 +28,37 @@ use oxc_str::Ident;
 
 use crate::flow::{CastKind, FlowFacts, FlowSource};
 
+/// `text` after leading whitespace and comments.
+fn skip_trivia(mut text: &str) -> &str {
+  loop {
+    let trimmed = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}');
+    if let Some(rest) = trimmed.strip_prefix("/*") {
+      match rest.find("*/") {
+        Some(end) => text = &rest[end + 2..],
+        None => return trimmed,
+      }
+    } else if let Some(rest) = trimmed.strip_prefix("//") {
+      match rest.find(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        Some(end) => text = &rest[end..],
+        None => return "",
+      }
+    } else {
+      return trimmed;
+    }
+  }
+}
+
 /// Applies `flow` (the rewrite `program` was parsed from) to `program`.
 /// `original`: the file's text.
+///
+/// Returns the original ranges whose blanked Flow syntax the AST now carries
+/// (for `FlowSource::unrestorable`).
 pub fn apply<'a>(
   program: &mut Program<'a>,
   allocator: &'a Allocator,
   original: &'a str,
   flow: &FlowSource,
-) {
+) -> Vec<Range<u32>> {
   if let Some(map) = &flow.map {
     struct Remap<'m>(&'m crate::flow::OffsetMap);
     impl<'a> VisitMut<'a> for Remap<'_> {
@@ -50,6 +73,8 @@ pub fn apply<'a>(
         map.original(comment.span.end),
       );
     }
+    // The spans are the original's now: so is the text they index.
+    program.source_text = original;
   }
   let mut types = Types {
     b: AstBuilder::new(allocator),
@@ -57,9 +82,24 @@ pub fn apply<'a>(
     original,
     facts: &flow.facts,
     casts_done: vec![false; flow.facts.casts.len()],
+    restored: Default::default(),
   };
   types.visit_program(program);
+  let restored = types.restored.into_inner();
   Adjust(&flow.facts).visit_program(program);
+  // Comments the rewrite blanked with an arrow signature they would break.
+  if !flow.facts.hidden_comments.is_empty() {
+    for &(start, end, block) in &flow.facts.hidden_comments {
+      let kind = match (block, original[start as usize..end as usize].contains(['\n', '\r'])) {
+        (false, _) => CommentKind::Line,
+        (true, false) => CommentKind::SingleLineBlock,
+        (true, true) => CommentKind::MultiLineBlock,
+      };
+      program.comments.push(Comment::new(start, end, kind));
+    }
+    program.comments.sort_by_key(|comment| (comment.span.start, comment.span.end));
+  }
+  restored
 }
 
 /// SWC's spans for the nodes JavaScript spans differently (see `FlowFacts`).
@@ -89,6 +129,9 @@ struct Types<'a, 'f> {
   original: &'a str,
   facts: &'f FlowFacts,
   casts_done: Vec<bool>,
+  /// The original ranges whose blanked text the AST now carries (see
+  /// `FlowSource::unrestorable`).
+  restored: std::cell::RefCell<Vec<Range<u32>>>,
 }
 
 impl<'a> Types<'a, '_> {
@@ -118,10 +161,12 @@ impl<'a> Types<'a, '_> {
 
   /// An annotation from its colon: the colon, then an opaque type for the rest.
   fn annotation(&self, range: &Range<u32>) -> ArenaBox<'a, TSTypeAnnotation<'a>> {
+    self.restored.borrow_mut().push(range.clone());
     let text = self.text(range);
+    // From the type's first token: comments before it stay comments.
     let after_colon = text
       .strip_prefix(':')
-      .map_or(0, |rest| text.len() - rest.trim_start().len()) as u32;
+      .map_or(0, |rest| text.len() - skip_trivia(rest).len()) as u32;
     let ty = self.opaque(&(range.start + after_colon..range.end));
     ArenaBox::new_in(
       TSTypeAnnotation::new(Self::span(range), ty, &self.b),
@@ -143,6 +188,7 @@ impl<'a> Types<'a, '_> {
   }
 
   fn type_params(&self, range: &Range<u32>) -> ArenaBox<'a, TSTypeParameterDeclaration<'a>> {
+    self.restored.borrow_mut().push(range.clone());
     let inner = self.angle_inner(range);
     let span = Self::span(&inner);
     let name = BindingIdentifier::new(
@@ -160,6 +206,7 @@ impl<'a> Types<'a, '_> {
   }
 
   fn type_args(&self, range: &Range<u32>) -> ArenaBox<'a, TSTypeParameterInstantiation<'a>> {
+    self.restored.borrow_mut().push(range.clone());
     let inner = self.angle_inner(range);
     let mut params = ArenaVec::new_in(&self.b);
     params.push(self.opaque(&inner));
@@ -170,21 +217,41 @@ impl<'a> Types<'a, '_> {
   }
 
   /// The blanked type arguments right after `end` (the end of a callee, a tag
-  /// or a JSX element name), past whitespace and `?.`.
+  /// or a JSX element name), past whitespace, comments and `?.`.
   fn type_args_after(&self, end: u32) -> Option<ArenaBox<'a, TSTypeParameterInstantiation<'a>>> {
     if self.facts.type_args.is_empty() {
       return None;
     }
-    let bytes = self.original.as_bytes();
-    let mut at = end as usize;
-    while at < bytes.len()
-      && (bytes[at].is_ascii_whitespace() || bytes[at] == b'?' || bytes[at] == b'.')
-    {
-      at += 1;
+    let mut rest = skip_trivia(&self.original[end as usize..]);
+    if let Some(after) = rest.strip_prefix("?.") {
+      rest = skip_trivia(after);
     }
+    let at = (self.original.len() - rest.len()) as u32;
     let args = &self.facts.type_args;
-    let index = args.binary_search_by_key(&(at as u32), |r| r.start).ok()?;
+    let index = args.binary_search_by_key(&at, |r| r.start).ok()?;
     Some(self.type_args(&args[index]))
+  }
+
+  /// A call of the unbound name `%match` (a Flow `match`, see `FlowFacts`).
+  fn match_call(
+    &self,
+    span: Span,
+    arguments: impl Iterator<Item = Argument<'a>>,
+  ) -> Expression<'a> {
+    let callee = Expression::Identifier(ArenaBox::new_in(
+      IdentifierReference::new(
+        Span::new(span.start, span.start),
+        Ident::from_str_in("%match", &self.b),
+        &self.b,
+      ),
+      &self.b,
+    ));
+    let mut args = ArenaVec::new_in(&self.b);
+    args.extend(arguments);
+    Expression::CallExpression(ArenaBox::new_in(
+      CallExpression::new(span, callee, None, args, false, &self.b),
+      &self.b,
+    ))
   }
 
   /// The annotation and `?` of the binding `pattern`.
@@ -197,6 +264,11 @@ impl<'a> Types<'a, '_> {
     }
     let span = pattern.span();
     let fact = self.facts.annotation(span.start, span.end)?;
+    if fact.optional {
+      // The `?` after the binding, up to the annotation.
+      let end = fact.annotation.as_ref().map_or(fact.end + 1, |range| range.start);
+      self.restored.borrow_mut().push(fact.end..end);
+    }
     Some((
       fact.annotation.as_ref().map(|range| self.annotation(range)),
       fact.optional,
@@ -258,6 +330,15 @@ impl<'a> Types<'a, '_> {
         &self.b,
       ));
     }
+    // `enum E` and the body; a representation type (`of T`) is not kept.
+    let body_start = self.original[fact.id.end as usize..fact.span.end as usize]
+      .find('{')
+      .map_or(fact.span.end, |at| {
+        let before = &self.original[fact.id.end as usize..fact.id.end as usize + at];
+        fact.id.end + before.trim_end().len() as u32
+      });
+    self.restored.borrow_mut().push(fact.span.start..fact.id.end);
+    self.restored.borrow_mut().push(body_start..fact.span.end);
     let body = TSEnumBody::new(Self::span(&fact.span), members, &self.b);
     Some(ArenaBox::new_in(
       TSEnumDeclaration::new(Self::span(&fact.span), id, body, false, false, &self.b),
@@ -275,6 +356,21 @@ impl<'a> VisitMut<'a> for Types<'a, '_> {
       return;
     }
     walk_mut::walk_statement(self, it);
+    // A `match` statement, rewritten as a block of the argument's statement
+    // and one block per case: the argument becomes a call of the unbound
+    // `%match`, so a printed copy fails to parse instead of running the
+    // blocks (copies are refused before emission).
+    if let Statement::BlockStatement(block) = it
+      && self
+        .facts
+        .match_statements
+        .binary_search(&(block.span.start, block.span.end))
+        .is_ok()
+      && let Some(Statement::ExpressionStatement(statement)) = block.body.first_mut()
+    {
+      let argument = statement.expression.take_in(&self.b);
+      statement.expression = self.match_call(statement.span, std::iter::once(argument.into()));
+    }
   }
 
   fn visit_declaration(&mut self, it: &mut Declaration<'a>) {
@@ -295,18 +391,24 @@ impl<'a> VisitMut<'a> for Types<'a, '_> {
       .is_ok()
     {
       it.import_kind = ImportOrExportKind::Type;
+      // `type` or `typeof` after `import`.
+      self
+        .restored
+        .borrow_mut()
+        .push(it.span.start..it.span.start + "import typeof ".len() as u32);
     }
     if let Some(specifiers) = &mut it.specifiers {
       for specifier in specifiers.iter_mut() {
         if let ImportDeclarationSpecifier::ImportSpecifier(specifier) = specifier {
           let start = specifier.span.start;
-          if self
+          if let Ok(index) = self
             .facts
             .type_only_specifiers
             .binary_search_by_key(&start, |s| s.start)
-            .is_ok()
           {
             specifier.import_kind = ImportOrExportKind::Type;
+            let fact = &self.facts.type_only_specifiers[index];
+            self.restored.borrow_mut().push(fact.keyword..fact.start);
           }
         }
       }
@@ -438,8 +540,32 @@ impl<'a> VisitMut<'a> for Types<'a, '_> {
       }
     }
     walk_mut::walk_expression(self, it);
+    // A `match` expression, rewritten as an array of the argument and the
+    // cases' arrows: a call of the unbound `%match` with those elements, so
+    // the core cannot evaluate it as an array.
+    if let Expression::ArrayExpression(array) = it
+      && self
+        .facts
+        .match_expressions
+        .binary_search(&(array.span.start, array.span.end))
+        .is_ok()
+    {
+      let span = array.span;
+      let elements = std::mem::replace(&mut array.elements, ArenaVec::new_in(&self.b));
+      let arguments: Vec<Argument<'a>> = elements
+        .into_iter()
+        .filter_map(|element| match element {
+          ArrayExpressionElement::SpreadElement(spread) => Some(Argument::SpreadElement(spread)),
+          ArrayExpressionElement::Elision(_) => None,
+          element => Some(Argument::from(element.into_expression())),
+        })
+        .collect();
+      *it = self.match_call(span, arguments.into_iter());
+    }
     for index in pending {
       let cast = &self.facts.casts[index];
+      // The cast's syntax after the operand (` as T`, `: T)`).
+      self.restored.borrow_mut().push(cast.end..cast.cast_end);
       let cast_span = Span::new(cast.start, cast.cast_end);
       let expression = it.take_in(&self.b);
       *it = match cast.kind {
@@ -468,10 +594,15 @@ mod unrestorable_tests {
   use crate::flow;
 
   fn ranges(source: &str) -> Vec<String> {
+    let allocator = oxc_allocator::Allocator::default();
     let rewritten = flow::to_javascript(source).unwrap();
+    let text = allocator.alloc_str(&rewritten.text);
+    let mut program = oxc_parser::Parser::new(&allocator, text, oxc_span::SourceType::mjs().with_jsx(true))
+      .parse()
+      .program;
+    let restored = super::apply(&mut program, &allocator, source, &rewritten);
     rewritten
-      .unrestorable(source)
-      .unwrap()
+      .unrestorable(source, &restored)
       .into_iter()
       .map(|range| source[range.start as usize..range.end as usize].to_owned())
       .collect()
@@ -479,10 +610,14 @@ mod unrestorable_tests {
 
   #[test]
   fn types_the_ast_carries_are_restorable() {
-    assert!(
-      ranges("const x: ?number = 1; function f<T>(a?: T): T { return (a: any); }").is_empty()
+    assert_eq!(
+      ranges("const x: ?number = 1; function f<T>(a?: T): T { return (a: any); }"),
+      Vec::<String>::new()
     );
-    assert!(ranges("import type {A} from 'a'; import {type B} from 'b';").is_empty());
+    assert_eq!(
+      ranges("import type {A} from 'a'; import {type B} from 'b';"),
+      Vec::<String>::new()
+    );
   }
 
   #[test]
@@ -490,5 +625,11 @@ mod unrestorable_tests {
     assert!(!ranges("type T = number; const x = 1;").is_empty());
     assert!(!ranges("function g(this: Window) {}").is_empty());
     assert!(!ranges("class K extends B<T> implements I {}").is_empty());
+    assert!(!ranges("class K extends B<T> {}").is_empty());
+    assert!(!ranges("enum E of symbol { A, B }").is_empty());
+    // With a length-changing rewrite (`hook`): the keyword is not kept.
+    assert_eq!(ranges("hook useV(x: number): number { return x; }"), vec!["hook".to_owned()]);
+    assert_eq!(ranges("enum E { A, B }"), Vec::<String>::new());
+    assert!(!ranges("const f = (function () { type T = number; return 1; }: any);").is_empty());
   }
 }

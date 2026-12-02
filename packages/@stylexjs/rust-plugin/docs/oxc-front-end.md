@@ -97,14 +97,24 @@ inputs are accepted and refused:
   (`compiler statement/block nesting exceeds 8192`, ...).
 - A raw `>` or `}` in JSX text, which Babel 7 reads as text, is parsed as a
   text character of the same width and restored from the source.
-- Flow (`.js` files): oxc first reads the file as it is, guarded against
-  `f<T>(x)` (which JavaScript reads as comparisons). If that fails, Flow's
-  parser (vendored in `crates/flow-parser`) reads it and `flow::to_javascript`
-  blanks its Flow-only syntax; oxc parses the rest, and
-  `flow_ast::apply` puts back what the blanking removed, after binding:
-  original offsets, SWC's spans, type-only imports, enums, and every type as
-  an opaque type whose name is its original text (it prints as that text).
-  Flow output is checked by reading it the same way.
+- Flow (`.js` files): oxc first reads the file as it is. Two guards send
+  it to Flow's parser instead: call or constructor type arguments (`f<T>(x)`,
+  `new C<T>`, which JavaScript reads as comparisons) and `component` or
+  `declare` before a line break at a statement start. Flow's parser
+  (vendored in `crates/flow-parser`) then reads the file and
+  `flow::to_javascript` blanks its Flow-only syntax. oxc parses the rest,
+  and `flow_ast::apply` puts back, after binding, what the AST can carry:
+  original offsets, SWC's spans, type-only imports, enums, comments the
+  blanking hid, and every annotation, return type, type parameter, type
+  argument and cast as an opaque type named by its original text. A `match`
+  becomes a call of the unbound `%match` the core cannot evaluate. If Flow's
+  parser rejects the file, oxc's error (or the guard's) is the file's error.
+  - The core keeps the `;`s the blanking left as statement guards.
+  - The emitter never reprints an authored node over Flow syntax the AST
+    does not carry (type declarations, enum representation types,
+    components, hooks, `this` parameters, class heritage types): the
+    transform fails instead. A copied `match` fails too.
+  - Flow output is checked by reading it the same way.
 
 ## Binder
 

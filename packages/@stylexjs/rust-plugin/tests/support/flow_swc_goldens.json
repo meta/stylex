@@ -206,6 +206,90 @@
     ]
   },
   {
+    "source": "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: (é: string) => ({color: é as string}), a: (x: T) => ({width: f /*c*/ <T>(x)})});\n",
+    "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\n\n_inject2({\n    ltr: \".x14rh7hd{color:var(--x-color)}\",\n    priority: 3000\n});\n\n_inject2({\n    ltr: \".x5lhr3w{width:var(--x-width)}\",\n    priority: 4000\n});\n\n_inject2({\n    ltr: \"@property --x-color { syntax: \\\"*\\\"; inherits: false;}\",\n    priority: 0\n});\n\n_inject2({\n    ltr: \"@property --x-width { syntax: \\\"*\\\"; inherits: false;}\",\n    priority: 0\n});\n\nexport const s = ({\n    root: (é: string)=>[\n            (é as string) !== undefined && {\n                kMwMTN: é as string != null ? \"x14rh7hd\" : \"\",\n                $$css: true\n            },\n            {\n                \"--x-color\": é as string != null ? é as string : undefined\n            }\n        ],\n    a: (x: T)=>[\n            (f /*c*/ <T>(x)) !== undefined && {\n                kzqmXN: f<T>(x) != null ? \"x5lhr3w\" : \"\",\n                $$css: true\n            },\n            {\n                \"--x-width\": ((val)=>typeof val === \"number\" ? val + \"px\" : val != null ? val : undefined)(f<T>(x))\n            }\n        ]\n});\n",
+    "map": {
+      "version": 3,
+      "file": "/app/a.js",
+      "sources": [
+        "/app/a.js"
+      ],
+      "sourcesContent": [
+        "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: (é: string) => ({color: é as string}), a: (x: T) => ({width: f /*c*/ <T>(x)})});\n"
+      ],
+      "names": [],
+      "mappings": "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC3C;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,EAAoG,CAAC;AACtH"
+    },
+    "metadata": [
+      [
+        "x14rh7hd",
+        {
+          "ltr": ".x14rh7hd{color:var(--x-color)}",
+          "rtl": null
+        },
+        3000.0
+      ],
+      [
+        "x5lhr3w",
+        {
+          "ltr": ".x5lhr3w{width:var(--x-width)}",
+          "rtl": null
+        },
+        4000.0
+      ],
+      [
+        "--x-color",
+        {
+          "ltr": "@property --x-color { syntax: \"*\"; inherits: false;}",
+          "rtl": null
+        },
+        0.0
+      ],
+      [
+        "--x-width",
+        {
+          "ltr": "@property --x-width { syntax: \"*\"; inherits: false;}",
+          "rtl": null
+        },
+        0.0
+      ]
+    ]
+  },
+  {
+    "source": "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: (color: string): /*hi\n*/ {color: string} => ({color})});\n",
+    "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\n\n_inject2({\n    ltr: \".x14rh7hd{color:var(--x-color)}\",\n    priority: 3000\n});\n\n_inject2({\n    ltr: \"@property --x-color { syntax: \\\"*\\\"; inherits: false;}\",\n    priority: 0\n});\n\nexport const s = (/*hi\n*/\n({\n    root: (color: string): {color: string} =>[\n            color !== undefined && {\n                kMwMTN: color != null ? \"x14rh7hd\" : \"\",\n                $$css: true\n            },\n            {\n                \"--x-color\": color != null ? color : undefined\n            }\n        ]\n}));\n",
+    "map": {
+      "version": 3,
+      "file": "/app/a.js",
+      "sources": [
+        "/app/a.js"
+      ],
+      "sourcesContent": [
+        "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: (color: string): /*hi\n*/ {color: string} => ({color})});\n"
+      ],
+      "names": [],
+      "mappings": "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC3C;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,GACgB,CAAC;AAClC"
+    },
+    "metadata": [
+      [
+        "x14rh7hd",
+        {
+          "ltr": ".x14rh7hd{color:var(--x-color)}",
+          "rtl": null
+        },
+        3000.0
+      ],
+      [
+        "--x-color",
+        {
+          "ltr": "@property --x-color { syntax: \"*\"; inherits: false;}",
+          "rtl": null
+        },
+        0.0
+      ]
+    ]
+  },
+  {
     "source": "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}})\ntype T = number\n;[s].forEach(x => x);\nexport const v = stylex.props(s.root);\n",
     "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\n\n_inject2({\n    ltr: \".x1e2nbdu{color:red}\",\n    priority: 3000\n});\n\nconst s = ({\n    root: {\n        kMwMTN: \"x1e2nbdu\",\n        $$css: true\n    }\n})\ntype T = number\n;[s].forEach(x => x);\nexport const v = ({\n    className: \"x1e2nbdu\"\n});\n",
     "map": {

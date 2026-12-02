@@ -57,8 +57,8 @@ pub(super) struct Authored<'s, 'a> {
     pub bindings: &'s Bindings,
     program: OnceCell<Program<'a>>,
     /// Flow input read through Flow's parser: the original ranges a reprint
-    /// would lose (`FlowSource::unrestorable`); `Some(None)` when offsets moved.
-    flow_unrestorable: OnceCell<Option<Option<Vec<std::ops::Range<u32>>>>>,
+    /// would lose (`FlowSource::unrestorable`).
+    flow_unrestorable: OnceCell<Option<Vec<std::ops::Range<u32>>>>,
 }
 
 impl<'s, 'a> Authored<'s, 'a> {
@@ -88,15 +88,12 @@ impl<'s, 'a> Authored<'s, 'a> {
             crate::utils::parser::parse(self.allocator, self.text, self.dialect, self.source_type)?;
         stylex_frontend_oxc::bind::write_contexts(&parsed.program, self.bindings);
         let mut program = parsed.program;
-        if let Some(flow) = &parsed.flow {
-            stylex_frontend_oxc::flow_ast::apply(&mut program, self.allocator, self.text, flow);
-        }
-        let _ = self.flow_unrestorable.set(
-            parsed
-                .flow
-                .as_ref()
-                .map(|flow| flow.unrestorable(self.text)),
-        );
+        let unrestorable = parsed.flow.as_ref().map(|flow| {
+            let restored =
+                stylex_frontend_oxc::flow_ast::apply(&mut program, self.allocator, self.text, flow);
+            flow.unrestorable(self.text, &restored)
+        });
+        let _ = self.flow_unrestorable.set(unrestorable);
         Ok(self.program.get_or_init(|| program))
     }
 
@@ -106,7 +103,7 @@ impl<'s, 'a> Authored<'s, 'a> {
         self.flow_unrestorable
             .get()
             .and_then(|flow| flow.as_ref())
-            .map(|ranges| ranges.as_deref())
+            .map(|ranges| Some(ranges.as_slice()))
     }
 }
 
@@ -176,6 +173,14 @@ pub(super) fn emit_program<'a>(
     if !changed(program, top_level_spans, log, alias_rewrites) {
         return emit_verbatim(source, options.file_name, options.source_map);
     }
+    // A Flow `match` is a `%match` call standing for authored text the emitter can
+    // keep only in place. A transform that copies one (a dynamic style's value) would
+    // print the call.
+    if options.dialect == Dialect::Flow && source.contains("match") && copies_flow_match(program) {
+        return Err(anyhow!(
+            "a Flow `match` the compiler would copy is not supported"
+        ));
+    }
     let original = authored.program()?;
     let planned = super::edits::build(
         allocator,
@@ -240,10 +245,41 @@ pub(super) fn emit_program<'a>(
             stylex_frontend_oxc::emit::check_output(&output.code, source_type, program)?;
         }
     }
+    if options.dialect == Dialect::Flow
+        && output.code.contains("%match")
+        && !source.contains("%match")
+    {
+        return Err(anyhow!(
+            "a Flow `match` the compiler would copy is not supported"
+        ));
+    }
     Ok(SourcePreservingOutput {
         code: output.code,
         map: map_value(output.map)?,
     })
+}
+
+/// Whether `program` holds a Flow `match` call (`%match`, unbound) more than once:
+/// each authored one has its own span.
+fn copies_flow_match(program: &Program<'_>) -> bool {
+    use stylex_oxc_ast::visit::Visit;
+    struct Seen(Vec<u32>);
+    impl<'a> Visit<'a> for Seen {
+        fn visit_identifier_reference(
+            &mut self,
+            ident: &stylex_oxc_ast::ast::IdentifierReference<'a>,
+        ) {
+            if ident.name == "%match" {
+                self.0.push(ident.span.start);
+            }
+        }
+    }
+    let mut seen = Seen(Vec::new());
+    seen.visit_program(program);
+    let total = seen.0.len();
+    seen.0.sort_unstable();
+    seen.0.dedup();
+    seen.0.len() != total
 }
 
 /// Maps parser coordinates through the intermediate text before upstream lookup.
