@@ -4,7 +4,9 @@ use stylex_oxc_ast::{
   visit::{Visit, walk},
 };
 use stylex_state::evaluate_result_value::HostedValue;
-use stylex_state::state_manager::evaluation_scope::HeapRc;
+use stylex_state::state_manager::evaluation_scope::{
+  CallbackPublication, HeapRc, publish_effects, unreplayable_effects,
+};
 use stylex_structures::stylex_env::{
   HostCallbackFailure, HostEnv, HostError, HostResult, HostValue,
 };
@@ -146,23 +148,86 @@ pub(super) fn argument<'a>(
       if let Some(value) = heap.as_ref().borrow().function(host_owner, &allocation) {
         return Ok(value);
       }
-      let mut snapshot = callback_snapshot(callback, traversal)?;
+      let callback = callback.clone();
+      let mut snapshot = callback_snapshot(&callback, traversal)?;
       let Some(body) = callback.original.get_expression() else {
         return Err(error("Unsupported compiler callback body."));
       };
       snapshot.observe_calls_in(body);
-      // A function registered with the host must own its captures (the host may call it after
-      // the transform ends), and the callback, its snapshot and its states all borrow the
-      // file's arena. Safe Rust cannot reach them from a `'static` function, so the function
-      // the host holds refuses when it is called. A host that only stores the function, reads
-      // its identity or gives it properties is unaffected.
-      drop(snapshot);
-      let registered = host.register_causal_function(Rc::new(|_this, _args| {
-        Err(HostCallbackFailure {
-          error: error(UNREACHABLE_CALLBACK),
-          cause: None,
-        })
-      }))?;
+      let registered = match traversal.callback_scope() {
+        // The host may hold the function past the transform; the scope runs it while the
+        // transform is running and refuses after (`stylex_state::callback_scope`).
+        Some(scope) => {
+          let states = std::cell::RefCell::new(Vec::<StateManager<'a>>::new());
+          let owner = host.clone();
+          let allocator = traversal.allocator();
+          let budget = callback
+            .budget
+            .as_ref()
+            .and_then(|lease| lease.upgrade())
+            .or_else(stylex_js::native::capture_budget);
+          let function = scope.register(Rc::new(move |_this, args| {
+            let run = || {
+              let mut local = match states.borrow_mut().pop() {
+                Some(local) => local,
+                None => snapshot.spawn().ok_or_else(|| HostCallbackFailure {
+                  error: error("Static evaluation exceeded its resource limit."),
+                  cause: None,
+                })?,
+              };
+              let _causal = super::callback_failure::CausalInvocation::enter();
+              let publication = CallbackPublication::install();
+              let args = args
+                .iter()
+                .cloned()
+                .map(|value| host_result(allocator, value, None))
+                .collect();
+              let evaluated = callback(args, &mut local);
+              let effects = publication.harvest(&mut local);
+              let incomplete = unreplayable_effects(&local).is_some();
+              if !effects.is_empty() && !publish_effects(effects) {
+                return Err(HostCallbackFailure {
+                  error: error("Compiler callback effects require an active evaluation owner."),
+                  cause: None,
+                });
+              }
+              if incomplete {
+                return Err(HostCallbackFailure {
+                  error: error("Compiler callback produced unsupported registration effects."),
+                  cause: None,
+                });
+              }
+              let result = match evaluated {
+                Ok(value) => argument(&value, &local, owner.clone())
+                  .map_err(|error| HostCallbackFailure { error, cause: None }),
+                Err(failure) => Err(HostCallbackFailure {
+                  error: error(&failure.message),
+                  cause: Some(Rc::new(failure)),
+                }),
+              };
+              states.borrow_mut().push(local);
+              result
+            };
+            match &budget {
+              Some(budget) => stylex_js::native::with_captured_evaluation(budget, run),
+              None => stylex_js::native::with_isolated_evaluation(|| {
+                stylex_js::native::with_evaluation(run)
+              }),
+            }
+          }));
+          host.register_causal_function(function)?
+        },
+        // No scope (a caller outside a transform): the function the host holds refuses.
+        None => {
+          drop(snapshot);
+          host.register_causal_function(Rc::new(|_this, _args| {
+            Err(HostCallbackFailure {
+              error: error(UNREACHABLE_CALLBACK),
+              cause: None,
+            })
+          }))?
+        },
+      };
       heap
         .borrow_mut()
         .record_function(host_owner, &allocation, registered.clone());
@@ -173,7 +238,7 @@ pub(super) fn argument<'a>(
     )),
   }
 }
-/// Why a compiler callback the host holds refused to run; see [`argument`].
+/// Why a compiler callback handed over outside a transform's callback scope refuses to run.
 const UNREACHABLE_CALLBACK: &str =
   "A compiler callback cannot be called from the JavaScript host during static evaluation.";
 

@@ -82,6 +82,10 @@ pub enum Edit<'p, 'a> {
   InsertItems { at: u32, items: Vec<Statement<'a>> },
   /// Remove the authored statement with this span (its comments stay).
   RemoveItem { span: Span },
+  /// Replace the source text `start..end` (UTF-8 offsets) by `text`, as
+  /// today's emitter rewrites only an import's source literal when a
+  /// rewritten alias is the import's only change.
+  ReplaceText { start: u32, end: u32, text: String },
 }
 
 /// What [`emit`] produces besides the code.
@@ -356,6 +360,11 @@ pub fn emit<'a>(
       },
       Edit::InsertItems { at, items } => inserts.push((at, items)),
       Edit::RemoveItem { span } => removes.push(span),
+      Edit::ReplaceText { start, end, text } => text_edits.push(TextEdit {
+        start: start as usize,
+        end: end as usize,
+        new_text: text,
+      }),
     }
   }
   let all_lists = lists(program);
@@ -882,6 +891,9 @@ pub fn check_output(
   if let Some(error) = ret.diagnostics.first() {
     return Err(anyhow!("emitted code does not parse: {}", error.message));
   }
+  let mut emitted = ret.program;
+  strip_parens(&allocator, &mut emitted);
+  let ret = Reparsed { program: emitted };
   let scratch = Allocator::default();
   let mut expected = oxc_allocator::CloneIn::clone_in(expected, &scratch);
   strip_parens(&scratch, &mut expected);
@@ -904,10 +916,18 @@ pub fn check_output(
   }
   for (index, (a, b)) in ret.program.body.iter().zip(&expected.body).enumerate() {
     if !a.content_eq(b) {
+      if std::env::var_os("STYLEX_DEBUG_OUTPUT_CHECK").is_some() {
+        eprintln!("emitted:\n{a:#?}\nexpected:\n{b:#?}");
+      }
       bail!("emitted statement {index} differs from the rewritten program");
     }
   }
   Ok(())
+}
+
+/// The reparsed program, normalized like the expected one.
+struct Reparsed<'a> {
+  program: Program<'a>,
 }
 
 fn strip_parens<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
@@ -934,6 +954,29 @@ fn strip_parens<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
     }
     fn visit_jsx_identifier(&mut self, it: &mut JSXIdentifier<'a>) {
       it.name = it.name.as_str().into();
+    }
+    // A generated literal has no raw text and the reparsed one does; the
+    // values are compared. Printing decides `pife` (a parenthesized call),
+    // which the core does not set.
+    fn visit_string_literal(&mut self, it: &mut StringLiteral<'a>) {
+      it.raw = None;
+    }
+    fn visit_numeric_literal(&mut self, it: &mut NumericLiteral<'a>) {
+      it.raw = None;
+    }
+    fn visit_big_int_literal(&mut self, it: &mut BigIntLiteral<'a>) {
+      it.raw = None;
+    }
+    fn visit_reg_exp_literal(&mut self, it: &mut RegExpLiteral<'a>) {
+      it.raw = None;
+    }
+    fn visit_arrow_function_expression(&mut self, it: &mut ArrowFunctionExpression<'a>) {
+      it.pife = false;
+      walk_mut::walk_arrow_function_expression(self, it);
+    }
+    fn visit_function(&mut self, it: &mut Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+      it.pife = false;
+      walk_mut::walk_function(self, it, flags);
     }
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
       while let Expression::ParenthesizedExpression(p) = it {

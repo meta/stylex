@@ -749,6 +749,8 @@ struct DeclarationInitializer<'a> {
 pub struct StateManager<'a> {
   /// The builder of the file being compiled: every node the state holds lives in its arena.
   builder: SharedBuilder<'a>,
+  /// Where compiler callbacks handed to the host are kept while the transform runs.
+  callback_scope: Option<crate::callback_scope::CallbackScope<'a>>,
   /// Fresh contexts for identifiers the core generates with a mark of their own.
   pub ctxt_gen: CtxtGen,
   evaluation_heap: Rc<std::cell::RefCell<EvaluationHeap<'a>>>,
@@ -880,6 +882,7 @@ impl<'a> StateManager<'a> {
     let options = StyleXStateOptions::from(stylex_options);
 
     Self {
+      callback_scope: None,
       builder: SharedBuilder(Rc::new(AstBuilder::new(allocator))),
       ctxt_gen: CtxtGen::default(),
       plugin_pass: PluginPass::default(),
@@ -1014,6 +1017,17 @@ impl<'a> StateManager<'a> {
     {
       self.kept_function_maps.push(functions);
     }
+  }
+
+  /// Keeps the compiler callbacks this transform hands its host in `scope`, so the host can
+  /// call them until the transform returns.
+  pub fn set_callback_scope(&mut self, scope: crate::callback_scope::CallbackScope<'a>) {
+    self.callback_scope = Some(scope);
+  }
+
+  /// The scope compiler callbacks handed to the host are kept in, when the transform has one.
+  pub fn callback_scope(&self) -> Option<crate::callback_scope::CallbackScope<'a>> {
+    self.callback_scope
   }
 
   /// The embedding host, when the transform runs under one (see `StyleXOptionsParams::host_environment`).

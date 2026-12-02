@@ -1,13 +1,12 @@
 //! Structured compiler diagnostics; the host renders code frames.
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use swc_core::common::Span;
 
 #[cfg(any(test, feature = "node"))]
 pub(crate) const ENVELOPE_PREFIX: &str = "STYLEX_DIAGNOSTIC:";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagnosticRange {
-    /// UTF-8 offsets in the exact input source, excluding SWC's one-based file origin.
+    /// UTF-8 offsets in the exact input source.
     pub start: usize,
     pub end: usize,
 }
@@ -21,14 +20,16 @@ pub struct Diagnostic {
     pub range: Option<DiagnosticRange>,
 }
 impl Diagnostic {
-    pub fn syntax(message: impl Into<String>, span: Span) -> Self {
+    /// A syntax error at the source offsets `start..end` (`0..0`, a generated node's span,
+    /// has no range).
+    pub fn syntax(message: impl Into<String>, (start, end): (u32, u32)) -> Self {
         Self {
             name: "SyntaxError".to_owned(),
             message: message.into(),
             kind: None,
-            range: (!span.is_dummy()).then(|| DiagnosticRange {
-                start: span.lo.0.saturating_sub(1) as usize,
-                end: span.hi.0.saturating_sub(1) as usize,
+            range: (start != 0 || end != 0).then(|| DiagnosticRange {
+                start: start as usize,
+                end: end as usize,
             }),
         }
     }
@@ -68,7 +69,7 @@ impl fmt::Display for DiagnosticError {
 }
 impl std::error::Error for DiagnosticError {}
 #[cfg(test)]
-pub(crate) fn syntax_error(message: impl Into<String>, span: Span) -> anyhow::Error {
+pub(crate) fn syntax_error(message: impl Into<String>, span: (u32, u32)) -> anyhow::Error {
     Diagnostic::syntax(message, span).into_error()
 }
 #[cfg(test)]
@@ -86,12 +87,10 @@ pub fn from_error(error: &anyhow::Error) -> Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::{from_error, Diagnostic, ENVELOPE_PREFIX};
-    use swc_core::common::{BytePos, Span};
 
     #[test]
     fn native_diagnostic_envelope_preserves_range_and_error_kind() {
-        let diagnostic =
-            Diagnostic::syntax("invalid StyleX call", Span::new(BytePos(4), BytePos(12)));
+        let diagnostic = Diagnostic::syntax("invalid StyleX call", (3, 11));
         let error = diagnostic.clone().into_error();
         assert_eq!(from_error(&error), diagnostic);
         let envelope = from_error(&error).envelope();

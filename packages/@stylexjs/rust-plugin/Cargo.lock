@@ -2924,14 +2924,13 @@ dependencies = [
  "stylex_evaluator",
  "stylex_frontend_oxc",
  "stylex_macros",
+ "stylex_oxc_ast",
  "stylex_state",
  "stylex_structures",
- "stylex_swc_core",
  "stylex_transform",
  "stylex_types",
  "stylex_utils",
  "stylex_values",
- "swc_ecma_parser",
  "swc_malloc",
 ]
 
@@ -3280,7 +3279,6 @@ dependencies = [
  "swc_atoms",
  "swc_common",
  "swc_ecma_ast",
- "swc_ecma_visit",
  "tracing",
 ]
 

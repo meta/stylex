@@ -1,54 +1,201 @@
-//! Thin bridge to the typed source-preserving frontend.
-use anyhow::Result;
-use swc_core::ecma::ast::Module;
+//! Emission: the transformed program's changes spliced into the original
+//! text by the oxc front end's emitter (`stylex_frontend_oxc::emit`), the
+//! output check, and source-map composition.
+use anyhow::{anyhow, Result};
+use std::cell::OnceCell;
 
-use crate::utils::parser::ParsedModule;
+use stylex_frontend_oxc::{bind::Bindings, Dialect};
+use stylex_oxc_ast::{
+    allocator::Allocator,
+    ast::Program,
+    span::{GetSpan, Span},
+};
+use stylex_transform::EmitLog;
 
-#[path = "../source_edits.rs"]
-pub(crate) mod source_edits;
-pub(super) use source_edits::{EmitOptions, SourcePreservingOutput, Verify};
+use crate::utils::parser::SourceType;
 
-/// Output for a module the core cannot change; the caller must prove that.
+#[path = "../source_maps.rs"]
+pub(crate) mod source_maps;
+
+/// The emitted code and its Source Map v3 (`null` when no map was asked
+/// for). Both generated and original columns are UTF-16 columns.
+pub(super) struct SourcePreservingOutput {
+    pub code: String,
+    pub map: serde_json::Value,
+}
+
+/// When the emitter checks its output by reparsing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verify {
+    Always,
+    Never,
+    /// Only when some change was left to the check: an inserted item that
+    /// is not a generated import or `const`, a statement boundary the guard
+    /// could not decide, or a statement the transform's log does not explain
+    /// (printed whole).
+    Unguided,
+}
+
+pub(super) struct EmitOptions<'s> {
+    /// Build the source map (otherwise `map` is `null`).
+    pub source_map: bool,
+    pub verify: Verify,
+    pub file_name: &'s str,
+    pub dialect: Dialect,
+    /// The source type the parse resolved.
+    pub source_type: SourceType,
+}
+
+/// The authored program, parsed again from the text and bound like the
+/// transformed one, made only when something needs it (the emitter's old
+/// nodes, an error frame's declaration).
+pub(super) struct Authored<'s, 'a> {
+    pub allocator: &'a Allocator,
+    pub text: &'a str,
+    pub dialect: Dialect,
+    pub source_type: SourceType,
+    pub bindings: &'s Bindings,
+    program: OnceCell<Program<'a>>,
+}
+
+impl<'s, 'a> Authored<'s, 'a> {
+    pub fn new(
+        allocator: &'a Allocator,
+        text: &'a str,
+        dialect: Dialect,
+        source_type: SourceType,
+        bindings: &'s Bindings,
+    ) -> Self {
+        Self {
+            allocator,
+            text,
+            dialect,
+            source_type,
+            bindings,
+            program: OnceCell::new(),
+        }
+    }
+
+    pub fn program(&self) -> Result<&Program<'a>> {
+        if let Some(program) = self.program.get() {
+            return Ok(program);
+        }
+        let parsed =
+            crate::utils::parser::parse(self.allocator, self.text, self.dialect, self.source_type)?;
+        stylex_frontend_oxc::bind::write_contexts(&parsed.program, self.bindings);
+        Ok(self.program.get_or_init(|| parsed.program))
+    }
+}
+
+fn map_value(map: Option<stylex_frontend_oxc::emit::SourceMap>) -> Result<serde_json::Value> {
+    match map {
+        Some(map) => serde_json::from_str(&map.to_json())
+            .map_err(|error| anyhow!("the emitter wrote an invalid source map: {error}")),
+        None => Ok(serde_json::Value::Null),
+    }
+}
+
+/// Output for a module the core does not change.
 pub(super) fn emit_verbatim(
-    file: &swc_core::common::SourceFile,
+    source: &str,
+    file_name: &str,
     with_map: bool,
 ) -> Result<SourcePreservingOutput> {
     if with_map {
-        source_edits::apply_source_edits(file, Vec::new())
+        let output =
+            stylex_frontend_oxc::emit::apply_text_edits(source, file_name, Vec::new(), true)?;
+        Ok(SourcePreservingOutput {
+            code: output.code,
+            map: map_value(output.map)?,
+        })
     } else {
         Ok(SourcePreservingOutput {
-            code: file.src.to_string(),
-            edits: Vec::new(),
+            code: source.to_owned(),
             map: serde_json::Value::Null,
         })
     }
 }
 
-/// `original` is cloned after the resolver and before StyleXTransform.
-#[cfg_attr(not(all(test, feature = "frontend-swc")), allow(dead_code))]
-pub(super) fn emit_module_with_origins(
-    parsed: &ParsedModule,
-    original: &Module,
-) -> Result<SourcePreservingOutput> {
-    emit_module_with_options(parsed, original, EmitOptions::default())
+/// Whether the transform changed anything: a logged rewrite, a touched node,
+/// a rewritten import or a different list of top-level statements.
+fn changed(
+    program: &Program<'_>,
+    top_level_spans: &[Span],
+    log: &EmitLog,
+    alias_rewrites: &[(Span, String)],
+) -> bool {
+    !log.is_empty()
+        || !log.touched.is_empty()
+        || !alias_rewrites.is_empty()
+        || program.body.len() != top_level_spans.len()
+        || program
+            .body
+            .iter()
+            .zip(top_level_spans)
+            .any(|(item, span)| item.span() != *span)
 }
 
-pub(super) fn emit_module_with_options(
-    parsed: &ParsedModule,
-    original: &Module,
+/// Emits `program` (transformed in place from the text `source`) by splicing
+/// its changes into the text.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_program<'a>(
+    allocator: &'a Allocator,
+    source: &str,
+    program: &Program<'a>,
+    top_level_spans: &[Span],
+    log: &EmitLog,
+    alias_rewrites: &[(Span, String)],
+    authored: &Authored<'_, 'a>,
     options: EmitOptions<'_>,
 ) -> Result<SourcePreservingOutput> {
-    source_edits::emit_source_preserving_with_options(
-        &parsed.file,
+    if !changed(program, top_level_spans, log, alias_rewrites) {
+        return emit_verbatim(source, options.file_name, options.source_map);
+    }
+    let original = authored.program()?;
+    let planned = super::edits::build(
+        allocator,
+        source,
         original,
-        &parsed.module,
-        &parsed.comments,
-        crate::utils::parser::parser_modes::ParseOptions {
-            syntax: parsed.syntax,
-            source_type: parsed.source_type,
+        program,
+        top_level_spans,
+        log,
+        alias_rewrites,
+    )?;
+    let output = stylex_frontend_oxc::emit::emit(
+        allocator,
+        source,
+        original,
+        planned.edits,
+        stylex_frontend_oxc::emit::EmitOptions {
+            source_map: options.source_map,
+            file_name: options.file_name,
         },
-        options,
-    )
+    )?;
+    let verify = match options.verify {
+        Verify::Always => true,
+        Verify::Never => false,
+        Verify::Unguided => output.unguided || planned.unguided,
+    };
+    if verify {
+        let source_type = stylex_frontend_oxc::oxc_source_type(
+            options.dialect,
+            match options.source_type {
+                SourceType::Script => stylex_frontend_oxc::SourceType::Script,
+                _ => stylex_frontend_oxc::SourceType::Module,
+            },
+        );
+        // A program the core promoted to a module is checked as one.
+        let source_type = if program.source_type.is_module() {
+            source_type.with_module(true)
+        } else {
+            source_type
+        };
+        stylex_frontend_oxc::emit::check_output(&output.code, source_type, program)?;
+    }
+    Ok(SourcePreservingOutput {
+        code: output.code,
+        map: map_value(output.map)?,
+    })
 }
 
 /// Maps parser coordinates through the intermediate text before upstream lookup.
@@ -57,12 +204,11 @@ pub(super) fn compose_input_source_map(
     input: Option<&serde_json::Value>,
 ) -> Result<SourcePreservingOutput> {
     if let Some(input) = input {
-        output.map = source_edits::source_maps::compose_source_maps_with_options(
+        output.map = source_maps::compose_source_maps_with_options(
             &output.map,
             Some(input),
-            source_edits::source_maps::ComposeOptions {
-                intermediate_positions:
-                    source_edits::source_maps::IntermediatePositions::JavaScript,
+            source_maps::ComposeOptions {
+                intermediate_positions: source_maps::IntermediatePositions::JavaScript,
                 generated_source: Some(&output.code),
             },
         )?;
@@ -70,6 +216,36 @@ pub(super) fn compose_input_source_map(
     Ok(output)
 }
 
-#[cfg(all(test, feature = "frontend-swc"))]
-#[path = "render_tests.rs"]
-mod tests;
+/// Prints a whole program with the compiler's printer (SWC's codegen layout
+/// with `Config::default()` and no comments): the hashbang, the directives,
+/// then each statement.
+pub(crate) fn print_program(program: &Program<'_>) -> Result<String> {
+    let mut out = String::new();
+    if let Some(hashbang) = &program.hashbang {
+        out.push_str("#!");
+        out.push_str(hashbang.value.as_str());
+        out.push('\n');
+    }
+    for directive in &program.directives {
+        out.push_str(&stylex_frontend_oxc::print_oxc::js_string_literal(
+            directive.directive.as_str(),
+        ));
+        out.push_str(";\n");
+    }
+    for statement in &program.body {
+        // Each statement prints with its line break.
+        out.push_str(&stylex_frontend_oxc::print_oxc::print_statement(statement)?);
+    }
+    Ok(out)
+}
+
+/// Installs the core's printing hooks (`stylex_utils::front_end`): the
+/// compiler's printer, so printed values match emitted code.
+pub(super) fn install_core_hooks() {
+    stylex_utils::front_end::install(stylex_utils::front_end::FrontEndHooks {
+        print_program: |program, _style| print_program(program).map_err(|e| e.to_string()),
+        print_expression: |expr, _style| {
+            stylex_frontend_oxc::print_oxc::print_expression(expr).map_err(|e| e.to_string())
+        },
+    });
+}

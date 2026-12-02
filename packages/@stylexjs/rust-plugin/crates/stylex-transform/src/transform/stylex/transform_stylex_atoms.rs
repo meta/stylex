@@ -62,9 +62,6 @@ impl<'a> StyleXTransform<'a> {
     for item in module.body.iter_mut() {
       let span = item.span();
       let anchor = self.state.replace_statement_anchor(Some(span));
-      // The atoms visitor rewrites in place without logging; the emitter compares every
-      // statement of such a module with its authored form, as SWC's emitter did.
-      self.emit_log.touch(span);
       let mut visitor = create_utility_styles_visitor(self);
       visitor.visit_statement(item);
       self.state.replace_statement_anchor(anchor);
@@ -169,6 +166,10 @@ impl<'a> Compile<'a> for StyleXTransform<'a> {
     }
 
     self.state.register_atom_styles(&style_map);
+  }
+
+  fn replaced(&mut self, span: stylex_oxc_ast::span::Span, new: &Expr<'a>) {
+    self.emit_log.replaced(span, new);
   }
 
   fn hoist_expression(&mut self, expr: Expr<'a>) -> Expr<'a> {

@@ -1,12 +1,15 @@
 //! Conservative check for modules the StyleX visitor cannot change; anything
 //! it is unsure of goes through the ordinary compiler.
 use crate::shared::StyleXTransformOptions;
-use swc_core::ecma::{
-    ast::{Ident, IdentName, Module, Str, TplElement},
-    visit::{Visit, VisitWith},
+use stylex_oxc_ast::{
+    ast::{
+        BindingIdentifier, IdentifierName, IdentifierReference, JSXIdentifier, LabelIdentifier,
+        Program, Statement, StringLiteral, TemplateElement,
+    },
+    visit::Visit,
 };
 
-pub(super) fn may_transform(module: &Module, options: &StyleXTransformOptions) -> bool {
+pub(super) fn may_transform(program: &Program<'_>, options: &StyleXTransformOptions) -> bool {
     let sx = match options.additional_options.get("sxPropName") {
         Some(serde_json::Value::Bool(false)) => None,
         Some(serde_json::Value::String(name)) => Some(name.as_str()),
@@ -17,7 +20,7 @@ pub(super) fn may_transform(module: &Module, options: &StyleXTransformOptions) -
         sx,
         relevant: false,
     };
-    module.visit_with(&mut discovery);
+    discovery.visit_program(program);
     discovery.relevant
 }
 
@@ -34,32 +37,48 @@ impl Discovery<'_> {
             || self.sx == Some(text)
             || (self.options.runtime_injection_enabled()
                 && text == self.options.runtime_injection_path())
-            // `rewriteAliases` rewrites theme imports in every file, as Babel does.
             || (self.options.rewrite_aliases && super::is_theme_import(text));
+    }
+
+    fn name(&mut self, name: &str) {
+        self.relevant |= self.sx == Some(name);
     }
 }
 
-impl Visit for Discovery<'_> {
-    fn visit_str(&mut self, value: &Str) {
-        // The core may refuse imports with lone surrogates; never convert them lossily.
+/// SWC's walk met every `Str` (literals, sources, keys, directives), every `Ident` and
+/// `IdentName` (references, bindings, labels, property and JSX names) and every template
+/// element; oxc splits those into the kinds below.
+impl<'a> Visit<'a> for Discovery<'_> {
+    fn visit_string_literal(&mut self, value: &StringLiteral<'a>) {
         match value.value.as_str() {
             Some(text) => self.text(text),
             None => self.relevant = true,
         }
     }
 
-    fn visit_ident(&mut self, value: &Ident) {
-        self.relevant |= self.sx == Some(value.sym.as_ref());
+    fn visit_identifier_reference(&mut self, value: &IdentifierReference<'a>) {
+        self.name(value.name.as_str());
     }
 
-    fn visit_ident_name(&mut self, value: &IdentName) {
-        // Includes JSX attributes and object keys.
-        self.relevant |= self.sx == Some(value.sym.as_ref());
+    fn visit_binding_identifier(&mut self, value: &BindingIdentifier<'a>) {
+        self.name(value.name.as_str());
     }
 
-    fn visit_tpl_element(&mut self, value: &TplElement) {
-        self.text(value.raw.as_ref());
-        if let Some(cooked) = &value.cooked {
+    fn visit_label_identifier(&mut self, value: &LabelIdentifier<'a>) {
+        self.name(value.name.as_str());
+    }
+
+    fn visit_identifier_name(&mut self, value: &IdentifierName<'a>) {
+        self.name(value.name.as_str());
+    }
+
+    fn visit_jsx_identifier(&mut self, value: &JSXIdentifier<'a>) {
+        self.name(value.name.as_str());
+    }
+
+    fn visit_template_element(&mut self, value: &TemplateElement<'a>) {
+        self.text(value.value.raw.as_str());
+        if let Some(cooked) = &value.value.cooked {
             match cooked.as_str() {
                 Some(text) => self.text(text),
                 None => self.relevant = true,
@@ -67,12 +86,12 @@ impl Visit for Discovery<'_> {
         }
     }
 
-    fn visit_module_items(&mut self, items: &[swc_core::ecma::ast::ModuleItem]) {
+    fn visit_statements(&mut self, items: &stylex_oxc_ast::allocator::Vec<'a, Statement<'a>>) {
         for item in items {
             if self.relevant {
                 break;
             }
-            item.visit_with(self);
+            self.visit_statement(item);
         }
     }
 }
@@ -80,22 +99,24 @@ impl Visit for Discovery<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::parser::{parse_module_with_options, syntax_for_file, SourceType};
+    use crate::utils::parser::{dialect_for_file, parse, SourceType};
+    use stylex_oxc_ast::allocator::Allocator;
 
     #[test]
     fn a_theme_import_needs_the_compiler_only_under_rewrite_aliases() {
         let source = "import { tokens } from './tokens.stylex.js';export { tokens };";
-        let parsed = parse_module_with_options(
+        let allocator = Allocator::default();
+        let parsed = parse(
+            &allocator,
             source,
-            "proof.js",
-            syntax_for_file("proof.js"),
+            dialect_for_file("proof.js"),
             SourceType::Module,
         )
         .unwrap();
         let mut options = StyleXTransformOptions::default();
-        assert!(!may_transform(&parsed.module, &options));
+        assert!(!may_transform(&parsed.program, &options));
         options.rewrite_aliases = true;
-        assert!(may_transform(&parsed.module, &options));
+        assert!(may_transform(&parsed.program, &options));
     }
 
     #[test]
@@ -115,15 +136,16 @@ mod tests {
             ("_$setAttribute(element,'sx',external);", true),
             ("const css=require('@stylexjs/atoms');", true),
         ] {
-            let parsed = parse_module_with_options(
+            let allocator = Allocator::default();
+            let parsed = parse(
+                &allocator,
                 source,
-                "proof.tsx",
-                syntax_for_file("proof.tsx"),
+                dialect_for_file("proof.tsx"),
                 SourceType::Module,
             )
             .unwrap();
             assert_eq!(
-                may_transform(&parsed.module, &options),
+                may_transform(&parsed.program, &options),
                 relevant,
                 "{source}"
             );

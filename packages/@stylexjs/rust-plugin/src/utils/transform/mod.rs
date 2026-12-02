@@ -2,6 +2,7 @@
 // root parses it with the bounded native frontend, runs the core, and emits the
 // result through the source-preserving emitter.
 mod core_options;
+mod edits;
 mod fast_path;
 mod options;
 mod render;
@@ -15,18 +16,27 @@ use std::rc::Rc;
 use stylex_structures::import_resolver::{DebugFileNamer, ImportResolver};
 use stylex_structures::plugin_pass::PluginPass;
 use stylex_structures::stylex_env::{EnvEntry, HostEnvironment};
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use stylex_frontend_oxc::Dialect;
+use stylex_oxc_ast::{
+    allocator::Allocator,
+    ast::{Program, Statement},
+    source::SourceFile,
+    FileName,
+};
 use stylex_transform::StyleXTransform;
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleBaseKind;
-use swc_core::common::{FileName, Globals, Mark, GLOBALS};
-use swc_core::ecma::visit::VisitMutWith;
 
 use crate::shared::{StyleXTransformOptions, TransformOutput};
 use crate::stylesheet::{process_stylex_rules, ProcessStylexRulesConfig, RuleEntry, RuleFields};
-use crate::utils::parser::{bind_with_resolver, parse_module_bound, syntax_for_file, SourceType};
-use crate::utils::syntax::Syntax;
+use crate::utils::parser::{dialect_for_file, SourceType};
 
 use options::{normalize_options, TransformState};
-use render::{emit_module_with_options, EmitOptions, Verify};
+use render::Verify;
+
+pub(crate) use render::print_program;
 
 /// Stack every later pass may use: the parser bounds input nesting, but the
 /// core, rendering, postflight checks and AST destruction all recurse over the
@@ -74,7 +84,6 @@ pub(crate) fn transform_with_host(
     resolver: Option<Rc<dyn ImportResolver>>,
     debug_file_namer: Option<Rc<dyn DebugFileNamer>>,
 ) -> Result<TransformOutput> {
-    crate::utils::frame_capture::install_from_env();
     let options: StyleXTransformOptions = serde_json::from_value(options.clone())
         .map_err(|error| anyhow!("invalid StyleX options: {error}"))?;
     transform_on_large_stack(
@@ -162,18 +171,20 @@ pub(super) fn is_theme_import(source: &str) -> bool {
 
 /// The Babel plugin's `rewriteAliases`: at the end of the transform, a theme
 /// import is rewritten to the relative path it resolves to through the
-/// configured aliases.
-fn rewrite_alias_imports(
-    module: &mut swc_core::ecma::ast::Module,
+/// configured aliases. Returns the span of each rewritten source literal and
+/// its new value, for the emitter (which rewrites only that literal).
+fn rewrite_alias_imports<'a>(
+    allocator: &'a Allocator,
+    program: &mut Program<'a>,
     filename: &str,
     rewriter: &dyn ImportResolver,
-) -> Result<()> {
-    use swc_core::ecma::ast::{ModuleDecl, ModuleItem, Str};
-    for item in &mut module.body {
-        let ModuleItem::ModuleDecl(ModuleDecl::Import(import)) = item else {
+) -> Result<Vec<(stylex_oxc_ast::span::Span, String)>> {
+    let mut rewritten_sources = Vec::new();
+    for item in program.body.iter_mut() {
+        let Statement::ImportDeclaration(import) = item else {
             continue;
         };
-        let Some(source) = import.src.value.as_str().map(str::to_owned) else {
+        let Some(source) = import.source.value.as_str().map(str::to_owned) else {
             continue;
         };
         if !is_theme_import(&source) {
@@ -185,14 +196,17 @@ fn rewrite_alias_imports(
         if let Some(rewritten) = rewritten.filter(|rewritten| *rewritten != source) {
             // Replace only the authored specifier literal; named and bare
             // imports retain the same source-owned declaration and trivia.
-            *import.src = Str {
-                span: import.src.span,
-                value: rewritten.into(),
-                raw: None,
-            };
+            let span = import.source.span;
+            import.source = stylex_oxc_ast::ast::StringLiteral::new(
+                span,
+                stylex_oxc_ast::str::JSStr::from_str_in(&rewritten, &allocator),
+                None,
+                &stylex_oxc_ast::AstBuilder::new(allocator),
+            );
+            rewritten_sources.push((span, rewritten));
         }
     }
-    Ok(())
+    Ok(rewritten_sources)
 }
 
 /// Per-phase wall time of the transforms on this thread, for benchmarks.
@@ -237,31 +251,67 @@ fn transform_on_large_stack(
     options: &StyleXTransformOptions,
     host: Host,
 ) -> Result<TransformOutput> {
-    crate::utils::frame_capture::install_from_env();
     // Embedders call this from threads of any size (a 512 KiB worker thread is
-    // common), so the whole transform, including dropping its ASTs, runs on a
-    // stack known to fit the deepest input the parser accepts. On a thread that
-    // already has that much room (the Node addon's compiler thread) this is a
-    // no-op. The Node addon marshals JavaScript calls to the JS thread, so no
-    // JS frame ever runs on this stack.
-    let front_end = crate::utils::frontend::FrontEnd::select(&options.additional_options)?;
-    crate::utils::frontend::install_core_hooks();
+    // common), so the whole transform runs on a stack known to fit the deepest
+    // input the parser accepts. On a thread that already has that much room
+    // (the Node addon's compiler thread) this is a no-op. The Node addon
+    // marshals JavaScript calls to the JS thread, so no JS frame ever runs on
+    // this stack.
+    crate::utils::parser::check_parser(&options.additional_options)?;
+    render::install_core_hooks();
     stacker::maybe_grow(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, || {
-        crate::utils::frontend::with_front_end(front_end, || {
-            isolated(|| transform_on_stack(source, filename, options, host))
-        })
+        isolated(|| with_arena(|allocator| transform_on_stack(allocator, source, filename, options, host)))
     })
 }
 
-fn parse_options(options: &StyleXTransformOptions, filename: &str) -> Result<(Syntax, SourceType)> {
+thread_local! {
+    /// The arena this thread's transforms parse into, kept between files and reset before
+    /// each (`Allocator::reset` keeps its largest chunk). A transform nested in another one
+    /// (a host callback that compiles a file) finds it taken and uses a fresh arena.
+    static ARENA: RefCell<Option<Allocator>> = const { RefCell::new(None) };
+}
+
+/// Runs `work` with this thread's arena, reset. Nothing `work` returns can borrow the arena
+/// (the output is owned), and the compiler callbacks a host holds refuse once the transform
+/// returns (`stylex_evaluator::callback_scope`), so reusing the memory for the next file is
+/// sound.
+fn with_arena<R>(work: impl FnOnce(&Allocator) -> R) -> R {
+    struct Return(Option<Allocator>);
+    impl Drop for Return {
+        fn drop(&mut self) {
+            if let Some(allocator) = self.0.take() {
+                // A nested transform's arena is dropped; the outer one is put back.
+                let _ = ARENA.try_with(|slot| {
+                    let mut slot = slot.borrow_mut();
+                    if slot.is_none() {
+                        *slot = Some(allocator);
+                    }
+                });
+            }
+        }
+    }
+    let mut allocator = ARENA
+        .try_with(|slot| slot.borrow_mut().take())
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    allocator.reset();
+    let guard = Return(Some(allocator));
+    work(guard.0.as_ref().expect("the arena is held for the transform"))
+}
+
+fn parse_options(
+    options: &StyleXTransformOptions,
+    filename: &str,
+) -> Result<(Dialect, SourceType)> {
     // Integrations that already chose a grammar or source type for a file (a
     // bundler's extracted `<script lang="ts">`, Babel's `sourceType`) pass it.
-    let syntax = match options.additional_options.get("__syntax") {
-        None => syntax_for_file(filename),
+    let dialect = match options.additional_options.get("__syntax") {
+        None => dialect_for_file(filename),
         Some(syntax) => match syntax.as_str() {
-            Some("flow") => syntax_for_file("file.js"),
-            Some("typescript") => syntax_for_file("file.ts"),
-            Some("tsx") => syntax_for_file("file.tsx"),
+            Some("flow") => dialect_for_file("file.js"),
+            Some("typescript") => dialect_for_file("file.ts"),
+            Some("tsx") => dialect_for_file("file.tsx"),
             _ => {
                 return Err(anyhow!(
                     "__syntax must be \"flow\", \"typescript\" or \"tsx\""
@@ -282,7 +332,7 @@ fn parse_options(options: &StyleXTransformOptions, filename: &str) -> Result<(Sy
             }
         },
     };
-    Ok((syntax, source_type))
+    Ok((dialect, source_type))
 }
 
 fn metadata_entry(rule: &stylex_types::structures::meta_data::MetaData) -> RuleEntry {
@@ -416,7 +466,7 @@ fn install_quiet_panic_hook() {
 /// reports the message alone and the host adds the file name and code frame.
 fn core_error(
     panic: &Box<dyn std::any::Any + Send>,
-    module: &swc_core::ecma::ast::Module,
+    find_declaration: impl FnOnce(&str) -> Option<(u32, u32)>,
 ) -> anyhow::Error {
     // The message exactly as the core raised it (trailing blank lines are part
     // of some of the Babel plugin's messages); otherwise the first line of the
@@ -444,35 +494,26 @@ fn core_error(
     // A refusal about a binding is framed at the binding's declaration in the
     // authored module, as the Babel plugin frames `binding.path`.
     let declaration = stylex_macros::stylex_error::take_panic_declaration()
-        .map(|name| {
-            stylex_diagnostics::declaration_span::find_declaration_span(module, &name.into())
-        })
-        .filter(|span| !span.is_dummy());
+        .and_then(|name| find_declaration(&name))
+        .filter(|span| *span != (0, 0));
     // The node the core reported the error at, when it named one.
     let recorded_span = stylex_macros::stylex_error::take_panic_span();
-    let span = recorded_span
-        .map(|(lo, hi)| {
-            swc_core::common::Span::new(
-                swc_core::common::BytePos(lo),
-                swc_core::common::BytePos(hi),
-            )
-        })
-        .unwrap_or(swc_core::common::DUMMY_SP);
-    let span = declaration.unwrap_or(span);
-    if span.is_dummy() && recorded_span.is_none() {
+    let span = declaration.unwrap_or(recorded_span.unwrap_or((0, 0)));
+    let dummy = span == (0, 0);
+    if dummy && recorded_span.is_none() {
         return crate::utils::diagnostics::Diagnostic::plain(message.to_owned()).into_error();
     }
     let message = message
         .strip_suffix('\n')
         .filter(|body| {
-            !span.is_dummy()
-                && *body == stylex_constants::constants::evaluation_errors::PATH_WITHOUT_NODE
+            !dummy && *body == stylex_constants::constants::evaluation_errors::PATH_WITHOUT_NODE
         })
         .unwrap_or(message);
     crate::utils::diagnostics::Diagnostic::syntax(message.to_owned(), span).into_error()
 }
 
 fn transform_on_stack(
+    allocator: &Allocator,
     source: &str,
     filename: &str,
     options: &StyleXTransformOptions,
@@ -481,7 +522,7 @@ fn transform_on_stack(
     let ordinary_pipeline = host.ordinary_pipeline;
     let mut state = TransformState { errors: Vec::new() };
     let options = normalize_options(options, &mut state);
-    let (syntax, source_type) = parse_options(&options, filename)?;
+    let (dialect, source_type) = parse_options(&options, filename)?;
     let mut params = core_options::core_params(&options, host.environment, host.env)?;
     let rewriter = options
         .rewrite_aliases
@@ -490,31 +531,26 @@ fn transform_on_stack(
     params.import_resolver = host.resolver;
     params.debug_file_namer = host.debug_file_namer;
 
-    // The marks exist before parsing so the oxc front end can bind as it
-    // lowers; SWC's resolver uses the same marks for anything it did not bind.
-    let globals = Globals::default();
-    let (unresolved_mark, top_level_mark) = GLOBALS.set(&globals, || (Mark::new(), Mark::new()));
+    let input_map = options
+        .additional_options
+        .get("inputSourceMap")
+        .filter(|map| map.is_object());
+    let maps = options.bool_option("sourceMaps", false);
+
     let started = std::time::Instant::now();
-    let mut parsed = GLOBALS.set(&globals, || {
-        parse_module_bound(
-            source,
-            filename,
-            syntax,
-            source_type,
-            Some((unresolved_mark, top_level_mark)),
-        )
-    })?;
+    let text: &str = allocator.alloc_str(source);
+    let parsed = crate::utils::parser::parse(allocator, text, dialect, source_type)?;
+    let mut program = parsed.program;
+    let resolved_source_type = match parsed.source_type {
+        stylex_frontend_oxc::SourceType::Script => SourceType::Script,
+        _ => SourceType::Module,
+    };
     phase_timing::add(phase_timing::PARSE, started);
     // Parsing (including grammar errors/resource bounds) and option validation
     // are never skipped. Only a conservative no-change proof bypasses the core
-    // and structural emitter; matching/unused/type-only imports stay slow.
-    if !ordinary_pipeline && !fast_path::may_transform(&parsed.module, &options) {
-        let input_map = options
-            .additional_options
-            .get("inputSourceMap")
-            .filter(|map| map.is_object());
-        let maps = options.bool_option("sourceMaps", false);
-        let emitted = render::emit_verbatim(&parsed.file, maps || input_map.is_some())?;
+    // and the emitter; matching/unused/type-only imports stay slow.
+    if !ordinary_pipeline && !fast_path::may_transform(&program, &options) {
+        let emitted = render::emit_verbatim(source, filename, maps || input_map.is_some())?;
         let emitted = render::compose_input_source_map(emitted, input_map)?;
         return Ok(TransformOutput {
             code: emitted.code,
@@ -524,48 +560,52 @@ fn transform_on_stack(
             warnings: Vec::new(),
         });
     }
-    GLOBALS.set(&globals, || -> Result<TransformOutput> {
-        let is_typescript = matches!(syntax, Syntax::Typescript(_));
-        if !parsed.bound {
-            let started = std::time::Instant::now();
-            bind_with_resolver(
-                &mut parsed.module,
-                unresolved_mark,
-                top_level_mark,
-                is_typescript,
-            )?;
-            phase_timing::add(phase_timing::BIND, started);
-        }
-        // The emitter compares the compiled module with the authored one; both
-        // carry the same resolution marks.
-        let original_module = parsed.module.clone();
 
-        // The Babel adapter passes `__sourceFileName: ''` for a file Babel has
-        // no name for; the core then sees the empty name the Babel plugin
-        // works with (`currentFile.opts.filename || ''`).
-        let unnamed = options
-            .additional_options
-            .get("__sourceFileName")
-            .and_then(|value| value.as_str())
-            == Some("");
-        let plugin_pass = PluginPass {
-            cwd: std::env::current_dir().ok(),
-            filename: FileName::Real(PathBuf::from(if unnamed { "" } else { filename })),
-        };
-        // The core reports a StyleX error by panicking with its message; the
-        // panic is caught here and becomes the error the Babel plugin throws.
-        install_quiet_panic_hook();
-        let _ = stylex_macros::stylex_error::take_panic_span();
-        let _ = stylex_macros::stylex_error::take_panic_plain();
-        let _ = stylex_macros::stylex_error::take_panic_message();
-        let _ = stylex_macros::stylex_error::take_panic_declaration();
-        let started = std::time::Instant::now();
-        let (compiled, core_warnings) = warnings::collect(|| {
-            let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
+    let started = std::time::Instant::now();
+    let typescript = matches!(dialect, Dialect::TypeScript | Dialect::Tsx);
+    let bindings = stylex_frontend_oxc::bind::Bindings::new(&program, typescript);
+    stylex_frontend_oxc::bind::write_contexts(&program, &bindings);
+    phase_timing::add(phase_timing::BIND, started);
+
+    // The authored program, parsed again from the text and bound the same way, when the
+    // emitter or an error frame needs it.
+    let authored = render::Authored::new(allocator, text, dialect, source_type, &bindings);
+
+    let top_level_spans: Vec<_> = program
+        .body
+        .iter()
+        .map(stylex_oxc_ast::span::GetSpan::span)
+        .collect();
+
+    // The Babel adapter passes `__sourceFileName: ''` for a file Babel has
+    // no name for; the core then sees the empty name the Babel plugin
+    // works with (`currentFile.opts.filename || ''`).
+    let unnamed = options
+        .additional_options
+        .get("__sourceFileName")
+        .and_then(|value| value.as_str())
+        == Some("");
+    let plugin_pass = PluginPass {
+        cwd: std::env::current_dir().ok(),
+        filename: FileName::Real(PathBuf::from(if unnamed { "" } else { filename })),
+    };
+    // The core reports a StyleX error by panicking with its message; the
+    // panic is caught here and becomes the error the Babel plugin throws.
+    install_quiet_panic_hook();
+    let _ = stylex_macros::stylex_error::take_panic_span();
+    let _ = stylex_macros::stylex_error::take_panic_plain();
+    let _ = stylex_macros::stylex_error::take_panic_message();
+    let _ = stylex_macros::stylex_error::take_panic_declaration();
+    let started = std::time::Instant::now();
+    let source_file = SourceFile::new(FileName::Real(PathBuf::from(filename)), source);
+    let (compiled, core_warnings) = warnings::collect(|| {
+        let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
+        stylex_state::callback_scope::with_callback_scope(allocator, |scope| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut core = StyleXTransform::new(&parsed.comments, plugin_pass, &mut params);
-                core.state.set_input_source_file(parsed.file.clone());
-                parsed.module.visit_mut_with(&mut core);
+                let mut core = StyleXTransform::new(allocator, plugin_pass, &mut params);
+                core.state.set_callback_scope(scope);
+                core.state.set_input_source_file(Arc::clone(&source_file));
+                core.transform_program(&mut program);
                 core.state.replay_queued_evaluation_effects();
                 let metadata = core
                     .state
@@ -575,48 +615,57 @@ fn transform_on_stack(
                     .collect::<Vec<_>>();
                 (metadata, std::mem::take(&mut core.emit_log))
             }))
-        });
-        phase_timing::add(phase_timing::CORE, started);
-        let (metadata_stylex, emit_log) = match compiled {
-            Ok(compiled) => compiled,
-            Err(panic) => return Err(core_error(&panic, &original_module)),
-        };
-
-        if let Some(rewriter) = rewriter.as_deref().filter(|_| !unnamed) {
-            rewrite_alias_imports(&mut parsed.module, filename, rewriter)?;
-        }
-
-        let started = std::time::Instant::now();
-        let emit_options = EmitOptions {
-            source_map: options.bool_option("sourceMaps", false)
-                || options
-                    .additional_options
-                    .get("inputSourceMap")
-                    .is_some_and(|map| map.is_object()),
-            verify: verify_output(&options),
-            log: guided_emission(&options).then_some(&emit_log),
-        };
-        let emitted = emit_module_with_options(&parsed, &original_module, emit_options)?;
-        phase_timing::add(phase_timing::EMIT, started);
-        // A map from an earlier transform of this file composes with ours, so
-        // the result maps to the original source.
-        let emitted = render::compose_input_source_map(
-            emitted,
-            options
-                .additional_options
-                .get("inputSourceMap")
-                .filter(|map| map.is_object()),
-        )?;
-        let source_map = options
-            .bool_option("sourceMaps", false)
-            .then_some(emitted.map);
-        Ok(TransformOutput {
-            code: emitted.code,
-            metadata_stylex,
-            errors: state.errors,
-            warnings: core_warnings,
-            source_map,
         })
+    });
+    phase_timing::add(phase_timing::CORE, started);
+    let (metadata_stylex, emit_log) = match compiled {
+        Ok(compiled) => compiled,
+        Err(panic) => {
+            return Err(core_error(&panic, |name| {
+                let program = authored.program().ok()?;
+                let span = stylex_diagnostics::declaration_span::find_declaration_span(
+                    program,
+                    &name.into(),
+                );
+                Some((span.start, span.end))
+            }))
+        }
+    };
+
+    let alias_rewrites = match rewriter.as_deref().filter(|_| !unnamed) {
+        Some(rewriter) => rewrite_alias_imports(allocator, &mut program, filename, rewriter)?,
+        None => Vec::new(),
+    };
+
+    let started = std::time::Instant::now();
+    let emit_options = render::EmitOptions {
+        source_map: maps || input_map.is_some(),
+        verify: verify_output(&options),
+        file_name: filename,
+        dialect,
+        source_type: resolved_source_type,
+    };
+    let emitted = render::emit_program(
+        allocator,
+        source,
+        &program,
+        &top_level_spans,
+        &emit_log,
+        &alias_rewrites,
+        &authored,
+        emit_options,
+    )?;
+    phase_timing::add(phase_timing::EMIT, started);
+    // A map from an earlier transform of this file composes with ours, so
+    // the result maps to the original source.
+    let emitted = render::compose_input_source_map(emitted, input_map)?;
+    let source_map = maps.then_some(emitted.map);
+    Ok(TransformOutput {
+        code: emitted.code,
+        metadata_stylex,
+        errors: state.errors,
+        warnings: core_warnings,
+        source_map,
     })
 }
 
@@ -639,21 +688,6 @@ fn verify_output(options: &StyleXTransformOptions) -> Verify {
         Some(value) => always(value != "0"),
         None => Verify::Unguided,
     }
-}
-
-/// Whether changed statements the transform's log explains are emitted by
-/// splicing only the logged nodes: the internal `__guidedEmit` option, else
-/// `STYLEX_GUIDED_EMIT` (`0` turns it off), else on. Off sends every change
-/// through the general planner, for comparisons and tests.
-fn guided_emission(options: &StyleXTransformOptions) -> bool {
-    if let Some(value) = options
-        .additional_options
-        .get("__guidedEmit")
-        .and_then(|value| value.as_bool())
-    {
-        return value;
-    }
-    std::env::var_os("STYLEX_GUIDED_EMIT").is_none_or(|value| value != "0")
 }
 
 pub fn transform_file(

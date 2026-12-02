@@ -11,22 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 
 [features]
-default = ["frontend-swc", "frontend-oxc"]
-# The SWC front end: SWC's parser (also the Flow fallback of the oxc front
-# end), resolver and codegen, and the core's SWC code-frame parsing and
-# printing (docs/oxc-front-end.md, stage A3).
-frontend-swc = [
-  "dep:swc_ecma_parser",
-  "swc_core/ecma_codegen",
-  "swc_core/ecma_parser",
-  "swc_core/ecma_parser_typescript",
-  "swc_core/ecma_parser_unstable",
-  "swc_core/ecma_transforms",
-  "stylex_diagnostics/swc",
-]
-# The oxc front end (docs/oxc-front-end.md). Without `frontend-swc` it is the
-# only front end, and the build links no SWC parser, codegen or transform.
-frontend-oxc = ["dep:stylex_frontend_oxc"]
+default = []
 node = ["dep:napi", "dep:napi-derive", "dep:napi-build", "dep:swc_malloc"]
 # Benchmarks only: the addon's allocator without the N-API bindings.
 bench-mimalloc = ["dep:swc_malloc"]
@@ -44,22 +29,6 @@ ryu-js = "1.0.2"
 stacker = "0.1.23"
 icu_collator = { workspace = true }
 icu_locale_core = "2.3.0"
-# The native frontend and the vendored StyleX core share one SWC version.
-swc_core = { workspace = true, features = [
-  "common",
-  "common_sourcemap",
-  "ecma_ast",
-  "ecma_ast_serde",
-  "ecma_visit",
-] }
-# `verify` keeps the parser's reserved-word checks the core crates enabled
-# before they stopped depending on the parser.
-swc_ecma_parser = { workspace = true, optional = true, features = [
-  "flow",
-  "unstable",
-  "typescript",
-  "verify",
-] }
 stylex_structures = { path = "crates/stylex-structures" }
 stylex_state = { path = "crates/stylex-state" }
 stylex_transform = { path = "crates/stylex-transform" }
@@ -72,10 +41,12 @@ stylex_css = { path = "crates/stylex-css" }
 stylex_css_parser = { path = "crates/stylex-css-parser" }
 stylex_evaluator = { path = "crates/stylex-evaluator" }
 stylex_diagnostics = { path = "crates/stylex-diagnostics" }
-# The core's front-end hooks (`front_end`), installed by an oxc-only build.
+# The core's front-end hooks (`front_end`): printing in the emitter's layout.
 stylex_utils = { path = "crates/stylex-utils" }
-# The oxc front end (docs/oxc-front-end.md); selected per transform.
-stylex_frontend_oxc = { path = "crates/stylex-frontend-oxc", optional = true }
+# The oxc front end (docs/oxc-front-end.md): the compiler's parser, binder,
+# printer and emitter.
+stylex_frontend_oxc = { path = "crates/stylex-frontend-oxc" }
+stylex_oxc_ast = { path = "crates/stylex-oxc-ast" }
 rustc-hash = { workspace = true }
 log = { workspace = true }
 napi = { version = "3.9.0", default-features = false, features = ["napi8", "serde-json"], optional = true }

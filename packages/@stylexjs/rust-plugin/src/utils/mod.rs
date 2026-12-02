@@ -1,15 +1,13 @@
 pub(crate) mod diagnostics;
-pub(crate) mod frame_capture;
-pub(crate) mod frontend;
 #[cfg(feature = "node")]
 pub(crate) mod host;
 #[cfg(feature = "node")]
 pub(crate) mod js_host;
-mod parser;
-pub(crate) mod syntax;
+pub(crate) mod js_literal;
+pub(crate) mod parser;
 mod transform;
 
-pub use parser::{debug_bind, debug_parse, normalize_js};
+pub use parser::normalize_js;
 #[doc(hidden)]
 pub use transform::phase_timing;
 #[cfg(feature = "node")]

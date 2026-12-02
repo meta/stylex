@@ -3,6 +3,7 @@
 //! The state one file is compiled against, and the vocabulary it composes.
 
 pub(crate) mod call_positions;
+pub mod callback_scope;
 pub mod evaluate_result_value;
 pub mod flat_compiled_styles_value;
 pub mod folded_value;

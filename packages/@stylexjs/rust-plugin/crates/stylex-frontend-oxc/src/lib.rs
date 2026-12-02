@@ -121,7 +121,7 @@ fn has_jsx(dialect: Dialect) -> bool {
   !matches!(dialect, Dialect::TypeScript)
 }
 
-pub(crate) fn oxc_source_type(dialect: Dialect, source_type: SourceType) -> oxc_span::SourceType {
+pub fn oxc_source_type(dialect: Dialect, source_type: SourceType) -> oxc_span::SourceType {
   let base = match dialect {
     Dialect::JavaScript | Dialect::Flow => oxc_span::SourceType::jsx(),
     Dialect::TypeScript => oxc_span::SourceType::ts(),
@@ -547,4 +547,98 @@ fn flow_type_argument_tokens(tokens: &[oxc_parser::Token]) -> Option<oxc_span::S
     }
   }
   None
+}
+
+/// A program parsed into the caller's arena for the oxc core, with the
+/// source type the parse resolved (`Unambiguous` becomes `Module` or
+/// `Script`).
+pub struct ParsedProgram<'a> {
+  pub program: oxc_ast::ast::Program<'a>,
+  pub tokens: oxc_allocator::Vec<'a, oxc_parser::Token>,
+  pub source_type: SourceType,
+}
+
+/// Parses `source` into `allocator` with the checks `parse_module` makes
+/// (resource bounds, the errors the SWC parser reports, early errors and the
+/// Flow guard), without lowering. Identifiers carry name hashes; contexts
+/// come from [`bind::Bindings`] and [`bind::write_contexts`].
+pub fn parse_program<'a>(
+  allocator: &'a Allocator,
+  source: &'a str,
+  dialect: Dialect,
+  source_type: SourceType,
+) -> Result<ParsedProgram<'a>, ParseError> {
+  limits::scan(source, has_jsx(dialect)).map_err(|at| ParseError::resource_limit(at, at))?;
+  let ret = oxc_parser::Parser::new(allocator, source, oxc_source_type(dialect, source_type))
+    .with_options(parse_options(true))
+    .with_config(oxc_parser::config::TokensParserConfig)
+    .parse();
+  if let Some(error) = ret.diagnostics.iter().find(|error| !swc_accepts(error)) {
+    return Err(lower::parse_error(error, source.len()));
+  }
+  if dialect == Dialect::Flow {
+    if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
+      return Err(ParseError {
+        message: "Flow type arguments read as comparisons in JavaScript".into(),
+        start: span.start as usize,
+        end: span.end as usize,
+      });
+    }
+  }
+  {
+    use oxc_ast_visit::Visit;
+    let mut early =
+      early_errors::EarlyErrors::new(source, dialect, ret.program.source_type.is_module());
+    early.visit_program(&ret.program);
+    if let Some(span) = early.depth.exceeded {
+      return Err(ParseError::resource_limit(
+        span.start as usize,
+        span.end as usize,
+      ));
+    }
+    if let Some((message, span)) = early.error {
+      return Err(ParseError {
+        message,
+        start: span.start as usize,
+        end: span.end as usize,
+      });
+    }
+  }
+  let resolved = if ret.program.source_type.is_module() {
+    SourceType::Module
+  } else {
+    SourceType::Script
+  };
+  Ok(ParsedProgram {
+    program: ret.program,
+    tokens: ret.tokens,
+    source_type: resolved,
+  })
+}
+
+/// Parses code the compiler emitted from a program that passed its checks
+/// (the output check's reparse): no bounds or early-error walk.
+pub fn parse_printed_program<'a>(
+  allocator: &'a Allocator,
+  source: &'a str,
+  dialect: Dialect,
+  source_type: SourceType,
+) -> Result<ParsedProgram<'a>, ParseError> {
+  let ret = oxc_parser::Parser::new(allocator, source, oxc_source_type(dialect, source_type))
+    .with_options(parse_options(true))
+    .with_config(oxc_parser::config::TokensParserConfig)
+    .parse();
+  if let Some(error) = ret.diagnostics.iter().find(|error| !swc_accepts(error)) {
+    return Err(lower::parse_error(error, source.len()));
+  }
+  let resolved = if ret.program.source_type.is_module() {
+    SourceType::Module
+  } else {
+    SourceType::Script
+  };
+  Ok(ParsedProgram {
+    program: ret.program,
+    tokens: ret.tokens,
+    source_type: resolved,
+  })
 }

@@ -1,8 +1,5 @@
 //! Native StyleX compiler, matching the JavaScript Babel plugin.
 
-#[cfg(not(any(feature = "frontend-swc", feature = "frontend-oxc")))]
-compile_error!("build at least one parser: cargo feature `frontend-swc` or `frontend-oxc`");
-
 mod shared;
 mod stylesheet;
 mod utils;
@@ -27,18 +24,14 @@ pub use utils::transform_source_without_fast_path;
 #[cfg(feature = "node")]
 pub(crate) use utils::transform_with_host;
 #[doc(hidden)]
-pub use utils::{debug_bind, debug_parse, phase_timing};
+pub use utils::phase_timing;
 pub use utils::{
     normalize_js, process_metadata_to_css, transform_file, transform_source,
     transform_source_with_host, transform_source_with_resolver,
 };
 
-/// The parsers this build includes (values of the `parser` option), its
-/// default first. Cargo features `frontend-swc` and `frontend-oxc` select
-/// them; both are on by default.
+/// The values of the `parser` option, the default first. The oxc front end is
+/// the only parser; `parser: "swc"` fails with a message saying so.
 pub fn available_parsers() -> Vec<&'static str> {
-    utils::frontend::FrontEnd::available()
-        .into_iter()
-        .map(utils::frontend::FrontEnd::name)
-        .collect()
+    utils::parser::PARSERS.to_vec()
 }

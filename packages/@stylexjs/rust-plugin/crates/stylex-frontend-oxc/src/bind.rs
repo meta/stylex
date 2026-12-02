@@ -341,3 +341,49 @@ impl Binder {
   /// `needs_namespace_lookup`). Kept for callers of the earlier API.
   pub fn complete_namespaces(&mut self, _module: &mut ir::Module, _base: u32) {}
 }
+
+/// Writes the contexts `bindings` holds into `program`'s semantic-id cells,
+/// where the core reads them: `reference_id` of a reference, `symbol_id` of a
+/// binding, `scope_id` of a function, arrow or block (each as the context's
+/// number; an empty context leaves the cell empty).
+pub fn write_contexts(program: &Program<'_>, bindings: &Bindings) {
+  use oxc_ast_visit::{Visit, walk};
+  use oxc_syntax::{reference::ReferenceId, scope::ScopeFlags, scope::ScopeId, symbol::SymbolId};
+
+  struct Writer<'b>(&'b Bindings);
+
+  fn scope(ctxt: Ctxt) -> Option<ScopeId> {
+    (!ctxt.is_empty()).then(|| ScopeId::new(ctxt.0 as usize))
+  }
+
+  impl<'a> Visit<'a> for Writer<'_> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+      let ctxt = self.0.reference(it);
+      it.reference_id
+        .set((!ctxt.is_empty()).then(|| ReferenceId::new(ctxt.0 as usize)));
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+      let ctxt = self.0.binding(it);
+      it.symbol_id
+        .set((!ctxt.is_empty()).then(|| SymbolId::new(ctxt.0 as usize)));
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+      it.scope_id.set(scope(self.0.arrow(it)));
+      walk::walk_arrow_function_expression(self, it);
+    }
+
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+      it.scope_id.set(scope(self.0.function(it)));
+      walk::walk_function(self, it, flags);
+    }
+
+    fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+      it.scope_id.set(scope(self.0.block(it)));
+      walk::walk_block_statement(self, it);
+    }
+  }
+
+  Writer(bindings).visit_program(program);
+}

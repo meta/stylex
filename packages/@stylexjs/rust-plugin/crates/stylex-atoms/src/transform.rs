@@ -26,6 +26,7 @@ use stylex_oxc_ast::{
     IdentifierReference as Ident, MemberExpression as MemberExpr,
   },
   clone_keep, reference_id,
+  span::{GetSpan, Span},
   visit::{VisitMut, walk_mut},
 };
 
@@ -91,6 +92,10 @@ pub trait Compile<'a> {
 
   /// Hoists an expression to module scope, returning a reference (`compile.hoistExpression`).
   fn hoist_expression(&mut self, expr: Expr<'a>) -> Expr<'a>;
+
+  /// Called after the visitor replaced the authored expression at `span` with `new` (for the
+  /// emitter's record of rewrites).
+  fn replaced(&mut self, _span: Span, _new: &Expr<'a>) {}
 }
 
 /// Strips one leading underscore, for values that clash with JS reserved words or start with a
@@ -330,7 +335,9 @@ impl<'a, T: Compile<'a>> VisitMut<'a> for UtilityStylesVisitor<'_, T> {
   fn visit_expression(&mut self, expr: &mut Expr<'a>) {
     if let Expr::CallExpression(call) = expr {
       if let Some(replacement) = compile_dynamic_style(self.compiler, call) {
+        let span = expr.span();
         *expr = replacement;
+        self.compiler.replaced(span, expr);
         return;
       }
 
@@ -347,7 +354,9 @@ impl<'a, T: Compile<'a>> VisitMut<'a> for UtilityStylesVisitor<'_, T> {
     if expr.is_member_expression()
       && let Some(replacement) = compile_static_style(self.compiler, expr.to_member_expression())
     {
+      let span = expr.span();
       *expr = replacement;
+      self.compiler.replaced(span, expr);
       return;
     }
 
