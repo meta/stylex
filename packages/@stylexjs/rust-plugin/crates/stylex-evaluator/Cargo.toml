@@ -21,6 +21,7 @@ indexmap.workspace = true
 log.workspace = true
 rustc-hash.workspace = true
 stacker.workspace = true
+stylex_stack = { path = "../stylex-stack" }
 stylex_oxc_ast = { path = "../stylex-oxc-ast" }
 
 stylex_ast = { path = "../stylex-ast" }

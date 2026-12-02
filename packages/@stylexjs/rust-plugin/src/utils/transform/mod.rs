@@ -256,7 +256,8 @@ fn transform_on_large_stack(
     // Embedders call this from threads of any size (a 512 KiB worker thread is
     // common), so the whole transform runs on a stack known to fit the deepest
     // input the parser accepts. On a thread that already has that much room
-    // (the Node addon's compiler thread) this is a no-op. The Node addon
+    // (the Node addon's compiler thread) this is a no-op; elsewhere the thread
+    // keeps the stack it maps for its later transforms. The Node addon
     // marshals JavaScript calls to the JS thread, so no JS frame ever runs on
     // this stack.
     crate::utils::parser::check_parser(&options.additional_options)?;
@@ -281,7 +282,7 @@ fn transform_on_large_stack(
         dialect,
         source_type,
     };
-    stacker::maybe_grow(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, || {
+    stylex_stack::with_large_stack(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, || {
         isolated(|| {
             with_arena(|arena| {
                 stylex_state::callback_scope::with_callback_scope(arena, |allocator, scope| {

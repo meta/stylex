@@ -25,7 +25,7 @@ pub struct DepthExceeded;
 /// are left.
 #[inline]
 pub fn check() {
-    if stacker::remaining_stack().is_some_and(|left| left < RED_ZONE) {
+    if stylex_stack::remaining_stack().is_some_and(|left| left < RED_ZONE) {
         std::panic::resume_unwind(Box::new(DepthExceeded));
     }
 }

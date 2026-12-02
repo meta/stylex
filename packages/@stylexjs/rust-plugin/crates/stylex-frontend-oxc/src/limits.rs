@@ -76,7 +76,7 @@ const STACK_BUDGET: usize = 192 << 20;
 /// The stack the checks may plan for: three quarters of what is left, at most
 /// `STACK_BUDGET`.
 fn stack_budget() -> usize {
-  stacker::remaining_stack().map_or(STACK_BUDGET, |left| (left / 4 * 3).min(STACK_BUDGET))
+  stylex_stack::remaining_stack().map_or(STACK_BUDGET, |left| (left / 4 * 3).min(STACK_BUDGET))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

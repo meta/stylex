@@ -75,6 +75,17 @@ Flow input that goes through Flow's parser is parsed from rewritten text,
 but every span is an original offset by the time the core runs, so edits
 splice into the original source (see Parsing).
 
+## Stack
+
+The transform runs with 256 MiB of stack left at least (the deepest input the
+parser accepts). On a thread with less room, `crates/stylex-stack` maps a
+512 MiB stack once and keeps it for the thread's later transforms; the pages
+below its top 1 MiB are returned to the system after each run. The Node
+addon's compiler thread has 512 MiB of its own, so nothing is mapped there.
+Every stack check (`limits.rs`, the binder, the Flow rewrite, Flow's parser,
+the evaluator) measures the room left with `stylex_stack::remaining_stack`,
+because `stacker`'s own measure is wrong on a stack it did not map.
+
 ## Arena and compiler callbacks
 
 Each thread keeps one arena (`Rc<Allocator>`) and resets it before each file

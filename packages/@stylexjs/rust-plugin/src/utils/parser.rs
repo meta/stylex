@@ -80,7 +80,7 @@ pub(crate) fn parse<'a>(
     dialect: Dialect,
     source_type: SourceType,
 ) -> Result<ParsedProgram<'a>> {
-    stacker::maybe_grow(PARSER_STACK_RED_ZONE, PARSER_STACK_SIZE, || {
+    stylex_stack::with_large_stack(PARSER_STACK_RED_ZONE, PARSER_STACK_SIZE, || {
         let parsed =
             stylex_frontend_oxc::parse_program(allocator, source, dialect, source_type.front_end())
                 .map_err(parse_failure)?;
