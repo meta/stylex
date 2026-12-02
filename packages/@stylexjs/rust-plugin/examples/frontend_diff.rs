@@ -107,6 +107,10 @@ fn main() {
         "files {} identical {same} differ {differ} oxc-only-error {oxc_err} swc-only-error {swc_err} both-error {both_err}",
         files.len()
     );
+    // A gate: any difference, or a file only one front end accepts, fails.
+    if differ + oxc_err + swc_err > 0 {
+        std::process::exit(1);
+    }
 }
 
 type Items = Vec<(String, &'static str, usize)>;
@@ -256,4 +260,7 @@ fn bind_mode(list: &str, show: usize) {
     println!(
         "items {items} {roles:?} differing {diff_items} only-in-swc {only_swc} only-in-oxc {only_oxc}"
     );
+    if differ + diff_items + only_swc + only_oxc > 0 {
+        std::process::exit(1);
+    }
 }

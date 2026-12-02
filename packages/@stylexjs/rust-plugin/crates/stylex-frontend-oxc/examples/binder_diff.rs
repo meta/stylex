@@ -215,4 +215,8 @@ fn report(
       .collect();
     line("oxc SemanticBuilder + Binder", &both);
   }
+  // A gate: a differing partition or an SWC identifier with no oxc node fails.
+  if t.identical != t.compared || t.mismatched_items + t.unmatched_items > 0 {
+    std::process::exit(1);
+  }
 }

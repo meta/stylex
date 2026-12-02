@@ -3,7 +3,9 @@
 //! cargo run --release --example bench_frontends -- <list-file> [--iters N] [--root DIR] [--csv out.csv]
 //!
 //! Each file is compiled through `transform_source` with `__frontEnd` set,
-//! once to warm up, then N times per front end, interleaved. Reports the
+//! once to warm up, then N times per front end, interleaved, alternating which
+//! runs first. Build with `--features bench-mimalloc` to time with the addon's
+//! allocator (the default is the system allocator). Reports the
 //! median per file, totals over files both front ends compile, and per-phase
 //! time (parse+lower, bind, core, emit). Files are only counted when both
 //! front ends succeed and give the same code.
@@ -109,8 +111,12 @@ fn main() {
         }
         bytes += source.len();
         let mut samples = [Vec::with_capacity(iters), Vec::with_capacity(iters)];
-        for _ in 0..iters {
-            for (i, o) in opts.iter().enumerate() {
+        for iteration in 0..iters {
+            // Alternate which front end runs first, so neither always runs
+            // on caches the other warmed.
+            let order: [usize; 2] = if iteration % 2 == 0 { [0, 1] } else { [1, 0] };
+            for i in order {
+                let o = &opts[i];
                 let t = Instant::now();
                 let _ = transform_source(&source, path, o);
                 samples[i].push(t.elapsed().as_nanos() as u64);

@@ -7,7 +7,7 @@ mod utils;
 #[cfg(all(feature = "node", not(test)))]
 mod node;
 // The addon's global allocator (see `swc_malloc` in Cargo.toml).
-#[cfg(feature = "node")]
+#[cfg(any(feature = "node", feature = "bench-mimalloc"))]
 use swc_malloc as _;
 
 pub use shared::{ImportSource, RuntimeInjectionOption, StyleXTransformOptions, TransformOutput};

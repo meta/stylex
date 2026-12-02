@@ -28,6 +28,8 @@ frontend-swc = [
 # only front end, and the build links no SWC parser, codegen or transform.
 frontend-oxc = ["dep:stylex_frontend_oxc"]
 node = ["dep:napi", "dep:napi-derive", "dep:napi-build", "dep:swc_malloc"]
+# Benchmarks only: the addon's allocator without the N-API bindings.
+bench-mimalloc = ["dep:swc_malloc"]
 # Test-only N-API diagnostics (compilerFunctionCount), for the Node suites.
 # Never enabled by npm builds; CI builds with STYLEX_NATIVE_TEST_HOOKS=1.
 test-hooks = ["node"]

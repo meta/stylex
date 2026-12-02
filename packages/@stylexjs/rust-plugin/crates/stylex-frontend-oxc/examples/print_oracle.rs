@@ -278,4 +278,12 @@ fn main() {
       println!("--- {label} {kind}\n  swc: {expected:?}\n  oxc: {ours:?}");
     }
   }
+  // A gate: a different or failed node, or an unparsed source, fails.
+  if unparsed > 0
+    || [&authored, &generated, &unparenthesized]
+      .iter()
+      .any(|s| s.differ + s.failed > 0)
+  {
+    std::process::exit(1);
+  }
 }

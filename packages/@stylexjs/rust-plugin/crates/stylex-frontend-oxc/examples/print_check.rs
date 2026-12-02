@@ -251,4 +251,8 @@ fn main() {
       per(ours)
     );
   }
+  // A gate: a different, failed or unreadable node fails.
+  if differ + failed + unreadable > 0 {
+    std::process::exit(1);
+  }
 }
