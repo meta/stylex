@@ -1,25 +1,25 @@
 //! Primitive literals cost fuel but no recursive AST level or memo work.
-use super::{EvaluationState, Expr, FunctionMap, StateManager, evaluate_cached};
+use super::{AstBuilder, EvaluationState, Expr, FunctionMap, StateManager, evaluate_cached};
 use crate::evaluate::source_evaluation::evaluate_source_with_ceiling;
 use stylex_ast::ast::convertors::create_number_expr;
+use stylex_oxc_ast::testing::test_allocator;
 
 #[test]
 fn primitive_leaf_receiver_does_not_make_a_one_level_trim_call_fail() {
   let result = evaluate_source_with_ceiling("' x '.trim()", 1);
   assert!(result.confident, "{:?}", result.reason);
-  let value = result
-    .value
-    .as_ref()
-    .and_then(|value| value.as_expr())
-    .and_then(|expr| expr.as_lit())
-    .and_then(|lit| lit.as_str());
-  assert_eq!(value.and_then(|value| value.value.as_str()), Some("x"));
+  let value = match result.value.as_ref().and_then(|value| value.as_expr()) {
+    Some(Expr::StringLiteral(lit)) => lit.value.as_str(),
+    _ => None,
+  };
+  assert_eq!(value, Some("x"));
 }
 #[test]
 fn primitive_leaf_respects_an_already_refused_state() {
-  let mut state = EvaluationState::default();
-  let mut traversal = StateManager::default();
-  let expr = create_number_expr(3.0);
+  let allocator = test_allocator();
+  let mut state = EvaluationState::new(allocator);
+  let mut traversal = StateManager::new(allocator, Default::default());
+  let expr = create_number_expr(&AstBuilder::new(allocator), 3.0);
   assert!(evaluate_cached(&expr, &mut state, &mut traversal, &FunctionMap::default()).is_some());
   state.confident = false;
   assert!(evaluate_cached(&expr, &mut state, &mut traversal, &FunctionMap::default()).is_none());
@@ -28,11 +28,12 @@ fn primitive_leaf_respects_an_already_refused_state() {
 fn primitive_leaf_cannot_refund_or_ignore_exhausted_work() {
   stylex_js::native::with_evaluation(|| {
     let _: Option<()> = stylex_js::native::refuse_resource();
-    let mut state = EvaluationState::default();
+    let allocator = test_allocator();
+    let mut state = EvaluationState::new(allocator);
     let value = evaluate_cached(
-      &create_number_expr(3.0),
+      &create_number_expr(&AstBuilder::new(allocator), 3.0),
       &mut state,
-      &mut StateManager::default(),
+      &mut StateManager::new(allocator, Default::default()),
       &FunctionMap::default(),
     );
     assert!(value.is_none());
@@ -42,16 +43,16 @@ fn primitive_leaf_cannot_refund_or_ignore_exhausted_work() {
 #[test]
 fn primitive_leaf_preserves_wtf8_and_unsupported_literal_refusals() {
   let result = evaluate_source_with_ceiling("'\\uD800'", 1);
-  let Some(Expr::Lit(swc_core::ecma::ast::Lit::Str(value))) =
-    result.value.as_ref().and_then(|value| value.as_expr())
+  let Some(Expr::StringLiteral(value)) = result.value.as_ref().and_then(|value| value.as_expr())
   else {
     panic!("string literal must retain its value")
   };
+  // One lone surrogate is one code point and one UTF-16 unit.
   assert_eq!(
     value
       .value
-      .code_points()
-      .map(|point| point.to_u32())
+      .encode_utf16()
+      .map(u32::from)
       .collect::<Vec<_>>(),
     vec![0xD800]
   );
