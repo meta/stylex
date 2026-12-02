@@ -1,96 +1,97 @@
 //! Parses test expressions and provides fold, refusal and module-binding assertions.
 
 use super::*;
+#[allow(unused_imports)]
 pub(crate) use crate::tests::scaffolding::{
   LARGE_THREAD, SMALL_THREAD, nested_literal, on_a_thread_of, parse_expr, parse_ts_expr,
 };
-use crate::tests::scaffolding::{anonymous_file, parser_for};
+use crate::tests::scaffolding::{parse_expr_in, parse_module_in, parse_ts_expr_in};
+use stylex_ast::ast::convertors::convert_atom_to_string;
+use stylex_ast::ast::factories::{create_binding_ident, create_var_declarator};
 use stylex_diagnostics::code_frame::{PrintStyle, create_module, print_module};
+use stylex_oxc_ast::{
+  ast::{ArrayExpressionElement as ArrayElement, VariableDeclarator as VarDeclarator},
+  testing::test_allocator,
+  visit::{Visit, walk},
+};
 use stylex_state::{
   functions::{FunctionConfig, FunctionConfigType, FunctionType},
   types::FunctionConfigMap,
 };
 use stylex_structures::stylex_options::StyleXOptions;
-use swc_core::{
-  common::{DUMMY_SP, GLOBALS, Globals, SyntaxContext},
-  ecma::{
-    ast::{BindingIdent, Module, VarDeclarator},
-    visit::{Visit, VisitWith},
-  },
-};
 
-/// Parses and evaluates one expression; panics propagate instead of becoming deopts.
-pub(crate) fn evaluate_source(source: &str) -> Box<EvaluateResult> {
+/// A builder over a fresh leaked arena.
+pub(crate) fn test_builder() -> AstBuilder<'static> {
+  AstBuilder::new(test_allocator())
+}
+
+/// Parses and evaluates one expression. Panics propagate instead of becoming deopts.
+pub(crate) fn evaluate_source(source: &str) -> Box<EvaluateResult<'static>> {
   evaluate_source_under_ceiling(source, None)
 }
 
 pub(crate) fn evaluate_source_with_ceiling(
   source: &str,
   max_evaluation_depth: usize,
-) -> Box<EvaluateResult> {
+) -> Box<EvaluateResult<'static>> {
   evaluate_source_under_ceiling(source, Some(max_evaluation_depth))
 }
 
 fn evaluate_source_under_ceiling(
   source: &str,
   max_evaluation_depth: Option<usize>,
-) -> Box<EvaluateResult> {
-  let expression = parse_expr(source);
-  let result = evaluate_parsed(&expression, max_evaluation_depth);
-  // Recursive AST drop runs on fixture stack space, not the evaluator's descent stack.
-  crate::growable_stack::grown_per_level(|| drop(expression));
-  result
+) -> Box<EvaluateResult<'static>> {
+  let allocator = test_allocator();
+  let expression = parse_expr_in(allocator, source);
+  evaluate_parsed_in(allocator, &expression, max_evaluation_depth)
 }
 
-pub(crate) fn evaluate_expr(expr: &Expr) -> Box<EvaluateResult> {
-  evaluate_parsed(expr, None)
+/// Evaluates an expression against a fresh state.
+pub(crate) fn evaluate_expr(expr: &Expr<'static>) -> Box<EvaluateResult<'static>> {
+  evaluate_parsed_in(test_allocator(), expr, None)
 }
 
-fn evaluate_parsed(expr: &Expr, max_evaluation_depth: Option<usize>) -> Box<EvaluateResult> {
-  let globals = Globals::new();
+fn evaluate_parsed_in(
+  allocator: &'static Allocator,
+  expr: &Expr<'static>,
+  max_evaluation_depth: Option<usize>,
+) -> Box<EvaluateResult<'static>> {
+  let mut options = StyleXOptions::default();
 
-  GLOBALS.set(&globals, || {
-    let mut options = StyleXOptions::default();
+  if let Some(depth) = max_evaluation_depth {
+    options.core.max_evaluation_depth = depth;
+  }
 
-    if let Some(depth) = max_evaluation_depth {
-      options.core.max_evaluation_depth = depth;
-    }
+  let mut traversal_state = StateManager::new(allocator, options);
+  let fns = FunctionMap::default();
 
-    let mut traversal_state = StateManager::new(options);
-    let fns = FunctionMap::default();
-
-    evaluate(expr, &mut traversal_state, &fns)
-  })
+  evaluate(expr, &mut traversal_state, &fns)
 }
 
 /// Collects every call expression in a module in source order.
-pub(crate) fn call_expressions(source: &str) -> Vec<Expr> {
-  #[derive(Default)]
-  struct Calls(Vec<Expr>);
+pub(crate) fn call_expressions(source: &str) -> Vec<Expr<'static>> {
+  struct Calls(&'static Allocator, Vec<Expr<'static>>);
 
-  impl Visit for Calls {
-    fn visit_call_expr(&mut self, call: &CallExpr) {
-      self.0.push(Expr::Call(call.clone()));
-      call.visit_children_with(self);
+  impl<'a> Visit<'a> for Calls {
+    fn visit_call_expression(&mut self, call: &CallExpr<'a>) {
+      let expr = Expr::CallExpression(arena_box(
+        &AstBuilder::new(self.0),
+        clone_keep(call, self.0),
+      ));
+      self.1.push(expr);
+      walk::walk_call_expression(self, call);
     }
   }
 
-  let mut calls = Calls::default();
-  parse_module(source).visit_with(&mut calls);
+  let allocator = test_allocator();
+  let program = parse_module_in(allocator, source);
+  let mut calls = Calls(allocator, Vec::new());
+  calls.visit_program(&program);
 
-  calls.0
+  calls.1
 }
 
-fn parse_module(source: &str) -> Module {
-  let file = anonymous_file(source);
-
-  match parser_for(&file).parse_module() {
-    Ok(module) => module,
-    Err(error) => panic!("failed to parse the module: {:?}", error),
-  }
-}
-
-/// Requires a deopt with a reason; panics are not accepted as refusals.
+/// Requires a deopt with a reason. Panics are not accepted as refusals.
 #[track_caller]
 pub(crate) fn assert_deopts(source: &str) {
   assert_deopt_result(&evaluate_source(source), source);
@@ -105,7 +106,7 @@ pub(crate) fn assert_deopts_with_ceiling(source: &str, max_evaluation_depth: usi
 }
 
 #[track_caller]
-fn assert_deopt_result(result: &EvaluateResult, source: &str) {
+fn assert_deopt_result(result: &EvaluateResult<'_>, source: &str) {
   assert!(
     !result.confident,
     "expected `{}` to refuse to fold, got {:?}",
@@ -138,7 +139,7 @@ pub(crate) fn assert_deopt_reason_contains_with_ceiling(
 }
 
 #[track_caller]
-fn assert_deopt_reason(result: EvaluateResult, source: &str, expected: &str) {
+fn assert_deopt_reason(result: EvaluateResult<'_>, source: &str, expected: &str) {
   assert_deopt_result(&result, source);
 
   match result.reason {
@@ -156,20 +157,20 @@ fn assert_deopt_reason(result: EvaluateResult, source: &str, expected: &str) {
 #[track_caller]
 pub(crate) fn assert_folds_to_object_keys(source: &str, expected: &[&str]) {
   match assert_folds(source) {
-    Expr::Object(object) => {
+    Expr::ObjectExpression(object) => {
       let keys: Vec<String> = object
-        .props
+        .properties
         .iter()
         .map(|prop| match prop {
-          PropOrSpread::Prop(prop) => match prop.as_ref() {
-            Prop::KeyValue(key_value) => key_value_name(key_value).into_owned(),
-            other => panic!(
-              "expected `{}` to fold to key-value props, got {:?}",
-              source, other
-            ),
-          },
-          PropOrSpread::Spread(_) => {
+          PropOrSpread::SpreadProperty(_) => {
             panic!("expected `{}` to fold to an object with no spread", source)
+          },
+          prop => match as_key_value(prop) {
+            Some(key_value) => key_value_name(key_value).into_owned(),
+            None => panic!(
+              "expected `{}` to fold to key-value props, got {:?}",
+              source, prop
+            ),
           },
         })
         .collect();
@@ -185,8 +186,12 @@ pub(crate) fn assert_folds_to_object_keys(source: &str, expected: &[&str]) {
 
 #[track_caller]
 pub(crate) fn assert_ts_folds_to_string(source: &str, expected: &str) {
+  let allocator = test_allocator();
   assert_string(
-    assert_folds_result(*evaluate_expr(&parse_ts_expr(source)), source),
+    assert_folds_result(
+      *evaluate_parsed_in(allocator, &parse_ts_expr_in(allocator, source), None),
+      source,
+    ),
     source,
     expected,
   );
@@ -194,16 +199,21 @@ pub(crate) fn assert_ts_folds_to_string(source: &str, expected: &str) {
 
 #[track_caller]
 pub(crate) fn assert_ts_deopt_reason_contains(source: &str, expected: &str) {
-  assert_deopt_reason(*evaluate_expr(&parse_ts_expr(source)), source, expected);
+  let allocator = test_allocator();
+  assert_deopt_reason(
+    *evaluate_parsed_in(allocator, &parse_ts_expr_in(allocator, source), None),
+    source,
+    expected,
+  );
 }
 
 #[track_caller]
-pub(crate) fn assert_folds(source: &str) -> Expr {
+pub(crate) fn assert_folds(source: &str) -> Expr<'static> {
   assert_folds_result(*evaluate_source(source), source)
 }
 
 #[track_caller]
-pub(crate) fn assert_folds_to_a_value(source: &str) -> EvaluateResultValue {
+pub(crate) fn assert_folds_to_a_value(source: &str) -> EvaluateResultValue<'static> {
   assert_folds_to_a_value_result(*evaluate_source(source), source)
 }
 
@@ -211,7 +221,7 @@ pub(crate) fn assert_folds_to_a_value(source: &str) -> EvaluateResultValue {
 pub(crate) fn assert_folds_to_a_value_with_ceiling(
   source: &str,
   max_evaluation_depth: usize,
-) -> EvaluateResultValue {
+) -> EvaluateResultValue<'static> {
   assert_folds_to_a_value_result(
     *evaluate_source_with_ceiling(source, max_evaluation_depth),
     source,
@@ -219,7 +229,10 @@ pub(crate) fn assert_folds_to_a_value_with_ceiling(
 }
 
 #[track_caller]
-fn assert_folds_to_a_value_result(result: EvaluateResult, source: &str) -> EvaluateResultValue {
+fn assert_folds_to_a_value_result<'a>(
+  result: EvaluateResult<'a>,
+  source: &str,
+) -> EvaluateResultValue<'a> {
   assert!(
     result.confident,
     "expected `{}` to fold, got a deopt: {:?}",
@@ -234,25 +247,29 @@ fn assert_folds_to_a_value_result(result: EvaluateResult, source: &str) -> Evalu
 
 /// Reads the evaluator's list representation, rather than requiring an array literal.
 #[track_caller]
-pub(crate) fn folds_to_a_list(source: &str) -> Vec<EvaluateResultValue> {
+pub(crate) fn folds_to_a_list(source: &str) -> Vec<EvaluateResultValue<'static>> {
+  let allocator = test_allocator();
   match assert_folds_to_a_value(source) {
     EvaluateResultValue::Vec(items) => items,
     EvaluateResultValue::SharedArray(items) => items.iter().cloned().collect(),
-    EvaluateResultValue::NativeArray(items) => items
+    EvaluateResultValue::NativeArray(items) => {
+      let traversal = StateManager::new(allocator, StyleXOptions::default());
+      items
+        .iter()
+        .cloned()
+        .map(|value| {
+          super::native_call::native_result(value, &traversal)
+            .unwrap_or_else(|| panic!("unreadable native array element in {source}"))
+        })
+        .collect()
+    },
+    EvaluateResultValue::Expr(Expr::ArrayExpression(items)) => items
+      .elements
       .iter()
-      .cloned()
-      .map(|value| {
-        super::native_call::native_result(value)
-          .unwrap_or_else(|| panic!("unreadable native array element in {source}"))
-      })
-      .collect(),
-    EvaluateResultValue::Expr(Expr::Array(items)) => items
-      .elems
-      .into_iter()
       .map(|item| match item {
-        Some(item) if item.spread.is_none() => EvaluateResultValue::Expr(*item.expr),
-        None => super::js_undefined(),
-        _ => panic!("unexpanded array spread"),
+        ArrayElement::Elision(_) => super::js_undefined(allocator),
+        ArrayElement::SpreadElement(_) => panic!("unexpanded array spread"),
+        item => EvaluateResultValue::Expr(item.to_expression()),
       })
       .collect(),
     other => panic!("expected `{}` to fold to a list, got {:?}", source, other),
@@ -260,7 +277,10 @@ pub(crate) fn folds_to_a_list(source: &str) -> Vec<EvaluateResultValue> {
 }
 
 #[track_caller]
-pub(crate) fn assert_folds_with_ceiling(source: &str, max_evaluation_depth: usize) -> Expr {
+pub(crate) fn assert_folds_with_ceiling(
+  source: &str,
+  max_evaluation_depth: usize,
+) -> Expr<'static> {
   assert_folds_result(
     *evaluate_source_with_ceiling(source, max_evaluation_depth),
     source,
@@ -268,7 +288,7 @@ pub(crate) fn assert_folds_with_ceiling(source: &str, max_evaluation_depth: usiz
 }
 
 #[track_caller]
-fn assert_folds_result(result: EvaluateResult, source: &str) -> Expr {
+fn assert_folds_result(result: EvaluateResult<'static>, source: &str) -> Expr<'static> {
   assert!(
     result.confident,
     "expected `{}` to fold, got a deopt: {:?}",
@@ -276,7 +296,7 @@ fn assert_folds_result(result: EvaluateResult, source: &str) -> Expr {
   );
 
   match result.value {
-    Some(value) => super::evaluate_result_as_expr(&value).unwrap_or_else(|| {
+    Some(value) => super::evaluate_result_as_expr(&test_builder(), &value).unwrap_or_else(|| {
       panic!("expected `{source}` to have a data expression form, got {value:?}")
     }),
     None => panic!("expected `{source}` to fold to an expression, got none"),
@@ -289,9 +309,9 @@ pub(crate) fn assert_folds_to_string(source: &str, expected: &str) {
 }
 
 #[track_caller]
-fn assert_string(folded: Expr, source: &str, expected: &str) {
+fn assert_string(folded: Expr<'_>, source: &str, expected: &str) {
   match folded {
-    Expr::Lit(Lit::Str(strng)) => assert_eq!(
+    Expr::StringLiteral(strng) => assert_eq!(
       convert_atom_to_string(&strng.value),
       expected,
       "wrong folded string for `{}`",
@@ -304,7 +324,7 @@ fn assert_string(folded: Expr, source: &str, expected: &str) {
 #[track_caller]
 pub(crate) fn folded_string(source: &str) -> String {
   match assert_folds(source) {
-    Expr::Lit(Lit::Str(strng)) => convert_atom_to_string(&strng.value),
+    Expr::StringLiteral(strng) => convert_atom_to_string(&strng.value),
     other => panic!("expected `{}` to fold to a string, got {:?}", source, other),
   }
 }
@@ -312,7 +332,7 @@ pub(crate) fn folded_string(source: &str) -> String {
 #[track_caller]
 pub(crate) fn folded_number(source: &str) -> f64 {
   match assert_folds(source) {
-    Expr::Lit(Lit::Num(number)) => number.value,
+    Expr::NumericLiteral(number) => number.value,
     other => panic!("expected `{}` to fold to a number, got {:?}", source, other),
   }
 }
@@ -320,7 +340,7 @@ pub(crate) fn folded_number(source: &str) -> f64 {
 #[track_caller]
 pub(crate) fn assert_folds_to_null(source: &str) {
   match assert_folds(source) {
-    Expr::Lit(Lit::Null(_)) => {},
+    Expr::NullLiteral(_) => {},
     other => panic!("expected `{}` to fold to null, got {:?}", source, other),
   }
 }
@@ -330,7 +350,7 @@ pub(crate) fn assert_folds_to_strings(source: &str, expected: &[&str]) {
   let folded = folds_to_a_list(source)
     .iter()
     .map(|value| match value {
-      EvaluateResultValue::Expr(Expr::Lit(Lit::Str(text))) => convert_atom_to_string(&text.value),
+      EvaluateResultValue::Expr(Expr::StringLiteral(text)) => convert_atom_to_string(&text.value),
       value => panic!("expected string element in {source}, got {value:?}"),
     })
     .collect::<Vec<_>>();
@@ -340,7 +360,7 @@ pub(crate) fn assert_folds_to_strings(source: &str, expected: &[&str]) {
 #[track_caller]
 pub(crate) fn assert_folds_to_boolean(source: &str, expected: bool) {
   match assert_folds(source) {
-    Expr::Lit(Lit::Bool(truth)) => assert_eq!(
+    Expr::BooleanLiteral(truth) => assert_eq!(
       truth.value, expected,
       "wrong folded boolean for `{}`",
       source
@@ -359,7 +379,7 @@ pub(crate) fn assert_folds_to_string_with_ceiling(
   max_evaluation_depth: usize,
 ) {
   match assert_folds_with_ceiling(source, max_evaluation_depth) {
-    Expr::Lit(Lit::Str(strng)) => assert_eq!(
+    Expr::StringLiteral(strng) => assert_eq!(
       convert_atom_to_string(&strng.value),
       expected,
       "wrong folded string for `{}`",
@@ -372,7 +392,7 @@ pub(crate) fn assert_folds_to_string_with_ceiling(
 #[track_caller]
 pub(crate) fn assert_folds_to_number(source: &str, expected: f64) {
   match assert_folds(source) {
-    Expr::Lit(Lit::Num(num)) => {
+    Expr::NumericLiteral(num) => {
       assert_eq!(num.value, expected, "wrong folded number for `{}`", source)
     },
     other => panic!("expected `{}` to fold to a number, got {:?}", source, other),
@@ -382,11 +402,11 @@ pub(crate) fn assert_folds_to_number(source: &str, expected: f64) {
 /// Requires a numeric NaN result without an equality comparison.
 #[track_caller]
 pub(crate) fn assert_folds_to_nan(source: &str) {
-  assert_nan(assert_folds(source), source);
+  assert_nan(&assert_folds(source), source);
 }
 
 #[track_caller]
-pub(crate) fn assert_result_folds_to_nan(result: Box<EvaluateResult>, source: &str) {
+pub(crate) fn assert_result_folds_to_nan(result: Box<EvaluateResult<'_>>, source: &str) {
   match folded_value_of(result, source) {
     EvaluateResultValue::Expr(expr) => assert_nan(expr, source),
     other => panic!("expected `{}` to fold to a number, got {:?}", source, other),
@@ -394,9 +414,9 @@ pub(crate) fn assert_result_folds_to_nan(result: Box<EvaluateResult>, source: &s
 }
 
 #[track_caller]
-fn assert_nan(folded: Expr, source: &str) {
+fn assert_nan(folded: &Expr<'_>, source: &str) {
   match folded {
-    Expr::Lit(Lit::Num(num)) => {
+    Expr::NumericLiteral(num) => {
       assert!(
         num.value.is_nan(),
         "expected `{}` to fold to NaN, got {}",
@@ -415,7 +435,7 @@ pub(crate) fn assert_folds_to_number_with_ceiling(
   max_evaluation_depth: usize,
 ) {
   match assert_folds_with_ceiling(source, max_evaluation_depth) {
-    Expr::Lit(Lit::Num(num)) => {
+    Expr::NumericLiteral(num) => {
       assert_eq!(num.value, expected, "wrong folded number for `{}`", source)
     },
     other => panic!("expected `{}` to fold to a number, got {:?}", source, other),
@@ -425,8 +445,8 @@ pub(crate) fn assert_folds_to_number_with_ceiling(
 #[track_caller]
 pub(crate) fn assert_folds_to_undefined(source: &str) {
   match assert_folds(source) {
-    Expr::Ident(ident) => assert_eq!(
-      ident.sym.as_ref(),
+    Expr::Identifier(ident) => assert_eq!(
+      ident.name.as_str(),
       "undefined",
       "wrong folded identifier for `{}`",
       source
@@ -439,9 +459,9 @@ pub(crate) fn assert_folds_to_undefined(source: &str) {
 }
 
 #[track_caller]
-pub(crate) fn folded_text(value: &EvaluateResultValue) -> String {
+pub(crate) fn folded_text(value: &EvaluateResultValue<'_>) -> String {
   match value {
-    EvaluateResultValue::Expr(Expr::Lit(Lit::Str(text))) => convert_atom_to_string(&text.value),
+    EvaluateResultValue::Expr(Expr::StringLiteral(text)) => convert_atom_to_string(&text.value),
     other => panic!("expected a folded string, got {other:?}"),
   }
 }
@@ -453,7 +473,7 @@ pub(crate) const FOLD_ENTRY: &str = "create";
 pub(crate) const FOLD_FUNCTION: &str = "own";
 
 /// Evaluates against the compiler-held function map bound under the namespace and bare names.
-pub(crate) fn a_function_fold() -> FunctionMap {
+pub(crate) fn a_function_fold() -> FunctionMap<'static> {
   let mut entries = FunctionConfigMap::default();
 
   entries.insert(FOLD_ENTRY.into(), a_folded_function());
@@ -471,21 +491,27 @@ pub(crate) fn a_function_fold() -> FunctionMap {
   fns
 }
 
-pub(crate) fn evaluated_against_a_function_fold(source: &str) -> Box<EvaluateResult> {
+pub(crate) fn evaluated_against_a_function_fold(source: &str) -> Box<EvaluateResult<'static>> {
   evaluated_against(&a_function_fold(), source)
 }
 
-pub(crate) fn a_folded_function() -> FunctionConfigType {
+pub(crate) fn a_folded_function() -> FunctionConfigType<'static> {
   folded_entry(FunctionType::StylexExprFn(|expr, _| expr), false)
 }
 
-/// Builds a regular function entry; `takes_path` selects written versus evaluated arguments.
-pub(crate) fn folded_entry(fn_ptr: FunctionType, takes_path: bool) -> FunctionConfigType {
+/// Builds a regular function entry. `takes_path` selects written versus evaluated arguments.
+pub(crate) fn folded_entry<'a>(
+  fn_ptr: FunctionType<'a>,
+  takes_path: bool,
+) -> FunctionConfigType<'a> {
   FunctionConfigType::Regular(FunctionConfig { fn_ptr, takes_path })
 }
 
 #[track_caller]
-pub(crate) fn folded_value_of(result: Box<EvaluateResult>, source: &str) -> EvaluateResultValue {
+pub(crate) fn folded_value_of<'a>(
+  result: Box<EvaluateResult<'a>>,
+  source: &str,
+) -> EvaluateResultValue<'a> {
   assert!(
     result.confident,
     "expected `{}` to fold, got a deopt: {:?}",
@@ -499,12 +525,12 @@ pub(crate) fn folded_value_of(result: Box<EvaluateResult>, source: &str) -> Eval
 }
 
 #[track_caller]
-pub(crate) fn folded_text_of(result: Box<EvaluateResult>, source: &str) -> String {
+pub(crate) fn folded_text_of(result: Box<EvaluateResult<'_>>, source: &str) -> String {
   folded_text(&folded_value_of(result, source))
 }
 
 #[track_caller]
-pub(crate) fn assert_refused_with(result: &EvaluateResult, source: &str, expected: &str) {
+pub(crate) fn assert_refused_with(result: &EvaluateResult<'_>, source: &str, expected: &str) {
   assert_refused(result, source);
 
   assert_eq!(
@@ -516,7 +542,7 @@ pub(crate) fn assert_refused_with(result: &EvaluateResult, source: &str, expecte
 }
 
 #[track_caller]
-pub(crate) fn assert_refused(result: &EvaluateResult, source: &str) {
+pub(crate) fn assert_refused(result: &EvaluateResult<'_>, source: &str) {
   assert!(
     !result.confident,
     "expected `{}` to refuse, got {:?}",
@@ -530,7 +556,10 @@ pub(crate) fn assert_refused(result: &EvaluateResult, source: &str) {
   );
 }
 
-pub(crate) fn evaluated_against(fns: &FunctionMap, source: &str) -> Box<EvaluateResult> {
+pub(crate) fn evaluated_against(
+  fns: &FunctionMap<'static>,
+  source: &str,
+) -> Box<EvaluateResult<'static>> {
   evaluated_in_a_state(|_| {}, fns, source)
 }
 
@@ -538,24 +567,21 @@ pub(crate) fn evaluated_against(fns: &FunctionMap, source: &str) -> Box<Evaluate
 pub(crate) const UNRESOLVED_MEMO_WARM: &str = "(() => 1) + 1 + 2";
 
 /// Evaluates `warm` then `source` against the same persistent memo.
-pub(crate) fn evaluated_after(warm: &str, source: &str) -> Box<EvaluateResult> {
+pub(crate) fn evaluated_after(warm: &str, source: &str) -> Box<EvaluateResult<'static>> {
   evaluated_after_against(warm, &FunctionMap::default(), source)
 }
 
 pub(crate) fn evaluated_after_against(
   warm: &str,
-  fns: &FunctionMap,
+  fns: &FunctionMap<'static>,
   source: &str,
-) -> Box<EvaluateResult> {
-  let globals = Globals::new();
+) -> Box<EvaluateResult<'static>> {
+  let allocator = test_allocator();
+  let mut traversal_state = StateManager::new(allocator, StyleXOptions::default());
 
-  GLOBALS.set(&globals, || {
-    let mut traversal_state = StateManager::new(StyleXOptions::default());
+  evaluate(&parse_expr_in(allocator, warm), &mut traversal_state, fns);
 
-    evaluate(&parse_expr(warm), &mut traversal_state, fns);
-
-    evaluate(&parse_expr(source), &mut traversal_state, fns)
-  })
+  evaluate(&parse_expr_in(allocator, source), &mut traversal_state, fns)
 }
 
 pub(crate) fn a_character_ceiling_of(limit: usize) -> StyleXOptions {
@@ -568,9 +594,9 @@ pub(crate) fn a_character_ceiling_of(limit: usize) -> StyleXOptions {
 
 pub(crate) fn evaluated_at_a_character_ceiling(
   limit: usize,
-  fns: &FunctionMap,
+  fns: &FunctionMap<'static>,
   source: &str,
-) -> Box<EvaluateResult> {
+) -> Box<EvaluateResult<'static>> {
   evaluated_in_a_state(
     |state| state.options.core.max_folded_characters = limit,
     fns,
@@ -580,9 +606,9 @@ pub(crate) fn evaluated_at_a_character_ceiling(
 
 pub(crate) fn evaluated_at_an_entry_ceiling(
   limit: usize,
-  fns: &FunctionMap,
+  fns: &FunctionMap<'static>,
   source: &str,
-) -> Box<EvaluateResult> {
+) -> Box<EvaluateResult<'static>> {
   evaluated_in_a_state(
     |state| state.options.core.max_folded_entries = limit,
     fns,
@@ -593,7 +619,7 @@ pub(crate) fn evaluated_at_an_entry_ceiling(
 #[track_caller]
 pub(crate) fn assert_refused_at_the_character_ceiling(
   limit: usize,
-  fns: &FunctionMap,
+  fns: &FunctionMap<'static>,
   grown: &str,
   source: &str,
 ) {
@@ -605,40 +631,27 @@ pub(crate) fn assert_refused_at_the_character_ceiling(
 }
 
 pub(crate) fn evaluated_in_a_state(
-  prepare: impl FnOnce(&mut StateManager),
-  fns: &FunctionMap,
+  prepare: impl FnOnce(&mut StateManager<'static>),
+  fns: &FunctionMap<'static>,
   source: &str,
-) -> Box<EvaluateResult> {
-  let globals = Globals::new();
+) -> Box<EvaluateResult<'static>> {
+  let allocator = test_allocator();
+  let mut traversal_state = StateManager::new(allocator, StyleXOptions::default());
 
-  GLOBALS.set(&globals, || {
-    let mut traversal_state = StateManager::new(StyleXOptions::default());
+  prepare(&mut traversal_state);
 
-    prepare(&mut traversal_state);
-
-    evaluate(&parse_expr(source), &mut traversal_state, fns)
-  })
+  evaluate(&parse_expr_in(allocator, source), &mut traversal_state, fns)
 }
 
 /// Registers a source declaration alongside the supplied function map.
-pub(crate) fn a_declaration_of(name: &str, init: &str) -> VarDeclarator {
+pub(crate) fn a_declaration_of(name: &str, init: &str) -> VarDeclarator<'static> {
   declarator_of(name, parse_expr(init))
 }
 
-fn declarator_of(name: &str, init: Expr) -> VarDeclarator {
-  let id = Ident {
-    span: DUMMY_SP,
-    sym: name.into(),
-    optional: false,
-    ctxt: SyntaxContext::empty(),
-  };
-
-  VarDeclarator {
-    span: DUMMY_SP,
-    name: Pat::Ident(BindingIdent { id, type_ann: None }),
-    init: Some(Box::new(init)),
-    definite: false,
-  }
+/// `name = init` with a dummy span and a binding with no context, the shape SWC tests built.
+pub(crate) fn declarator_of<'a>(name: &str, init: Expr<'a>) -> VarDeclarator<'a> {
+  let b: AstBuilder<'a> = AstBuilder::new(test_allocator());
+  create_var_declarator(&b, create_binding_ident(&b, name), init)
 }
 
 pub(crate) fn folded_in_a_module_binding(name: &str, init: &str, source: &str) -> String {
@@ -670,7 +683,7 @@ pub(crate) fn evaluated_in_a_module_binding(
   name: &str,
   init: &str,
   source: &str,
-) -> Box<EvaluateResult> {
+) -> Box<EvaluateResult<'static>> {
   evaluated_in_a_module_binding_under(StyleXOptions::default(), name, init, source)
 }
 
@@ -679,54 +692,48 @@ pub(crate) fn evaluated_in_a_module_binding_under(
   name: &str,
   init: &str,
   source: &str,
-) -> Box<EvaluateResult> {
-  let globals = Globals::new();
+) -> Box<EvaluateResult<'static>> {
+  let allocator = test_allocator();
+  let mut traversal_state = StateManager::new(allocator, options);
 
-  GLOBALS.set(&globals, || {
-    let mut traversal_state = StateManager::new(options);
+  traversal_state.push_declaration(&declarator_of(name, parse_expr_in(allocator, init)));
 
-    traversal_state.push_declaration(declarator_of(name, parse_expr(init)));
-
-    evaluate(
-      &parse_expr(source),
-      &mut traversal_state,
-      &FunctionMap::default(),
-    )
-  })
+  evaluate(
+    &parse_expr_in(allocator, source),
+    &mut traversal_state,
+    &FunctionMap::default(),
+  )
 }
 
 /// Requires present array slots, no spreads and key-value object properties at every level.
 #[track_caller]
-pub(crate) fn assert_written_form(expr: &Expr, source: &str) {
+pub(crate) fn assert_written_form(expr: &Expr<'_>, source: &str) {
   match expr {
-    Expr::Array(array) => {
-      for elem in &array.elems {
+    Expr::ArrayExpression(array) => {
+      for elem in &array.elements {
         match elem {
-          Some(elem) => {
-            assert!(elem.spread.is_none(), "`{}` wrote a spread", source);
-
-            assert_written_form(&elem.expr, source);
-          },
-          None => panic!("`{}` wrote a hole", source),
+          ArrayElement::Elision(_) => panic!("`{}` wrote a hole", source),
+          ArrayElement::SpreadElement(_) => panic!("`{}` wrote a spread", source),
+          elem => assert_written_form(elem.to_expression(), source),
         }
       }
     },
-    Expr::Object(object) => {
-      for prop in &object.props {
-        match prop.as_prop().map(Box::as_ref) {
-          Some(Prop::KeyValue(key_value)) => {
+    Expr::ObjectExpression(object) => {
+      for prop in &object.properties {
+        match as_key_value(prop) {
+          Some(prop) => {
             assert!(
-              key_value.key.as_ident().is_some(),
+              matches!(prop_name(prop), PropName::Ident(_)),
               "`{}` wrote a key that is not a name: {:?}",
               source,
-              key_value.key
+              prop.key
             );
 
-            assert_written_form(&key_value.value, source);
+            assert_written_form(&prop.value, source);
           },
-          other => panic!(
+          None => panic!(
             "`{}` wrote a property that is not a pair: {:?}",
-            source, other
+            source, prop
           ),
         }
       }
@@ -736,8 +743,10 @@ pub(crate) fn assert_written_form(expr: &Expr, source: &str) {
 }
 
 /// Prints an expression on one line without spaces.
-pub(crate) fn printed(expr: &Expr) -> String {
-  print_module(create_module(expr), PrintStyle::Default)
+pub(crate) fn printed(expr: &Expr<'_>) -> String {
+  let b = test_builder();
+  let expr = clone_keep(expr, b.allocator());
+  print_module(&create_module(&b, &expr), PrintStyle::Default)
     .chars()
     .filter(|character| !character.is_whitespace())
     .collect::<String>()

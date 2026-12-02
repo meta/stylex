@@ -1,11 +1,9 @@
 //! Provides test threads, parser fixtures and nested literals.
 
-use swc_core::{
-  common::{FileName, SourceFile, SourceMap, Spanned, sync::Lrc},
-  ecma::ast::Expr,
-};
-use swc_ecma_parser::{
-  EsSyntax, Parser, StringInput, Syntax, TsSyntax, lexer::Lexer, parse_file_as_expr,
+use stylex_oxc_ast::{
+  allocator::Allocator,
+  ast::{Expression, Program},
+  testing::{self, es_jsx, test_allocator, ts},
 };
 
 /// A 1 MiB thread avoids sub-megabyte guard-page constraints.
@@ -34,7 +32,7 @@ pub(crate) fn on_a_thread_of<R: Send + 'static>(
   }
 }
 
-/// Gives fixture parse/walk/drop per-level stack space without changing fold limits.
+/// Gives fixture parse/walk per-level stack space without changing fold limits.
 pub(crate) fn on_a_stack_for<R>(
   levels: usize,
   bytes_per_level: usize,
@@ -46,91 +44,43 @@ pub(crate) fn on_a_stack_for<R>(
   stacker::maybe_grow(claim, claim, work)
 }
 
-/// Parses one expression in module context so `await` is recognized as an expression.
-pub(crate) fn parse_expr(source: &str) -> Expr {
-  parse_expr_under(source, syntax())
+/// Parses one expression of a module with JSX in a fresh leaked arena.
+/// Identifiers carry no contexts, like SWC's parser output before a resolver.
+pub(crate) fn parse_expr(source: &str) -> Expression<'static> {
+  parse_expr_in(test_allocator(), source)
+}
+
+/// [`parse_expr`] in a given arena.
+pub(crate) fn parse_expr_in<'a>(allocator: &'a Allocator, source: &str) -> Expression<'a> {
+  fixture_parser_on_stack(|| testing::parse_expr_in(allocator, source, es_jsx()))
 }
 
 /// Parses one TypeScript expression.
-pub(crate) fn parse_ts_expr(source: &str) -> Expr {
-  parse_expr_under(source, ts_syntax())
+pub(crate) fn parse_ts_expr(source: &str) -> Expression<'static> {
+  parse_ts_expr_in(test_allocator(), source)
+}
+
+/// [`parse_ts_expr`] in a given arena.
+pub(crate) fn parse_ts_expr_in<'a>(allocator: &'a Allocator, source: &str) -> Expression<'a> {
+  fixture_parser_on_stack(|| testing::parse_expr_in(allocator, source, ts()))
+}
+
+/// Parses a module with JSX in a given arena.
+pub(crate) fn parse_module_in<'a>(allocator: &'a Allocator, source: &str) -> Program<'a> {
+  fixture_parser_on_stack(|| testing::parse_program_in(allocator, source, es_jsx()))
 }
 
 // Unchecked fixture-parser recursion requires the production parser's dedicated stack envelope.
 const FIXTURE_PARSE_STACK: usize = 256 * 1024 * 1024;
 
 fn fixture_parser_on_stack<R>(work: impl FnOnce() -> R) -> R {
-  // Claim the whole parser stage: recursive parsing cannot request growth per level.
+  // Claim the whole parser stage. Recursive parsing cannot request growth per level.
   stacker::maybe_grow(FIXTURE_PARSE_STACK, FIXTURE_PARSE_STACK, work)
-}
-
-fn parse_expr_under(source: &str, syntax: Syntax) -> Expr {
-  let file = anonymous_file(source);
-  let mut recovered_errors = Vec::new();
-
-  let parsed = fixture_parser_on_stack(|| {
-    parse_file_as_expr(
-      &file,
-      syntax,
-      Default::default(),
-      None,
-      &mut recovered_errors,
-    )
-  });
-  let expr = match parsed {
-    Ok(expr) => *expr,
-    Err(error) => panic!("failed to parse `{}`: {:?}", source, error),
-  };
-
-  assert!(
-    recovered_errors.is_empty(),
-    "parsed `{}` only after repair: {:?}",
-    source,
-    recovered_errors
-  );
-
-  // The expression parser excludes top-level `in`; reject any unconsumed source.
-  let parsed_end = (expr.span().hi - file.start_pos).0 as usize;
-
-  assert!(
-    source[parsed_end..].trim().is_empty(),
-    "parsed only `{}` of `{}`",
-    &source[..parsed_end],
-    source
-  );
-
-  expr
-}
-
-pub(crate) fn anonymous_file(source: &str) -> Lrc<SourceFile> {
-  let source_map: Lrc<SourceMap> = Default::default();
-
-  source_map.new_source_file(FileName::Anon.into(), source.to_string())
-}
-
-fn syntax() -> Syntax {
-  Syntax::Es(EsSyntax {
-    jsx: true,
-    ..Default::default()
-  })
-}
-
-fn ts_syntax() -> Syntax {
-  Syntax::Typescript(TsSyntax::default())
-}
-
-pub(crate) fn parser_for(file: &SourceFile) -> Parser<Lexer<'_>> {
-  Parser::new_from(Lexer::new(
-    syntax(),
-    Default::default(),
-    StringInput::from(file),
-    None,
-  ))
 }
 
 mod tests {
   use super::{FIXTURE_PARSE_STACK, fixture_parser_on_stack, on_a_thread_of, parse_expr};
-  use swc_core::ecma::ast::Expr;
+  use stylex_oxc_ast::ast::Expression;
 
   #[test]
   fn fixture_parser_uses_a_dedicated_segment_before_recursive_descent() {
@@ -151,7 +101,7 @@ mod tests {
       let before = stacker::remaining_stack();
       let expression = parse_expr("'a'");
       let after = stacker::remaining_stack();
-      assert!(matches!(expression, Expr::Lit(_)));
+      assert!(matches!(expression, Expression::StringLiteral(_)));
       if let (Some(before), Some(after)) = (before, after) {
         assert!(before.abs_diff(after) < 16 * 1024);
       }
@@ -160,12 +110,15 @@ mod tests {
 
   #[test]
   fn reads_a_top_level_await_as_an_await_expression() {
-    assert!(matches!(parse_expr("await p"), Expr::Await(_)));
+    assert!(matches!(
+      parse_expr("await p"),
+      Expression::AwaitExpression(_)
+    ));
   }
 
   #[test]
-  #[should_panic(expected = "parsed only `'a'` of `'a' in ({ a: 1 })`")]
+  #[should_panic(expected = "failed to parse `'a' b`")]
   fn refuses_a_source_that_the_parser_reads_only_in_part() {
-    parse_expr("'a' in ({ a: 1 })");
+    parse_expr("'a' b");
   }
 }
