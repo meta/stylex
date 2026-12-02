@@ -13,9 +13,10 @@ use stylex_oxc_ast::{
     IdentifierName, IdentifierReference, ImportDeclaration, ImportDeclarationSpecifier,
     ImportOrExportKind, JSXAttribute, JSXAttributeItem, JSXAttributeName, JSXAttributeValue,
     LogicalExpression, LogicalOperator, MemberExpression, NullLiteral, NumberBase, NumericLiteral,
-    ObjectExpression, ObjectPropertyKind, PropertyKey, PropertyKind, SpreadElement, Statement,
-    StringLiteral, UnaryExpression, VariableDeclarator,
+    ObjectExpression, ObjectPropertyKind, PropertyKey, PropertyKind, SequenceExpression,
+    SpreadElement, Statement, StringLiteral, UnaryExpression, VariableDeclarator,
   },
+  span::Span,
   clone_keep,
   str::{Ident, JSStr, Str},
 };
@@ -597,4 +598,18 @@ pub fn create_import_namespace_decl<'a>(
 #[inline]
 pub fn create_unary_expr<'a>(b: &AstBuilder<'a>, unary: &UnaryExpression<'a>) -> Expression<'a> {
   Expression::UnaryExpression(arena_box(b, clone_keep(unary, b.allocator())))
+}
+
+/// SWC's `Expr::Invalid { span }`: a placeholder that names a source range and matches no
+/// authored node. oxc has no invalid expression, so it is an empty sequence expression.
+pub fn create_invalid_expr<'a>(b: &AstBuilder<'a>, span: Span) -> Expression<'a> {
+  Expression::SequenceExpression(arena_box(
+    b,
+    SequenceExpression::new(span, ArenaVec::new_in(b), b),
+  ))
+}
+
+/// Whether `expr` is a [`create_invalid_expr`] placeholder.
+pub fn is_invalid_expr(expr: &Expression<'_>) -> bool {
+  matches!(expr, Expression::SequenceExpression(sequence) if sequence.expressions.is_empty())
 }
