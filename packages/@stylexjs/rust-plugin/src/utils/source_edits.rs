@@ -42,7 +42,7 @@ impl Node for Decl {}
 impl Node for JSXAttrOrSpread {}
 use swc_core::ecma::visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 
-#[cfg(test)]
+#[cfg(all(test, feature = "frontend-swc"))]
 #[path = "source_postflight_tests.rs"]
 mod source_postflight_tests;
 

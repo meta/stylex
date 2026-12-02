@@ -1,6 +1,6 @@
 //! Typed changed-region rendering; source is reused only for exactly paired subtrees.
 
-#[cfg(test)]
+#[cfg(all(test, feature = "frontend-swc"))]
 mod tests {
     use super::*;
     #[test]

@@ -1287,7 +1287,7 @@ impl TypedPlanner<'_> {
         })
     }
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "frontend-swc"))]
 mod tests {
     use super::*;
     use crate::utils::parser::{parse_expr, parse_module};

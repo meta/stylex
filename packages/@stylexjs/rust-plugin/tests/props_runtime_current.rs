@@ -1,9 +1,10 @@
 use stylex_swc_plugin::{RuntimeInjectionOption, StyleXTransformOptions, TransformOutput};
+#[cfg(feature = "frontend-swc")]
+use swc_core::ecma::parser::{lexer::Lexer, EsSyntax, Parser, StringInput, Syntax};
 use swc_core::{
     common::{sync::Lrc, FileName, SourceMap},
     ecma::{
         ast::*,
-        parser::{lexer::Lexer, EsSyntax, Parser, StringInput, Syntax},
         visit::{Visit, VisitWith},
     },
 };
@@ -23,6 +24,28 @@ fn transform_source(
 fn transform(source: &str) -> TransformOutput {
     current_babel::transform(source, "fixture.js", &StyleXTransformOptions::default())
 }
+/// Reads generated code back with the oxc front end when SWC's parser is not
+/// built.
+#[cfg(not(feature = "frontend-swc"))]
+fn module(code: &str) -> Module {
+    let cm = Lrc::new(SourceMap::default());
+    let file = cm.new_source_file(
+        FileName::Custom("output.js".to_owned()).into(),
+        code.to_owned(),
+    );
+    let comments = swc_core::common::comments::SingleThreadedComments::default();
+    stylex_frontend_oxc::parse_module(
+        &file,
+        &comments,
+        stylex_frontend_oxc::Dialect::JavaScript,
+        stylex_frontend_oxc::SourceType::Module,
+        None,
+    )
+    .expect("valid generated program")
+    .0
+}
+
+#[cfg(feature = "frontend-swc")]
 fn module(code: &str) -> Module {
     let cm = Lrc::new(SourceMap::default());
     let file = cm.new_source_file(

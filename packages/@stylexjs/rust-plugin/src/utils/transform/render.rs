@@ -60,6 +60,6 @@ pub(super) fn compose_input_source_map(
     Ok(output)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "frontend-swc"))]
 #[path = "render_tests.rs"]
 mod tests;
