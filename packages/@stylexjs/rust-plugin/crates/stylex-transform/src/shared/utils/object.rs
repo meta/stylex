@@ -3,8 +3,11 @@ use std::borrow::Cow;
 use indexmap::IndexMap;
 
 use stylex_macros::stylex_panic;
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{Expression as Expr, ObjectProperty as KeyValueProp},
+};
 use stylex_structures::pre_rule_value::PreRuleValue;
-use swc_core::ecma::ast::{Expr, KeyValueProp};
 
 use crate::shared::utils::core::flat_map_expanded_shorthands::flat_map_expanded_shorthands;
 use stylex_ast::ast::convertors::{convert_key_value_to_str, get_key_values_from_object};
@@ -13,13 +16,13 @@ use stylex_structures::{order_pair::OrderPair, pair::Pair, raw_value::TRawValue}
 
 use super::css::common::transform_value_cached;
 
-pub(crate) fn obj_entries(obj: &Expr) -> Vec<KeyValueProp> {
-  let object = match obj.as_object() {
-    Some(o) => o,
-    None => stylex_panic!("Object expected"),
+pub(crate) fn obj_entries<'a>(b: &AstBuilder<'a>, obj: &Expr<'a>) -> Vec<&'a KeyValueProp<'a>> {
+  let object = match obj {
+    Expr::ObjectExpression(o) => o,
+    _ => stylex_panic!("Object expected"),
   };
 
-  get_key_values_from_object(object)
+  get_key_values_from_object(b, object)
 }
 
 pub(crate) fn obj_from_entries(entries: &[OrderPair]) -> IndexMap<String, TRawValue> {
@@ -42,7 +45,7 @@ pub(crate) fn obj_from_entries(entries: &[OrderPair]) -> IndexMap<String, TRawVa
 /// Keys are dashified first, so the dashed name decides the unit suffix.
 pub(crate) fn obj_map_keys_and_transform_values(
   entries: &IndexMap<String, TRawValue>,
-  state: &mut StateManager,
+  state: &mut StateManager<'_>,
   mapper: impl Fn(&str) -> String,
 ) -> Vec<Pair> {
   let mut map: IndexMap<String, String> = IndexMap::with_capacity(entries.len());
@@ -64,7 +67,7 @@ pub(crate) fn obj_map_keys_and_transform_values(
 /// keyframes and view-transition classes.
 pub(crate) fn obj_transform_values_then_map_keys(
   entries: &IndexMap<String, TRawValue>,
-  state: &mut StateManager,
+  state: &mut StateManager<'_>,
   mapper: impl Fn(&str) -> String,
 ) -> Vec<Pair> {
   let mut map: IndexMap<String, String> = IndexMap::with_capacity(entries.len());
@@ -78,17 +81,18 @@ pub(crate) fn obj_transform_values_then_map_keys(
     .collect()
 }
 
-pub(crate) fn preprocess_object_properties(
-  style: &Expr,
-  state: &mut StateManager,
+pub(crate) fn preprocess_object_properties<'a>(
+  style: &Expr<'a>,
+  state: &mut StateManager<'a>,
 ) -> IndexMap<String, TRawValue> {
-  let res: Vec<OrderPair> = obj_entries(style)
+  let b = &AstBuilder::new(state.allocator());
+  let res: Vec<OrderPair> = obj_entries(b, style)
     .iter()
     .flat_map(|pair| {
       let key = convert_key_value_to_str(pair);
 
       flat_map_expanded_shorthands(
-        (Cow::Owned(key), PreRuleValue::Expr(*pair.value.clone())),
+        (Cow::Owned(key), PreRuleValue::Expr(&pair.value)),
         &state.options,
       )
       .into_iter()

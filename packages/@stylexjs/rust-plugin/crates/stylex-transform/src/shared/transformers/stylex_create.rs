@@ -28,12 +28,12 @@ use stylex_state::{
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
 use stylex_utils::hash::create_short_hash;
 
-pub(crate) fn stylex_create_set(
-  namespaces: &EvaluateResultValue,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  functions: &FunctionMap,
-) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
+pub(crate) fn stylex_create_set<'a>(
+  namespaces: &EvaluateResultValue<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  functions: &FunctionMap<'a>,
+) -> (StylesObjectMap<'a>, InjectableStylesMap, ClassPathsMap) {
   let namespaces = match namespaces.as_map() {
     Some(map) => map,
     None => stylex_panic!("{}", VALUES_MUST_BE_OBJECT),
@@ -82,7 +82,7 @@ pub(crate) fn stylex_create_set(
       })
       .collect::<Vec<(String, CompiledResult)>>();
 
-    let mut namespace_obj: FlatCompiledStyles =
+    let mut namespace_obj: FlatCompiledStyles<'a> =
       IndexMap::with_capacity(compiled_namespace_tuples.len() + 1);
     let mut class_paths_in_namespace: ClassPathsInNamespace =
       IndexMap::with_capacity(compiled_namespace_tuples.len());
@@ -132,7 +132,7 @@ pub(crate) fn stylex_create_set(
     }
 
     let resolved_namespace_name =
-      match convert_expr_to_str(namespace_name, traversal_state, functions) {
+      match convert_expr_to_str(namespace_name.expr, traversal_state, functions) {
         Some(s) => s,
         None => stylex_panic!("{}", EXPRESSION_IS_NOT_A_STRING),
       };

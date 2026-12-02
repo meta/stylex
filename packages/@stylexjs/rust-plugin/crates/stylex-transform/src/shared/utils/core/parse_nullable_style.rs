@@ -3,8 +3,9 @@ use std::rc::Rc;
 
 use indexmap::IndexMap;
 use stylex_ast::ast::convertors::{convert_lit_to_string, is_js_undefined, normalize_expr};
+use stylex_ast::ast::views::{MemberProp, member_prop};
 use stylex_macros::stylex_unimplemented;
-use swc_core::ecma::ast::{Expr, Lit, MemberProp, ObjectLit};
+use stylex_oxc_ast::ast::{ArrayExpression, Expression as Expr, ObjectExpression as ObjectLit};
 
 use stylex_evaluator::evaluate::evaluate_with_functions;
 
@@ -20,28 +21,51 @@ use stylex_state::{
 /// What one `stylex.props`-family argument was read as: a compiled style, an authored null, or
 /// something left to the runtime.
 #[derive(Debug, PartialEq, Clone)]
-pub(crate) enum StyleObject {
+pub(crate) enum StyleObject<'a> {
   /// A compiled style, shared with the state or owned by this merge.
-  Style(Rc<FlatCompiledStyles>),
+  Style(Rc<FlatCompiledStyles<'a>>),
   Nullable,
   Other,
 }
 
-impl StyleObject {
+impl<'a> StyleObject<'a> {
   /// Wraps a state-held or freshly built style.
   #[inline]
-  pub(crate) fn style(style: impl Into<Rc<FlatCompiledStyles>>) -> Self {
+  pub(crate) fn style(style: impl Into<Rc<FlatCompiledStyles<'a>>>) -> Self {
     StyleObject::Style(style.into())
   }
 }
 
-#[derive(Debug, PartialEq, Clone)]
-pub(crate) enum ResolvedArg {
-  StyleObject(StyleObject),
-  ConditionalStyle(Expr, Option<StyleObject>, Option<StyleObject>),
+/// The test of a conditional style is an arena node owned by no tree; it compares as SWC's
+/// derived `PartialEq` did (spans and contexts included).
+#[derive(Debug, Clone)]
+pub(crate) enum ResolvedArg<'a> {
+  StyleObject(StyleObject<'a>),
+  ConditionalStyle(
+    &'a Expr<'a>,
+    Option<StyleObject<'a>>,
+    Option<StyleObject<'a>>,
+  ),
 }
 
-impl ResolvedArg {
+impl PartialEq for ResolvedArg<'_> {
+  fn eq(&self, other: &Self) -> bool {
+    match (self, other) {
+      (ResolvedArg::StyleObject(left), ResolvedArg::StyleObject(right)) => left == right,
+      (
+        ResolvedArg::ConditionalStyle(left, left_primary, left_fallback),
+        ResolvedArg::ConditionalStyle(right, right_primary, right_fallback),
+      ) => {
+        stylex_utils::hash::expr_eq(left, right)
+          && left_primary == right_primary
+          && left_fallback == right_fallback
+      },
+      _ => false,
+    }
+  }
+}
+
+impl<'a> ResolvedArg<'a> {
   /// Creates a `ResolvedArg::StyleObject`.
   ///
   /// # Example
@@ -49,7 +73,7 @@ impl ResolvedArg {
   /// let arg = ResolvedArg::style_object(StyleObject::style(...));
   /// ```
   #[inline]
-  pub(crate) fn style_object(style_obj: StyleObject) -> Self {
+  pub(crate) fn style_object(style_obj: StyleObject<'a>) -> Self {
     ResolvedArg::StyleObject(style_obj)
   }
 
@@ -61,60 +85,63 @@ impl ResolvedArg {
   /// ```
   #[inline]
   pub(crate) fn conditional(
-    test: Expr,
-    primary: Option<StyleObject>,
-    fallback: Option<StyleObject>,
+    test: &'a Expr<'a>,
+    primary: Option<StyleObject<'a>>,
+    fallback: Option<StyleObject<'a>>,
   ) -> Self {
     ResolvedArg::ConditionalStyle(test, primary, fallback)
   }
 }
 
-pub(crate) fn parse_nullable_style(
-  path: &Expr,
-  state: &mut StateManager,
-  evaluate_path_fn_config: &Rc<FunctionMap>,
-) -> StyleObject {
+pub(crate) fn parse_nullable_style<'a>(
+  path: &Expr<'a>,
+  state: &mut StateManager<'a>,
+  evaluate_path_fn_config: &Rc<FunctionMap<'a>>,
+) -> StyleObject<'a> {
   // Read through parentheses: `stylex.props((styles.root))`.
   let path = normalize_expr(path);
 
   // Calls (`_temp.color(c)`, `styles.opacity(1)`) always bail out to the runtime.
-  if path.is_call() {
+  if matches!(path, Expr::CallExpression(_)) {
     return StyleObject::Other;
   }
 
   let result = match path {
-    Expr::Lit(lit) => {
-      if let Lit::Null(_) = lit {
-        StyleObject::Nullable
-      } else {
-        StyleObject::Other
-      }
-    },
-    Expr::Ident(ident) => {
+    Expr::NullLiteral(_) => StyleObject::Nullable,
+    Expr::Identifier(ident) => {
       if is_js_undefined(ident) {
         StyleObject::Nullable
       } else {
         StyleObject::Other
       }
     },
-    Expr::Member(member) => {
+    Expr::StaticMemberExpression(_)
+    | Expr::ComputedMemberExpression(_)
+    | Expr::PrivateFieldExpression(_)
+      if !matches!(
+        path.as_member_expression().map(|member| member.object()),
+        Some(Expr::Super(_))
+      ) =>
+    {
+      let member = path.as_member_expression().expect("a member expression");
       let mut namespaces: Option<&StylesObjectMap> = None;
       let mut obj_name: Option<&str> = None;
       let mut prop_name: Option<Cow<'_, str>> = None;
 
-      if let Some(obj_ident) = normalize_expr(&member.obj).as_ident()
-        && let Some(style_var_namespaces) = state.style_var_namespaces(obj_ident)
+      if let Expr::Identifier(obj_ident) = normalize_expr(member.object())
+        && let Some(style_var_namespaces) = state.style_var_namespaces(&**obj_ident)
       {
-        match &member.prop {
+        match member_prop(member) {
           MemberProp::Ident(prop_ident) => {
             namespaces = Some(style_var_namespaces);
-            obj_name = Some(obj_ident.sym.as_str());
-            prop_name = Some(Cow::Borrowed(prop_ident.sym.as_str()));
+            obj_name = Some(obj_ident.name.as_str());
+            prop_name = Some(Cow::Borrowed(prop_ident.name.as_str()));
           },
           MemberProp::Computed(computed) => {
-            if let Some(lit) = normalize_expr(&computed.expr).as_lit() {
+            let lit = normalize_expr(computed);
+            if is_lit(lit) {
               namespaces = Some(style_var_namespaces);
-              obj_name = Some(obj_ident.sym.as_str());
+              obj_name = Some(obj_ident.name.as_str());
               prop_name = convert_lit_to_string(lit).map(Cow::Owned);
             }
           },
@@ -153,7 +180,7 @@ pub(crate) fn parse_nullable_style(
     if parsed_obj.confident
       && let Some(result) = parsed_obj.value.as_ref()
     {
-      let mut compiled_styles: IndexMap<String, Rc<FlatCompiledStylesValue>> = IndexMap::new();
+      let mut compiled_styles: IndexMap<String, Rc<FlatCompiledStylesValue<'a>>> = IndexMap::new();
 
       if let Some(value) = parse_compiled_styles(&mut compiled_styles, result, state) {
         return value;
@@ -164,11 +191,11 @@ pub(crate) fn parse_nullable_style(
   result
 }
 
-fn parse_compiled_styles(
-  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
-  result: &EvaluateResultValue,
-  state: &StateManager,
-) -> Option<StyleObject> {
+fn parse_compiled_styles<'a>(
+  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue<'a>>>,
+  result: &EvaluateResultValue<'a>,
+  state: &StateManager<'a>,
+) -> Option<StyleObject<'a>> {
   if matches!(result, EvaluateResultValue::ThemeRef(_)) {
     return Some(StyleObject::Other);
   }
@@ -188,11 +215,11 @@ fn parse_compiled_styles(
     Err(error) => stylex_macros::stylex_panic!("{}", error.message),
   };
   match normalize_expr(&value) {
-    Expr::Object(_) => {
+    Expr::ObjectExpression(_) => {
       parse_nullable_object(compiled_styles, &value);
       Some(StyleObject::style(std::mem::take(compiled_styles)))
     },
-    Expr::Array(array) => {
+    Expr::ArrayExpression(array) => {
       read_array(compiled_styles, array);
       if compiled_styles.is_empty() {
         Some(StyleObject::Other)
@@ -204,19 +231,22 @@ fn parse_compiled_styles(
   }
 }
 /// Flattens materialized data once in authored order; null slots stay nullable.
-fn read_array(
-  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
-  array: &swc_core::ecma::ast::ArrayLit,
+fn read_array<'a>(
+  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue<'a>>>,
+  array: &ArrayExpression<'a>,
 ) {
-  for element in &array.elems {
-    let Some(element) = element else {
-      continue;
+  for element in &array.elements {
+    // A hole (SWC's `None`) is skipped; a spread is read by its argument, as SWC read `expr`.
+    let element = match element {
+      stylex_oxc_ast::ast::ArrayExpressionElement::Elision(_) => continue,
+      stylex_oxc_ast::ast::ArrayExpressionElement::SpreadElement(spread) => &spread.argument,
+      element => element.to_expression(),
     };
-    match normalize_expr(&element.expr) {
-      Expr::Object(_) => parse_nullable_object(compiled_styles, &element.expr),
-      Expr::Array(array) => read_array(compiled_styles, array),
-      Expr::Lit(Lit::Null(_)) => {},
-      Expr::Ident(id) if is_js_undefined(id) => {},
+    match normalize_expr(element) {
+      Expr::ObjectExpression(_) => parse_nullable_object(compiled_styles, element),
+      Expr::ArrayExpression(array) => read_array(compiled_styles, array),
+      Expr::NullLiteral(_) => {},
+      Expr::Identifier(id) if is_js_undefined(id) => {},
       _ => {
         stylex_unimplemented!("Encountered an element of a style list the compiler cannot read.")
       },
@@ -224,12 +254,12 @@ fn read_array(
   }
 }
 
-fn parse_nullable_object(
-  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
-  expr: &Expr,
+fn parse_nullable_object<'a>(
+  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue<'a>>>,
+  expr: &Expr<'a>,
 ) {
   match expr {
-    Expr::Object(object) => {
+    Expr::ObjectExpression(object) => {
       for (key, value) in declarations_of(object) {
         compiled_styles.insert(key, value);
       }
@@ -242,14 +272,16 @@ fn parse_nullable_object(
 
 /// Every declaration one style argument makes: own names (last write wins), then inherited
 /// prototype names it doesn't shadow.
-fn declarations_of(object: &ObjectLit) -> IndexMap<String, Rc<FlatCompiledStylesValue>> {
-  let mut declarations: IndexMap<String, Rc<FlatCompiledStylesValue>> =
-    IndexMap::with_capacity(object.props.len());
+fn declarations_of<'a>(
+  object: &ObjectLit<'a>,
+) -> IndexMap<String, Rc<FlatCompiledStylesValue<'a>>> {
+  let mut declarations: IndexMap<String, Rc<FlatCompiledStylesValue<'a>>> =
+    IndexMap::with_capacity(object.properties.len());
   let mut prototype = read_declarations(&mut declarations, object);
 
   while let Some(object) = prototype {
-    let mut inherited: IndexMap<String, Rc<FlatCompiledStylesValue>> =
-      IndexMap::with_capacity(object.props.len());
+    let mut inherited: IndexMap<String, Rc<FlatCompiledStylesValue<'a>>> =
+      IndexMap::with_capacity(object.properties.len());
 
     prototype = read_declarations(&mut inherited, object);
 
@@ -259,6 +291,19 @@ fn declarations_of(object: &ObjectLit) -> IndexMap<String, Rc<FlatCompiledStyles
   }
 
   declarations
+}
+
+/// SWC's `Expr::Lit`.
+fn is_lit(expr: &Expr<'_>) -> bool {
+  matches!(
+    expr,
+    Expr::StringLiteral(_)
+      | Expr::NumericLiteral(_)
+      | Expr::BigIntLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::NullLiteral(_)
+      | Expr::RegExpLiteral(_)
+  )
 }
 
 #[cfg(test)]

@@ -6,10 +6,10 @@ use stylex_ast::ast::factories::{
 };
 use stylex_constants::constants::common::{COMPILED_KEY, VAR_GROUP_HASH_KEY};
 use stylex_macros::stylex_unreachable;
+use stylex_oxc_ast::{AstBuilder, ast::Expression as Expr};
 use stylex_structures::nested::SEPARATOR;
-use swc_core::ecma::ast::Expr;
 
-use crate::shared::utils::core::js_to_ast::compiled_value_to_ast;
+use crate::{ast_ext::BuilderExt, shared::utils::core::js_to_ast::compiled_value_to_ast};
 
 use stylex_state::{
   evaluate_result_value::EvaluateResultValue, flat_compiled_styles_value::FlatCompiledStylesValue,
@@ -17,14 +17,14 @@ use stylex_state::{
 };
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum UnflattenedCompiledStylesValue {
-  Leaf(Rc<FlatCompiledStylesValue>),
-  Object(IndexMap<String, UnflattenedCompiledStylesValue>),
+pub(crate) enum UnflattenedCompiledStylesValue<'a> {
+  Leaf(Rc<FlatCompiledStylesValue<'a>>),
+  Object(IndexMap<String, UnflattenedCompiledStylesValue<'a>>),
 }
 
-pub(crate) fn unflatten_object(
-  flat_obj: &FlatCompiledStyles,
-) -> IndexMap<String, UnflattenedCompiledStylesValue> {
+pub(crate) fn unflatten_object<'a>(
+  flat_obj: &FlatCompiledStyles<'a>,
+) -> IndexMap<String, UnflattenedCompiledStylesValue<'a>> {
   let mut result = IndexMap::new();
 
   for (key, value) in flat_obj {
@@ -62,40 +62,54 @@ pub(crate) fn unflatten_object(
   result
 }
 
-pub(crate) fn expr_map_to_evaluate_result(map: IndexMap<String, Expr>) -> EvaluateResultValue {
-  EvaluateResultValue::Expr(create_object_expression(
-    map
-      .into_iter()
-      .map(|(key, value)| create_key_value_prop(&key, value))
-      .collect(),
-  ))
+pub(crate) fn expr_map_to_evaluate_result<'a>(
+  b: &AstBuilder<'a>,
+  map: IndexMap<String, Expr<'a>>,
+) -> EvaluateResultValue<'a> {
+  EvaluateResultValue::Expr(
+    b.arena().alloc(create_object_expression(
+      b,
+      map
+        .into_iter()
+        .map(|(key, value)| create_key_value_prop(b, &key, value))
+        .collect(),
+    )),
+  )
 }
 
-pub(crate) fn string_map_to_evaluate_result(map: IndexMap<String, String>) -> EvaluateResultValue {
-  EvaluateResultValue::Expr(create_object_expression(
-    map
-      .into_iter()
-      .map(|(key, value)| create_string_key_value_prop(&key, &value))
-      .collect(),
-  ))
+pub(crate) fn string_map_to_evaluate_result<'a>(
+  b: &AstBuilder<'a>,
+  map: IndexMap<String, String>,
+) -> EvaluateResultValue<'a> {
+  EvaluateResultValue::Expr(
+    b.arena().alloc(create_object_expression(
+      b,
+      map
+        .into_iter()
+        .map(|(key, value)| create_string_key_value_prop(b, &key, &value))
+        .collect(),
+    )),
+  )
 }
 
-pub(crate) fn convert_unflattened_object_to_ast(
-  obj: &IndexMap<String, UnflattenedCompiledStylesValue>,
-) -> Expr {
+pub(crate) fn convert_unflattened_object_to_ast<'a>(
+  b: &AstBuilder<'a>,
+  obj: &IndexMap<String, UnflattenedCompiledStylesValue<'a>>,
+) -> Expr<'a> {
   create_object_expression(
+    b,
     obj
       .iter()
-      .map(|(key, value)| create_key_value_prop(key, unflattened_value_to_ast(value)))
+      .map(|(key, value)| create_key_value_prop(b, key, unflattened_value_to_ast(b, value)))
       .collect(),
   )
 }
 
 /// The object `value` holds; the caller guarantees it is an object.
 #[cfg_attr(coverage_nightly, coverage(off))]
-fn object_under(
-  value: &mut UnflattenedCompiledStylesValue,
-) -> &mut IndexMap<String, UnflattenedCompiledStylesValue> {
+fn object_under<'b, 'a>(
+  value: &'b mut UnflattenedCompiledStylesValue<'a>,
+) -> &'b mut IndexMap<String, UnflattenedCompiledStylesValue<'a>> {
   match value {
     UnflattenedCompiledStylesValue::Object(map) => map,
     UnflattenedCompiledStylesValue::Leaf(_) => {
@@ -105,10 +119,13 @@ fn object_under(
 }
 
 /// The expression one unflattened value is written back as.
-fn unflattened_value_to_ast(value: &UnflattenedCompiledStylesValue) -> Expr {
+fn unflattened_value_to_ast<'a>(
+  b: &AstBuilder<'a>,
+  value: &UnflattenedCompiledStylesValue<'a>,
+) -> Expr<'a> {
   match value {
-    UnflattenedCompiledStylesValue::Object(map) => convert_unflattened_object_to_ast(map),
-    UnflattenedCompiledStylesValue::Leaf(value) => compiled_value_to_ast(value),
+    UnflattenedCompiledStylesValue::Object(map) => convert_unflattened_object_to_ast(b, map),
+    UnflattenedCompiledStylesValue::Leaf(value) => compiled_value_to_ast(b, value),
   }
 }
 

@@ -17,12 +17,12 @@ use stylex_utils::{
 
 /// Compiles a resolved property/value pair into its class name and injected rule.
 /// `None` when the *transformed* value is blank (e.g. `color:`); a blank `content` becomes `""`.
-pub(crate) fn convert_style_to_class_name(
-  obj_entry: (&str, &PreRuleValue),
+pub(crate) fn convert_style_to_class_name<'a>(
+  obj_entry: (&str, &PreRuleValue<'a>),
   pseudos: &mut [String],
   at_rules: &mut [String],
   const_rules: &mut [String],
-  state: &mut StateManager,
+  state: &mut StateManager<'a>,
 ) -> Option<(RuleKey, ClassName, InjectableStyle)> {
   let (key, raw_value) = obj_entry;
 

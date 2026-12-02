@@ -1,5 +1,5 @@
 [package]
-description = "The SWC visitor that finds every StyleX call and rewrites the module it is given"
+description = "The oxc visitor that finds every StyleX call and rewrites the program it is given"
 edition.workspace = true
 license.workspace = true
 name = "stylex_transform"
@@ -11,10 +11,6 @@ version.workspace = true
 [lib]
 crate-type = ["rlib"]
 doctest = false
-
-[features]
-# `StyleXTransformBuilder::into_pass`, the test pass that runs SWC's resolver.
-swc = ["swc_core/ecma_transforms"]
 
 [dependencies]
 indexmap.workspace = true
@@ -42,12 +38,10 @@ stylex_structures = { path = "../stylex-structures" }
 stylex_styleq = { path = "../stylex-styleq" }
 stylex_types = { path = "../stylex-types" }
 stylex_utils = { path = "../stylex-utils" }
-swc_core = { workspace = true, features = ["common", "ecma_utils"] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
 
 [dev-dependencies]
-swc_ecma_parser = { workspace = true, features = ["verify"] }
-stylex_diagnostics = { path = "../stylex-diagnostics", features = ["swc"] }
-stylex_transform = { path = ".", features = ["swc"] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
 criterion.workspace = true
 # The test binary prepares itself before any case runs, and prints what it logs.
 # Both belong to the suite, as they do in every other crate here.
@@ -55,30 +49,8 @@ ctor.workspace = true
 insta = { workspace = true, features = ["yaml"] }
 pretty_env_logger.workspace = true
 # One test helper reads the language's truthiness table, which the coercion
-# crate owns. Nothing else here needs the crate, and the engine-fold bench that
-# was the other reason left with the evaluator.
+# crate owns.
 stylex_js = { path = "../stylex-js" }
-swc_core = { workspace = true, features = [
-  "ecma_parser",
-  "ecma_utils",
-  "testing_transform",
-] }
-# The shipped `.node` runs mimalloc on every published target, so a bench that
-# does not link this measures the system allocator, and a change that reduces
-# allocation reads larger there than it does in production. Rust links a
-# dev-dependency only where a target names it, so each bench in this crate
-# writes `use swc_malloc as _;`.
-swc_malloc.workspace = true
-testing.workspace = true
-# Only the Babel-reference test prints with it. Its `node` feature (napi
-# bindings) is for SWC's own Node addon: enabled here, it linked napi into
-# every build of this crate and of the compiler's cdylib, whose undefined
-# napi symbols macOS refuses without the addon's link flags.
-swc_compiler_base.workspace = true
-
-
-
-
 
 [lints]
 workspace = true

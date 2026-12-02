@@ -1,31 +1,22 @@
-use swc_core::{
-  common::{comments::Comments, util::take::Take},
-  ecma::{
-    ast::{Decl, Stmt},
-    utils::IsDirective,
-    visit::VisitMutWith,
-  },
-};
+use stylex_oxc_ast::{ast::Statement, visit::walk_mut};
 
 use crate::StyleXTransform;
 use stylex_enums::core::TransformationCycle;
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn visit_mut_stmt_impl(&mut self, stmt: &mut Stmt) {
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn visit_mut_stmt_impl(&mut self, stmt: &mut Statement<'a>) {
     if self.state.cycle == TransformationCycle::Finalize {
-      stmt.visit_mut_children_with(self);
+      walk_mut::walk_statement(self, stmt);
 
-      if let Some(Stmt::Decl(Decl::Var(var))) = stmt.as_ref()
-        && var.decls.is_empty()
+      if let Statement::VariableDeclaration(var) = stmt
+        && var.declarations.is_empty()
       {
-        // A variable declaration without declarators is invalid; replace it with `Stmt::Empty`.
-        stmt.take();
+        // A variable declaration without declarators is invalid; replace it with an empty
+        // statement.
+        *stmt = Statement::new_empty_statement(stylex_oxc_ast::DUMMY_SP, self.state.builder());
       }
     } else {
-      stmt.visit_mut_children_with(self);
+      walk_mut::walk_statement(self, stmt);
     }
   }
 }

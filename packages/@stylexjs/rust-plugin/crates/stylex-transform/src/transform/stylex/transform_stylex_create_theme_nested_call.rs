@@ -6,9 +6,9 @@ use stylex_constants::constants::{
   messages::{ONLY_OVERRIDE_DEFINE_VARS_NESTED, non_static_value},
 };
 use stylex_macros::stylex_panic;
-use swc_core::{
-  common::comments::Comments,
-  ecma::ast::{CallExpr, Expr},
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{CallExpression as CallExpr, Expression as Expr},
 };
 
 use crate::{
@@ -37,14 +37,11 @@ use stylex_state::{
   evaluate_result_value::EvaluateResultValue, functions::FunctionMap, state_manager::ImportKind,
 };
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
+impl<'a> StyleXTransform<'a> {
   pub(crate) fn transform_stylex_create_theme_nested_call(
     &mut self,
-    call: &CallExpr,
-  ) -> Option<Expr> {
+    call: &CallExpr<'a>,
+  ) -> Option<Expr<'a>> {
     if !is_call_to(
       call,
       &self.state,
@@ -73,8 +70,8 @@ where
       stylex_panic!(
         "{}",
         build_code_frame_error(
-          &Expr::Call(call.clone()),
-          &refusal_site(evaluated_arg1.deopt.as_ref(), first_arg),
+          &self.call_as_expr(call),
+          refusal_site(evaluated_arg1.deopt, first_arg),
           &non_static_value(STYLEX_UNSTABLE_CREATE_THEME_NESTED),
           &mut self.state,
         )
@@ -85,12 +82,12 @@ where
       variables
     } else {
       match stylex_evaluator::evaluate::materialize_result(&variables, &self.state) {
-        Ok(Some(expression)) => EvaluateResultValue::Expr(expression),
+        Ok(Some(expression)) => EvaluateResultValue::Expr(self.state.allocator().alloc(expression)),
         Ok(None) => stylex_panic!(
           "{}",
           build_code_frame_error(
-            &Expr::Call(call.clone()),
-            &Expr::Call(call.clone()),
+            &self.call_as_expr(call),
+            &self.call_as_expr(call),
             ONLY_OVERRIDE_DEFINE_VARS_NESTED,
             &mut self.state,
           )
@@ -98,7 +95,8 @@ where
         Err(error) => stylex_panic!("{}", error),
       }
     };
-    reported_at(call.span, || validate_nested_theme_variables(&variables));
+    let b = &AstBuilder::new(self.state.allocator());
+    reported_at(call.span, || validate_nested_theme_variables(b, &variables));
 
     let function_map = Rc::new(build_eval_config(&mut self.state));
     let evaluated_arg2 = evaluate_with_functions(second_arg, &mut self.state, function_map);
@@ -129,7 +127,8 @@ where
         convert_theme_to_dev_styles(&var_name, &overrides_obj, self.state.get_filename());
     }
 
-    let result_ast = convert_values_to_ast(&overrides_obj);
+    let result_ast =
+      convert_values_to_ast(&AstBuilder::new(self.state.allocator()), &overrides_obj);
 
     let injected_styles = self.state.take_nested_rules_before(injected_styles);
 
@@ -141,7 +140,7 @@ where
   }
 }
 
-fn validate_nested_theme_variables(value: &EvaluateResultValue) {
+fn validate_nested_theme_variables<'a>(b: &AstBuilder<'a>, value: &EvaluateResultValue<'a>) {
   match value {
     EvaluateResultValue::ThemeRef(theme_ref) => {
       let mut theme_ref = theme_ref.clone();
@@ -151,25 +150,24 @@ fn validate_nested_theme_variables(value: &EvaluateResultValue) {
       // `createTheme`.
       or_refuse_nameless_group(value.as_css_var());
     },
-    _ => validate_nested_theme_variables_object(value),
+    _ => validate_nested_theme_variables_object(b, value),
   }
 }
 
-fn validate_nested_theme_variables_object(value: &EvaluateResultValue) {
-  let Some(key_values) = value
-    .as_expr()
-    .and_then(|expr| expr.as_object())
-    .map(stylex_ast::ast::convertors::get_key_values_from_object)
-  else {
+fn validate_nested_theme_variables_object<'a>(b: &AstBuilder<'a>, value: &EvaluateResultValue<'a>) {
+  let key_values = match value.as_expr() {
+    Some(Expr::ObjectExpression(object)) => Some(
+      stylex_ast::ast::convertors::get_key_values_from_object(b, object),
+    ),
+    _ => None,
+  };
+  let Some(key_values) = key_values else {
     stylex_panic!("{}", ONLY_OVERRIDE_DEFINE_VARS_NESTED)
   };
 
   let has_var_group_hash = key_values.into_iter().any(|key_value| {
-    stylex_ast::ast::convertors::key_value_name(&key_value) == VAR_GROUP_HASH_KEY
-      && key_value
-        .value
-        .as_lit()
-        .and_then(stylex_ast::ast::convertors::convert_lit_to_string)
+    stylex_ast::ast::convertors::key_value_name(key_value) == VAR_GROUP_HASH_KEY
+      && stylex_ast::ast::convertors::convert_lit_to_string(&key_value.value)
         .filter(|value| !value.is_empty())
         .is_some()
   });

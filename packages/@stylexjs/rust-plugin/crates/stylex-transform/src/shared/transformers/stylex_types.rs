@@ -3,9 +3,9 @@ use phf::phf_map;
 use std::rc::Rc;
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
 use stylex_macros::stylex_panic;
+use stylex_oxc_ast::{AstBuilder, allocator::GetAllocator, ast::Expression as Expr};
 use stylex_state::functions::{FunctionConfig, FunctionType};
 use stylex_structures::base_css_type::BaseCSSType;
-use swc_core::ecma::ast::Expr;
 
 pub trait HasBase {
   fn new(value: ValueWithDefault) -> Self
@@ -335,85 +335,88 @@ impl From<Url> for BaseCSSType {
   }
 }
 
-fn angle(value: ValueWithDefault) -> Expr {
+fn angle<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = Angle::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn color(value: ValueWithDefault) -> Expr {
+fn color<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = Color::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn image(value: ValueWithDefault) -> Expr {
+fn image<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = Image::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn integer(value: ValueWithDefault) -> Expr {
+fn integer<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = Integer::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn length(value: ValueWithDefault) -> Expr {
+fn length<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = Length::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn length_percentage(value: ValueWithDefault) -> Expr {
+fn length_percentage<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = LengthPercentage::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn num(value: ValueWithDefault) -> Expr {
+fn num<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = Num::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn resolution(value: ValueWithDefault) -> Expr {
+fn resolution<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = Resolution::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn percentage(value: ValueWithDefault) -> Expr {
+fn percentage<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = Percentage::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn time(value: ValueWithDefault) -> Expr {
+fn time<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = Time::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn transform_function(value: ValueWithDefault) -> Expr {
+fn transform_function<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = TransformFunction::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn transform_list(value: ValueWithDefault) -> Expr {
+fn transform_list<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = TransformList::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-fn url(value: ValueWithDefault) -> Expr {
+fn url<'a>(value: ValueWithDefault, b: &AstBuilder<'a>) -> Expr<'a> {
   let base_css_type: BaseCSSType = Url::new(value).into();
 
-  base_css_type.into()
+  base_css_type.to_expr(b)
 }
 
-pub(crate) static FN_MAP: phf::Map<&'static str, fn(value: ValueWithDefault) -> Expr> = phf_map! {
+/// A type function, building its node in the arena the builder names.
+pub(crate) type TypeFn = for<'a> fn(ValueWithDefault, &AstBuilder<'a>) -> Expr<'a>;
+
+pub(crate) static FN_MAP: phf::Map<&'static str, TypeFn> = phf_map! {
   "angle" => angle,
   "color" => color,
   "image" => image,
@@ -430,15 +433,15 @@ pub(crate) static FN_MAP: phf::Map<&'static str, fn(value: ValueWithDefault) -> 
 
 };
 
-pub(crate) fn get_types_fn() -> FunctionConfig {
+pub(crate) fn get_types_fn<'a>() -> FunctionConfig<'a> {
   FunctionConfig {
     fn_ptr: FunctionType::StylexFnsFactory(
-      |prop_name| -> Rc<dyn Fn(ValueWithDefault) -> Expr + 'static> {
-        Rc::new(
-          *FN_MAP
-            .get(prop_name.as_str())
-            .unwrap_or_else(|| stylex_panic!(r#"Function "{}" not found"#, prop_name)),
-        )
+      |prop_name, builder| -> Rc<dyn Fn(ValueWithDefault) -> Expr<'a> + 'a> {
+        let type_fn = *FN_MAP
+          .get(prop_name.as_str())
+          .unwrap_or_else(|| stylex_panic!(r#"Function "{}" not found"#, prop_name));
+        let builder = AstBuilder::new(builder.allocator());
+        Rc::new(move |value| type_fn(value, &builder))
       },
     ),
     takes_path: false,

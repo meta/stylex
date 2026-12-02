@@ -13,19 +13,19 @@ use stylex_state::{
 use super::parse_nullable_style::ResolvedArg;
 
 /// The properties a `stylex.props(...)` call is replaced by.
-pub(crate) fn props(styles: &[ResolvedArg]) -> FnResult {
+pub(crate) fn props<'a>(styles: &[ResolvedArg<'a>]) -> FnResult<'a> {
   FnResult::Values(props_map(styles))
 }
 
 /// The merged properties map, shared by `props` and `attrs`.
-pub(crate) fn props_map(styles: &[ResolvedArg]) -> FlatCompiledStyles {
+pub(crate) fn props_map<'a>(styles: &[ResolvedArg<'a>]) -> FlatCompiledStyles<'a> {
   let StyleQResult {
     class_name,
     inline_style,
     data_style_src,
   } = styleq(styles);
 
-  let mut props_map: FlatCompiledStyles = IndexMap::new();
+  let mut props_map: FlatCompiledStyles<'a> = IndexMap::new();
 
   if !class_name.is_empty() {
     props_map.insert(

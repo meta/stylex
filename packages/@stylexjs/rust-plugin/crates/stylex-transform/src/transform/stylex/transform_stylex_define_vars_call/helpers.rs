@@ -1,5 +1,6 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use stylex_ast::ast::convertors::normalize_expr;
+use stylex_ast::ast::views::{MemberProp, member_prop};
 use stylex_constants::constants::{
   api_names::STYLEX_DEFINE_VARS,
   messages::{
@@ -8,16 +9,18 @@ use stylex_constants::constants::{
   },
 };
 use stylex_macros::stylex_panic;
-use swc_core::{
-  atoms::Atom,
-  common::Span,
-  ecma::{
-    ast::{
-      ArrowExpr, ArrowFunctionBody, CallExpr, Expr, KeyValueProp, Lit, MemberExpr, MemberProp,
-      ObjectLit, Prop, PropName, PropOrSpread,
-    },
-    visit::{Visit, VisitWith},
+use stylex_oxc_ast::allocator::GetAllocator;
+use stylex_oxc_ast::{
+  AstBuilder, Atom, DUMMY_SP,
+  allocator::{Box as ArenaBox, Vec as ArenaVec},
+  ast::{
+    ArrowFunctionExpression as ArrowExpr, CallExpression as CallExpr, Expression as Expr,
+    MemberExpression as MemberExpr, ObjectExpression as ObjectLit, ObjectProperty,
+    ObjectPropertyKind as PropOrSpread, PropertyKind,
   },
+  clone_keep,
+  span::Span,
+  visit::{Visit, walk},
 };
 
 use stylex_ast::ast::keys::named_key_value;
@@ -32,36 +35,36 @@ use stylex_state::{
 };
 
 /// One variable of a `defineVars` group.
-pub(super) struct NamedVariable<'a> {
+pub(super) struct NamedVariable<'b, 'a> {
   /// The name the variable is declared under.
   name: Atom,
-  /// The key as folded, so a group written back keeps its original spelling.
-  key: &'a PropName,
+  /// The property as folded, so a group written back keeps its key's original spelling.
+  key: &'b ObjectProperty<'a>,
   /// The declared value, or a zero-argument function returning one.
-  value: &'a Expr,
+  value: &'b Expr<'a>,
 }
 
 /// The variables a `defineVars` call declares, in source order, read once from the fold.
-pub(super) struct VariableGroup<'a> {
+pub(super) struct VariableGroup<'b, 'a> {
   /// Span of the source object, kept for groups written back.
   span: Span,
-  variables: Vec<NamedVariable<'a>>,
+  variables: Vec<NamedVariable<'b, 'a>>,
 }
 
-impl<'a> VariableGroup<'a> {
+impl<'b, 'a> VariableGroup<'b, 'a> {
   /// The variables the folded argument declares; validates arrow values and refuses unnamed
   /// keys (unreachable: the evaluator always folds named keys).
-  pub(super) fn read(object: &'a ObjectLit) -> Self {
-    let variables: Vec<NamedVariable<'a>> = object
-      .props
+  pub(super) fn read(_b: &AstBuilder<'a>, object: &'b ObjectLit<'a>) -> Self {
+    let variables: Vec<NamedVariable<'b, 'a>> = object
+      .properties
       .iter()
       .map(|prop| {
         let (name, key_value) = named_key_value(prop);
 
         NamedVariable {
           name,
-          key: &key_value.key,
-          value: key_value.value.as_ref(),
+          key: key_value,
+          value: &key_value.value,
         }
       })
       .collect();
@@ -74,7 +77,7 @@ impl<'a> VariableGroup<'a> {
     // Check every function value before walking any body, so the reported fault doesn't depend
     // on source order.
     for (_, arrow) in group.function_values() {
-      if !arrow.params.is_empty() {
+      if !arrow.params.items.is_empty() || arrow.params.rest.is_some() {
         stylex_panic!("{}", invalid_define_vars_function_value());
       }
     }
@@ -83,12 +86,12 @@ impl<'a> VariableGroup<'a> {
   }
 
   /// The variables whose value is a function, with their names.
-  fn function_values(&self) -> impl Iterator<Item = (&Atom, &'a ArrowExpr)> + '_ {
+  fn function_values(&self) -> impl Iterator<Item = (&Atom, &'b ArrowExpr<'a>)> + '_ {
     self
       .variables
       .iter()
       .filter_map(|variable| match variable.value {
-        Expr::Arrow(arrow) => Some((&variable.name, arrow)),
+        Expr::ArrowFunctionExpression(arrow) => Some((&variable.name, &**arrow)),
         _ => None,
       })
   }
@@ -97,7 +100,7 @@ impl<'a> VariableGroup<'a> {
 /// Map of each name to the same-group names its function body reads.
 /// Refuses undeclared names with `unknown_define_vars_reference`.
 pub(super) fn collect_dependencies(
-  group: &VariableGroup<'_>,
+  group: &VariableGroup<'_, '_>,
   export_name: &str,
 ) -> FxHashMap<Atom, FxHashSet<Atom>> {
   let mut function_values = group.function_values().peekable();
@@ -120,7 +123,7 @@ pub(super) fn collect_dependencies(
       export_name,
       deps: FxHashSet::default(),
     };
-    arrow_body_expr(arrow).visit_with(&mut collector);
+    collector.visit_expression(arrow_body_expr(arrow));
 
     if collector.deps.is_empty() {
       continue;
@@ -141,12 +144,10 @@ pub(super) fn collect_dependencies(
 /// The expression body of an arrow value; block bodies are refused earlier by the evaluator.
 /// Excluded from coverage: only picks between precomputed answers (`guidelines/stack/RUST.md`).
 #[cfg_attr(coverage_nightly, coverage(off))]
-fn arrow_body_expr(arrow: &ArrowExpr) -> &Expr {
-  match arrow.body.as_ref() {
-    ArrowFunctionBody::Expr(body) => body,
-    ArrowFunctionBody::FunctionBody(_) => {
-      stylex_panic!("{}", invalid_define_vars_function_value())
-    },
+fn arrow_body_expr<'b, 'a>(arrow: &'b ArrowExpr<'a>) -> &'b Expr<'a> {
+  match arrow.get_expression() {
+    Some(body) => body,
+    None => stylex_panic!("{}", invalid_define_vars_function_value()),
   }
 }
 
@@ -156,17 +157,18 @@ struct DependencyVisitor<'a> {
   deps: FxHashSet<Atom>,
 }
 
-impl Visit for DependencyVisitor<'_> {
-  fn visit_member_expr(&mut self, member: &MemberExpr) {
-    if let Expr::Ident(obj_ident) = normalize_expr(member.obj.as_ref())
-      && obj_ident.sym.as_ref() == self.export_name
+impl<'a> Visit<'a> for DependencyVisitor<'_> {
+  /// SWC's `visit_member_expr`, which `super.x` (SWC's `SuperPropExpr`) did not reach.
+  fn visit_member_expression(&mut self, member: &MemberExpr<'a>) {
+    if let Expr::Identifier(obj_ident) = normalize_expr(member.object())
+      && obj_ident.name.as_str() == self.export_name
     {
-      match &member.prop {
+      match member_prop(member) {
         MemberProp::Ident(prop_ident) => {
-          self.deps.insert(prop_ident.sym.clone());
+          self.deps.insert(Atom::from(prop_ident.name.as_str()));
         },
         MemberProp::Computed(computed) => {
-          if let Expr::Lit(Lit::Str(s)) = normalize_expr(computed.expr.as_ref())
+          if let Expr::StringLiteral(s) = normalize_expr(computed)
             && let Some(s) = s.value.as_str()
           {
             self.deps.insert(Atom::from(s));
@@ -175,7 +177,7 @@ impl Visit for DependencyVisitor<'_> {
         MemberProp::PrivateName(_) => {},
       }
     }
-    member.visit_children_with(self);
+    walk::walk_member_expression(self, member);
   }
 }
 
@@ -242,13 +244,14 @@ fn find_cycle(
 
 /// The group with zero-argument function values replaced by their folded bodies, or `None`
 /// if it holds no function. Nested functions are refused (`allowCSSType = false` upstream).
-pub(super) fn normalize_define_vars_functions(
-  group: &VariableGroup<'_>,
-  state: &mut StateManager,
-  function_map: &FunctionMap,
-  call: &CallExpr,
-  first_arg: &Expr,
-) -> Option<EvaluateResultValue> {
+pub(super) fn normalize_define_vars_functions<'a>(
+  group: &VariableGroup<'_, 'a>,
+  state: &mut StateManager<'a>,
+  function_map: &FunctionMap<'a>,
+  call: &CallExpr<'a>,
+  first_arg: &Expr<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  let b = &AstBuilder::new(state.allocator());
   // Copy nothing until a rewrite is needed.
   if !group
     .variables
@@ -258,56 +261,70 @@ pub(super) fn normalize_define_vars_functions(
     return None;
   }
 
-  let props: Vec<PropOrSpread> = group
-    .variables
-    .iter()
-    .map(|variable| {
+  let props: ArenaVec<'a, PropOrSpread<'a>> = ArenaVec::from_iter_in(
+    group.variables.iter().map(|variable| {
       let value = match variable.value {
-        Expr::Arrow(arrow) => fold_function_value(arrow, state, function_map, call, first_arg),
+        Expr::ArrowFunctionExpression(arrow) => {
+          fold_function_value(arrow, state, function_map, call, first_arg)
+        },
         other => {
           // Matches upstream: an object without `default` is refused before its values are checked.
-          if any_level_needs_a_default(other) {
+          if any_level_needs_a_default(b, other) {
             stylex_panic!("{}", missing_default_value(&variable.name));
           }
 
           // Reject nested arrows that appear inside non-arrow top-level values.
           assert_no_nested_arrows(other);
-          other.clone()
+          clone_keep(other, b.allocator())
         },
       };
 
-      PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-        key: variable.key.clone(),
-        value: Box::new(value),
-      })))
-    })
-    .collect();
+      // SWC rebuilt a key-value pair from the authored key.
+      PropOrSpread::ObjectProperty(ArenaBox::new_in(
+        ObjectProperty::new(
+          DUMMY_SP,
+          PropertyKind::Init,
+          clone_keep(&variable.key.key, b.allocator()),
+          value,
+          false,
+          false,
+          variable.key.computed,
+          b,
+        ),
+        b,
+      ))
+    }),
+    b,
+  );
 
-  Some(EvaluateResultValue::Expr(Expr::Object(ObjectLit {
-    span: group.span,
-    props,
-  })))
+  Some(EvaluateResultValue::Expr(b.allocator().alloc(
+    Expr::ObjectExpression(ArenaBox::new_in(ObjectLit::new(group.span, props, b), b)),
+  )))
 }
 
 /// The value a zero-argument function value answers.
-fn fold_function_value(
-  arrow: &ArrowExpr,
-  state: &mut StateManager,
-  function_map: &FunctionMap,
-  call: &CallExpr,
-  first_arg: &Expr,
-) -> Expr {
+fn fold_function_value<'a>(
+  arrow: &ArrowExpr<'a>,
+  state: &mut StateManager<'a>,
+  function_map: &FunctionMap<'a>,
+  call: &CallExpr<'a>,
+  first_arg: &Expr<'a>,
+) -> Expr<'a> {
   let result = evaluate(arrow_body_expr(arrow), state, function_map);
 
   // A refused fold and a non-expression result report the same error.
   let Some(EvaluateResultValue::Expr(expr)) = result.value.filter(|_| result.confident) else {
-    let deopt = refusal_site(result.deopt.as_ref(), first_arg);
+    let deopt = refusal_site(result.deopt, first_arg);
+    let call_expr = Expr::CallExpression(ArenaBox::new_in(
+      clone_keep(call, state.allocator()),
+      &state.allocator(),
+    ));
 
     stylex_panic!(
       "{}",
       build_code_frame_error(
-        &Expr::Call(call.clone()),
-        &deopt,
+        &call_expr,
+        deopt,
         &non_static_value(STYLEX_DEFINE_VARS),
         state,
       )
@@ -315,13 +332,13 @@ fn fold_function_value(
   };
 
   // Reject nested arrows in the evaluated body too.
-  assert_no_nested_arrows(&expr);
+  assert_no_nested_arrows(expr);
 
-  expr
+  clone_keep(expr, state.allocator())
 }
 
 /// Panics with `invalid_define_vars_function_value` if any arrow appears inside `expr`.
-fn assert_no_nested_arrows(expr: &Expr) {
+fn assert_no_nested_arrows(expr: &Expr<'_>) {
   if expr_contains_arrow(expr) {
     stylex_panic!("{}", invalid_define_vars_function_value());
   }

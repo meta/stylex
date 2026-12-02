@@ -242,7 +242,7 @@ fn a_kind_that_cannot_take_the_written_arguments_refuses() {
   for fn_ptr in [
     FunctionType::StylexWhenFn(|_, _, _| create_string_expr(&test_builder(), "")),
     FunctionType::StylexTypeFn(Rc::new(|_| create_string_expr(&test_builder(), ""))),
-    FunctionType::StylexFnsFactory(|_| Rc::new(|_| create_string_expr(&test_builder(), ""))),
+    FunctionType::StylexFnsFactory(|_, _| Rc::new(|_| create_string_expr(&test_builder(), ""))),
     FunctionType::Callback(leak(parse_expr("() => 'a'"))),
     FunctionType::DefaultMarker(Arc::new(IndexMap::default())),
     FunctionType::EnvFunction(JSFunction::new(joined)),
@@ -312,7 +312,7 @@ fn a_factory_member_answers_a_type_function_for_the_property() {
   fns.identifiers.insert(
     "types".into(),
     Box::new(folded_entry(
-      FunctionType::StylexFnsFactory(|property| {
+      FunctionType::StylexFnsFactory(|property, _| {
         Rc::new(move |value| {
           create_string_expr(
             &test_builder(),

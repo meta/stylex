@@ -1,23 +1,14 @@
-use swc_core::{
-  common::comments::Comments,
-  ecma::{ast::Stmt, visit::VisitMutWith},
-};
+use stylex_oxc_ast::{allocator::Vec as ArenaVec, ast::Statement, visit::walk_mut};
 
 use crate::StyleXTransform;
 use stylex_enums::core::TransformationCycle;
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn visit_mut_stmts_impl(&mut self, stmts: &mut Vec<Stmt>) {
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn visit_mut_stmts_impl(&mut self, stmts: &mut ArenaVec<'a, Statement<'a>>) {
     if self.state.cycle == TransformationCycle::Finalize {
-      stmts.retain(|stmt| {
-        // We use `matches` macro as this match is trivial.
-        !matches!(stmt, Stmt::Empty(..))
-      });
+      stmts.retain(|stmt| !matches!(stmt, Statement::EmptyStatement(..)));
     } else {
-      stmts.visit_mut_children_with(self);
+      walk_mut::walk_statements(self, stmts);
     }
   }
 }

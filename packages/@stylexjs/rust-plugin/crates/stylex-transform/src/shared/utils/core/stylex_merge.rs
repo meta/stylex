@@ -2,24 +2,31 @@ use std::rc::Rc;
 
 use stylex_ast::ast::convertors::{convert_lit_to_string, key_value_name, normalize_expr};
 
-use swc_core::ecma::{
+use stylex_oxc_ast::{
+  AstBuilder,
+  allocator::TakeIn,
   ast::{
-    BinExpr, BinaryOp, CallExpr, CondExpr, Expr, Ident, JSXAttrOrSpread, JSXAttrValue, Lit,
-    ObjectLit, Prop, PropName, PropOrSpread,
+    Argument, ArrayExpressionElement, CallExpression as CallExpr, Expression as Expr,
+    IdentifierReference, JSXAttributeItem, JSXAttributeValue, LogicalOperator,
+    ObjectExpression as ObjectLit, ObjectPropertyKind as PropOrSpread,
   },
-  visit::{VisitMut, VisitMutWith, VisitWith},
+  visit::{Visit, VisitMut, walk_mut},
 };
 
-use crate::shared::{
-  enums::data_structures::fn_result::FnResult,
-  transformers::stylex_default_marker,
-  utils::core::{
-    make_string_expression::make_string_expression,
-    member_expression::MemberTransform,
-    parse_nullable_style::{ResolvedArg, StyleObject, parse_nullable_style},
+use crate::{
+  ast_ext::BuilderExt,
+  shared::{
+    enums::data_structures::fn_result::FnResult,
+    transformers::stylex_default_marker,
+    utils::core::{
+      make_string_expression::make_string_expression,
+      member_expression::MemberTransform,
+      parse_nullable_style::{ResolvedArg, StyleObject, parse_nullable_style},
+    },
   },
 };
-use stylex_ast::ast::factories::{create_jsx_attr, create_jsx_attr_or_spread};
+use stylex_ast::ast::factories::{create_jsx_attr, create_jsx_attr_or_spread, create_string_lit};
+use stylex_ast::ast::views::{PropName, as_key_value, prop_name};
 use stylex_constants::constants::{api_names::STYLEX_DEFAULT_MARKER, common::COMPILED_KEY};
 use stylex_enums::style_vars_to_keep::NonNullProps;
 use stylex_state::{
@@ -27,17 +34,32 @@ use stylex_state::{
   state_manager::{ImportKind, StateManager},
 };
 
+/// Lifts an expression into a module-scoped `const` and returns a reference to it.
+pub(crate) type HoistExpression<'a> =
+  fn(Expr<'a>, &mut StateManager<'a>) -> IdentifierReference<'a>;
+
+/// The expression an argument or array element is read as: SWC read `ExprOrSpread::expr`, so a
+/// spread is read by its argument.
+fn argument_expr<'b, 'a>(argument: &'b Argument<'a>) -> &'b Expr<'a> {
+  match argument {
+    Argument::SpreadElement(spread) => &spread.argument,
+    argument => argument.to_expression(),
+  }
+}
+
 /// Merges the arguments of a `stylex.props`-family call into one value.
 ///
 /// The caller supplies `hoist_expression`, which lifts an expression into a
-/// module-scoped `const` and returns a reference to it.
-pub(crate) fn stylex_merge(
-  call: &mut CallExpr,
-  transform: fn(&[ResolvedArg]) -> FnResult,
-  hoist_expression: fn(Expr, &mut StateManager) -> Ident,
+/// module-scoped `const` and returns a reference to it. On a bail-out the call's arguments
+/// may be rewritten in place (hoisted compiled objects), and `None` is returned.
+pub(crate) fn stylex_merge<'a>(
+  call: &mut CallExpr<'a>,
+  transform: fn(&[ResolvedArg<'a>]) -> FnResult<'a>,
+  hoist_expression: HoistExpression<'a>,
   flatten_array_arguments: bool,
-  state: &mut StateManager,
-) -> Option<Expr> {
+  state: &mut StateManager<'a>,
+) -> Option<Expr<'a>> {
+  let b = &AstBuilder::new(state.allocator());
   let mut bail_out = false;
   let mut conditional = 0;
   let mut current_index = -1;
@@ -78,11 +100,16 @@ pub(crate) fn stylex_merge(
   let evaluate_path_fn_config = Rc::new(evaluate_path_fn_config);
 
   // Read through parentheses: `stylex.props(([a, b]))`, `stylex.props((styles.root))`.
-  let mut args_path = Vec::with_capacity(call.args.len());
-  for arg in &call.args {
-    match normalize_expr(&arg.expr) {
-      Expr::Array(array) if flatten_array_arguments => {
-        args_path.extend(array.elems.iter().flatten())
+  let mut args_path: Vec<&Expr<'a>> = Vec::with_capacity(call.arguments.len());
+  for arg in &call.arguments {
+    let arg = argument_expr(arg);
+    match normalize_expr(arg) {
+      Expr::ArrayExpression(array) if flatten_array_arguments => {
+        args_path.extend(array.elements.iter().filter_map(|element| match element {
+          ArrayExpressionElement::Elision(_) => None,
+          ArrayExpressionElement::SpreadElement(spread) => Some(&spread.argument),
+          element => Some(element.to_expression()),
+        }))
       },
       _ => args_path.push(arg),
     }
@@ -92,10 +119,13 @@ pub(crate) fn stylex_merge(
   for arg_path in args_path.iter() {
     current_index += 1;
 
-    let arg = normalize_expr(&arg_path.expr);
+    let arg = normalize_expr(arg_path);
+    let is_member = arg
+      .as_member_expression()
+      .is_some_and(|member| !matches!(member.object(), Expr::Super(_)));
 
     match &arg {
-      Expr::Object(_) | Expr::Ident(_) | Expr::Member(_) | Expr::Call(_) => {
+      Expr::ObjectExpression(_) | Expr::Identifier(_) | Expr::CallExpression(_) => {
         let resolved = parse_nullable_style(arg, state, &evaluate_path_fn_config);
         let is_unreadable = resolved == StyleObject::Other;
 
@@ -104,32 +134,37 @@ pub(crate) fn stylex_merge(
           bail_out = true;
         }
 
-        // Objects and idents merge; members merge unless just kept for the runtime; calls never do.
-        let merges = match &arg {
-          Expr::Object(_) | Expr::Ident(_) => true,
-          Expr::Member(_) => !is_unreadable,
-          _ => false,
-        };
+        // Objects and idents merge; calls never do.
+        let merges = matches!(arg, Expr::ObjectExpression(_) | Expr::Identifier(_));
 
         if merges {
           resolved_args.push(ResolvedArg::style_object(resolved));
         }
       },
-      Expr::Cond(CondExpr {
-        test,
-        cons: consequent,
-        alt: alternate,
-        ..
-      }) => {
-        let primary = parse_nullable_style(consequent, state, &evaluate_path_fn_config);
-        let fallback = parse_nullable_style(alternate, state, &evaluate_path_fn_config);
+      _ if is_member => {
+        let resolved = parse_nullable_style(arg, state, &evaluate_path_fn_config);
+        let is_unreadable = resolved == StyleObject::Other;
+
+        if is_unreadable {
+          bail_out_index = Some(current_index);
+          bail_out = true;
+        }
+
+        // Members merge unless just kept for the runtime.
+        if !is_unreadable {
+          resolved_args.push(ResolvedArg::style_object(resolved));
+        }
+      },
+      Expr::ConditionalExpression(cond) => {
+        let primary = parse_nullable_style(&cond.consequent, state, &evaluate_path_fn_config);
+        let fallback = parse_nullable_style(&cond.alternate, state, &evaluate_path_fn_config);
 
         if primary.eq(&StyleObject::Other) || fallback.eq(&StyleObject::Other) {
           bail_out_index = Some(current_index);
           bail_out = true;
         } else {
           resolved_args.push(ResolvedArg::conditional(
-            *test.clone(),
+            stylex_oxc_ast::alloc_keep(&cond.test, state.allocator()),
             Some(primary),
             Some(fallback),
           ));
@@ -137,25 +172,22 @@ pub(crate) fn stylex_merge(
           conditional += 1;
         }
       },
-      Expr::Bin(BinExpr {
-        left: left_path,
-        op,
-        right: right_path,
-        ..
-      }) => {
-        if !op.eq(&BinaryOp::LogicalAnd) {
+      // SWC held `&&` (and every other binary operator) as a `BinExpr`.
+      Expr::LogicalExpression(logical) => {
+        if logical.operator != LogicalOperator::And {
           bail_out_index = Some(current_index);
           bail_out = true;
         } else {
-          let left_resolved = parse_nullable_style(left_path, state, &evaluate_path_fn_config);
-          let right_resolved = parse_nullable_style(right_path, state, &evaluate_path_fn_config);
+          let left_resolved = parse_nullable_style(&logical.left, state, &evaluate_path_fn_config);
+          let right_resolved =
+            parse_nullable_style(&logical.right, state, &evaluate_path_fn_config);
 
           if !left_resolved.eq(&StyleObject::Other) || right_resolved.eq(&StyleObject::Other) {
             bail_out_index = Some(current_index);
             bail_out = true;
           } else {
             resolved_args.push(ResolvedArg::conditional(
-              *left_path.clone(),
+              stylex_oxc_ast::alloc_keep(&logical.left, state.allocator()),
               Some(right_resolved),
               None,
             ));
@@ -188,7 +220,7 @@ pub(crate) fn stylex_merge(
     let mut non_null_props: NonNullProps = NonNullProps::Vec(vec![]);
     let mut index = -1;
 
-    for arg_path in call.args.iter_mut() {
+    for arg_path in call.arguments.iter_mut() {
       index += 1;
 
       let mut member_transform = MemberTransform {
@@ -199,7 +231,7 @@ pub(crate) fn stylex_merge(
         functions: &evaluate_path_fn_config,
       };
 
-      arg_path.expr.visit_with(&mut member_transform);
+      member_transform.visit_expression(argument_expr(arg_path));
 
       index = member_transform.index;
       bail_out_index = member_transform.bail_out_index;
@@ -211,19 +243,22 @@ pub(crate) fn stylex_merge(
         state: &mut *state,
         hoist_expression,
       };
-      arg_path.expr.visit_mut_with(&mut object_hoister);
+      match arg_path {
+        Argument::SpreadElement(spread) => object_hoister.visit_expression(&mut spread.argument),
+        argument => object_hoister.visit_expression(argument.to_expression_mut()),
+      }
     }
   } else {
-    let string_expression = make_string_expression(&resolved_args, transform);
+    let string_expression = make_string_expression(b, &resolved_args, transform);
 
-    if let Expr::Object(string_expression) = &string_expression
+    if let Expr::ObjectExpression(string_expression) = &string_expression
       && state.has_jsx_spread_call(call)
-      && !string_expression.props.is_empty()
+      && !string_expression.properties.is_empty()
     {
       let jsx_attr_expressions = string_expression
-        .props
+        .properties
         .iter()
-        .map(static_jsx_attr_from_prop)
+        .map(|prop| static_jsx_attr_from_prop(b, prop).map(|attr| &*state.allocator().alloc(attr)))
         .collect::<Option<Vec<_>>>();
 
       if let Some(jsx_attr_expressions) = jsx_attr_expressions {
@@ -240,60 +275,56 @@ pub(crate) fn stylex_merge(
 }
 
 /// The JSX attribute a non-conditional compiled property spells; only literal values qualify.
-fn static_jsx_attr_from_prop(prop: &PropOrSpread) -> Option<JSXAttrOrSpread> {
-  prop
-    .as_prop()
-    .and_then(|prop| prop.as_key_value())
-    .and_then(|key_value| {
-      key_value
-        .value
-        .as_lit()
-        .and_then(convert_lit_to_string)
-        .map(|value| {
-          create_jsx_attr_or_spread(create_jsx_attr(
-            key_value_name(key_value).as_ref(),
-            JSXAttrValue::Str(value.into()),
-          ))
-        })
+fn static_jsx_attr_from_prop<'a>(
+  b: &AstBuilder<'a>,
+  prop: &PropOrSpread<'a>,
+) -> Option<JSXAttributeItem<'a>> {
+  as_key_value(prop).and_then(|key_value| {
+    convert_lit_to_string(&key_value.value).map(|value| {
+      create_jsx_attr_or_spread(
+        b,
+        create_jsx_attr(
+          b,
+          key_value_name(key_value).as_ref(),
+          JSXAttributeValue::StringLiteral(b.alloc(create_string_lit(b, &value))),
+        ),
+      )
     })
+  })
 }
 
 /// Hoists inline `$$css: true` objects out of a `stylex.props(...)` argument into module `const`s.
-struct CompiledStyleObjectHoister<'a> {
-  state: &'a mut StateManager,
-  hoist_expression: fn(Expr, &mut StateManager) -> Ident,
+struct CompiledStyleObjectHoister<'s, 'a> {
+  state: &'s mut StateManager<'a>,
+  hoist_expression: HoistExpression<'a>,
 }
 
-impl VisitMut for CompiledStyleObjectHoister<'_> {
-  fn visit_mut_expr(&mut self, expr: &mut Expr) {
-    expr.visit_mut_children_with(self);
+impl<'a> VisitMut<'a> for CompiledStyleObjectHoister<'_, 'a> {
+  fn visit_expression(&mut self, expr: &mut Expr<'a>) {
+    walk_mut::walk_expression(self, expr);
 
-    if let Expr::Object(object) = expr
+    if let Expr::ObjectExpression(object) = expr
       && object_has_css_marker(object)
     {
-      let object = std::mem::replace(
-        expr,
-        Expr::Invalid(swc_core::ecma::ast::Invalid {
-          span: swc_core::common::DUMMY_SP,
-        }),
-      );
-      *expr = Expr::Ident((self.hoist_expression)(object, self.state));
+      let object = expr.take_in(&self.state.allocator());
+      let ident = (self.hoist_expression)(object, self.state);
+      *expr = Expr::Identifier(stylex_oxc_ast::allocator::Box::new_in(
+        ident,
+        &self.state.allocator(),
+      ));
     }
   }
 }
 
 /// Whether an object literal carries `$$css: true`.
-fn object_has_css_marker(object: &ObjectLit) -> bool {
+fn object_has_css_marker(object: &ObjectLit<'_>) -> bool {
   let mut compiled = false;
-  for property in &object.props {
-    let PropOrSpread::Prop(property) = property else {
+  for property in &object.properties {
+    let Some(property) = as_key_value(property) else {
       return false;
     };
-    let Prop::KeyValue(property) = property.as_ref() else {
-      return false;
-    };
-    let key = match &property.key {
-      PropName::Ident(key) => key.sym.as_ref(),
+    let key = match prop_name(property) {
+      PropName::Ident(key) => key.name.as_str(),
       PropName::Str(key) => match key.value.as_str() {
         Some(key) => key,
         None => return false,
@@ -301,14 +332,14 @@ fn object_has_css_marker(object: &ObjectLit) -> bool {
       _ => return false,
     };
     if key == COMPILED_KEY {
-      compiled = matches!(property.value.as_ref(), Expr::Lit(Lit::Bool(value)) if value.value)
-        || matches!(property.value.as_ref(), Expr::Lit(Lit::Str(_)));
+      compiled = matches!(&property.value, Expr::BooleanLiteral(value) if value.value)
+        || matches!(&property.value, Expr::StringLiteral(_));
       if !compiled {
         return false;
       }
     } else if !matches!(
-      property.value.as_ref(),
-      Expr::Lit(Lit::Str(_) | Lit::Null(_))
+      &property.value,
+      Expr::StringLiteral(_) | Expr::NullLiteral(_)
     ) {
       // References local scope, so it can't be hoisted.
       return false;

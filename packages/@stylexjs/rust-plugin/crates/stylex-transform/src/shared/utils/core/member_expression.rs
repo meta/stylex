@@ -1,17 +1,20 @@
 use std::rc::Rc;
 
-use swc_core::{
-  atoms::Atom,
-  ecma::{
-    ast::{Expr, Lit, MemberExpr, ObjectLit, PropOrSpread},
-    visit::{Visit, noop_visit_type},
-  },
+use stylex_oxc_ast::{
+  Atom, IdentLike,
+  allocator::Vec as ArenaVec,
+  ast::{Expression as Expr, MemberExpression as MemberExpr, ObjectPropertyKind as PropOrSpread},
+  clone_keep,
+  visit::Visit,
 };
 
 use stylex_enums::style_vars_to_keep::{NonNullProp, NonNullProps};
 use stylex_structures::style_vars_to_keep::StyleVarsToKeep;
 
-use stylex_ast::ast::keys::{named_key_value, namespace_name_from_member_prop};
+use stylex_ast::ast::{
+  keys::{named_key_value, namespace_name_from_member_prop},
+  views::member_prop,
+};
 
 use stylex_evaluator::evaluate::evaluate_with_functions;
 use stylex_state::{
@@ -19,22 +22,22 @@ use stylex_state::{
   state_manager::{DeclId, StateManager},
 };
 
-pub(crate) fn member_expression(
-  member: &MemberExpr,
+pub(crate) fn member_expression<'a>(
+  member: &MemberExpr<'a>,
   index: &mut i32,
   bail_out_index: &mut Option<i32>,
   non_null_props: &mut NonNullProps,
-  state: &mut StateManager,
-  fns: &Rc<FunctionMap>,
+  state: &mut StateManager<'a>,
+  fns: &Rc<FunctionMap<'a>>,
 ) {
-  let object = member.obj.as_ref();
-  let property = &member.prop;
+  let object = member.object();
+  let property = member_prop(member);
 
-  let mut obj_id: Option<DeclId> = None;
+  let mut obj_id: Option<DeclId<'a>> = None;
   let mut prop_name: Option<Atom> = None;
 
-  if let Expr::Ident(ident) = object
-    && state.is_style_var_ident(ident)
+  if let Expr::Identifier(ident) = object
+    && state.is_style_var_ident(&**ident)
   {
     obj_id = Some(ident.to_id());
     prop_name = namespace_name_from_member_prop(property);
@@ -51,8 +54,8 @@ pub(crate) fn member_expression(
   if let NonNullProps::True = non_null_props {
     style_non_null_props = NonNullProps::True;
   } else {
-    let evaluate_result =
-      evaluate_with_functions(&Expr::from(member.clone()), state, Rc::clone(fns));
+    let member_expr = Expr::from(clone_keep(member, state.allocator()));
+    let evaluate_result = evaluate_with_functions(&member_expr, state, Rc::clone(fns));
 
     let style_value = evaluate_result.value;
     let confident = evaluate_result.confident;
@@ -70,15 +73,15 @@ pub(crate) fn member_expression(
         Some(Err(error)) => stylex_macros::stylex_panic!("{}", error.message),
         _ => None,
       };
-      if !matches!(materialized, Some(Expr::Object(_))) {
+      if !matches!(materialized, Some(Expr::ObjectExpression(_))) {
         *non_null_props = NonNullProps::True;
         style_non_null_props = NonNullProps::True;
       } else {
         style_non_null_props = non_null_props.clone();
         if let NonNullProps::Vec(vec) = non_null_props
-          && let Some(Expr::Object(ObjectLit { props, .. })) = materialized
+          && let Some(Expr::ObjectExpression(object)) = materialized
         {
-          vec.extend(declared_namespaces(&props));
+          vec.extend(declared_namespaces(&object.properties));
         }
       }
     }
@@ -100,31 +103,50 @@ pub(crate) fn member_expression(
 
 /// The namespaces an evaluated style object still declares (`null` values give none).
 /// Reads quoted keys too; an unnamed property panics rather than dropping a live namespace.
-fn declared_namespaces(props: &[PropOrSpread]) -> impl Iterator<Item = Atom> + '_ {
+fn declared_namespaces<'b>(
+  props: &'b ArenaVec<'_, PropOrSpread<'_>>,
+) -> impl Iterator<Item = Atom> + 'b {
   props.iter().filter_map(|prop| {
     let (name, key_value) = named_key_value(prop);
 
-    match key_value.value.as_ref() {
-      Expr::Lit(Lit::Null(_)) => None,
+    match &key_value.value {
+      Expr::NullLiteral(_) => None,
       _ => Some(name),
     }
   })
 }
 
 /// Records which style variables and namespaces a `stylex.props`-family argument still needs.
-pub(crate) struct MemberTransform<'a> {
+pub(crate) struct MemberTransform<'s, 'a> {
   pub(crate) index: i32,
   pub(crate) bail_out_index: Option<i32>,
   pub(crate) non_null_props: NonNullProps,
-  pub(crate) state: &'a mut StateManager,
-  pub(crate) functions: &'a Rc<FunctionMap>,
+  pub(crate) state: &'s mut StateManager<'a>,
+  pub(crate) functions: &'s Rc<FunctionMap<'a>>,
 }
 
-impl Visit for MemberTransform<'_> {
-  noop_visit_type!();
+impl<'a> Visit<'a> for MemberTransform<'_, 'a> {
+  // SWC's `noop_visit_type!()`.
+  fn visit_ts_type(&mut self, _: &stylex_oxc_ast::ast::TSType<'a>) {}
+  fn visit_ts_type_annotation(&mut self, _: &stylex_oxc_ast::ast::TSTypeAnnotation<'a>) {}
+  fn visit_ts_type_parameter_declaration(
+    &mut self,
+    _: &stylex_oxc_ast::ast::TSTypeParameterDeclaration<'a>,
+  ) {
+  }
+  fn visit_ts_type_parameter_instantiation(
+    &mut self,
+    _: &stylex_oxc_ast::ast::TSTypeParameterInstantiation<'a>,
+  ) {
+  }
 
-  // Don't walk children: a nested member expression would count twice.
-  fn visit_member_expr(&mut self, member: &MemberExpr) {
+  // Don't walk children: a nested member expression would count twice. `super.x` was SWC's
+  // `SuperPropExpr`, which this hook did not see.
+  fn visit_member_expression(&mut self, member: &MemberExpr<'a>) {
+    if matches!(member.object(), Expr::Super(_)) {
+      stylex_oxc_ast::visit::walk::walk_member_expression(self, member);
+      return;
+    }
     member_expression(
       member,
       &mut self.index,

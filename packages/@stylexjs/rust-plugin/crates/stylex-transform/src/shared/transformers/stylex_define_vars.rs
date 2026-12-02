@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use stylex_macros::stylex_panic;
+use stylex_oxc_ast::{AstBuilder, ast::Expression as Expr};
 use stylex_structures::base_css_type::get_css_value;
-use swc_core::ecma::ast::{KeyValueProp, PropName};
 
 use crate::shared::utils::core::define_vars_utils::construct_css_variables_string;
 use stylex_ast::ast::convertors::{convert_key_value_to_str, get_key_values_from_object};
@@ -18,10 +18,11 @@ use stylex_state::{
 };
 use stylex_utils::hash::{create_authored_or_hashed_key, create_hash};
 
-pub(crate) fn stylex_define_vars(
-  variables: &EvaluateResultValue,
-  state: &mut StateManager,
-) -> (FlatCompiledStyles, InjectableStylesMap) {
+pub(crate) fn stylex_define_vars<'a>(
+  variables: &EvaluateResultValue<'a>,
+  state: &mut StateManager<'a>,
+) -> (FlatCompiledStyles<'a>, InjectableStylesMap) {
+  let b = &AstBuilder::new(state.allocator());
   let export_id = match state.export_id.as_ref() {
     Some(id) => id.clone(),
     None => stylex_panic!("{}", EXPORT_ID_NOT_SET),
@@ -33,13 +34,13 @@ pub(crate) fn stylex_define_vars(
     create_hash(export_id.as_str())
   );
 
-  let Some(variables) = variables.as_expr().and_then(|expr| expr.as_object()) else {
+  let Some(Expr::ObjectExpression(variables)) = variables.as_expr() else {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
   };
 
   let class_name_prefix = state.options.class_name_prefix.clone();
 
-  let key_values = get_key_values_from_object(variables);
+  let key_values = get_key_values_from_object(b, variables);
 
   let mut variables_map = FlatCompiledStyles::with_capacity(key_values.len());
   let mut theme_variables_objects = FlatCompiledStyles::with_capacity(key_values.len() + 1);
@@ -50,10 +51,9 @@ pub(crate) fn stylex_define_vars(
     // The namespace a variable hashes under is `fileName//themeName`.
     let name_hash = create_authored_or_hashed_key(&class_name_prefix, &export_id, &key);
 
-    let (css_value, css_type) = get_css_value(KeyValueProp {
-      key: PropName::Str(key.clone().into()),
-      value: key_value.value.clone(),
-    });
+    // SWC rebuilt the pair under a string key; `get_css_value` reads only its value.
+    let (css_value, css_type) = get_css_value(b, key_value);
+    let css_value: &'a Expr<'a> = state.allocator().alloc(css_value);
 
     theme_variables_objects.insert(
       key.clone(),
@@ -75,7 +75,7 @@ pub(crate) fn stylex_define_vars(
   let mut injectable_types = InjectableStylesMap::with_capacity(key_values.len());
 
   let injectable_styles =
-    construct_css_variables_string(&variables_map, &var_group_hash, &mut injectable_types);
+    construct_css_variables_string(b, &variables_map, &var_group_hash, &mut injectable_types);
 
   theme_variables_objects.insert(
     VAR_GROUP_HASH_KEY.to_owned(),

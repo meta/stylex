@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use swc_core::{
-  atoms::Atom,
-  ecma::ast::{CallExpr, Expr},
+use stylex_oxc_ast::{
+  Atom,
+  ast::{CallExpression as CallExpr, Expression as Expr},
 };
 
 use crate::shared::{
@@ -24,9 +24,9 @@ use stylex_state::{
 };
 use stylex_structures::named_import_source::ImportSources;
 
-pub(crate) fn is_call_to(
-  call: &CallExpr,
-  state: &StateManager,
+pub(crate) fn is_call_to<'a>(
+  call: &CallExpr<'a>,
+  state: &StateManager<'a>,
   kind: ImportKind,
   name: &str,
 ) -> bool {
@@ -35,11 +35,11 @@ pub(crate) fn is_call_to(
 
 /// Register `entry` under `key` on the identifier map a stylex import's name carries,
 /// creating the map if needed. A name already bound to a non-map keeps it; the entry is dropped.
-pub(crate) fn insert_stylex_identifier_entry(
-  identifiers: &mut FunctionMapIdentifiers,
+pub(crate) fn insert_stylex_identifier_entry<'a>(
+  identifiers: &mut FunctionMapIdentifiers<'a>,
   name: &ImportSources,
   key: Atom,
-  entry: FunctionConfigType,
+  entry: FunctionConfigType<'a>,
 ) {
   let identifier = identifiers
     .entry(name.get_import_str().into())
@@ -54,7 +54,10 @@ pub(crate) fn insert_stylex_identifier_entry(
 /// so an unset option is reported as unset rather than as a missing property.
 /// Call only where the namespace is already bound in the map (`create`, `defineVars`,
 /// `createTheme`); elsewhere a bare `stylex` must keep refusing rather than fold silently.
-pub(crate) fn register_env_in_namespace_fold(state: &StateManager, function_map: &mut FunctionMap) {
+pub(crate) fn register_env_in_namespace_fold<'a>(
+  state: &StateManager<'a>,
+  function_map: &mut FunctionMap<'a>,
+) {
   for name in state.stylex_imports() {
     insert_stylex_identifier_entry(
       &mut function_map.identifiers,
@@ -68,10 +71,10 @@ pub(crate) fn register_env_in_namespace_fold(state: &StateManager, function_map:
 /// The function map a rule call (`keyframes`, `positionTry`, `viewTransitionClass`) folds its
 /// argument with, built once per module for `helpers`. Upstream rebuilds it per call; caching
 /// is sound because `Discover` records all imports first and `env` is fixed per file.
-pub(crate) fn rule_call_eval_config(
-  state: &mut StateManager,
+pub(crate) fn rule_call_eval_config<'a>(
+  state: &mut StateManager<'a>,
   helpers: RuleCallHelpers,
-) -> Rc<FunctionMap> {
+) -> Rc<FunctionMap<'a>> {
   if let Some(function_map) = state.cached_rule_call_function_map(helpers) {
     return Rc::clone(function_map);
   }
@@ -83,7 +86,10 @@ pub(crate) fn rule_call_eval_config(
   function_map
 }
 
-fn build_rule_call_eval_config(state: &StateManager, helpers: RuleCallHelpers) -> FunctionMap {
+fn build_rule_call_eval_config<'a>(
+  state: &StateManager<'a>,
+  helpers: RuleCallHelpers,
+) -> FunctionMap<'a> {
   let mut function_map = FunctionMap::default();
 
   register_stylex_helper(
@@ -114,12 +120,12 @@ fn build_rule_call_eval_config(state: &StateManager, helpers: RuleCallHelpers) -
 
 /// Registers one API entry under every local import name and as `member_name` on every
 /// imported StyleX namespace. See [`register_env_in_namespace_fold`] for the namespace itself.
-pub(crate) fn register_stylex_helper(
-  state: &StateManager,
-  function_map: &mut FunctionMap,
+pub(crate) fn register_stylex_helper<'a>(
+  state: &StateManager<'a>,
+  function_map: &mut FunctionMap<'a>,
   kind: ImportKind,
   member_name: &str,
-  entry: &FunctionConfigType,
+  entry: &FunctionConfigType<'a>,
 ) {
   register_stylex_identifier(state, function_map, kind, entry);
 
@@ -133,11 +139,11 @@ pub(crate) fn register_stylex_helper(
 }
 
 /// Registers one API entry under every local import name only, not as a namespace member.
-pub(crate) fn register_stylex_identifier(
-  state: &StateManager,
-  function_map: &mut FunctionMap,
+pub(crate) fn register_stylex_identifier<'a>(
+  state: &StateManager<'a>,
+  function_map: &mut FunctionMap<'a>,
   kind: ImportKind,
-  entry: &FunctionConfigType,
+  entry: &FunctionConfigType<'a>,
 ) {
   if let Some(set) = state.get_stylex_api_import(kind) {
     for name in set {
@@ -148,7 +154,7 @@ pub(crate) fn register_stylex_identifier(
   }
 }
 
-pub(crate) fn build_eval_config(state: &mut StateManager) -> FunctionMap {
+pub(crate) fn build_eval_config<'a>(state: &mut StateManager<'a>) -> FunctionMap<'a> {
   let mut function_map = FunctionMap::default();
 
   let types_fn = get_types_fn();
@@ -196,7 +202,10 @@ pub(crate) fn build_eval_config(state: &mut StateManager) -> FunctionMap {
   function_map
 }
 
-pub(crate) fn apply_unstable_conditional(state: &StateManager, function_map: &mut FunctionMap) {
+pub(crate) fn apply_unstable_conditional<'a>(
+  state: &StateManager<'a>,
+  function_map: &mut FunctionMap<'a>,
+) {
   register_stylex_helper(
     state,
     function_map,
@@ -206,7 +215,7 @@ pub(crate) fn apply_unstable_conditional(state: &StateManager, function_map: &mu
   );
 }
 
-pub(crate) fn build_env_only_eval_config(state: &mut StateManager) -> FunctionMap {
+pub(crate) fn build_env_only_eval_config<'a>(state: &mut StateManager<'a>) -> FunctionMap<'a> {
   let mut function_map = FunctionMap {
     disable_imports: true,
     ..FunctionMap::default()
@@ -217,13 +226,13 @@ pub(crate) fn build_env_only_eval_config(state: &mut StateManager) -> FunctionMa
   function_map
 }
 
-fn get_conditional_fn() -> FunctionConfig {
+fn get_conditional_fn<'a>() -> FunctionConfig<'a> {
   FunctionConfig {
     fn_ptr: FunctionType::StylexExprFn(conditional_identity),
     takes_path: false,
   }
 }
 
-fn conditional_identity(expr: Expr, _: &mut StateManager) -> Expr {
+fn conditional_identity<'a>(expr: Expr<'a>, _: &mut StateManager<'a>) -> Expr<'a> {
   expr
 }

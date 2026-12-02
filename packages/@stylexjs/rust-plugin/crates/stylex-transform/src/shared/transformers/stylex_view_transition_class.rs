@@ -1,5 +1,6 @@
 use std::fmt::Write;
 
+use crate::ast_ext::ExprExt;
 use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
 
@@ -19,10 +20,11 @@ use stylex_utils::{hash::create_hash, string::dashify};
 /// Animation parts: selector to declarations CSS text.
 type ViewTransitionParts = IndexMap<String, String>;
 
-pub(crate) fn stylex_view_transition_class(
-  styles: &EvaluateResultValue,
-  state: &mut StateManager,
+pub(crate) fn stylex_view_transition_class<'a>(
+  styles: &EvaluateResultValue<'a>,
+  state: &mut StateManager<'a>,
 ) -> (String, InjectableStyleKind) {
+  let b = &stylex_oxc_ast::AstBuilder::new(state.allocator());
   // `classNamePrefix` is already defaulted to `x`; an empty one is honoured as empty.
   let class_name_prefix = state.options.class_name_prefix.clone();
 
@@ -30,7 +32,7 @@ pub(crate) fn stylex_view_transition_class(
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
   };
 
-  let key_values = get_key_values_from_object(styles);
+  let key_values = get_key_values_from_object(b, styles);
 
   let mut parts = ViewTransitionParts::with_capacity(key_values.len());
 

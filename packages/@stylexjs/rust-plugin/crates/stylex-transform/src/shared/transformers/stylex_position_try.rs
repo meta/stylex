@@ -1,3 +1,4 @@
+use crate::ast_ext::ExprExt;
 use crate::shared::transformers::named_rule::fold_to_rule_name;
 use crate::shared::utils::object::{
   obj_map_keys_and_transform_values, preprocess_object_properties,
@@ -17,9 +18,9 @@ use stylex_types::{
 };
 use stylex_utils::{hash::create_hash, string::dashify};
 
-pub(crate) fn stylex_position_try(
-  styles: &EvaluateResultValue,
-  state: &mut StateManager,
+pub(crate) fn stylex_position_try<'a>(
+  styles: &EvaluateResultValue<'a>,
+  state: &mut StateManager<'a>,
 ) -> (String, InjectableStyleKind) {
   // `classNamePrefix` is already defaulted to `x`; an empty one is honoured as empty.
   let class_name_prefix = state.options.class_name_prefix.clone();
@@ -62,7 +63,7 @@ pub(crate) fn stylex_position_try(
   )
 }
 
-pub(crate) fn get_position_try_fn() -> FunctionConfig {
+pub(crate) fn get_position_try_fn<'a>() -> FunctionConfig<'a> {
   FunctionConfig {
     fn_ptr: FunctionType::StylexExprFn(|expr, state| {
       fold_to_rule_name(expr, state, stylex_position_try)

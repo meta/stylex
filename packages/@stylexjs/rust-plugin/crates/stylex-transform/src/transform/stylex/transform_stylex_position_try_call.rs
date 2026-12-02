@@ -4,9 +4,10 @@ use stylex_constants::constants::messages::expected_call_expression;
 use indexmap::IndexMap;
 use stylex_ast::ast::convertors::create_string_expr;
 use stylex_macros::stylex_panic;
-use swc_core::{
-  common::{Spanned, comments::Comments},
-  ecma::ast::{Expr, VarDeclarator},
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{Expression as Expr, VariableDeclarator as VarDeclarator},
+  span::GetSpan,
 };
 
 use crate::{
@@ -28,14 +29,11 @@ use stylex_constants::constants::{
 use stylex_evaluator::evaluate::evaluate_with_functions;
 use stylex_state::functions::RuleCallHelpers;
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
+impl<'a> StyleXTransform<'a> {
   pub(crate) fn transform_stylex_position_try_call(
     &mut self,
-    var_decl: &VarDeclarator,
-  ) -> Option<Expr> {
+    var_decl: &VarDeclarator<'a>,
+  ) -> Option<Expr<'a>> {
     let is_position_try_call = is_position_try_call(var_decl, &self.state);
 
     if is_position_try_call {
@@ -81,7 +79,10 @@ where
 
       injected_styles.insert(position_try_name.clone().into(), Rc::new(injectable_style));
 
-      let result_ast = create_string_expr(position_try_name.as_str());
+      let result_ast = create_string_expr(
+        &AstBuilder::new(self.state.allocator()),
+        position_try_name.as_str(),
+      );
 
       self
         .state

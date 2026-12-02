@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
+use stylex_oxc_ast::{AstBuilder, ast::Expression as Expr};
 use stylex_structures::pre_rule_value::PreRuleValue;
-use swc_core::ecma::ast::{Expr, Lit};
 
 use crate::shared::transformers::named_rule::fold_to_rule_name;
 use crate::shared::utils::{
@@ -36,15 +36,16 @@ use stylex_utils::{hash::create_hash, string::dashify};
 /// Animation steps: offset to the declarations at that step.
 type KeyframeSteps = IndexMap<String, Vec<Pair>>;
 
-pub(crate) fn stylex_keyframes(
-  frames: &EvaluateResultValue,
-  state: &mut StateManager,
+pub(crate) fn stylex_keyframes<'a>(
+  frames: &EvaluateResultValue<'a>,
+  state: &mut StateManager<'a>,
 ) -> (String, InjectableStyleKind) {
-  let Some(frames) = frames.as_expr().and_then(|expr| expr.as_object()) else {
+  let Some(Expr::ObjectExpression(frames)) = frames.as_expr() else {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
   };
 
-  let key_values = get_key_values_from_object(frames);
+  let b = &AstBuilder::new(state.allocator());
+  let key_values = get_key_values_from_object(b, frames);
 
   // A repeated step merges; the last declaration wins. Shorthands are expanded once.
   let mut expanded_steps = KeyframeSteps::with_capacity(key_values.len());
@@ -122,16 +123,21 @@ fn construct_keyframes_obj(
   result
 }
 
-fn expand_frame_shorthands(frame: &Expr, state: &mut StateManager) -> IndexMap<String, TRawValue> {
-  let res: Vec<_> = obj_entries(frame)
+fn expand_frame_shorthands<'a>(
+  frame: &Expr<'a>,
+  state: &mut StateManager<'a>,
+) -> IndexMap<String, TRawValue> {
+  let b = &AstBuilder::new(state.allocator());
+  let res: Vec<_> = obj_entries(b, frame)
     .iter()
     .flat_map(|pair| {
       let key = convert_key_value_to_str(pair);
       // Numbers stay numbers so `transform_value` can append the unit suffix.
-      let value = match normalize_expr(pair.value.as_ref()) {
-        Expr::Lit(Lit::Num(num)) => Some(PreRuleValue::number(num.value)),
-        _ => convert_expr_to_str(pair.value.as_ref(), state, &FunctionMap::default())
-          .map(PreRuleValue::string),
+      let value = match normalize_expr(&pair.value) {
+        Expr::NumericLiteral(num) => Some(PreRuleValue::number(num.value)),
+        _ => {
+          convert_expr_to_str(&pair.value, state, &FunctionMap::default()).map(PreRuleValue::string)
+        },
       };
 
       // Non-string, non-number values (objects, arrays, `null`) declare nothing in a step.
@@ -154,7 +160,7 @@ fn expand_frame_shorthands(frame: &Expr, state: &mut StateManager) -> IndexMap<S
   obj_from_entries(&res)
 }
 
-pub(crate) fn get_keyframes_fn() -> FunctionConfig {
+pub(crate) fn get_keyframes_fn<'a>() -> FunctionConfig<'a> {
   FunctionConfig {
     fn_ptr: FunctionType::StylexExprFn(|expr, state| {
       fold_to_rule_name(expr, state, stylex_keyframes)

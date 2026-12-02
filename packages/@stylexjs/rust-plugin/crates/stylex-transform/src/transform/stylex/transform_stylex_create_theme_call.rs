@@ -1,8 +1,8 @@
 use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
-use swc_core::{
-  common::comments::Comments,
-  ecma::ast::{CallExpr, Expr},
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{CallExpression as CallExpr, Expression as Expr},
 };
 
 use crate::{
@@ -39,15 +39,15 @@ use stylex_state::{
   state_manager::ImportKind,
 };
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn transform_stylex_create_theme_call(&mut self, call: &CallExpr) -> Option<Expr> {
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn transform_stylex_create_theme_call(
+    &mut self,
+    call: &CallExpr<'a>,
+  ) -> Option<Expr<'a>> {
     let is_create_theme_call = is_create_theme_call(call, &self.state);
 
     if is_create_theme_call {
-      let (_, parent_var_decl) = &self.get_call_var_name(call);
+      let (_, parent_var_decl) = self.get_call_var_name(call);
 
       validate_stylex_create_theme_indent(parent_var_decl, call, &mut self.state);
 
@@ -95,7 +95,7 @@ where
       // `env` is in the fold for the same reason as `types`.
       register_env_in_namespace_fold(&self.state, &mut function_map);
 
-      let function_map: Box<FunctionMap> = Box::new(function_map);
+      let function_map: Box<FunctionMap<'a>> = Box::new(function_map);
 
       let evaluated_arg1 = evaluate(first_arg, &mut self.state, &function_map);
 
@@ -105,8 +105,8 @@ where
         stylex_panic!(
           "{}",
           build_code_frame_error(
-            &Expr::Call(call.clone()),
-            &Expr::Call(call.clone()),
+            &self.call_as_expr(call),
+            &self.call_as_expr(call),
             &non_static_value(STYLEX_CREATE_THEME),
             &mut self.state,
           )
@@ -119,8 +119,8 @@ where
         evaluated_arg2.confident,
         "{}",
         build_code_frame_error(
-          &Expr::Call(call.clone()),
-          &Expr::Call(call.clone()),
+          &self.call_as_expr(call),
+          &self.call_as_expr(call),
           &non_static_value(STYLEX_CREATE_THEME),
           &mut self.state,
         )
@@ -134,32 +134,34 @@ where
             Ok(None) => stylex_panic!(
               "{}",
               build_code_frame_error(
-                &Expr::Call(call.clone()),
-                &Expr::Call(call.clone()),
+                &self.call_as_expr(call),
+                &self.call_as_expr(call),
                 &non_style_object(STYLEX_CREATE_THEME),
                 &mut self.state,
               )
             ),
             Err(error) => stylex_panic!("{}", error),
           };
-          if !expression.is_object() {
+          if !matches!(expression, Expr::ObjectExpression(_)) {
             stylex_panic!(
               "{}",
               build_code_frame_error(
-                &Expr::Call(call.clone()),
-                &Expr::Call(call.clone()),
+                &self.call_as_expr(call),
+                &self.call_as_expr(call),
                 &non_style_object(STYLEX_CREATE_THEME),
                 &mut self.state,
               )
             );
           }
-          stylex_state::evaluate_result_value::EvaluateResultValue::Expr(expression)
+          stylex_state::evaluate_result_value::EvaluateResultValue::Expr(
+            self.state.allocator().alloc(expression),
+          )
         },
         None => stylex_panic!(
           "{}",
           build_code_frame_error(
-            &Expr::Call(call.clone()),
-            &Expr::Call(call.clone()),
+            &self.call_as_expr(call),
+            &self.call_as_expr(call),
             &non_style_object(STYLEX_CREATE_THEME),
             &mut self.state,
           )
@@ -188,7 +190,8 @@ where
           convert_theme_to_dev_styles(&var_name, &overrides_obj, self.state.get_filename());
       }
 
-      let result_ast = convert_values_to_ast(&overrides_obj);
+      let result_ast =
+        convert_values_to_ast(&AstBuilder::new(self.state.allocator()), &overrides_obj);
 
       let injected_styles = self.state.take_nested_rules_before(inject_styles);
 

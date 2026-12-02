@@ -1,29 +1,25 @@
-use swc_core::{
-  common::comments::Comments,
-  ecma::{
-    ast::{Decl, ExportDecl},
-    visit::VisitMutWith,
-  },
+use stylex_oxc_ast::{
+  IdentLike,
+  ast::{Declaration, ExportDeclaration},
+  visit::walk_mut,
 };
 
 use crate::StyleXTransform;
 use stylex_enums::core::TransformationCycle;
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn visit_mut_export_decl_impl(&mut self, export_decl: &mut ExportDecl) {
+impl<'a> StyleXTransform<'a> {
+  /// SWC's `visit_mut_export_decl`: `export const …`, `export function …`.
+  pub(crate) fn visit_mut_export_decl_impl(&mut self, export_decl: &mut ExportDeclaration<'a>) {
     if self.state.cycle == TransformationCycle::Discover
-      && let Decl::Var(var_decl) = &export_decl.decl
+      && let Declaration::VariableDeclaration(var_decl) = &export_decl.declaration
     {
-      for decl in &var_decl.decls {
-        if let Some(ident) = decl.name.as_ident() {
-          self.state.roots.insert(ident.id.to_id());
+      for decl in &var_decl.declarations {
+        if let Some(ident) = decl.id.get_binding_identifier() {
+          self.state.roots.insert(ident.to_id());
         }
       }
     }
 
-    export_decl.visit_mut_children_with(self);
+    walk_mut::walk_export_declaration(self, export_decl);
   }
 }

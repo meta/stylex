@@ -1,7 +1,4 @@
-use swc_core::{
-  common::comments::Comments,
-  ecma::ast::{CallExpr, Expr},
-};
+use stylex_oxc_ast::ast::{CallExpression as CallExpr, Expression as Expr};
 
 use std::cell::OnceCell;
 
@@ -12,14 +9,11 @@ use crate::shared::utils::validators::{
 use stylex_enums::core::TransformationCycle;
 use stylex_utils::hash::stable_hash_unspanned_call;
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn transform_stylex_fns(&mut self, call_expr: &mut CallExpr) -> Option<Expr> {
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn transform_stylex_fns(&mut self, call_expr: &mut CallExpr<'a>) -> Option<Expr<'a>> {
     if self.state.cycle == TransformationCycle::TransformProducers {
       // Producers only read the call, so its key is computed once and shared.
-      let call: &CallExpr = call_expr;
+      let call: &CallExpr<'a> = call_expr;
       let key = OnceCell::new();
       let call_key = || *key.get_or_init(|| stable_hash_unspanned_call(call));
 
@@ -31,10 +25,9 @@ where
           is_keyframes_call(decl, &self.state)
             || is_view_transition_class_call(decl, &self.state)
             || is_position_try_call(decl, &self.state)
-        })
-        .cloned();
+        });
 
-      if let Some(parent_var_decl) = &parent_var_decl {
+      if let Some(parent_var_decl) = parent_var_decl {
         if let Some(value) = self.transform_stylex_keyframes_call(parent_var_decl) {
           return Some(value);
         }

@@ -12,19 +12,22 @@ use stylex_state::{
 };
 
 /// Prepends each namespace's debug class name to its styles.
-pub(crate) fn inject_dev_class_names(
-  obj: StylesObjectMap,
+pub(crate) fn inject_dev_class_names<'a>(
+  obj: StylesObjectMap<'a>,
   var_name: &Option<String>,
-  state: &StateManager,
-) -> StylesObjectMap {
+  state: &StateManager<'a>,
+) -> StylesObjectMap<'a> {
   let prefix = dev_class_name_prefix(var_name, state.get_short_filename().as_str());
 
   with_dev_class_names(obj, |key| dev_class_name(&prefix, key))
 }
 
 /// Prepends the name `label` gives each namespace, keyed by itself; consumes the styles.
-fn with_dev_class_names(obj: StylesObjectMap, label: impl Fn(&str) -> String) -> StylesObjectMap {
-  let mut result: StylesObjectMap = IndexMap::with_capacity(obj.len());
+fn with_dev_class_names<'a>(
+  obj: StylesObjectMap<'a>,
+  label: impl Fn(&str) -> String,
+) -> StylesObjectMap<'a> {
+  let mut result: StylesObjectMap<'a> = IndexMap::with_capacity(obj.len());
 
   for (key, value) in obj {
     let dev_class_name = label(&key);
@@ -45,13 +48,13 @@ fn with_dev_class_names(obj: StylesObjectMap, label: impl Fn(&str) -> String) ->
   result
 }
 
-pub(crate) fn convert_to_test_styles(
-  obj: StylesObjectMap,
+pub(crate) fn convert_to_test_styles<'a>(
+  obj: StylesObjectMap<'a>,
   var_name: &Option<String>,
-  state: &StateManager,
-) -> StylesObjectMap {
+  state: &StateManager<'a>,
+) -> StylesObjectMap<'a> {
   let prefix = dev_class_name_prefix(var_name, state.get_short_filename().as_str());
-  let mut result: StylesObjectMap = IndexMap::with_capacity(obj.len());
+  let mut result: StylesObjectMap<'a> = IndexMap::with_capacity(obj.len());
 
   for (key, _value) in obj {
     let dev_class_name = dev_class_name(&prefix, &key);
@@ -105,7 +108,7 @@ fn dev_class_name(prefix: &str, namespace: &str) -> String {
   }
 }
 
-fn convert_theme_to_base_styles(variable_name: &str, filename: &str) -> FlatCompiledStyles {
+fn convert_theme_to_base_styles<'a>(variable_name: &str, filename: &str) -> FlatCompiledStyles<'a> {
   let mut overrides_obj_extended = IndexMap::new();
 
   let dev_class_name = format!("{}__{}", file_basename(filename), variable_name);
@@ -118,11 +121,11 @@ fn convert_theme_to_base_styles(variable_name: &str, filename: &str) -> FlatComp
   overrides_obj_extended
 }
 
-pub(crate) fn convert_theme_to_dev_styles(
+pub(crate) fn convert_theme_to_dev_styles<'a>(
   variable_name: &Option<String>,
-  overrides_obj: &FlatCompiledStyles,
+  overrides_obj: &FlatCompiledStyles<'a>,
   filename: &str,
-) -> FlatCompiledStyles {
+) -> FlatCompiledStyles<'a> {
   let variable_name_str = match variable_name.as_ref() {
     Some(v) => v.as_str(),
     None => stylex_panic!("The variable name could not be determined."),
@@ -135,11 +138,11 @@ pub(crate) fn convert_theme_to_dev_styles(
   overrides_obj_extended
 }
 
-pub(crate) fn convert_theme_to_test_styles(
+pub(crate) fn convert_theme_to_test_styles<'a>(
   variable_name: &Option<String>,
-  _overrides_obj: &FlatCompiledStyles,
+  _overrides_obj: &FlatCompiledStyles<'a>,
   filename: &str,
-) -> FlatCompiledStyles {
+) -> FlatCompiledStyles<'a> {
   let variable_name = variable_name
     .as_deref()
     .unwrap_or_else(|| stylex_panic!("The variable name could not be determined."));

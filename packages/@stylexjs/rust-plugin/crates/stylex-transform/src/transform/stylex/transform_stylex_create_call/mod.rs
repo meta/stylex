@@ -7,26 +7,25 @@ pub(crate) use helpers::hoist_expression;
 use helpers::*;
 use log::warn;
 pub(crate) use runtime_function_map::build_runtime_function_map;
-use std::{
-  rc::Rc,
-  sync::{Arc, LazyLock},
-};
+use std::{rc::Rc, sync::Arc};
 use stylex_macros::stylex_panic;
 use stylex_path_resolver::package_json::PackageJsonExtended;
 
 use indexmap::IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use stylex_ast::ast::convertors::{convert_lit_to_string, create_null_expr, create_string_expr};
-use stylex_structures::pre_rule_value::PreRuleValue;
-use swc_core::{
-  common::{DUMMY_SP, comments::Comments},
-  ecma::ast::{
-    BinaryOp, Bool, CallExpr, Decl, Expr, Ident, Lit, ModuleItem, PropOrSpread, Stmt, UnaryOp,
-    VarDecl, VarDeclKind,
+use stylex_oxc_ast::{
+  DUMMY_SP,
+  ast::{
+    CallExpression as CallExpr, Expression as Expr, ObjectPropertyKind as PropOrSpread,
+    VariableDeclarator,
   },
+  clone_keep,
 };
+use stylex_structures::pre_rule_value::PreRuleValue;
 
 use crate::{
+  ast_ext::BuilderExt,
   shared::{
     transformers::{
       stylex_create::stylex_create_set, stylex_default_marker, stylex_keyframes::get_keyframes_fn,
@@ -46,9 +45,8 @@ use crate::{
   transform::StyleXTransform,
 };
 use stylex_ast::ast::factories::{
-  create_array_expression, create_bin_expr, create_cond_expr, create_expr_or_spread,
-  create_key_value_prop, create_object_expression, create_string_var_declarator,
-  create_var_declarator,
+  create_array_expression, create_bin_expr, create_cond_expr, create_key_value_prop,
+  create_object_expression, create_string_var_declarator, create_var_declarator,
 };
 use stylex_constants::constants::{
   api_names::{
@@ -82,11 +80,11 @@ use stylex_utils::hash::stable_hash_unspanned;
 
 /// Resolves the second slot of a `when` call: the custom marker if passed, else the options.
 /// Unrecognised markers fall back to the options with a warning.
-fn resolve_when_marker<'a>(
+fn resolve_when_marker<'b, 'a>(
   when_fn_name: &str,
-  marker: Option<&'a EvaluateResultValue>,
-  state: &'a StateManager,
-) -> &'a dyn WhenMarkerValue {
+  marker: Option<&'b EvaluateResultValue<'a>>,
+  state: &'b StateManager<'a>,
+) -> &'b dyn WhenMarkerValue {
   // An absent marker and a nullish one both hand the slot to the options.
   let Some(marker) = marker.filter(|marker| !evaluate_result_is_nullish(marker)) else {
     return &state.options;
@@ -112,9 +110,9 @@ macro_rules! insert_when_fn {
   ($map:expr, $js_name:literal, $when_fn:path) => {
     $map.insert(
       $js_name.to_string(),
-      (|pseudo: EvaluateResultValue,
-        marker: Option<EvaluateResultValue>,
-        state: &mut StateManager| {
+      (|pseudo: EvaluateResultValue<'a>,
+        marker: Option<EvaluateResultValue<'a>>,
+        state: &mut StateManager<'a>| {
         let expr_str = match pseudo
           .as_expr()
           .and_then(|expr| convert_expr_to_str(expr, state, &FunctionMap::default()))
@@ -127,15 +125,16 @@ macro_rules! insert_when_fn {
           Ok(v) => v,
           Err(e) => stylex_panic!("stylex.when {} error: {}", $js_name, e),
         };
-        create_string_expr(&result)
-      }) as StylexWhenFn,
+        create_string_expr(&stylex_oxc_ast::AstBuilder::new(state.allocator()), &result)
+      }) as StylexWhenFn<'a>,
     );
   };
 }
 
-/// Lazily initialised, immutable map of the pure `stylex.when` helper functions.
-static STYLEX_WHEN_MAP: LazyLock<Arc<IndexMap<String, StylexWhenFn>>> = LazyLock::new(|| {
-  let mut map: IndexMap<String, StylexWhenFn> = IndexMap::default();
+/// The map of the pure `stylex.when` helper functions. SWC kept one in a static; its functions
+/// now name the arena's lifetime, so each transform builds it once (`StyleXTransform::when_map`).
+pub(crate) fn stylex_when_map<'a>() -> Arc<IndexMap<String, StylexWhenFn<'a>>> {
+  let mut map: IndexMap<String, StylexWhenFn<'a>> = IndexMap::default();
 
   insert_when_fn!(map, "ancestor", stylex_when::ancestor);
   insert_when_fn!(map, "descendant", stylex_when::descendant);
@@ -144,18 +143,16 @@ static STYLEX_WHEN_MAP: LazyLock<Arc<IndexMap<String, StylexWhenFn>>> = LazyLock
   insert_when_fn!(map, "anySibling", stylex_when::any_sibling);
 
   Arc::new(map)
-});
+}
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
+impl<'a> StyleXTransform<'a> {
   /// `call_key` is the call's `stable_hash_unspanned_call`, shared by the caller.
   pub(crate) fn transform_stylex_create(
     &mut self,
-    call: &CallExpr,
+    call: &CallExpr<'a>,
     call_key: impl Fn() -> u128,
-  ) -> Option<Expr> {
+  ) -> Option<Expr<'a>> {
+    let b = &self.ast();
     self.state.in_stylex_create = true;
     let mut package_json_seen: FxHashMap<String, PackageJsonExtended> = FxHashMap::default();
 
@@ -168,9 +165,9 @@ where
       let is_program_level = self.state.is_program_level_call(call);
 
       // The only producer that rewrites its argument, so the only one that copies it.
-      let mut first_arg = argument_at(call, 0, STYLEX_CREATE).clone();
+      let mut first_arg = clone_keep(argument_at(call, 0, STYLEX_CREATE), b.arena());
 
-      let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::new();
+      let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles<'a>>> = IndexMap::new();
       let function_map = build_runtime_function_map(self);
 
       let evaluated_arg =
@@ -182,8 +179,8 @@ where
         stylex_panic!(
           "{}",
           build_code_frame_error(
-            &Expr::Call(call.clone()),
-            &refusal_site(evaluated_arg.deopt.as_ref(), &first_arg),
+            &Expr::CallExpression(b.alloc(clone_keep(call, b.arena()))),
+            refusal_site(evaluated_arg.deopt, &first_arg),
             evaluated_arg
               .reason
               .as_deref()
@@ -218,7 +215,7 @@ where
       let (mut compiled_styles, injected_styles_sans_keyframes, class_paths_per_namespace) =
         stylex_create_set(
           &value,
-          &mut EvaluationState::new(),
+          &mut EvaluationState::new(b.arena()),
           &mut self.state,
           &function_map,
         );
@@ -300,7 +297,7 @@ where
       // Must run before the hoist: it reads the named namespace list and writes the object literal.
       let styles_ast = apply_dynamic_style_functions(
         &mut self.state,
-        compiled_namespaces(&compiled_styles),
+        compiled_namespaces(b, &compiled_styles),
         evaluated_arg.fns,
         &class_paths_per_namespace,
         &injected_styles,
@@ -328,9 +325,16 @@ where
         &call_key,
       );
 
-      if let Some((var_name, mut declarator)) = style_var {
-        declarator.init = Some(Box::new(result_ast.clone()));
-        self.state.insert_style_var(var_name, declarator);
+      if let Some((var_name, declarator)) = style_var {
+        let declarator = VariableDeclarator::new(
+          declarator.span,
+          clone_keep(&declarator.id, b.arena()),
+          clone_keep(&declarator.type_annotation, b.arena()),
+          Some(clone_keep(&result_ast, b.arena())),
+          declarator.definite,
+          b,
+        );
+        self.state.insert_style_var(var_name, &declarator);
       }
 
       Some(result_ast)

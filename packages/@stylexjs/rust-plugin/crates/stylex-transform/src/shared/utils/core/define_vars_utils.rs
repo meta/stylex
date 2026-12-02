@@ -2,7 +2,10 @@ use std::rc::Rc;
 
 use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
-use swc_core::ecma::ast::{Expr, Lit, ObjectLit};
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{Expression as Expr, ObjectExpression as ObjectLit},
+};
 
 use stylex_ast::ast::convertors::{
   convert_key_value_to_str, convert_lit_to_string, get_key_values_from_object, key_value_name,
@@ -22,15 +25,16 @@ use stylex_types::{
 };
 use stylex_utils::hash::create_hash;
 
-pub(crate) fn construct_css_variables_string(
-  variables: &FlatCompiledStyles,
+pub(crate) fn construct_css_variables_string<'a>(
+  b: &AstBuilder<'a>,
+  variables: &FlatCompiledStyles<'a>,
   theme_name_hash: &String,
   typed_variables: &mut InjectableStylesMap,
 ) -> InjectableStylesMap {
   let mut rules_by_at_rule = IndexMap::new();
 
   for (key, value) in variables.iter() {
-    collect_vars_by_at_rules(key, value, &mut rules_by_at_rule, &[], typed_variables);
+    collect_vars_by_at_rules(b, key, value, &mut rules_by_at_rule, &[], typed_variables);
   }
 
   let mut result: InjectableStylesMap = IndexMap::new();
@@ -59,9 +63,10 @@ pub(crate) fn construct_css_variables_string(
   result
 }
 
-pub(crate) fn collect_vars_by_at_rules(
+pub(crate) fn collect_vars_by_at_rules<'a>(
+  b: &AstBuilder<'a>,
   key: &String,
-  value: &FlatCompiledStylesValue,
+  value: &FlatCompiledStylesValue<'a>,
   collection: &mut ClassPathsInNamespace,
   at_rules: &[String],
   typed_variables: &mut InjectableStylesMap,
@@ -93,12 +98,12 @@ pub(crate) fn collect_vars_by_at_rules(
   }
 
   match value {
-    Expr::Array(_) => stylex_panic!(
+    Expr::ArrayExpression(_) => stylex_panic!(
       // Babel's wording (stylex-vars-utils.js).
       "Array is not supported in defineVars"
     ),
-    Expr::Lit(lit) => {
-      if let Lit::Null(_) = lit {
+    lit if is_lit(lit) => {
+      if let Expr::NullLiteral(_) = lit {
         return;
       }
 
@@ -120,12 +125,12 @@ pub(crate) fn collect_vars_by_at_rules(
         .or_default()
         .push(["--", hash_name.as_str(), ":", val.as_ref(), ";"].concat());
     },
-    Expr::Object(obj) => {
-      if object_needs_a_default(obj) {
+    Expr::ObjectExpression(obj) => {
+      if object_needs_a_default(b, obj) {
         stylex_panic!("{}", missing_default_value(key));
       }
 
-      let key_values = get_key_values_from_object(obj);
+      let key_values = get_key_values_from_object(b, obj);
 
       for key_value in key_values.iter() {
         let at_rule = convert_key_value_to_str(key_value);
@@ -138,10 +143,11 @@ pub(crate) fn collect_vars_by_at_rules(
           new_at_rule
         };
 
-        let value = key_value.value.clone();
+        let value = &key_value.value;
 
         // Pass the variable's own name down (not the at-rule), as the reference does.
         collect_vars_by_at_rules(
+          b,
           key,
           &FlatCompiledStylesValue::Tuple(hash_name.clone(), value, None),
           collection,
@@ -157,22 +163,22 @@ pub(crate) fn collect_vars_by_at_rules(
 /// Whether `value` or any nested object lacks a required `default`, as
 /// `normalizeDefineVarsValue` checks recursively. CSS types (`syntax` + `value`) are not
 /// at-rule maps and are not descended into.
-pub(crate) fn any_level_needs_a_default(value: &Expr) -> bool {
-  let Some(obj) = value.as_object() else {
+pub(crate) fn any_level_needs_a_default<'a>(b: &AstBuilder<'a>, value: &Expr<'a>) -> bool {
+  let Expr::ObjectExpression(obj) = value else {
     return false;
   };
 
-  if object_needs_a_default(obj) {
+  if object_needs_a_default(b, obj) {
     return true;
   }
 
-  if is_css_type_object(obj) {
+  if is_css_type_object(b, obj) {
     return false;
   }
 
-  get_key_values_from_object(obj)
+  get_key_values_from_object(b, obj)
     .iter()
-    .any(|key_value| any_level_needs_a_default(&key_value.value))
+    .any(|key_value| any_level_needs_a_default(b, &key_value.value))
 }
 
 /// Which of `default`, `syntax` and `value` `obj` carries.
@@ -183,14 +189,14 @@ struct DefaultBearingKeys {
 }
 
 impl DefaultBearingKeys {
-  fn of(obj: &ObjectLit) -> Self {
+  fn of<'a>(b: &AstBuilder<'a>, obj: &ObjectLit<'a>) -> Self {
     let mut found = Self {
       syntax: false,
       value: false,
       default: false,
     };
 
-    for key_value in get_key_values_from_object(obj).iter() {
+    for key_value in get_key_values_from_object(b, obj).iter() {
       match key_value_name(key_value).as_ref() {
         "syntax" => found.syntax = true,
         "value" => found.value = true,
@@ -209,12 +215,12 @@ impl DefaultBearingKeys {
 }
 
 /// Whether `obj` is a CSS type — the `syntax` and `value` pair.
-fn is_css_type_object(obj: &ObjectLit) -> bool {
-  DefaultBearingKeys::of(obj).is_css_type()
+fn is_css_type_object<'a>(b: &AstBuilder<'a>, obj: &ObjectLit<'a>) -> bool {
+  DefaultBearingKeys::of(b, obj).is_css_type()
 }
 
-pub(crate) fn object_needs_a_default(obj: &ObjectLit) -> bool {
-  let found = DefaultBearingKeys::of(obj);
+pub(crate) fn object_needs_a_default<'a>(b: &AstBuilder<'a>, obj: &ObjectLit<'a>) -> bool {
+  let found = DefaultBearingKeys::of(b, obj);
 
   !(found.default || found.is_css_type())
 }
@@ -257,6 +263,19 @@ pub(crate) fn var_group_priority(at_rule: &str) -> f64 {
 /// Never rounded; see [`var_group_priority`].
 pub(crate) fn theme_override_priority(at_rule: &str) -> f64 {
   0.4 + priority_for_at_rule(at_rule) / 10.0
+}
+
+/// SWC's `Expr::Lit`.
+fn is_lit(expr: &Expr<'_>) -> bool {
+  matches!(
+    expr,
+    Expr::StringLiteral(_)
+      | Expr::NumericLiteral(_)
+      | Expr::BigIntLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::NullLiteral(_)
+      | Expr::RegExpLiteral(_)
+  )
 }
 
 #[cfg(test)]

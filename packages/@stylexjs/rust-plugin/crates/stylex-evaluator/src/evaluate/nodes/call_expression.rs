@@ -662,7 +662,10 @@ fn member_callee<'a>(
       EvaluateResultValue::FunctionConfig(fc) => match fc.fn_ptr {
         FunctionType::StylexFnsFactory(sxfns) => {
           Some(MemberCallee::Function(Box::new(FunctionConfig {
-            fn_ptr: FunctionType::StylexTypeFn(sxfns(prop_name)),
+            fn_ptr: FunctionType::StylexTypeFn(sxfns(
+              prop_name,
+              &stylex_oxc_ast::AstBuilder::new(state.allocator),
+            )),
             takes_path: false,
           })))
         },

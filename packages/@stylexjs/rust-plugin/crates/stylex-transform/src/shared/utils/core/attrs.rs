@@ -12,10 +12,10 @@ use super::{parse_nullable_style::ResolvedArg, props::props_map};
 
 /// The HTML attributes a `stylex.attrs(...)` call is replaced by.
 /// Order is `class`, `style`, `data-style-src`, matching the runtime; it is part of the output.
-pub(crate) fn attrs(styles: &[ResolvedArg]) -> FnResult {
+pub(crate) fn attrs<'a>(styles: &[ResolvedArg<'a>]) -> FnResult<'a> {
   let attrs = props_map(styles);
 
-  let mut attrs_map: IndexMap<String, Rc<FlatCompiledStylesValue>> = IndexMap::new();
+  let mut attrs_map: IndexMap<String, Rc<FlatCompiledStylesValue<'a>>> = IndexMap::new();
 
   if let Some(class_name) = attrs.get("className") {
     attrs_map.insert("class".to_string(), class_name.clone());

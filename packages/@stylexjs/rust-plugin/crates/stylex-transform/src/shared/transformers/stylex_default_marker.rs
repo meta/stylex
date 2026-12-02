@@ -10,7 +10,7 @@ use stylex_state::{
 use stylex_structures::stylex_state_options::StyleXStateOptions;
 
 /// The default marker's entries: the marker class name as key and value, plus `$$css: true`.
-fn default_marker_values(options: &StyleXStateOptions) -> FlatCompiledStyles {
+fn default_marker_values<'a>(options: &StyleXStateOptions) -> FlatCompiledStyles<'a> {
   // `classNamePrefix` is already defaulted to `x`, so an empty prefix is explicit and keeps `-`.
   let prefix = format!("{}-", options.class_name_prefix);
 
@@ -33,7 +33,9 @@ fn default_marker_values(options: &StyleXStateOptions) -> FlatCompiledStyles {
 
 /// This file's default marker, built on first use and shared after.
 /// See [`StateManager::cached_default_marker_values`].
-pub(crate) fn shared_default_marker_values(state: &mut StateManager) -> Rc<FlatCompiledStyles> {
+pub(crate) fn shared_default_marker_values<'a>(
+  state: &mut StateManager<'a>,
+) -> Rc<FlatCompiledStyles<'a>> {
   if let Some(values) = state.cached_default_marker_values() {
     return Rc::clone(values);
   }

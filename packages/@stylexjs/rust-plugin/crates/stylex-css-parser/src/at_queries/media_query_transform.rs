@@ -7,56 +7,96 @@ use super::media_query::{
   MediaAndRules, MediaNotRule, MediaOrRules, MediaQuery, MediaQueryRule, validate_media_query,
 };
 use stylex_macros::stylex_panic;
-use stylex_utils::collections::{FxBuildHasher, FxIndexMap, IndexMapEntry};
-use swc_core::{
-  atoms::Wtf8Atom,
-  common::DUMMY_SP,
-  ecma::ast::{Expr, KeyValueProp, ObjectLit, Prop, PropName, PropOrSpread, Str},
+use stylex_oxc_ast::{
+  AstBuilder, DUMMY_SP,
+  allocator::{Box as ArenaBox, GetAllocator, Vec as ArenaVec},
+  ast::{
+    Expression as Expr, ObjectExpression as ObjectLit, ObjectProperty as KeyValueProp,
+    ObjectPropertyKind as PropOrSpread, PropertyKey as PropName, PropertyKind, StringLiteral,
+  },
+  clone_keep,
 };
+use stylex_utils::collections::{FxBuildHasher, FxIndexMap, IndexMapEntry};
 
 /// The property's key as text; `None` for numeric, bigint or computed keys.
-fn key_value_str(key_value: &KeyValueProp) -> Option<&str> {
+fn key_value_str<'b>(key_value: &'b KeyValueProp<'_>) -> Option<&'b str> {
+  if key_value.computed {
+    return None;
+  }
   match &key_value.key {
-    PropName::Str(s) => s.value.as_str(),
-    PropName::Ident(id) => Some(id.sym.as_str()),
+    PropName::StringLiteral(s) => s.value.as_str(),
+    PropName::StaticIdentifier(id) => Some(id.name.as_str()),
     _ => None,
   }
 }
 
+/// SWC's `Prop::KeyValue`: a plain `key: value` property (not shorthand, method or accessor).
+fn is_key_value(prop: &KeyValueProp<'_>) -> bool {
+  prop.kind == PropertyKind::Init && !prop.method && !prop.shorthand
+}
+
+/// A key-value property with `key` and `value`, in the arena.
+fn key_value<'a>(
+  b: &AstBuilder<'a>,
+  key: PropName<'a>,
+  computed: bool,
+  value: Expr<'a>,
+) -> &'a KeyValueProp<'a> {
+  b.allocator().alloc(KeyValueProp::new(
+    DUMMY_SP,
+    PropertyKind::Init,
+    key,
+    value,
+    false,
+    false,
+    computed,
+    b,
+  ))
+}
+
 /// Entry point for the last-media-query-wins transform.
-pub fn last_media_query_wins_transform(styles: &[KeyValueProp]) -> Vec<KeyValueProp> {
-  dfs_process_queries(styles, 0)
+pub fn last_media_query_wins_transform<'a>(
+  b: &AstBuilder<'a>,
+  styles: &[&'a KeyValueProp<'a>],
+) -> Vec<&'a KeyValueProp<'a>> {
+  dfs_process_queries(b, styles, 0)
 }
 
 /// Create an `ObjectLit` from key-value pairs.
-fn create_object_from_key_values(key_values: Vec<KeyValueProp>) -> ObjectLit {
-  let props = key_values
-    .into_iter()
-    .map(|kv| PropOrSpread::Prop(Box::new(Prop::KeyValue(kv))))
-    .collect();
+fn create_object_from_key_values<'a>(
+  b: &AstBuilder<'a>,
+  key_values: Vec<&'a KeyValueProp<'a>>,
+) -> ObjectLit<'a> {
+  let props = ArenaVec::from_iter_in(
+    key_values
+      .into_iter()
+      .map(|kv| PropOrSpread::ObjectProperty(ArenaBox::new_in(clone_keep(kv, b.allocator()), b))),
+    b,
+  );
 
-  ObjectLit {
-    span: DUMMY_SP,
-    props,
-  }
+  ObjectLit::new(DUMMY_SP, props, b)
 }
 
 /// DFS traversal with depth tracking (upstream `dfsProcessQueries`).
-fn dfs_process_queries(obj: &[KeyValueProp], depth: u32) -> Vec<KeyValueProp> {
+fn dfs_process_queries<'a>(
+  b: &AstBuilder<'a>,
+  obj: &[&'a KeyValueProp<'a>],
+  depth: u32,
+) -> Vec<&'a KeyValueProp<'a>> {
   let mut result = Vec::with_capacity(obj.len());
 
   for prop in obj {
-    match &*prop.value {
-      Expr::Object(obj_lit) => {
+    match &prop.value {
+      Expr::ObjectExpression(obj_lit) => {
         // An object with spreads/shorthands/methods is preserved unchanged so StyleX validation
         // can still report the non-static value.
-        let mut key_values = Vec::with_capacity(obj_lit.props.len());
+        let mut key_values = Vec::with_capacity(obj_lit.properties.len());
         let mut only_key_values = true;
-        for obj_prop in &obj_lit.props {
-          if let PropOrSpread::Prop(p) = obj_prop
-            && let Prop::KeyValue(kv) = &**p
+        for obj_prop in &obj_lit.properties {
+          if let PropOrSpread::ObjectProperty(p) = obj_prop
+            && is_key_value(p)
           {
-            key_values.push(kv.clone());
+            key_values.push(&**p);
           } else {
             only_key_values = false;
             break;
@@ -64,27 +104,29 @@ fn dfs_process_queries(obj: &[KeyValueProp], depth: u32) -> Vec<KeyValueProp> {
         }
 
         if !only_key_values {
-          result.push(prop.clone());
+          result.push(*prop);
           continue;
         }
 
-        let processed_values = dfs_process_queries(&key_values, depth + 1);
-        let transformed_obj = create_object_from_key_values(processed_values);
+        let processed_values = dfs_process_queries(b, &key_values, depth + 1);
+        let transformed_obj = create_object_from_key_values(b, processed_values);
 
-        result.push(KeyValueProp {
-          key: prop.key.clone(),
-          value: Box::new(Expr::Object(transformed_obj)),
-        });
+        result.push(key_value(
+          b,
+          clone_keep(&prop.key, b.allocator()),
+          prop.computed,
+          Expr::ObjectExpression(ArenaBox::new_in(transformed_obj, b)),
+        ));
       },
       _ => {
         // Non-object values pass through, including `firstThatWorks` arrays.
-        result.push(prop.clone());
+        result.push(*prop);
       },
     }
   }
 
   if depth >= 1 {
-    transform_media_queries_in_result(result)
+    transform_media_queries_in_result(b, result)
   } else {
     result
   }
@@ -110,7 +152,7 @@ impl PropertyKey {
   }
 }
 
-fn property_key(key_value: &KeyValueProp, index: usize) -> PropertyKey {
+fn property_key(key_value: &KeyValueProp<'_>, index: usize) -> PropertyKey {
   match key_value_str(key_value) {
     Some(name) if !name.is_empty() => PropertyKey::Named(name.to_owned()),
     _ => PropertyKey::Positional(index),
@@ -134,7 +176,10 @@ struct MediaEntry {
 ///
 /// TODO(upstream-report): record the facebook/stylex issue number here and in
 /// the ADR once the report drafted for it is filed.
-fn transform_media_queries_in_result(result: Vec<KeyValueProp>) -> Vec<KeyValueProp> {
+fn transform_media_queries_in_result<'a>(
+  b: &AstBuilder<'a>,
+  result: Vec<&'a KeyValueProp<'a>>,
+) -> Vec<&'a KeyValueProp<'a>> {
   let is_media_key = |key: &str| key.starts_with("@media ");
 
   // Bail out before building the map so a level with no media key is returned as is.
@@ -145,7 +190,7 @@ fn transform_media_queries_in_result(result: Vec<KeyValueProp>) -> Vec<KeyValueP
     return result;
   }
 
-  let mut entries: FxIndexMap<PropertyKey, KeyValueProp> =
+  let mut entries: FxIndexMap<PropertyKey, &'a KeyValueProp<'a>> =
     FxIndexMap::with_capacity_and_hasher(result.len(), FxBuildHasher);
   for (index, kv) in result.into_iter().enumerate() {
     entries.insert(property_key(&kv, index), kv);
@@ -185,26 +230,35 @@ fn transform_media_queries_in_result(result: Vec<KeyValueProp>) -> Vec<KeyValueP
       .map(|current| {
         let later_queries = declared_queries[index + 1..].to_vec();
         let combined_query = combine_media_query_with_negations(entry.query, later_queries);
-        (combined_query.to_string(), current.value)
+        (combined_query.to_string(), &current.value)
       });
 
     // Iterated rather than branched on, so the impossible `None` needs no arm.
     for (new_media_key, value) in rewritten.into_iter() {
-      // Atom taken before the key moves into the map, avoiding a second copy of a long name.
-      let key_atom = Wtf8Atom::from(new_media_key.as_str());
+      let value = clone_keep(value, b.allocator());
+      let key = PropName::StringLiteral(ArenaBox::new_in(
+        StringLiteral::new(
+          DUMMY_SP,
+          stylex_oxc_ast::str::JSStr::from_str_in(new_media_key.as_str(), b),
+          None,
+          b,
+        ),
+        b,
+      ));
 
       match entries.entry(PropertyKey::Named(new_media_key)) {
         // Already present: keeps its position and takes this value.
-        IndexMapEntry::Occupied(mut occupied) => occupied.get_mut().value = value,
-        IndexMapEntry::Vacant(vacant) => {
-          vacant.insert(KeyValueProp {
-            key: PropName::Str(Str {
-              span: DUMMY_SP,
-              value: key_atom,
-              raw: None,
-            }),
+        IndexMapEntry::Occupied(mut occupied) => {
+          let present = *occupied.get();
+          *occupied.get_mut() = key_value(
+            b,
+            clone_keep(&present.key, b.allocator()),
+            present.computed,
             value,
-          });
+          );
+        },
+        IndexMapEntry::Vacant(vacant) => {
+          vacant.insert(key_value(b, key, false, value));
         },
       }
     }

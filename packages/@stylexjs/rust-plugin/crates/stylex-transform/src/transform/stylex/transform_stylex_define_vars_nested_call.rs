@@ -4,11 +4,11 @@ use stylex_constants::constants::{
   api_names::STYLEX_UNSTABLE_DEFINE_VARS_NESTED, messages::cannot_generate_hash,
 };
 use stylex_macros::stylex_panic;
-use stylex_utils::identifier::gen_file_based_identifier;
-use swc_core::{
-  common::comments::Comments,
-  ecma::ast::{CallExpr, Expr},
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{CallExpression as CallExpr, Expression as Expr},
 };
+use stylex_utils::identifier::gen_file_based_identifier;
 
 use crate::{
   StyleXTransform,
@@ -24,11 +24,11 @@ use crate::{
 use stylex_evaluator::evaluate::evaluate_with_functions;
 use stylex_state::state_manager::ImportKind;
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn transform_stylex_define_vars_nested(&mut self, call: &CallExpr) -> Option<Expr> {
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn transform_stylex_define_vars_nested(
+    &mut self,
+    call: &CallExpr<'a>,
+  ) -> Option<Expr<'a>> {
     if !is_call_to(
       call,
       &self.state,
@@ -74,7 +74,8 @@ where
       .state
       .take_nested_rules_before(injected_styles_sans_keyframes);
 
-    let result_ast = convert_unflattened_object_to_ast(&variables_obj);
+    let result_ast =
+      convert_unflattened_object_to_ast(&AstBuilder::new(self.state.allocator()), &variables_obj);
 
     self
       .state

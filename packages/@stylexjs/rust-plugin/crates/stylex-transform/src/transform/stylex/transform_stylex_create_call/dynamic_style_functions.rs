@@ -4,27 +4,34 @@ use crate::shared::utils::core::js_to_ast::{
 };
 use std::borrow::Cow;
 use stylex_css::utils::pseudo::is_pseudo_selector;
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{
+    ArrayExpressionElement, ArrowFunctionExpression as ArrowExpr, BinaryOperator, LogicalOperator,
+  },
+  clone_keep,
+};
 use stylex_state::types::{ClassPathsInNamespace, ClassPathsMap, DynamicFns, TInlineStyles};
-use swc_core::ecma::ast::{ArrowExpr, ArrowFunctionBody};
 
 /// Class-name expression one compiled property contributes, and whether it stayed static.
-struct PropClassNames {
+struct PropClassNames<'a> {
   /// The concatenation the property's value becomes.
-  joined: Expr,
+  joined: Expr<'a>,
   /// False once any class name became conditional; picks the static or conditional object.
   is_static: bool,
   /// Last unsafe value; a single-class property is guarded against undefined separately.
-  controlling_expr: Option<Expr>,
+  controlling_expr: Option<&'a Expr<'a>>,
 }
 
 /// Assemble one compiled property's class names into the expression it emits.
-fn class_names_for_prop(
+fn class_names_for_prop<'a>(
+  b: &AstBuilder<'a>,
   class_list: &[String],
-  dynamic_styles: &[DynamicStyle],
+  dynamic_styles: &[DynamicStyle<'a>],
   orig_class_paths: &IndexMap<&str, String>,
-  nullish_var_expressions: &FxHashMap<String, Expr>,
+  nullish_var_expressions: &FxHashMap<String, &'a Expr<'a>>,
   injected_styles: &InjectableStylesMap,
-) -> PropClassNames {
+) -> PropClassNames<'a> {
   let mut is_static = true;
   let mut controlling_expr = None;
   let mut expr_list = Vec::with_capacity(class_list.len());
@@ -35,7 +42,7 @@ fn class_names_for_prop(
     let expr = dynamic_styles
       .iter()
       .find(|dynamic_style| class_path == Some(&dynamic_style.path))
-      .map(|dynamic_style| dynamic_style.expression.clone());
+      .map(|dynamic_style| dynamic_style.expression);
 
     let expr = if expr.is_none() && !nullish_var_expressions.is_empty() {
       injected_styles
@@ -54,21 +61,27 @@ fn class_names_for_prop(
 
     if let Some(expr) = expr.filter(|e| !is_safe_to_skip_null_check(e)) {
       is_static = false;
-      controlling_expr = Some(expr.clone());
+      controlling_expr = Some(expr);
       expr_list.push(create_cond_expr(
-        create_bin_expr(BinaryOp::NotEq, expr, create_null_expr()),
-        create_string_expr(&cls_with_space),
-        create_string_expr(""),
+        b,
+        create_bin_expr(
+          b,
+          BinaryOperator::Inequality,
+          clone_keep(expr, b.arena()),
+          create_null_expr(b),
+        ),
+        create_string_expr(b, &cls_with_space),
+        create_string_expr(b, ""),
       ));
     } else {
-      expr_list.push(create_string_expr(&cls_with_space));
+      expr_list.push(create_string_expr(b, &cls_with_space));
     }
   }
 
   let joined = expr_list
     .into_iter()
-    .reduce(|acc, curr| create_bin_expr(BinaryOp::Add, acc, curr))
-    .unwrap_or_else(|| create_string_expr(""));
+    .reduce(|acc, curr| create_bin_expr(b, BinaryOperator::Addition, acc, curr))
+    .unwrap_or_else(|| create_string_expr(b, ""));
 
   PropClassNames {
     joined,
@@ -80,11 +93,11 @@ fn class_names_for_prop(
 /// The dynamic styles one namespace declares, keyed by the path each claims.
 /// Each `key` is a non-empty prefix of its path ending at a property; the shorthand rewrite
 /// in `helpers.rs` relies on both.
-fn dynamic_styles_of_namespace(
-  inline_styles: &TInlineStyles,
+fn dynamic_styles_of_namespace<'a>(
+  inline_styles: &TInlineStyles<'a>,
   style_resolution: &StyleResolution,
-) -> Vec<DynamicStyle> {
-  let dynamic_styles: Vec<DynamicStyle> = inline_styles
+) -> Vec<DynamicStyle<'a>> {
+  let dynamic_styles: Vec<DynamicStyle<'a>> = inline_styles
     .iter()
     .map(|(var_name, style)| {
       let steps = style
@@ -96,7 +109,7 @@ fn dynamic_styles_of_namespace(
       let key = style.path[..steps].join("_");
 
       DynamicStyle {
-        expression: style.original_expression.clone(),
+        expression: style.original_expression,
         key,
         path: style.path.join("_"),
         var_name: var_name.clone(),
@@ -123,31 +136,24 @@ fn joined_class_paths(namespace: Option<&Rc<ClassPathsInNamespace>>) -> IndexMap
 
 /// The arrow function a dynamic namespace becomes; argument-independent class names are
 /// hoisted to a module constant.
-fn dynamic_namespace_fn(
-  state: &mut StateManager,
-  original: &ArrowExpr,
-  inline_styles: &TInlineStyles,
-  values: CompiledValues<'_>,
+fn dynamic_namespace_fn<'a>(
+  state: &mut StateManager<'a>,
+  original: &ArrowExpr<'a>,
+  inline_styles: &TInlineStyles<'a>,
+  values: CompiledValues<'_, 'a>,
   orig_class_paths: &IndexMap<&str, String>,
   injected_styles: &InjectableStylesMap,
-) -> Expr {
+) -> Expr<'a> {
+  let b = &AstBuilder::new(state.allocator());
   let dynamic_styles = dynamic_styles_of_namespace(inline_styles, &state.options.style_resolution);
 
-  let nullish_var_expressions: FxHashMap<String, Expr> = dynamic_styles
+  let nullish_var_expressions: FxHashMap<String, &'a Expr<'a>> = dynamic_styles
     .iter()
-    .filter(|dynamic_style| has_explicit_nullish_fallback(&dynamic_style.expression))
-    .map(|dynamic_style| {
-      (
-        dynamic_style.var_name.clone(),
-        dynamic_style.expression.clone(),
-      )
-    })
+    .filter(|dynamic_style| has_explicit_nullish_fallback(dynamic_style.expression))
+    .map(|dynamic_style| (dynamic_style.var_name.clone(), dynamic_style.expression))
     .collect();
 
-  let mut css_tag_value = Expr::Lit(Lit::Bool(Bool {
-    span: DUMMY_SP,
-    value: true,
-  }));
+  let mut css_tag_value = Expr::new_boolean_literal(DUMMY_SP, true, b);
 
   let mut static_props = Vec::with_capacity(values.len());
   let mut conditional_props = Vec::with_capacity(values.len());
@@ -159,9 +165,7 @@ fn dynamic_namespace_fn(
       continue;
     }
 
-    let class_list = value
-      .as_lit()
-      .and_then(convert_lit_to_string)
+    let class_list = convert_lit_to_string(&value)
       .map(|classes| {
         classes
           .split_whitespace()
@@ -177,6 +181,7 @@ fn dynamic_namespace_fn(
       is_static,
       controlling_expr,
     } = class_names_for_prop(
+      b,
       &class_list,
       &dynamic_styles,
       orig_class_paths,
@@ -184,7 +189,7 @@ fn dynamic_namespace_fn(
       injected_styles,
     );
 
-    let prop = create_key_value_prop(key, joined);
+    let prop = create_key_value_prop(b, key, joined);
 
     if is_static {
       static_props.push(prop);
@@ -200,9 +205,12 @@ fn dynamic_namespace_fn(
 
   // The custom properties carrying the authored values.
   let mut fn_value = create_object_expression(
+    b,
     inline_styles
       .iter()
-      .map(|(key, style)| create_key_value_prop(key.as_str(), style.expression.clone()))
+      .map(|(key, style)| {
+        create_key_value_prop(b, key.as_str(), clone_keep(style.expression, b.arena()))
+      })
       .collect(),
   );
 
@@ -210,89 +218,100 @@ fn dynamic_namespace_fn(
 
   if !static_props.is_empty() {
     static_props.push(stylex_ast::ast::factories::create_str_key_value_prop(
+      b,
       COMPILED_KEY,
-      css_tag_value.clone(),
+      clone_keep(&css_tag_value, b.arena()),
     ));
 
-    let hoisted = hoist_expression(create_object_expression(static_props), state);
+    let hoisted = hoist_expression(create_object_expression(b, static_props), state);
 
-    state.push_declaration(create_string_var_declarator(
-      hoisted.clone(),
+    state.push_declaration(&create_string_var_declarator(
+      b,
+      stylex_oxc_ast::binding_from(b, &hoisted),
       "hoisted variable",
     ));
 
-    array_elements.push(Some(create_expr_or_spread(Expr::Ident(hoisted))));
+    array_elements.push(ArrayExpressionElement::from(Expr::Identifier(
+      b.alloc(hoisted),
+    )));
   }
 
   for (prop, expression) in guarded_props {
-    let object = create_object_expression(vec![
-      prop,
-      create_key_value_prop(COMPILED_KEY, css_tag_value.clone()),
-    ]);
-    let guard = create_bin_expr(
-      BinaryOp::LogicalAnd,
+    let object = create_object_expression(
+      b,
+      vec![
+        prop,
+        create_key_value_prop(b, COMPILED_KEY, clone_keep(&css_tag_value, b.arena())),
+      ],
+    );
+    let guard = stylex_ast::ast::factories::create_logical_expr(
+      b,
+      LogicalOperator::And,
       create_bin_expr(
-        BinaryOp::NotEqEq,
-        expression,
-        stylex_ast::ast::convertors::create_ident_expr("undefined"),
+        b,
+        BinaryOperator::StrictInequality,
+        clone_keep(expression, b.arena()),
+        stylex_ast::ast::convertors::create_ident_expr(b, "undefined"),
       ),
       object,
     );
-    array_elements.push(Some(create_expr_or_spread(guard)));
+    array_elements.push(ArrayExpressionElement::from(guard));
   }
 
   if !conditional_props.is_empty() {
-    conditional_props.push(create_key_value_prop(COMPILED_KEY, css_tag_value));
+    conditional_props.push(create_key_value_prop(b, COMPILED_KEY, css_tag_value));
 
-    array_elements.push(Some(create_expr_or_spread(create_object_expression(
+    array_elements.push(ArrayExpressionElement::from(create_object_expression(
+      b,
       conditional_props,
-    ))));
+    )));
   }
 
   if !array_elements.is_empty() {
-    array_elements.push(Some(create_expr_or_spread(fn_value)));
+    array_elements.push(ArrayExpressionElement::from(fn_value));
 
-    fn_value = create_array_expression(array_elements);
+    fn_value = create_array_expression(b, array_elements);
   }
 
-  let mut function = original.clone();
-  function.body = Box::new(ArrowFunctionBody::Expr(Box::new(fn_value)));
-  Expr::Arrow(function)
+  let mut function = clone_keep(original, b.arena());
+  function.body = stylex_oxc_ast::ast::ArrowFunctionBody::from(fn_value);
+  Expr::ArrowFunctionExpression(b.alloc(function))
 }
 
 /// The compiled style object, with each dynamic namespace rewritten as its function.
-pub(super) fn apply_dynamic_style_functions(
-  state: &mut StateManager,
-  namespaces: CompiledNamespaces<'_>,
-  fns: Option<DynamicFns>,
+pub(super) fn apply_dynamic_style_functions<'a>(
+  state: &mut StateManager<'a>,
+  namespaces: CompiledNamespaces<'_, 'a>,
+  fns: Option<DynamicFns<'a>>,
   class_paths_per_namespace: &ClassPathsMap,
   injected_styles: &InjectableStylesMap,
-) -> Expr {
+) -> Expr<'a> {
+  let b = &AstBuilder::new(state.allocator());
   let Some(fns) = fns else {
-    return namespaces_to_object(namespaces);
+    return namespaces_to_object(b, namespaces);
   };
 
-  let props: Vec<PropOrSpread> = namespaces
+  let props: Vec<PropOrSpread<'a>> = namespaces
     .into_iter()
     .map(|NamedProp { key, value }| {
       let Some(function) = fns.get(key) else {
-        return create_key_value_prop(key, named_props_to_object(value));
+        return create_key_value_prop(b, key, named_props_to_object(b, value));
       };
 
       let orig_class_paths = joined_class_paths(class_paths_per_namespace.get(key));
 
       let function = dynamic_namespace_fn(
         state,
-        &function.original,
+        function.original,
         &function.inline_styles,
         value,
         &orig_class_paths,
         injected_styles,
       );
 
-      create_key_value_prop(key, function)
+      create_key_value_prop(b, key, function)
     })
     .collect();
 
-  create_object_expression(props)
+  create_object_expression(b, props)
 }

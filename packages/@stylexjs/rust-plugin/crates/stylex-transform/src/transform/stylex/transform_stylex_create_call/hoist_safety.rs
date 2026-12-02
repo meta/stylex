@@ -1,119 +1,117 @@
 //! A module hoist may move a declaration, never its lexical environment.
 use rustc_hash::FxHashSet;
-use stylex_state::state_manager::StateManager;
-use swc_core::ecma::{
+use stylex_oxc_ast::{
+  Id, IdentLike,
   ast::{
-    BindingIdent, ClassDecl, ClassExpr, Expr, FnDecl, FnExpr, Id, Ident, MetaPropExpr, PrivateName,
-    Super, ThisExpr, TsEntityName, TsInterfaceDecl, TsTypeAliasDecl, TsTypeParam, TsTypeQuery,
-    TsTypeRef,
+    AssignmentTarget, AssignmentTargetPropertyIdentifier, BindingIdentifier, Expression as Expr,
+    IdentifierReference, ImportMeta, NewTarget, PrivateIdentifier, Super, TSTypeName, TSTypeQuery,
+    TSTypeReference, ThisExpression,
   },
-  visit::{Visit, VisitWith},
+  visit::{Visit, walk},
 };
+use stylex_state::state_manager::StateManager;
 
-pub(super) fn can_hoist_to_module(expression: &Expr, state: &StateManager) -> bool {
+pub(super) fn can_hoist_to_module<'a>(expression: &Expr<'a>, state: &StateManager<'a>) -> bool {
   let mut owned = OwnedBindings::default();
-  expression.visit_with(&mut owned);
+  owned.visit_expression(expression);
   let mut proof = HoistProof {
     state,
     owned: owned.0,
     safe: true,
   };
-  expression.visit_with(&mut proof);
+  proof.visit_expression(expression);
   proof.safe
 }
 
+/// The bindings the expression itself declares. SWC's walk met function, class, type
+/// parameter, alias and interface names (plain `Ident`s there) and binding patterns, which oxc
+/// all holds as binding identifiers; SWC also held a name an assignment writes as a binding.
 #[derive(Default)]
-struct OwnedBindings(FxHashSet<Id>);
-impl Visit for OwnedBindings {
-  fn visit_binding_ident(&mut self, binding: &BindingIdent) {
-    self.0.insert(binding.id.to_id());
-    binding.visit_children_with(self);
+struct OwnedBindings<'a>(FxHashSet<Id<'a>>);
+impl<'a> Visit<'a> for OwnedBindings<'a> {
+  fn visit_binding_identifier(&mut self, binding: &BindingIdentifier<'a>) {
+    self.0.insert(binding.to_id());
   }
-  fn visit_fn_decl(&mut self, function: &FnDecl) {
-    self.0.insert(function.ident.to_id());
-    function.visit_children_with(self);
-  }
-  fn visit_fn_expr(&mut self, function: &FnExpr) {
-    if let Some(ident) = &function.ident {
+  fn visit_assignment_target(&mut self, target: &AssignmentTarget<'a>) {
+    if let AssignmentTarget::AssignmentTargetIdentifier(ident) = target {
       self.0.insert(ident.to_id());
     }
-    function.visit_children_with(self);
+    walk::walk_assignment_target(self, target);
   }
-  fn visit_class_decl(&mut self, class: &ClassDecl) {
-    self.0.insert(class.ident.to_id());
-    class.visit_children_with(self);
-  }
-  fn visit_class_expr(&mut self, class: &ClassExpr) {
-    if let Some(ident) = &class.ident {
-      self.0.insert(ident.to_id());
-    }
-    class.visit_children_with(self);
-  }
-  fn visit_ts_type_param(&mut self, parameter: &TsTypeParam) {
-    self.0.insert(parameter.name.to_id());
-    parameter.visit_children_with(self);
-  }
-  fn visit_ts_type_alias_decl(&mut self, alias: &TsTypeAliasDecl) {
-    self.0.insert(alias.id.to_id());
-    alias.visit_children_with(self);
-  }
-  fn visit_ts_interface_decl(&mut self, interface: &TsInterfaceDecl) {
-    self.0.insert(interface.id.to_id());
-    interface.visit_children_with(self);
+  fn visit_assignment_target_property_identifier(
+    &mut self,
+    property: &AssignmentTargetPropertyIdentifier<'a>,
+  ) {
+    self.0.insert(property.binding.to_id());
+    walk::walk_assignment_target_property_identifier(self, property);
   }
 }
 
-struct HoistProof<'a> {
-  state: &'a StateManager,
-  owned: FxHashSet<Id>,
+struct HoistProof<'s, 'a> {
+  state: &'s StateManager<'a>,
+  owned: FxHashSet<Id<'a>>,
   safe: bool,
 }
-impl HoistProof<'_> {
-  fn type_name(&mut self, name: &TsEntityName) {
+impl<'a> HoistProof<'_, 'a> {
+  fn type_name(&mut self, name: &TSTypeName<'a>) {
     match name {
-      TsEntityName::Ident(ident) => {
+      TSTypeName::IdentifierReference(ident) => {
         let id = ident.to_id();
         if !self.owned.contains(&id) && !self.state.is_module_root_binding(&id) {
           self.safe = false;
         }
       },
-      TsEntityName::TsQualifiedName(name) => self.type_name(&name.left),
+      TSTypeName::QualifiedName(name) => self.type_name(&name.left),
+      TSTypeName::ThisExpression(_) => {},
     }
   }
-}
-impl Visit for HoistProof<'_> {
-  fn visit_expr(&mut self, expression: &Expr) {
-    if self.safe {
-      expression.visit_children_with(self);
-    }
-  }
-  fn visit_ident(&mut self, ident: &Ident) {
-    let id = ident.to_id();
+
+  /// SWC's `visit_ident`.
+  fn ident(&mut self, id: Id<'a>) {
     if self.owned.contains(&id) || self.state.is_module_root_binding(&id) {
       return;
     }
-    if ident.sym == "arguments" || self.state.declared_bindings.contains(&id) {
+    if id.0 == "arguments" || self.state.declared_bindings.contains(&id) {
       self.safe = false;
     }
   }
-  fn visit_ts_type_ref(&mut self, reference: &TsTypeRef) {
+}
+impl<'a> Visit<'a> for HoistProof<'_, 'a> {
+  fn visit_expression(&mut self, expression: &Expr<'a>) {
+    if self.safe {
+      walk::walk_expression(self, expression);
+    }
+  }
+  fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
+    self.ident(ident.to_id());
+  }
+  fn visit_binding_identifier(&mut self, ident: &BindingIdentifier<'a>) {
+    self.ident(ident.to_id());
+  }
+  fn visit_ts_type_reference(&mut self, reference: &TSTypeReference<'a>) {
     self.type_name(&reference.type_name);
-    reference.type_params.visit_with(self);
+    if let Some(arguments) = &reference.type_arguments {
+      self.visit_ts_type_parameter_instantiation(arguments);
+    }
   }
-  fn visit_ts_type_query(&mut self, query: &TsTypeQuery) {
+  fn visit_ts_type_query(&mut self, query: &TSTypeQuery<'a>) {
     // `typeof` type queries can name runtime bindings from the enclosing scope.
-    query.visit_children_with(self);
+    walk::walk_ts_type_query(self, query);
   }
-  fn visit_this_expr(&mut self, _: &ThisExpr) {
+  fn visit_this_expression(&mut self, _: &ThisExpression) {
     self.safe = false;
   }
   fn visit_super(&mut self, _: &Super) {
     self.safe = false;
   }
-  fn visit_private_name(&mut self, _: &PrivateName) {
+  fn visit_private_identifier(&mut self, _: &PrivateIdentifier<'a>) {
     self.safe = false;
   }
-  fn visit_meta_prop_expr(&mut self, _: &MetaPropExpr) {
+  /// SWC's `MetaPropExpr`: `import.meta` and `new.target`.
+  fn visit_import_meta(&mut self, _: &ImportMeta) {
+    self.safe = false;
+  }
+  fn visit_new_target(&mut self, _: &NewTarget) {
     self.safe = false;
   }
 }

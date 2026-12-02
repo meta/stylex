@@ -3,11 +3,11 @@ use std::rc::Rc;
 use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
 use stylex_macros::stylex_panic;
-use stylex_utils::identifier::gen_file_based_identifier;
-use swc_core::{
-  common::comments::Comments,
-  ecma::ast::{CallExpr, Expr},
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{CallExpression as CallExpr, Expression as Expr},
 };
+use stylex_utils::identifier::gen_file_based_identifier;
 
 use crate::{
   StyleXTransform,
@@ -34,11 +34,8 @@ fn or_refuse_unbound_marker(index: Option<usize>) -> usize {
   }
 }
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn transform_define_marker_call(&mut self, call: &CallExpr) -> Option<Expr> {
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn transform_define_marker_call(&mut self, call: &CallExpr<'a>) -> Option<Expr<'a>> {
     let is_define_marker_call = is_define_marker_call(call, &self.state);
 
     // The check already proved the call is bound to a named export; reuse that name.
@@ -76,13 +73,15 @@ where
       COMPILED_KEY.to_string(),
       Rc::new(FlatCompiledStylesValue::Bool(true)),
     );
-    let marker_obj_ast = convert_values_to_ast(&marker_result);
+    let marker_obj_ast =
+      convert_values_to_ast(&AstBuilder::new(self.state.allocator()), &marker_result);
 
     // Replace the recorded call with the marker object so same-file `when` selectors resolve it.
     // The index is still valid: nothing since took `&mut self.state`.
-    self
-      .state
-      .set_declaration_init(parent_var_decl_index, marker_obj_ast.clone());
+    self.state.set_declaration_init(
+      parent_var_decl_index,
+      stylex_oxc_ast::clone_keep(&marker_obj_ast, self.state.allocator()),
+    );
 
     Some(marker_obj_ast)
   }

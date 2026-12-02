@@ -1,3 +1,4 @@
+use crate::ast_ext::ExprExt;
 use stylex_macros::stylex_panic;
 use stylex_nested_config::nested::{
   flatten_nested_overrides_config, object_lit_to_nested_string_config,
@@ -16,21 +17,22 @@ use stylex_state::{
   types::{FlatCompiledStyles, InjectableStylesMap},
 };
 
-pub(crate) fn stylex_create_theme_nested(
-  theme_vars: &EvaluateResultValue,
-  nested_overrides: &EvaluateResultValue,
-  state: &mut StateManager,
+pub(crate) fn stylex_create_theme_nested<'a>(
+  theme_vars: &EvaluateResultValue<'a>,
+  nested_overrides: &EvaluateResultValue<'a>,
+  state: &mut StateManager<'a>,
   typed_variables: &mut InjectableStylesMap,
-) -> (FlatCompiledStyles, InjectableStylesMap) {
+) -> (FlatCompiledStyles<'a>, InjectableStylesMap) {
+  let b = &stylex_oxc_ast::AstBuilder::new(state.allocator());
   let flat_theme_vars = match theme_vars {
     EvaluateResultValue::Expr(expr) => {
       let Some(obj) = expr.as_object() else {
         stylex_panic!("{}", THEME_VARS_MUST_BE_OBJECT)
       };
 
-      let nested_theme_vars = object_lit_to_nested_string_config(obj);
+      let nested_theme_vars = object_lit_to_nested_string_config(b, obj);
       let flat_theme_vars = flatten_nested_string_config(&nested_theme_vars);
-      string_map_to_evaluate_result(flat_theme_vars)
+      string_map_to_evaluate_result(b, flat_theme_vars)
     },
     EvaluateResultValue::ThemeRef(_) => theme_vars.clone(),
     _ => stylex_panic!("{}", THEME_VARS_MUST_BE_OBJECT),
@@ -40,9 +42,9 @@ pub(crate) fn stylex_create_theme_nested(
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
   };
 
-  let nested_overrides = object_lit_to_nested_vars_config(overrides);
-  let flat_overrides = flatten_nested_overrides_config(&nested_overrides);
-  let flat_overrides = expr_map_to_evaluate_result(flat_overrides);
+  let nested_overrides = object_lit_to_nested_vars_config(b, overrides);
+  let flat_overrides = flatten_nested_overrides_config(b, &nested_overrides);
+  let flat_overrides = expr_map_to_evaluate_result(b, flat_overrides);
 
   stylex_create_theme(&flat_theme_vars, &flat_overrides, state, typed_variables)
 }

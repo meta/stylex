@@ -1,29 +1,23 @@
-use swc_core::{
-  common::comments::Comments,
-  ecma::{ast::Decl, visit::VisitMutWith},
-};
+use stylex_oxc_ast::{ast::Declaration, visit::walk_mut};
 
 use crate::StyleXTransform;
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn visit_mut_decl_impl(&mut self, decl: &mut Decl) {
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn visit_mut_decl_impl(&mut self, decl: &mut Declaration<'a>) {
     match &decl {
-      Decl::Class(class_decl) => {
-        self
-          .state
-          .add_class_name_declaration(class_decl.ident.clone());
+      Declaration::ClassDeclaration(class_decl) => {
+        if let Some(ident) = &class_decl.id {
+          self.state.add_class_name_declaration(ident);
+        }
       },
-      Decl::Fn(fn_decl) => {
-        self
-          .state
-          .add_function_name_declaration(fn_decl.ident.clone());
+      Declaration::FunctionDeclaration(fn_decl) => {
+        if let Some(ident) = &fn_decl.id {
+          self.state.add_function_name_declaration(ident);
+        }
       },
       _ => {},
     }
 
-    decl.visit_mut_children_with(self);
+    walk_mut::walk_declaration(self, decl);
   }
 }

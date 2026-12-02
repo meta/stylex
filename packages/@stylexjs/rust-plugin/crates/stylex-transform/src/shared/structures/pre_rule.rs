@@ -38,26 +38,26 @@ impl CompiledResult {
   }
 }
 
-pub(crate) trait PreRule: Debug {
+pub(crate) trait PreRule<'a>: Debug {
   #[allow(dead_code)]
-  fn get_value(&self) -> Option<PreRuleValue>;
-  fn compiled(&mut self, state: &mut StateManager) -> CompiledResult;
+  fn get_value(&self) -> Option<PreRuleValue<'a>>;
+  fn compiled(&mut self, state: &mut StateManager<'a>) -> CompiledResult;
   /// Whether `other` is the same rule (the reference implementation's `instanceof` check).
   #[allow(dead_code)]
-  fn equals(&self, other: &PreRules) -> bool;
+  fn equals(&self, other: &PreRules<'a>) -> bool;
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum PreRules {
-  PreRuleSet(PreRuleSet),
-  StylesPreRule(StylesPreRule),
+pub(crate) enum PreRules<'a> {
+  PreRuleSet(PreRuleSet<'a>),
+  StylesPreRule(StylesPreRule<'a>),
   NullPreRule(NullPreRule),
 }
 
-impl PreRules {
+impl<'a> PreRules<'a> {
   /// [`PreRule::equals`], asked of whichever rule this variant holds.
   #[allow(dead_code)]
-  pub(crate) fn equals(&self, other: &PreRules) -> bool {
+  pub(crate) fn equals(&self, other: &PreRules<'a>) -> bool {
     match self {
       PreRules::PreRuleSet(rule_set) => rule_set.equals(other),
       PreRules::StylesPreRule(styles_pre_rule) => styles_pre_rule.equals(other),
@@ -67,16 +67,16 @@ impl PreRules {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StylesPreRule {
+pub(crate) struct StylesPreRule<'a> {
   property: String,
-  value: PreRuleValue,
+  value: PreRuleValue<'a>,
   pseudos: Vec<String>,
   at_rules: Vec<String>,
   const_rules: Vec<String>,
   key_path: Vec<String>,
 }
 
-impl StylesPreRule {
+impl<'a> StylesPreRule<'a> {
   /// Collects the key path segments `keep` selects, in authored order.
   fn select_key_path(key_path: &Option<Vec<String>>, keep: impl Fn(&str) -> bool) -> Vec<String> {
     key_path
@@ -106,7 +106,11 @@ impl StylesPreRule {
   fn get_const_rules(key_path: &Option<Vec<String>>) -> Vec<String> {
     Self::select_key_path(key_path, |key| key.starts_with("var(--"))
   }
-  pub(crate) fn new(property: &str, value: PreRuleValue, key_path: Option<Vec<String>>) -> Self {
+  pub(crate) fn new(
+    property: &str,
+    value: PreRuleValue<'a>,
+    key_path: Option<Vec<String>>,
+  ) -> Self {
     let property_str = property.to_string();
 
     StylesPreRule {
@@ -139,13 +143,13 @@ impl StylesPreRule {
   }
 }
 
-impl PreRule for StylesPreRule {
+impl<'a> PreRule<'a> for StylesPreRule<'a> {
   #[cfg_attr(coverage_nightly, coverage(off))]
-  fn get_value(&self) -> Option<PreRuleValue> {
+  fn get_value(&self) -> Option<PreRuleValue<'a>> {
     Some(self.value.to_owned())
   }
 
-  fn compiled(&mut self, state: &mut StateManager) -> CompiledResult {
+  fn compiled(&mut self, state: &mut StateManager<'a>) -> CompiledResult {
     let Some((_, class_name, rule)) = convert_style_to_class_name(
       (self.property.as_str(), &self.value),
       &mut self.pseudos,
@@ -168,7 +172,7 @@ impl PreRule for StylesPreRule {
   }
 
   /// Compares property, value and the two sorted key-path slices.
-  fn equals(&self, other: &PreRules) -> bool {
+  fn equals(&self, other: &PreRules<'a>) -> bool {
     match other {
       PreRules::StylesPreRule(other) => {
         self.property == other.property

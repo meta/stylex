@@ -10,16 +10,16 @@ use stylex_enums::{
   property_validation_mode::PropertyValidationMode, style_resolution::StyleResolution,
 };
 use stylex_macros::stylex_panic;
+use stylex_oxc_ast::ast::Expression as Expr;
 use stylex_structures::pre_rule_value::PreRuleValue;
 use stylex_structures::{
   order::Order, order_pair::OrderPair, raw_value::TRawValue,
   stylex_state_options::StyleXStateOptions,
 };
-use swc_core::ecma::ast::{Expr, Lit};
 
 /// The declarations one authored property stands for.
-pub(crate) fn flat_map_expanded_shorthands(
-  obj_entry: (Cow<'_, str>, PreRuleValue),
+pub(crate) fn flat_map_expanded_shorthands<'a>(
+  obj_entry: (Cow<'_, str>, PreRuleValue<'a>),
   options: &StyleXStateOptions,
 ) -> Vec<OrderPair> {
   let (key, raw_value) = obj_entry;
@@ -43,15 +43,19 @@ pub(crate) fn flat_map_expanded_shorthands(
     },
     PreRuleValue::Expr(expr) => match expr {
       // Numbers stay numbers; `transform_value` picks the unit per expanded property.
-      Expr::Lit(Lit::Num(num)) => Some(TRawValue::Number(num.value)),
+      Expr::NumericLiteral(num) => Some(TRawValue::Number(num.value)),
       // `null` declares nothing but keeps the property, so a later declaration is unset.
       // Booleans only get here from `keyframes`, `positionTry` and `viewTransitionClass` (no
       // validator) and are dropped. Other non-string literals (e.g. regex) are errors below.
-      Expr::Lit(Lit::Null(_) | Lit::Bool(_)) => None,
-      Expr::Lit(lit) => Some(TRawValue::String(match convert_lit_to_string(&lit) {
-        Some(s) => s,
-        None => stylex_panic!("Failed to convert literal value to string in shorthand expansion."),
-      })),
+      Expr::NullLiteral(_) | Expr::BooleanLiteral(_) => None,
+      lit @ (Expr::StringLiteral(_) | Expr::BigIntLiteral(_) | Expr::RegExpLiteral(_)) => {
+        Some(TRawValue::String(match convert_lit_to_string(lit) {
+          Some(s) => s,
+          None => {
+            stylex_panic!("Failed to convert literal value to string in shorthand expansion.")
+          },
+        }))
+      },
       _ => {
         let msg = "Cannot use expressions for shorthands. Use the expansion instead.";
         match options.property_validation_mode {

@@ -1,7 +1,10 @@
 use stylex_ast::ast::convertors::convert_atom_to_string;
-use swc_core::{
-  common::comments::Comments,
-  ecma::ast::{ImportDecl, ImportNamedSpecifier, ImportSpecifier, ModuleExportName},
+use stylex_oxc_ast::{
+  Atom, IdentLike,
+  ast::{
+    ImportDeclaration as ImportDecl, ImportDeclarationSpecifier as ImportSpecifier,
+    ImportOrExportKind, ImportSpecifier as ImportNamedSpecifier, ModuleExportName,
+  },
 };
 
 use crate::StyleXTransform;
@@ -10,51 +13,52 @@ use stylex_enums::core::TransformationCycle;
 use stylex_state::state_manager::ImportKind;
 use stylex_structures::named_import_source::ImportSources;
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn visit_mut_import_decl_impl(&mut self, import_decl: &mut ImportDecl) {
+/// The name a named specifier imports: SWC's `imported` (`None` when it equals the local).
+fn imported_name(import_specifier: &ImportNamedSpecifier<'_>) -> String {
+  match &import_specifier.imported {
+    ModuleExportName::IdentifierName(ident) => ident.name.to_string(),
+    ModuleExportName::IdentifierReference(ident) => ident.name.to_string(),
+    ModuleExportName::StringLiteral(strng) => convert_atom_to_string(&strng.value),
+  }
+}
+
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn visit_mut_import_decl_impl(&mut self, import_decl: &mut ImportDecl<'a>) {
     if self.state.cycle == TransformationCycle::Discover {
       self.state.record_authored_import_span(import_decl.span);
-      if import_decl.type_only {
+      if import_decl.import_kind == ImportOrExportKind::Type {
         return;
       }
 
-      self.state.push_top_import(import_decl.clone());
+      self.state.push_top_import(import_decl);
 
-      let source_path = convert_atom_to_string(&import_decl.src.value);
+      let source_path = convert_atom_to_string(&import_decl.source.value);
+      let specifiers: &[_] = import_decl.specifiers.as_deref().map_or(&[], |list| list);
 
       // Record `@stylexjs/atoms` imports for the atoms pass; not a StyleX API import source.
       if source_path == ATOMS_SOURCE {
-        for specifier in &import_decl.specifiers {
+        for specifier in specifiers {
           match specifier {
-            ImportSpecifier::Namespace(import_specifier) => {
+            ImportSpecifier::ImportNamespaceSpecifier(import_specifier) => {
               self
                 .state
                 .atom_imports
                 .insert(import_specifier.local.to_id(), "*".to_string());
             },
-            ImportSpecifier::Default(import_specifier) => {
+            ImportSpecifier::ImportDefaultSpecifier(import_specifier) => {
               self
                 .state
                 .atom_imports
                 .insert(import_specifier.local.to_id(), "*".to_string());
             },
-            ImportSpecifier::Named(import_specifier) => {
-              if import_specifier.is_type_only {
+            ImportSpecifier::ImportSpecifier(import_specifier) => {
+              if import_specifier.import_kind == ImportOrExportKind::Type {
                 continue;
               }
-              let local_name = import_specifier.local.sym.to_string();
-              let imported_name = match &import_specifier.imported {
-                Some(ModuleExportName::Ident(ident)) => ident.sym.to_string(),
-                Some(ModuleExportName::Str(strng)) => convert_atom_to_string(&strng.value),
-                None => local_name.clone(),
-              };
-              self
-                .state
-                .atom_imports
-                .insert(import_specifier.local.to_id(), imported_name);
+              self.state.atom_imports.insert(
+                import_specifier.local.to_id(),
+                imported_name(import_specifier),
+              );
             },
           }
         }
@@ -65,11 +69,11 @@ where
       let is_import_source = self.state.is_import_source(&source_path);
       let has_named_import_source = self.state.import_as(&source_path).is_some();
 
-      for specifier in &import_decl.specifiers {
+      for specifier in specifiers {
         match &specifier {
-          ImportSpecifier::Default(import_specifier) => {
+          ImportSpecifier::ImportDefaultSpecifier(import_specifier) => {
             if is_import_source && !has_named_import_source {
-              let local_name = import_specifier.local.sym.to_string();
+              let local_name = import_specifier.local.name.to_string();
 
               self.state.insert_import_path(source_path.clone());
 
@@ -81,9 +85,9 @@ where
                 .insert_stylex_import(ImportSources::Regular(local_name));
             }
           },
-          ImportSpecifier::Namespace(import_specifier) => {
+          ImportSpecifier::ImportNamespaceSpecifier(import_specifier) => {
             if is_import_source && !has_named_import_source {
-              let local_name = import_specifier.local.sym.to_string();
+              let local_name = import_specifier.local.name.to_string();
 
               self.state.insert_import_path(source_path.clone());
 
@@ -95,38 +99,19 @@ where
                 .insert_stylex_import(ImportSources::Regular(local_name));
             }
           },
-          ImportSpecifier::Named(import_specifier) => {
-            if import_specifier.is_type_only {
+          ImportSpecifier::ImportSpecifier(import_specifier) => {
+            if import_specifier.import_kind == ImportOrExportKind::Type {
               continue;
             }
             if is_import_source {
-              let local_name = import_specifier.local.sym.to_string();
+              let local_name = import_specifier.local.name.to_string();
 
-              match &import_specifier.imported {
-                Some(imported) => {
-                  let imported_name = match imported {
-                    ModuleExportName::Ident(ident) => ident.sym.to_string(),
-                    ModuleExportName::Str(strng) => convert_atom_to_string(&strng.value),
-                  };
-
-                  self.fill_stylex_create_import(
-                    &source_path,
-                    imported_name,
-                    &local_name,
-                    import_specifier,
-                  );
-                },
-                None => {
-                  let imported_name = import_specifier.local.sym.to_string();
-
-                  self.fill_stylex_create_import(
-                    &source_path,
-                    imported_name,
-                    &local_name,
-                    import_specifier,
-                  );
-                },
-              }
+              self.fill_stylex_create_import(
+                &source_path,
+                imported_name(import_specifier),
+                &local_name,
+                import_specifier,
+              );
             }
           },
         };
@@ -139,7 +124,7 @@ where
     source_path: &str,
     imported_name: String,
     local_name: &str,
-    import_specifier: &ImportNamedSpecifier,
+    import_specifier: &ImportNamedSpecifier<'a>,
   ) {
     let import_alias = self.state.import_as(source_path);
     let has_import_alias = import_alias.is_some();
@@ -159,7 +144,7 @@ where
     if !has_import_alias {
       self.state.insert_import_path(source_path.to_string());
 
-      let local_name_ident_atom = import_specifier.local.clone().sym;
+      let local_name_ident_atom = Atom::from(import_specifier.local.name.as_str());
 
       if let Some(kind) = ImportKind::from_import_name(imported_name.as_str()) {
         self

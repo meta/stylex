@@ -5,9 +5,9 @@ use std::{path::Path, rc::Rc, sync::LazyLock};
 use stylex_macros::stylex_panic;
 use stylex_path_resolver::package_json::PackageJsonExtended;
 
-use swc_core::{
-  common::DUMMY_SP,
-  ecma::ast::{CallExpr, Expr, KeyValueProp},
+use stylex_oxc_ast::{
+  AstBuilder, DUMMY_SP,
+  ast::{CallExpression as CallExpr, Expression as Expr, ObjectProperty as KeyValueProp},
 };
 
 use stylex_state_index::key_span_index::CallLookup;
@@ -35,23 +35,25 @@ static NEXTJS_HYDRATION_WARNING: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// Adds each namespace's `$$css` entry carrying its `file:line`; consumes the styles.
-pub(crate) fn add_source_map_data(
-  obj: StylesObjectMap,
-  call_expr: &CallExpr,
-  state: &mut StateManager,
+pub(crate) fn add_source_map_data<'a>(
+  obj: StylesObjectMap<'a>,
+  call_expr: &CallExpr<'a>,
+  state: &mut StateManager<'a>,
   package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-  functions: &FunctionMap,
-) -> StylesObjectMap {
-  let mut result: StylesObjectMap = IndexMap::with_capacity(obj.len());
-  let mut style_node_paths: FxHashMap<String, KeyValueProp> = FxHashMap::default();
+  functions: &FunctionMap<'a>,
+) -> StylesObjectMap<'a> {
+  let b = &AstBuilder::new(state.allocator());
+  let mut result: StylesObjectMap<'a> = IndexMap::with_capacity(obj.len());
+  let mut style_node_paths: FxHashMap<String, &'a KeyValueProp<'a>> = FxHashMap::default();
 
-  match call_expr.args.first() {
-    Some(arg) => match arg.expr.as_ref() {
-      Expr::Object(object) => {
-        let key_values = get_key_values_from_object(object);
+  match call_expr.arguments.first() {
+    // A spread argument was read by its argument (SWC's `arg.expr`).
+    Some(arg) => match arg.as_expression() {
+      Some(Expr::ObjectExpression(object)) => {
+        let key_values = get_key_values_from_object(b, object);
 
         for key_value in key_values {
-          let key_string = evaluate_obj_key(&key_value, state, functions)
+          let key_string = evaluate_obj_key(key_value, state, functions)
             .value
             .as_ref()
             .and_then(|value| value.as_expr())
@@ -85,7 +87,7 @@ pub(crate) fn add_source_map_data(
         // transforms), falling back to the value expression (e.g. computed keys).
         let source_code_frame_and_span = match get_key_span_from_source_code(&lookup, &key, state) {
           Ok((code_frame, span)) if !span.eq(&DUMMY_SP) => Ok((code_frame, span)),
-          _ => get_span_from_source_code(lookup.wrapped(), &style_node_path.value, state),
+          _ => get_span_from_source_code(lookup.wrapped(b), &style_node_path.value, state),
         };
 
         match source_code_frame_and_span {
@@ -156,14 +158,15 @@ pub(crate) fn add_source_map_data(
 }
 
 /// Inserts `$$css` as `file:line`, or `true` when no usable short filename exists.
-fn insert_compiled_entry(
-  inner_map: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
+fn insert_compiled_entry<'a>(
+  inner_map: &mut IndexMap<String, Rc<FlatCompiledStylesValue<'a>>>,
   filename: &str,
   original_line_number: usize,
-  state: &mut StateManager,
+  state: &mut StateManager<'a>,
   package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-  functions: &FunctionMap,
+  functions: &FunctionMap<'a>,
 ) {
+  let b = &AstBuilder::new(state.allocator());
   let short_filename_expr = if let Some(namer) = state.options.core.debug_file_namer.clone() {
     // Custom callbacks run once per namespace, as in Babel; don't share the filename cache.
     let name = match namer.debug_file_name(filename) {
@@ -171,10 +174,10 @@ fn insert_compiled_entry(
       // A throwing callback aborts the transform, as in Babel. '' means no label.
       Err(error) => stylex_panic!("{}", error),
     };
-    create_string_expr(&name)
+    create_string_expr(b, &name)
   } else if let Some(ref function) = state.options.debug_file_path {
     // The legacy option receives the original filename, not the shortened label.
-    function.call(vec![create_string_expr(filename)])
+    function.call(b, vec![create_string_expr(b, filename)])
   } else {
     let short = match state.cached_short_filename(filename) {
       Some(short) => short.to_owned(),
@@ -184,7 +187,7 @@ fn insert_compiled_entry(
         short
       },
     };
-    create_string_expr(&short)
+    create_string_expr(b, &short)
   };
 
   let short_filename = convert_expr_to_str(&short_filename_expr, state, functions);

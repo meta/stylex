@@ -4,26 +4,26 @@ use indexmap::IndexMap;
 use stylex_ast::ast::objects::{assign_props, order_own_map_keys};
 use stylex_css::css::common::get_number_suffix;
 use stylex_macros::{stylex_panic, stylex_unimplemented};
-use swc_core::{
-  common::DUMMY_SP,
-  ecma::{
-    ast::{
-      ArrowFunctionBody, BinaryOp, BindingIdent, Expr, KeyValueProp, Lit, ObjectLit, Pat, Prop,
-      PropOrSpread, UnaryExpr, UnaryOp,
-    },
-    utils::quote_ident,
+use stylex_oxc_ast::{
+  AstBuilder, DUMMY_SP, alloc_keep,
+  allocator::{Allocator, Box as ArenaBox},
+  ast::{
+    BinaryOperator, Expression as Expr, ObjectExpression as ObjectLit,
+    ObjectProperty as KeyValueProp, ObjectPropertyKind as PropOrSpread, UnaryOperator,
   },
+  clone_keep,
 };
 
 use crate::shared::utils::validators::validate_dynamic_style_params;
 use stylex_ast::ast::convertors::{
-  create_ident_expr, create_null_expr, create_string_expr, expanded_shorthand_prop, normalize_expr,
-  normalize_expr_mut,
+  create_ident_expr, create_null_expr, create_string_expr, normalize_expr,
 };
 use stylex_ast::ast::factories::{
-  create_arrow_expression_with_params, create_bin_expr, create_call_expr, create_cond_expr,
-  create_expr_or_spread, create_key_value_prop, create_object_expression, create_object_lit,
+  create_arrow_expression_with_params, create_bin_expr, create_binding_ident, create_call_expr,
+  create_cond_expr, create_expr_or_spread, create_key_value_prop, create_object_expression,
+  create_object_lit,
 };
+use stylex_ast::ast::views::{Prop, as_key_value, prop_of};
 use stylex_constants::constants::{
   length_units::LENGTH_UNITS,
   messages::{
@@ -47,16 +47,30 @@ use stylex_state::{
   types::{DynamicFns, DynamicFunction, TInlineStyles},
 };
 use stylex_structures::inline_style::InlineStyle;
-use stylex_utils::hash::create_hash;
+use stylex_utils::hash::{ExprKey, create_hash};
 
-/// The key-value properties of an evaluated object; spreads and methods are dropped.
-fn key_value_props_of(object: &ObjectLit) -> Vec<KeyValueProp> {
-  object
-    .props
-    .iter()
-    .filter_map(|prop| prop.as_prop().and_then(|prop| prop.as_key_value()))
-    .cloned()
-    .collect()
+/// The key-value properties of an evaluated object; spreads and methods are dropped. The object
+/// is moved into the arena so the properties can be held by reference.
+fn key_value_props_of<'a>(
+  allocator: &'a Allocator,
+  object: ObjectLit<'a>,
+) -> Vec<&'a KeyValueProp<'a>> {
+  key_value_props_in(allocator.alloc(object))
+}
+
+/// [`key_value_props_of`] for an object already in the arena.
+fn key_value_props_in<'a>(object: &'a ObjectLit<'a>) -> Vec<&'a KeyValueProp<'a>> {
+  object.properties.iter().filter_map(as_key_value).collect()
+}
+
+/// SWC's `expanded_shorthand_prop(prop)` read as `Prop::KeyValue`: a key-value pair, or a
+/// shorthand (which oxc already holds as its key and value).
+fn expanded_key_value<'b, 'a>(prop: &'b KeyValueProp<'a>) -> Option<&'b KeyValueProp<'a>> {
+  match prop_of(prop) {
+    Prop::KeyValue(key_value) => Some(key_value),
+    Prop::Shorthand(_) => Some(prop),
+    _ => None,
+  }
 }
 
 /// `text`, or the refusal for a key that spells no name (unreachable; excluded from coverage).
@@ -68,27 +82,19 @@ fn or_refuse_nameless_key(text: Option<String>) -> String {
   }
 }
 
-/// `object`, or the refusal for a dynamic style body that folded to no object (unreachable;
-/// excluded from coverage).
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn or_refuse_unfolded_body(object: Option<&ObjectLit>) -> &ObjectLit {
-  match object {
-    Some(object) => object,
-    None => {
-      stylex_panic!("Expected an object value in style evaluation, but received a different type.")
-    },
-  }
-}
-
 /// The text a folded key spells.
-fn key_text_of(key: &Expr, traversal_state: &mut StateManager, functions: &FunctionMap) -> String {
+fn key_text_of<'a>(
+  key: &Expr<'a>,
+  traversal_state: &mut StateManager<'a>,
+  functions: &FunctionMap<'a>,
+) -> String {
   or_refuse_nameless_key(convert_expr_to_str(key, traversal_state, functions))
 }
 
 /// `expr`, or the refusal for a key that folded to no expression (unreachable; excluded from
 /// coverage).
 #[cfg_attr(coverage_nightly, coverage(off))]
-fn or_refuse_unfolded_key(expr: Option<&Expr>) -> &Expr {
+fn or_refuse_unfolded_key<'b, 'a>(expr: Option<&'b Expr<'a>>) -> &'b Expr<'a> {
   match expr {
     Some(expr) => expr,
     None => stylex_panic!("{}", EVAL_RESULT_EXPECTED),
@@ -96,22 +102,23 @@ fn or_refuse_unfolded_key(expr: Option<&Expr>) -> &Expr {
 }
 
 /// The name a namespace key expression spells, or `None` if it has no readable one.
-fn namespace_key_of(key: &Expr) -> Option<&str> {
-  key
-    .as_lit()
-    .and_then(Lit::as_str)
-    .and_then(|name| name.value.as_str())
+fn namespace_key_of<'k>(key: &'k ExprKey<'_>) -> Option<&'k str> {
+  match key.expr {
+    Expr::StringLiteral(name) => name.value.as_str(),
+    _ => None,
+  }
 }
 
 /// The expression a style value carries, materializing folded function maps and arrays.
 /// Theme references are refused as non-plain objects, matching the reference implementation.
-fn materialize_style_value(
-  value: Option<EvaluateResultValue>,
-  value_path: &Expr,
-  traversal_state: &mut StateManager,
-) -> Expr {
+fn materialize_style_value<'a>(
+  value: Option<EvaluateResultValue<'a>>,
+  value_path: &Expr<'a>,
+  traversal_state: &mut StateManager<'a>,
+) -> Expr<'a> {
+  let b = &AstBuilder::new(traversal_state.allocator());
   match value {
-    Some(EvaluateResultValue::Expr(expr)) => expr,
+    Some(EvaluateResultValue::Expr(expr)) => clone_keep(expr, traversal_state.allocator()),
     Some(
       value @ (EvaluateResultValue::Host(_)
       | EvaluateResultValue::Object(_)
@@ -129,14 +136,19 @@ fn materialize_style_value(
     Some(EvaluateResultValue::ThemeRef(_)) => {
       build_code_frame_error_and_panic_at(value_path, ILLEGAL_PROP_VALUE, traversal_state)
     },
-    Some(EvaluateResultValue::Vec(items)) => match evaluate_result_vec_to_array_expr(&items) {
+    Some(EvaluateResultValue::Vec(items)) => match evaluate_result_vec_to_array_expr(b, &items) {
       Some(expr) => expr,
       None => {
         build_code_frame_error_and_panic_at(value_path, ILLEGAL_PROP_ARRAY_VALUE, traversal_state)
       },
     },
-    value => match value.as_ref().and_then(function_fold_to_object) {
-      Some(object) => Expr::from(object),
+    value => match value
+      .as_ref()
+      .and_then(|value| function_fold_to_object(b, value))
+    {
+      Some(object) => {
+        Expr::ObjectExpression(ArenaBox::new_in(object, &traversal_state.allocator()))
+      },
       None => {
         build_code_frame_error_and_panic_at(value_path, VALUE_NOT_EXPRESSION, traversal_state)
       },
@@ -144,25 +156,24 @@ fn materialize_style_value(
   }
 }
 
-pub fn evaluate_stylex_create_arg(
-  path: &mut Expr,
-  traversal_state: &mut StateManager,
-  functions: &Rc<FunctionMap>,
-) -> Box<EvaluateResult> {
+pub fn evaluate_stylex_create_arg<'a>(
+  path: &Expr<'a>,
+  traversal_state: &mut StateManager<'a>,
+  functions: &Rc<FunctionMap<'a>>,
+) -> Box<EvaluateResult<'a>> {
+  let allocator = traversal_state.allocator();
   // Read through parentheses, as the validator beside this reader does.
-  match normalize_expr_mut(path) {
-    Expr::Object(style_object) => {
-      let mut result_value: IndexMap<Expr, Vec<KeyValueProp>> = IndexMap::new();
-      let mut fns: DynamicFns = IndexMap::new();
+  match normalize_expr(path) {
+    Expr::ObjectExpression(style_object) => {
+      let mut result_value: IndexMap<ExprKey<'a>, Vec<&'a KeyValueProp<'a>>> = IndexMap::new();
+      let mut fns: DynamicFns<'a> = IndexMap::new();
 
-      for prop in &style_object.props {
+      for prop in &style_object.properties {
         match prop {
-          PropOrSpread::Spread(_) => stylex_unimplemented!("{}", SPREAD_NOT_SUPPORTED),
-          PropOrSpread::Prop(prop) => {
-            let prop = expanded_shorthand_prop(prop);
-
-            match prop.as_ref() {
-              Prop::KeyValue(key_value_prop) => {
+          PropOrSpread::SpreadProperty(_) => stylex_unimplemented!("{}", SPREAD_NOT_SUPPORTED),
+          PropOrSpread::ObjectProperty(prop) => {
+            match expanded_key_value(prop) {
+              Some(key_value_prop) => {
                 let key_result = evaluate_obj_key(key_value_prop, traversal_state, functions);
 
                 if !key_result.confident {
@@ -170,23 +181,27 @@ pub fn evaluate_stylex_create_arg(
                   return Box::new(EvaluateResult::refused(key_result.deopt, None));
                 }
 
-                let key_expr = or_refuse_unfolded_key(
-                  key_result
-                    .value
-                    .as_ref()
-                    .and_then(EvaluateResultValue::as_expr),
+                let key_expr: &'a Expr<'a> = alloc_keep(
+                  or_refuse_unfolded_key(
+                    key_result
+                      .value
+                      .as_ref()
+                      .and_then(EvaluateResultValue::as_expr),
+                  ),
+                  allocator,
                 );
                 let value_path = &key_value_prop.value;
 
                 // Read through parentheses: `root: ((color) => ({ color }))` is a dynamic style.
                 match normalize_expr(value_path) {
-                  Expr::Arrow(fn_path) => {
-                    let all_params = fn_path.params.clone();
-                    validate_dynamic_style_params(fn_path, &all_params, traversal_state);
+                  Expr::ArrowFunctionExpression(fn_path) => {
+                    validate_dynamic_style_params(fn_path, &fn_path.params, traversal_state);
 
-                    match fn_path.body.as_ref() {
-                      ArrowFunctionBody::Expr(expr) => {
-                        if let Expr::Object(fn_body_object) = normalize_expr(expr) {
+                    // SWC's `ArrowFunctionBody::Expr`: a concise body.
+                    let concise_body = fn_path.get_expression();
+                    match concise_body {
+                      Some(expr) => {
+                        if let Expr::ObjectExpression(fn_body_object) = normalize_expr(expr) {
                           let eval_result = evaluate_partial_object_recursively(
                             fn_body_object,
                             traversal_state,
@@ -195,47 +210,39 @@ pub fn evaluate_stylex_create_arg(
                           );
 
                           if !eval_result.confident {
-                            let reason = eval_result.reason;
+                            let eval_result = *eval_result;
                             // Not `refused`: keeps the value the evaluation reached.
                             return Box::new(EvaluateResult {
                               confident: false,
                               deopt: eval_result.deopt,
-                              reason,
+                              reason: eval_result.reason,
                               value: eval_result.value,
                               inline_styles: None,
                               fns: None,
                             });
                           }
 
-                          let value = or_refuse_unfolded_body(
-                            eval_result
-                              .value
-                              .as_ref()
-                              .and_then(|value| value.as_expr())
-                              .and_then(|expr| expr.as_object()),
-                          );
+                          let eval_result = *eval_result;
+                          let value: &'a ObjectLit<'a> = match eval_result.value {
+                            Some(EvaluateResultValue::Expr(Expr::ObjectExpression(object))) => {
+                              object
+                            },
+                            _ => stylex_panic!(
+                              "Expected an object value in style evaluation, but received a different type."
+                            ),
+                          };
 
                           let key = key_text_of(key_expr, traversal_state, functions);
 
                           fns.insert(
                             key,
                             DynamicFunction {
-                              original: fn_path.clone(),
+                              original: alloc_keep(&**fn_path, allocator),
                               inline_styles: eval_result.inline_styles.unwrap_or_default(),
                             },
                           );
 
-                          result_value.insert(
-                            key_expr.clone(),
-                            value
-                              .props
-                              .iter()
-                              .filter_map(|prop| {
-                                prop.as_prop().and_then(|prop| prop.as_key_value())
-                              })
-                              .cloned()
-                              .collect(),
-                          );
+                          result_value.insert(ExprKey::new(key_expr), key_value_props_in(value));
                         } else {
                           return evaluate_with_functions(
                             path,
@@ -245,7 +252,7 @@ pub fn evaluate_stylex_create_arg(
                         }
                       },
                       // Block bodies are refused by the evaluator (lib/index.js:7016-7019).
-                      _ => {
+                      None => {
                         return evaluate_with_functions(
                           path,
                           traversal_state,
@@ -263,12 +270,13 @@ pub fn evaluate_stylex_create_arg(
                       return val;
                     }
 
-                    let value_to_insert = match val.value.as_ref() {
-                      Some(EvaluateResultValue::Expr(Expr::Object(obj_expr))) => {
-                        key_value_props_of(obj_expr)
+                    let b = &AstBuilder::new(allocator);
+                    let value_to_insert = match val.value {
+                      Some(EvaluateResultValue::Expr(Expr::ObjectExpression(obj_expr))) => {
+                        key_value_props_in(obj_expr)
                       },
                       Some(
-                        value @ (EvaluateResultValue::Host(_) | EvaluateResultValue::Object(_)),
+                        ref value @ (EvaluateResultValue::Host(_) | EvaluateResultValue::Object(_)),
                       ) => {
                         match stylex_evaluator::evaluate::materialize_result_shallow(
                           value,
@@ -281,6 +289,7 @@ pub fn evaluate_stylex_create_arg(
                               .iter()
                               .map(|(key, value)| {
                                 create_key_value_prop(
+                                  b,
                                   key,
                                   materialize_style_value(
                                     Some(value.clone()),
@@ -290,10 +299,10 @@ pub fn evaluate_stylex_create_arg(
                                 )
                               })
                               .collect();
-                            key_value_props_of(&create_object_lit(properties))
+                            key_value_props_of(allocator, create_object_lit(b, properties))
                           },
-                          Ok(Some(EvaluateResultValue::Expr(Expr::Object(object)))) => {
-                            key_value_props_of(&object)
+                          Ok(Some(EvaluateResultValue::Expr(Expr::ObjectExpression(object)))) => {
+                            key_value_props_in(object)
                           },
                           Ok(_) => {
                             stylex_macros::stylex_error::mark_panic_plain();
@@ -303,19 +312,22 @@ pub fn evaluate_stylex_create_arg(
                         }
                       },
                       // Materialize folded function maps so validation refuses their keys.
-                      value => match value.and_then(function_fold_to_object) {
-                        Some(object) => key_value_props_of(&object),
+                      value => match value
+                        .as_ref()
+                        .and_then(|value| function_fold_to_object(b, value))
+                      {
+                        Some(object) => key_value_props_of(allocator, object),
                         None => stylex_panic!("{}", ILLEGAL_NAMESPACE_VALUE),
                       },
                     };
 
-                    result_value.insert(key_expr.clone(), value_to_insert);
+                    result_value.insert(ExprKey::new(key_expr), value_to_insert);
 
                     continue;
                   },
                 }
               },
-              _ => {
+              None => {
                 return evaluate_with_functions(path, traversal_state, Rc::clone(functions));
               },
             }
@@ -345,20 +357,23 @@ pub fn evaluate_stylex_create_arg(
   }
 }
 
-fn evaluate_partial_object_recursively(
-  path: &ObjectLit,
-  traversal_state: &mut StateManager,
-  functions: &Rc<FunctionMap>,
+fn evaluate_partial_object_recursively<'a>(
+  path: &ObjectLit<'a>,
+  traversal_state: &mut StateManager<'a>,
+  functions: &Rc<FunctionMap<'a>>,
   key_path: Option<Vec<String>>,
-) -> Box<EvaluateResult> {
+) -> Box<EvaluateResult<'a>> {
+  let allocator = traversal_state.allocator();
+  let b = &AstBuilder::new(allocator);
   let key_path = key_path.unwrap_or_default();
-  let mut inline_styles: TInlineStyles = IndexMap::new();
-  let mut obj: Vec<PropOrSpread> = vec![];
+  let mut inline_styles: TInlineStyles<'a> = IndexMap::new();
+  let mut obj: Vec<PropOrSpread<'a>> = vec![];
 
-  for prop in &path.props {
+  for prop in &path.properties {
     match prop {
-      PropOrSpread::Spread(spread) => {
-        let result = evaluate_with_functions(&spread.expr, traversal_state, Rc::clone(functions));
+      PropOrSpread::SpreadProperty(spread) => {
+        let result =
+          evaluate_with_functions(&spread.argument, traversal_state, Rc::clone(functions));
         if !result.confident {
           // Deliberate divergence: upstream drops the reason one frame up for every refusal
           // (`:107-109`); we drop it only here so the caller's non-static message applies.
@@ -367,18 +382,19 @@ fn evaluate_partial_object_recursively(
         }
         // `Object.assign(obj, result.value)` upstream (`visitors/parse-stylex-create-arg.js:146`,
         // 0.19.0), via the shared spread/assign helpers.
-        let Some(new_props) = result.value.and_then(spread_own_properties) else {
+        let Some(new_props) = result
+          .value
+          .and_then(|value| spread_own_properties(b, value))
+        else {
           // No own properties (number, boolean, callback): refuse.
           stylex_unimplemented!("{}", SPREAD_NOT_SUPPORTED);
         };
 
         obj = assign_props(obj, new_props);
       },
-      PropOrSpread::Prop(prop) => {
-        let prop = expanded_shorthand_prop(prop);
-
-        match prop.as_ref() {
-          Prop::KeyValue(key_value) => {
+      PropOrSpread::ObjectProperty(prop) => {
+        match expanded_key_value(prop) {
+          Some(key_value) => {
             let key_result = evaluate_obj_key(key_value, traversal_state, functions);
 
             if !key_result.confident {
@@ -405,8 +421,8 @@ fn evaluate_partial_object_recursively(
             }
 
             let value_path = &key_value.value;
-            match normalize_expr(value_path.as_ref()) {
-              Expr::Object(object) => {
+            match normalize_expr(value_path) {
+              Expr::ObjectExpression(object) => {
                 let mut key_path = key_path.clone();
 
                 key_path.push(key_str.clone());
@@ -422,7 +438,9 @@ fn evaluate_partial_object_recursively(
                   return Box::new(EvaluateResult::refused(result.deopt, result.reason));
                 }
 
+                let result = *result;
                 let new_prop = create_key_value_prop(
+                  b,
                   &key_str,
                   materialize_style_value(result.value, value_path, traversal_state),
                 );
@@ -450,12 +468,11 @@ fn evaluate_partial_object_recursively(
                   };
 
                   let new_prop = create_key_value_prop(
+                    b,
                     &key_str,
-                    create_string_expr(&format!("var({})", var_name)),
+                    create_string_expr(b, &format!("var({})", var_name)),
                   );
                   obj.push(new_prop);
-
-                  let expression = &value_path;
 
                   let prop_name = full_key_path
                     .iter()
@@ -471,40 +488,62 @@ fn evaluate_partial_object_recursively(
                     ""
                   };
 
+                  let value_copy = || clone_keep(value_path, allocator);
                   let inline_style_expression = if !unit.is_empty() {
-                    let val_ident = create_ident_expr("val");
-                    Expr::from(create_call_expr(
-                      create_arrow_expression_with_params(
-                        vec![Pat::Ident(BindingIdent::from(quote_ident!("val")))],
-                        create_cond_expr(
-                          create_bin_expr(
-                            BinaryOp::EqEqEq,
-                            Expr::from(UnaryExpr {
-                              span: DUMMY_SP,
-                              op: UnaryOp::TypeOf,
-                              arg: Box::new(val_ident.clone()),
-                            }),
-                            create_string_expr("number"),
-                          ),
-                          create_bin_expr(
-                            BinaryOp::Add,
-                            val_ident.clone(),
-                            create_string_expr(unit),
-                          ),
+                    let val_ident = || create_ident_expr(b, "val");
+                    Expr::CallExpression(ArenaBox::new_in(
+                      create_call_expr(
+                        b,
+                        create_arrow_expression_with_params(
+                          b,
+                          vec![create_binding_ident(b, "val")],
                           create_cond_expr(
-                            create_bin_expr(BinaryOp::NotEq, val_ident.clone(), create_null_expr()),
-                            val_ident,
-                            create_ident_expr("undefined"),
+                            b,
+                            create_bin_expr(
+                              b,
+                              BinaryOperator::StrictEquality,
+                              Expr::new_unary_expression(
+                                DUMMY_SP,
+                                UnaryOperator::Typeof,
+                                val_ident(),
+                                b,
+                              ),
+                              create_string_expr(b, "number"),
+                            ),
+                            create_bin_expr(
+                              b,
+                              BinaryOperator::Addition,
+                              val_ident(),
+                              create_string_expr(b, unit),
+                            ),
+                            create_cond_expr(
+                              b,
+                              create_bin_expr(
+                                b,
+                                BinaryOperator::Inequality,
+                                val_ident(),
+                                create_null_expr(b),
+                              ),
+                              val_ident(),
+                              create_ident_expr(b, "undefined"),
+                            ),
                           ),
                         ),
+                        vec![create_expr_or_spread(value_copy())],
                       ),
-                      vec![create_expr_or_spread(*value_path.clone())],
+                      &allocator,
                     ))
                   } else {
                     create_cond_expr(
-                      create_bin_expr(BinaryOp::NotEq, *value_path.clone(), create_null_expr()),
-                      *value_path.clone(),
-                      create_ident_expr("undefined"),
+                      b,
+                      create_bin_expr(
+                        b,
+                        BinaryOperator::Inequality,
+                        value_copy(),
+                        create_null_expr(b),
+                      ),
+                      value_copy(),
+                      create_ident_expr(b, "undefined"),
                     )
                   };
 
@@ -516,12 +555,14 @@ fn evaluate_partial_object_recursively(
                     var_name,
                     Box::new(InlineStyle {
                       path: key_path,
-                      original_expression: *(*expression).clone(),
-                      expression: inline_style_expression,
+                      original_expression: alloc_keep(value_path, allocator),
+                      expression: allocator.alloc(inline_style_expression),
                     }),
                   );
                 } else {
+                  let result = *result;
                   let new_prop = create_key_value_prop(
+                    b,
                     &key_str,
                     materialize_style_value(result.value, value_path, traversal_state),
                   );
@@ -531,7 +572,7 @@ fn evaluate_partial_object_recursively(
             }
           },
           // Methods, getters, setters and assignment props are refused.
-          _ => return Box::new(EvaluateResult::refused(None, None)),
+          None => return Box::new(EvaluateResult::refused(None, None)),
         }
       },
     }
@@ -541,7 +582,9 @@ fn evaluate_partial_object_recursively(
     confident: true,
     deopt: None,
     reason: None,
-    value: Some(EvaluateResultValue::Expr(create_object_expression(obj))),
+    value: Some(EvaluateResultValue::Expr(
+      allocator.alloc(create_object_expression(b, obj)),
+    )),
     inline_styles: Some(inline_styles),
     fns: None,
   })

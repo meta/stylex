@@ -4,9 +4,10 @@ use stylex_constants::constants::messages::expected_call_expression;
 
 use stylex_ast::ast::convertors::create_string_expr;
 use stylex_macros::stylex_panic;
-use swc_core::{
-  common::{Spanned, comments::Comments},
-  ecma::ast::{Expr, VarDeclarator},
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{Expression as Expr, VariableDeclarator as VarDeclarator},
+  span::GetSpan,
 };
 
 use crate::{
@@ -29,14 +30,11 @@ use stylex_constants::constants::{
 use stylex_evaluator::evaluate::evaluate_with_functions;
 use stylex_state::functions::RuleCallHelpers;
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
+impl<'a> StyleXTransform<'a> {
   pub(crate) fn transform_stylex_view_transition_class_call(
     &mut self,
-    var_decl: &VarDeclarator,
-  ) -> Option<Expr> {
+    var_decl: &VarDeclarator<'a>,
+  ) -> Option<Expr<'a>> {
     let is_view_transition_class_call = is_view_transition_class_call(var_decl, &self.state);
 
     if is_view_transition_class_call {
@@ -88,7 +86,10 @@ where
 
       let injected_styles = self.state.take_nested_rules_before(own_rules);
 
-      let result_ast = create_string_expr(view_transition_class_name.as_str());
+      let result_ast = create_string_expr(
+        &AstBuilder::new(self.state.allocator()),
+        view_transition_class_name.as_str(),
+      );
 
       self
         .state

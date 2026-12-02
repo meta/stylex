@@ -5,7 +5,10 @@ use stylex_ast::ast::convertors::{
   create_bool_expr, create_js_number_expr, create_null_expr, create_string_expr,
 };
 use stylex_macros::{stylex_unimplemented, stylex_unreachable};
-use swc_core::ecma::ast::{Expr, PropOrSpread};
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{Expression as Expr, ObjectPropertyKind as PropOrSpread},
+};
 
 use stylex_ast::ast::factories::{create_key_value_prop, create_object_expression};
 use stylex_state::{
@@ -20,12 +23,12 @@ pub(crate) struct NamedProp<'a, V> {
 }
 
 /// The properties of one compiled object, in the order they were written.
-pub(crate) type CompiledValues<'a> = Vec<NamedProp<'a, Expr>>;
+pub(crate) type CompiledValues<'k, 'a> = Vec<NamedProp<'k, Expr<'a>>>;
 
 /// The namespaces of a compiled style object, each holding its own properties.
-pub(crate) type CompiledNamespaces<'a> = Vec<NamedProp<'a, CompiledValues<'a>>>;
+pub(crate) type CompiledNamespaces<'k, 'a> = Vec<NamedProp<'k, CompiledValues<'k, 'a>>>;
 
-pub(crate) fn remove_objects_with_spreads(obj: &StylesObjectMap) -> StylesObjectMap {
+pub(crate) fn remove_objects_with_spreads<'a>(obj: &StylesObjectMap<'a>) -> StylesObjectMap<'a> {
   let mut new_obj = IndexMap::with_capacity(obj.len());
 
   for (key, value) in obj.iter() {
@@ -36,51 +39,73 @@ pub(crate) fn remove_objects_with_spreads(obj: &StylesObjectMap) -> StylesObject
 }
 
 /// The properties one flat map of compiled values spells, each value keeping its kind.
-fn compiled_value_props(values: &FlatCompiledStyles) -> impl Iterator<Item = NamedProp<'_, Expr>> {
-  values.iter().map(|(key, value)| NamedProp {
+fn compiled_value_props<'k, 'a>(
+  b: &AstBuilder<'a>,
+  values: &'k FlatCompiledStyles<'a>,
+) -> impl Iterator<Item = NamedProp<'k, Expr<'a>>> {
+  values.iter().map(move |(key, value)| NamedProp {
     key: key.as_str(),
-    value: compiled_value_to_ast(value),
+    value: compiled_value_to_ast(b, value),
   })
 }
 
 /// The property one named value is written as.
-fn named_prop_to_key_value(prop: NamedProp<'_, Expr>) -> PropOrSpread {
-  create_key_value_prop(prop.key, prop.value)
+fn named_prop_to_key_value<'a>(
+  b: &AstBuilder<'a>,
+  prop: NamedProp<'_, Expr<'a>>,
+) -> PropOrSpread<'a> {
+  create_key_value_prop(b, prop.key, prop.value)
 }
 
 /// The object literal a list of named properties spells.
-pub(crate) fn named_props_to_object(props: CompiledValues<'_>) -> Expr {
-  create_object_expression(props.into_iter().map(named_prop_to_key_value).collect())
+pub(crate) fn named_props_to_object<'a>(
+  b: &AstBuilder<'a>,
+  props: CompiledValues<'_, 'a>,
+) -> Expr<'a> {
+  create_object_expression(
+    b,
+    props
+      .into_iter()
+      .map(|prop| named_prop_to_key_value(b, prop))
+      .collect(),
+  )
 }
 
 /// The object literal one flat map of compiled values spells.
-pub(crate) fn convert_values_to_ast(values: &FlatCompiledStyles) -> Expr {
+pub(crate) fn convert_values_to_ast<'a>(
+  b: &AstBuilder<'a>,
+  values: &FlatCompiledStyles<'a>,
+) -> Expr<'a> {
   create_object_expression(
-    compiled_value_props(values)
-      .map(named_prop_to_key_value)
+    b,
+    compiled_value_props(b, values)
+      .map(|prop| named_prop_to_key_value(b, prop))
       .collect(),
   )
 }
 
 /// The object literal an inline style spells; names keep their authored (camelCase) spelling.
-fn convert_inline_style_to_ast(style: &FlatCompiledStyles) -> Expr {
+fn convert_inline_style_to_ast<'a>(b: &AstBuilder<'a>, style: &FlatCompiledStyles<'a>) -> Expr<'a> {
   let props = style
     .iter()
-    .map(|(key, value)| create_key_value_prop(key, compiled_value_to_ast(value)))
+    .map(|(key, value)| create_key_value_prop(b, key, compiled_value_to_ast(b, value)))
     .collect::<Vec<PropOrSpread>>();
 
-  create_object_expression(props)
+  create_object_expression(b, props)
 }
 
 /// The expression one compiled value is written back as, keeping the kind it was read with.
-pub(crate) fn compiled_value_to_ast(value: &FlatCompiledStylesValue) -> Expr {
+pub(crate) fn compiled_value_to_ast<'a>(
+  b: &AstBuilder<'a>,
+  value: &FlatCompiledStylesValue<'a>,
+) -> Expr<'a> {
   match value {
-    FlatCompiledStylesValue::String(text) => create_string_expr(text.as_str()),
-    FlatCompiledStylesValue::Number(number) => create_js_number_expr(*number),
-    FlatCompiledStylesValue::Bool(value) => create_bool_expr(*value),
-    FlatCompiledStylesValue::Null => create_null_expr(),
-    FlatCompiledStylesValue::Object(style) => convert_inline_style_to_ast(style),
-    FlatCompiledStylesValue::List(elements) => convert_list_to_ast(elements),
+    FlatCompiledStylesValue::String(text) => create_string_expr(b, text.as_str()),
+    FlatCompiledStylesValue::Number(number) => create_js_number_expr(b, *number),
+    FlatCompiledStylesValue::Bool(value) => create_bool_expr(b, *value),
+    FlatCompiledStylesValue::Null => create_null_expr(b),
+    FlatCompiledStylesValue::Object(style) => convert_inline_style_to_ast(b, style),
+    FlatCompiledStylesValue::List(elements) => convert_list_to_ast(b, elements),
     // An `undefined` nested in an object or list has no output form, so refuse it.
     FlatCompiledStylesValue::Undefined => {
       stylex_unimplemented!("A style value that is undefined cannot be written.")
@@ -90,35 +115,47 @@ pub(crate) fn compiled_value_to_ast(value: &FlatCompiledStylesValue) -> Expr {
 }
 
 /// A list written as `{ "0": ..., "1": ... }`, as the reference does.
-fn convert_list_to_ast(elements: &[Rc<FlatCompiledStylesValue>]) -> Expr {
+fn convert_list_to_ast<'a>(
+  b: &AstBuilder<'a>,
+  elements: &[Rc<FlatCompiledStylesValue<'a>>],
+) -> Expr<'a> {
   let props = elements
     .iter()
     .enumerate()
     .map(|(index, element)| {
-      create_key_value_prop(&index.to_string(), compiled_value_to_ast(element))
+      create_key_value_prop(b, &index.to_string(), compiled_value_to_ast(b, element))
     })
     .collect::<Vec<PropOrSpread>>();
 
-  create_object_expression(props)
+  create_object_expression(b, props)
 }
 
 /// A whole compiled style object as named namespaces of named properties.
-pub(crate) fn compiled_namespaces(namespaces: &StylesObjectMap) -> CompiledNamespaces<'_> {
+pub(crate) fn compiled_namespaces<'k, 'a>(
+  b: &AstBuilder<'a>,
+  namespaces: &'k StylesObjectMap<'a>,
+) -> CompiledNamespaces<'k, 'a> {
   namespaces
     .iter()
     .map(|(key, values)| NamedProp {
       key: key.as_str(),
-      value: compiled_value_props(values).collect(),
+      value: compiled_value_props(b, values).collect(),
     })
     .collect()
 }
 
 /// The object literal a whole compiled style object spells.
-pub(crate) fn namespaces_to_object(namespaces: CompiledNamespaces<'_>) -> Expr {
+pub(crate) fn namespaces_to_object<'a>(
+  b: &AstBuilder<'a>,
+  namespaces: CompiledNamespaces<'_, 'a>,
+) -> Expr<'a> {
   create_object_expression(
+    b,
     namespaces
       .into_iter()
-      .map(|NamedProp { key, value }| create_key_value_prop(key, named_props_to_object(value)))
+      .map(|NamedProp { key, value }| {
+        create_key_value_prop(b, key, named_props_to_object(b, value))
+      })
       .collect::<Vec<PropOrSpread>>(),
   )
 }

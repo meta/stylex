@@ -1,7 +1,4 @@
-use swc_core::{
-  common::comments::Comments,
-  ecma::ast::{CallExpr, Expr},
-};
+use stylex_oxc_ast::ast::{CallExpression as CallExpr, Expression as Expr};
 
 use crate::{
   StyleXTransform,
@@ -12,15 +9,17 @@ use crate::{
   transform::stylex::transform_stylex_create_call::hoist_expression,
 };
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn transform_stylex_props_call(&mut self, call: &mut CallExpr) -> Option<Expr> {
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn transform_stylex_props_call(
+    &mut self,
+    call: &mut CallExpr<'a>,
+  ) -> Option<Expr<'a>> {
     let is_props_call = is_props_call(call, &self.state);
 
     if is_props_call {
-      return stylex_merge(call, props, hoist_expression, true, &mut self.state);
+      let merged = stylex_merge(call, props, hoist_expression, true, &mut self.state);
+      self.merged(call, merged.is_some());
+      return merged;
     }
 
     None

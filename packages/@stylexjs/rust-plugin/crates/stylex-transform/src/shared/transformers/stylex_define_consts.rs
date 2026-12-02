@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::ast_ext::ExprExt;
 use stylex_ast::ast::convertors::{convert_key_value_to_str, get_key_values_from_object};
 use stylex_macros::stylex_panic;
 
@@ -16,10 +17,11 @@ use stylex_types::{
 };
 use stylex_utils::hash::create_authored_or_hashed_key;
 
-pub(crate) fn stylex_define_consts(
-  constants: &EvaluateResultValue,
-  state: &mut StateManager,
-) -> (FlatCompiledStyles, InjectableStylesMap) {
+pub(crate) fn stylex_define_consts<'a>(
+  constants: &EvaluateResultValue<'a>,
+  state: &mut StateManager<'a>,
+) -> (FlatCompiledStyles<'a>, InjectableStylesMap) {
+  let b = &stylex_oxc_ast::AstBuilder::new(state.allocator());
   let Some(constants) = constants.as_expr().and_then(|expr| expr.as_object()) else {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
   };
@@ -30,7 +32,7 @@ pub(crate) fn stylex_define_consts(
     None => stylex_panic!("{}", EXPORT_ID_NOT_SET),
   };
 
-  let key_values = get_key_values_from_object(constants);
+  let key_values = get_key_values_from_object(b, constants);
 
   let mut js_output = FlatCompiledStyles::with_capacity(key_values.len());
   let mut injectable_types = InjectableStylesMap::with_capacity(key_values.len());

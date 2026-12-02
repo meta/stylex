@@ -1,6 +1,6 @@
-use swc_core::{
-  common::comments::Comments,
-  ecma::ast::{CallExpr, Expr},
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{CallExpression as CallExpr, Expression as Expr},
 };
 
 use crate::{
@@ -14,11 +14,8 @@ use crate::{
   },
 };
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn transform_default_marker_call(&mut self, call: &CallExpr) -> Option<Expr> {
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn transform_default_marker_call(&mut self, call: &CallExpr<'a>) -> Option<Expr<'a>> {
     let is_default_marker_call = is_default_marker_call(call, &self.state);
 
     if is_default_marker_call {
@@ -26,7 +23,10 @@ where
 
       let marker_values = shared_default_marker_values(&mut self.state);
 
-      Some(convert_values_to_ast(&marker_values))
+      Some(convert_values_to_ast(
+        &AstBuilder::new(self.state.allocator()),
+        &marker_values,
+      ))
     } else {
       None
     }

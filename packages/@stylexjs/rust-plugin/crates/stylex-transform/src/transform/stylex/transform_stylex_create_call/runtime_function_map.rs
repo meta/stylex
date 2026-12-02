@@ -5,17 +5,18 @@ use crate::transform::stylex::visitor_utils::{
   insert_stylex_identifier_entry, register_env_in_namespace_fold, register_stylex_helper,
 };
 
-pub(crate) fn build_runtime_function_map<C>(transform: &mut StyleXTransform<C>) -> Rc<FunctionMap>
-where
-  C: Comments,
-{
+pub(crate) fn build_runtime_function_map<'a>(
+  transform: &mut StyleXTransform<'a>,
+) -> Rc<FunctionMap<'a>> {
   let mut function_map = FunctionMap::default();
 
   // Read the marker before the name lists are borrowed; built once per file.
   let marker_values = stylex_default_marker::shared_default_marker_values(&mut transform.state);
 
   let when_fn = FunctionConfigType::Regular(FunctionConfig {
-    fn_ptr: FunctionType::DefaultMarker(Arc::clone(LazyLock::force(&STYLEX_WHEN_MAP))),
+    fn_ptr: FunctionType::DefaultMarker(Arc::clone(
+      transform.when_map.get_or_init(stylex_when_map),
+    )),
     takes_path: false,
   });
 

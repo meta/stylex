@@ -6,11 +6,12 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 use stylex_constants::constants::{api_names::STYLEX_DEFINE_VARS, messages::cannot_generate_hash};
 use stylex_macros::stylex_panic;
-use stylex_utils::identifier::gen_file_based_identifier;
-use swc_core::{
-  common::comments::Comments,
-  ecma::ast::{CallExpr, Expr, Pat},
+use stylex_oxc_ast::{
+  AstBuilder, IdentLike,
+  allocator::Box as ArenaBox,
+  ast::{BindingPattern as Pat, CallExpression as CallExpr, Expression as Expr},
 };
+use stylex_utils::identifier::gen_file_based_identifier;
 
 use crate::{
   StyleXTransform,
@@ -38,11 +39,8 @@ use self::helpers::{
   normalize_define_vars_functions,
 };
 
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub(crate) fn transform_stylex_define_vars(&mut self, call: &CallExpr) -> Option<Expr> {
+impl<'a> StyleXTransform<'a> {
+  pub(crate) fn transform_stylex_define_vars(&mut self, call: &CallExpr<'a>) -> Option<Expr<'a>> {
     let is_define_vars = is_define_vars_call(call, &self.state);
 
     if is_define_vars {
@@ -53,8 +51,8 @@ where
       let self_binding = self
         .state
         .find_call_declaration(call)
-        .and_then(|declaration| match &declaration.name {
-          Pat::Ident(binding) => Some(binding.id.to_id()),
+        .and_then(|declaration| match &declaration.id {
+          Pat::BindingIdentifier(binding) => Some(binding.to_id()),
           _ => None,
         })
         .unwrap_or_else(|| stylex_panic!("A validated defineVars group has no source binding."));
@@ -74,7 +72,7 @@ where
 
       self.state.export_id = Some(gen_file_based_identifier(&file_name, &export_name, None));
 
-      let mut function_map: Box<FunctionMap> = Box::new(function_map);
+      let mut function_map: Box<FunctionMap<'a>> = Box::new(function_map);
 
       let evaluated_arg = evaluate(first_arg, &mut self.state, &function_map);
 
@@ -98,7 +96,7 @@ where
             &mut self.state,
           )
         });
-      let theme_ref_factory: Rc<dyn Fn() -> ThemeRef + 'static> =
+      let theme_ref_factory: Rc<dyn Fn() -> ThemeRef + 'a> =
         Rc::new(move || shared_theme_ref.clone());
       function_map.identifiers.insert(
         export_name.clone(),
@@ -120,7 +118,7 @@ where
             &mut self.state,
           )
         });
-        let group = VariableGroup::read(&folded);
+        let group = VariableGroup::read(&AstBuilder::new(self.state.allocator()), &folded);
         assert_no_define_vars_cycles(&collect_dependencies(&group, &export_name));
         match normalize_define_vars_functions(
           &group,
@@ -130,7 +128,12 @@ where
           first_arg,
         ) {
           Some(value) => value,
-          None => EvaluateResultValue::Expr(Expr::Object(folded)),
+          None => {
+            let allocator = self.state.allocator();
+            EvaluateResultValue::Expr(
+              allocator.alloc(Expr::ObjectExpression(ArenaBox::new_in(folded, &allocator))),
+            )
+          },
         }
       };
 
@@ -141,7 +144,8 @@ where
         .state
         .take_nested_rules_before(injected_styles_sans_keyframes);
 
-      let result_ast = convert_values_to_ast(&variables_obj);
+      let result_ast =
+        convert_values_to_ast(&AstBuilder::new(self.state.allocator()), &variables_obj);
 
       if injected_styles.is_empty() {
         self.state.record_compiled_call(call, &result_ast);

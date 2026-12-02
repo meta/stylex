@@ -13,15 +13,15 @@ impl NullPreRule {
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
-impl PreRule for NullPreRule {
-  fn get_value(&self) -> Option<PreRuleValue> {
+impl<'a> PreRule<'a> for NullPreRule {
+  fn get_value(&self) -> Option<PreRuleValue<'a>> {
     None
   }
-  fn compiled(&mut self, _: &mut StateManager) -> CompiledResult {
+  fn compiled(&mut self, _: &mut StateManager<'a>) -> CompiledResult {
     CompiledResult::Null
   }
   /// Every null rule stands for the same absence, so any two of them are equal.
-  fn equals(&self, other: &PreRules) -> bool {
+  fn equals(&self, other: &PreRules<'a>) -> bool {
     matches!(other, PreRules::NullPreRule(_))
   }
 }

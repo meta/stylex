@@ -28,7 +28,9 @@ pub enum FunctionType<'a> {
   StylexExprFn(StylexExprFn<'a>),
   StylexWhenFn(StylexWhenFn<'a>),
   StylexTypeFn(StylexTypeFn<'a>),
-  StylexFnsFactory(fn(input: String) -> StylexTypeFn<'a>),
+  /// Makes the type function a property names. The builder lets the function it returns
+  /// build nodes in the file's arena.
+  StylexFnsFactory(fn(input: String, builder: &stylex_oxc_ast::AstBuilder<'a>) -> StylexTypeFn<'a>),
 
   Mapper(Rc<dyn Fn() -> Expression<'a> + 'a>),
   ValueMapper(Rc<dyn Fn() -> EvaluateResultValue<'a> + 'a>),

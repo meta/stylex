@@ -1,6 +1,7 @@
 //! Normalize typed defineVars values by invoking their stored callbacks.
 //! The source arrow is used only for arity, never replayed for evaluation.
 use std::{cell::RefCell, rc::Rc};
+use stylex_oxc_ast::allocator::GetAllocator;
 
 use indexmap::{IndexMap, IndexSet};
 use rustc_hash::FxHashMap;
@@ -18,35 +19,39 @@ use stylex_constants::constants::{
 };
 use stylex_evaluator::evaluate::{evaluate_function_in_scope_observed, materialize_result};
 use stylex_macros::stylex_panic;
+use stylex_oxc_ast::{
+  AstBuilder, Id,
+  ast::{CallExpression as CallExpr, Expression as Expr},
+  clone_keep,
+};
 use stylex_state::{
   evaluate_result_value::EvaluateResultValue,
   state_manager::StateManager,
   theme_ref::{IS_PROXY_KEY, ThemeRef},
 };
-use swc_core::ecma::ast::{CallExpr, Expr, Id, Lit};
 
 use crate::shared::utils::validators::reported_at;
 
 type Dependencies = Rc<RefCell<IndexSet<String>>>;
 
-fn is_css_type(entries: &IndexMap<String, EvaluateResultValue>) -> bool {
+fn is_css_type(entries: &IndexMap<String, EvaluateResultValue<'_>>) -> bool {
   entries.contains_key("syntax") && entries.contains_key("value")
 }
 
-fn is_undefined(value: &EvaluateResultValue) -> bool {
+fn is_undefined(value: &EvaluateResultValue<'_>) -> bool {
   matches!(value, EvaluateResultValue::Expr(expression)
-    if matches!(normalize_expr(expression), Expr::Ident(ident) if ident.sym == "undefined"))
+    if matches!(normalize_expr(expression), Expr::Identifier(ident) if ident.name == "undefined"))
 }
 
-struct Normalizer<'a> {
-  state: &'a mut StateManager,
-  call: &'a CallExpr,
+struct Normalizer<'s, 'a> {
+  state: &'s mut StateManager<'a>,
+  call: &'s CallExpr<'a>,
   self_proxy: ThemeRef,
-  overlay: FxHashMap<Id, EvaluateResultValue>,
+  overlay: FxHashMap<Id<'a>, EvaluateResultValue<'a>>,
 }
 
-impl Normalizer<'_> {
-  fn data(&self, value: &EvaluateResultValue) -> Expr {
+impl<'a> Normalizer<'_, 'a> {
+  fn data(&self, value: &EvaluateResultValue<'a>) -> Expr<'a> {
     match materialize_result(value, self.state) {
       Ok(Some(expression)) => expression,
       Ok(None) => stylex_panic!("{}", invalid_define_vars_function_value()),
@@ -56,19 +61,20 @@ impl Normalizer<'_> {
 
   fn value(
     &mut self,
-    value: &EvaluateResultValue,
+    value: &EvaluateResultValue<'a>,
     root: &str,
     allow_css_type: bool,
     dependencies: &Dependencies,
-  ) -> Expr {
+  ) -> Expr<'a> {
+    let b = &AstBuilder::new(self.state.allocator());
     match value {
       EvaluateResultValue::Callback(callback) => {
-        if !callback.original.params.is_empty() {
+        if !callback.original.params.items.is_empty() || callback.original.params.rest.is_some() {
           stylex_panic!("{}", invalid_define_vars_function_value());
         }
         let self_proxy = self.self_proxy.clone();
         let reads = dependencies.clone();
-        let observer = Rc::new(move |receiver: &EvaluateResultValue, key: &str| {
+        let observer = Rc::new(move |receiver: &EvaluateResultValue<'_>, key: &str| {
           if let EvaluateResultValue::ThemeRef(proxy) = receiver
             && proxy.same_instance(&self_proxy)
             && key != VAR_GROUP_HASH_KEY
@@ -101,9 +107,9 @@ impl Normalizer<'_> {
         let mut properties = Vec::with_capacity(object.entries.len());
         for (key, value) in &object.entries {
           let expression = self.value(value, root, false, dependencies);
-          properties.push(create_key_value_prop(key, expression));
+          properties.push(create_key_value_prop(b, key, expression));
         }
-        create_object_expression(properties)
+        create_object_expression(b, properties)
       },
       EvaluateResultValue::Vec(_)
       | EvaluateResultValue::SharedArray(_)
@@ -111,22 +117,25 @@ impl Normalizer<'_> {
         stylex_panic!("Array is not supported in defineVars")
       },
       EvaluateResultValue::Expr(expression) => match normalize_expr(expression) {
-        Expr::Lit(Lit::Str(_) | Lit::Num(_) | Lit::Null(_)) => expression.clone(),
-        Expr::Object(object) => {
-          let entries: IndexMap<String, EvaluateResultValue> = get_key_values_from_object(object)
-            .into_iter()
-            .map(|property| {
-              (
-                key_value_name(&property).into_owned(),
-                EvaluateResultValue::Expr(*property.value),
-              )
-            })
-            .collect();
+        Expr::StringLiteral(_) | Expr::NumericLiteral(_) | Expr::NullLiteral(_) => {
+          clone_keep(*expression, b.allocator())
+        },
+        Expr::ObjectExpression(object) => {
+          let entries: IndexMap<String, EvaluateResultValue<'a>> =
+            get_key_values_from_object(b, object)
+              .into_iter()
+              .map(|property| {
+                (
+                  key_value_name(property).into_owned(),
+                  EvaluateResultValue::Expr(&property.value),
+                )
+              })
+              .collect();
           if is_css_type(&entries) {
             if !allow_css_type {
               stylex_panic!("{}", invalid_define_vars_function_value());
             }
-            return expression.clone();
+            return clone_keep(*expression, b.allocator());
           }
           if entries.get("default").is_none_or(is_undefined) {
             stylex_panic!("{}", missing_default_value(root));
@@ -134,18 +143,20 @@ impl Normalizer<'_> {
           let mut properties = Vec::with_capacity(entries.len());
           for (key, value) in entries {
             let expression = self.value(&value, root, false, dependencies);
-            properties.push(create_key_value_prop(&key, expression));
+            properties.push(create_key_value_prop(b, &key, expression));
           }
-          create_object_expression(properties)
+          create_object_expression(b, properties)
         },
-        Expr::Array(_) => stylex_panic!("Array is not supported in defineVars"),
-        Expr::Arrow(_) | Expr::Fn(_) => stylex_panic!("{}", invalid_define_vars_function_value()),
+        Expr::ArrayExpression(_) => stylex_panic!("Array is not supported in defineVars"),
+        Expr::ArrowFunctionExpression(_) | Expr::FunctionExpression(_) => {
+          stylex_panic!("{}", invalid_define_vars_function_value())
+        },
         _ => stylex_panic!("Invalid value in defineVars"),
       },
       EvaluateResultValue::Host(_) => {
         let expression = self.data(value);
         self.value(
-          &EvaluateResultValue::Expr(expression),
+          &EvaluateResultValue::Expr(self.state.allocator().alloc(expression)),
           root,
           allow_css_type,
           dependencies,
@@ -181,20 +192,21 @@ fn visit_cycle<'a>(
 
 /// The first argument has already evaluated. Only callback invocation receives
 /// the validated self-binding overlay, never the first-argument evaluator.
-pub(super) fn normalize_typed_define_vars(
-  value: &EvaluateResultValue,
-  self_binding: &Id,
+pub(super) fn normalize_typed_define_vars<'a>(
+  value: &EvaluateResultValue<'a>,
+  self_binding: &Id<'a>,
   self_proxy: ThemeRef,
-  call: &CallExpr,
-  state: &mut StateManager,
-) -> Option<EvaluateResultValue> {
+  call: &CallExpr<'a>,
+  state: &mut StateManager<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  let b = &AstBuilder::new(state.allocator());
   let EvaluateResultValue::Object(object) = value else {
     return None;
   };
   Some(reported_at(call.span, || {
     let mut overlay = FxHashMap::default();
     overlay.insert(
-      self_binding.clone(),
+      *self_binding,
       EvaluateResultValue::ThemeRef(self_proxy.clone()),
     );
     let mut normalizer = Normalizer {
@@ -208,7 +220,7 @@ pub(super) fn normalize_typed_define_vars(
     for (key, value) in &object.entries {
       let dependencies = Rc::new(RefCell::new(IndexSet::new()));
       let expression = normalizer.value(value, key, true, &dependencies);
-      properties.push(create_key_value_prop(key, expression));
+      properties.push(create_key_value_prop(b, key, expression));
       let mut dependencies = dependencies.borrow().clone();
       dependencies.shift_remove(VAR_GROUP_HASH_KEY);
       graph.insert(key.clone(), dependencies);
@@ -225,6 +237,10 @@ pub(super) fn normalize_typed_define_vars(
     for key in graph.keys() {
       visit_cycle(key, &graph, &mut visited, &mut stack);
     }
-    EvaluateResultValue::Expr(create_object_expression(properties))
+    EvaluateResultValue::Expr(
+      state
+        .allocator()
+        .alloc(create_object_expression(b, properties)),
+    )
   }))
 }

@@ -1,24 +1,26 @@
 use indexmap::{IndexMap, IndexSet};
 use rustc_hash::FxHashMap;
-#[cfg(feature = "swc")]
-use swc_core::{
-  common::{Mark, Spanned},
-  ecma::{
-    ast::{Pass, Program},
-    transforms::base::resolver,
-    visit::VisitMutWith,
+use stylex_oxc_ast::{
+  AstBuilder, Id, IdentLike,
+  allocator::Allocator,
+  ast::{
+    CallExpression as CallExpr, Expression as Expr, Program, VariableDeclarator as VarDeclarator,
   },
-};
-use swc_core::{
-  common::{SourceMap, comments::Comments, sync::Lrc},
-  ecma::ast::{CallExpr, Callee, Expr, Id, MemberProp, VarDeclarator},
+  ctxt::is_dummy,
+  span::Span,
+  syntax::node::NodeId,
+  visit::VisitMut,
 };
 
-use stylex_ast::ast::convertors::normalize_expr;
+use stylex_ast::ast::{
+  convertors::normalize_expr,
+  views::{MemberProp, member_prop},
+};
 use stylex_enums::{
   property_validation_mode::PropertyValidationMode, style_resolution::StyleResolution,
   sx_prop_name_param::SxPropNameParam,
 };
+use stylex_oxc_ast::FileName;
 use stylex_state::state_manager::StateManager;
 use stylex_structures::{
   named_import_source::{ImportSources, RuntimeInjection},
@@ -32,33 +34,48 @@ pub(crate) mod stylex;
 mod tests;
 mod visit_mut;
 
-pub struct StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub comments: C,
-  pub state: StateManager,
+/// The StyleX pass over one program. It rewrites the program in place, in the arena the
+/// program lives in, and logs what it rewrote in [`EmitLog`] so the emitter can splice only
+/// those places into the authored text.
+pub struct StyleXTransform<'a> {
+  pub state: StateManager<'a>,
   /// Where the transform rewrote authored nodes, for a source-preserving
   /// emitter that splices only those places.
   pub emit_log: EmitLog,
+  /// The `stylex.when` helpers, built once per transform (see `stylex_when_map`).
+  pub(crate) when_map: std::cell::OnceCell<WhenMap<'a>>,
 }
+
+pub(crate) type WhenMap<'a> =
+  std::sync::Arc<IndexMap<String, stylex_state::functions::StylexWhenFn<'a>>>;
 
 /// The authored nodes a transform rewrote, by their original spans. An
 /// emitter may rely on it only after checking that applying it to the
-/// authored module reproduces the compiled one: it lists the rewrites the
+/// authored program reproduces the compiled one: it lists the rewrites the
 /// transform knows it made, not every possible change.
+///
+/// A replaced expression is found in the compiled program by a tag the transform writes into
+/// the new node's `node_id` cell ([`EmitLog::replaced`]). The parser numbers its nodes from 1
+/// up and builders leave `NodeId::DUMMY` (0), so tags count down from `NodeId::MAX_INDEX` and
+/// never meet a parsed node's id. A clone keeps the tag (`clone_in` copies `node_id`), so a
+/// tagged node copied elsewhere is found twice; the emitter treats that as ambiguous.
 #[derive(Debug, Default)]
 pub struct EmitLog {
   /// Expressions replaced by a new node: the replaced node's span and the
-  /// address of the slot that holds the new node. The address identifies the
-  /// node in the compiled module; it is compared, never dereferenced, and a
-  /// stale one only fails to match.
-  pub replaced_exprs: Vec<(swc_core::common::Span, usize)>,
-  /// Expressions changed in place (their span is kept); the compiled module
+  /// tag written into the new node.
+  pub replaced_exprs: Vec<(Span, NodeId)>,
+  /// Expressions changed in place (their span is kept); the compiled program
   /// holds the final node.
-  pub modified_exprs: Vec<swc_core::common::Span>,
+  pub modified_exprs: Vec<Span>,
   /// JSX opening elements whose attributes were rewritten in place.
-  pub modified_jsx_openings: Vec<swc_core::common::Span>,
+  pub modified_jsx_openings: Vec<Span>,
+  /// Authored nodes changed in ways the lists above do not describe (arguments rewritten in
+  /// place, declarators or statements removed, imports augmented). The emitter compares the
+  /// top-level statement holding each with its authored form; a statement no span here or
+  /// above falls in is unchanged. SWC's emitter compared every statement instead.
+  pub touched: Vec<Span>,
+  /// Tags given out so far.
+  tags: u32,
 }
 
 impl EmitLog {
@@ -68,10 +85,26 @@ impl EmitLog {
       && self.modified_jsx_openings.is_empty()
   }
 
-  /// Records that the node at `span` was replaced by the node now in `slot`.
-  pub(crate) fn replaced(&mut self, span: swc_core::common::Span, slot: &Expr) {
-    if !span.is_dummy() {
-      self.replaced_exprs.push((span, std::ptr::from_ref(slot) as usize));
+  /// Whether `id` is a tag this log wrote (not a parsed node's id).
+  pub fn is_tag(id: NodeId) -> bool {
+    id != NodeId::DUMMY && id.index() > NodeId::MAX_INDEX - (1 << 24)
+  }
+
+  /// Records that the authored node at `span` changed in a way the other lists do not name.
+  pub(crate) fn touch(&mut self, span: Span) {
+    if !is_dummy(span) {
+      self.touched.push(span);
+    }
+  }
+
+  /// Records that the node at `span` was replaced by the node now in `slot`, tagging the new
+  /// node so the emitter finds it in the compiled program.
+  pub(crate) fn replaced(&mut self, span: Span, slot: &Expr<'_>) {
+    if !is_dummy(span) {
+      self.tags += 1;
+      let tag = NodeId::new(NodeId::MAX_INDEX - self.tags as usize);
+      slot.set_node_id(tag);
+      self.replaced_exprs.push((span, tag));
     }
   }
 }
@@ -94,29 +127,19 @@ impl EmitLog {
 ///     .into_pass()
 /// ```
 #[must_use = "builder; call .build() or .into_pass() to finalize the transform"]
-pub struct StyleXTransformBuilder<C>
-where
-  C: Comments,
-{
-  comments: C,
+pub struct StyleXTransformBuilder {
   plugin_pass: PluginPass,
   config: Option<StyleXOptionsParams>,
   runtime_injection: bool,
-  #[cfg_attr(not(feature = "swc"), allow(dead_code))]
-  source_map: Option<Lrc<SourceMap>>,
 }
 
-impl<C> StyleXTransformBuilder<C>
-where
-  C: Comments,
-{
-
+impl StyleXTransformBuilder {
   pub fn with_pass(mut self, pass: PluginPass) -> Self {
     self.plugin_pass = pass;
     self
   }
 
-  pub fn with_filename(mut self, filename: swc_core::common::FileName) -> Self {
+  pub fn with_filename(mut self, filename: FileName) -> Self {
     self.plugin_pass.filename = filename;
     self
   }
@@ -180,14 +203,10 @@ where
     self
   }
 
-
-
-
   pub fn with_treeshake_compensation(mut self, val: bool) -> Self {
     self.ensure_config().treeshake_compensation = Some(val);
     self
   }
-
 
   pub fn with_enable_logical_styles_polyfill(mut self, val: bool) -> Self {
     self.ensure_config().enable_logical_styles_polyfill = Some(val);
@@ -239,7 +258,6 @@ where
     self
   }
 
-
   pub fn with_env(mut self, val: IndexMap<String, EnvEntry>) -> Self {
     self.ensure_config().env = Some(val);
     self
@@ -250,7 +268,8 @@ where
     self
   }
 
-  pub fn build(self) -> StyleXTransform<C> {
+  /// Builds the transform over `allocator`, the arena the program it runs on lives in.
+  pub fn build<'a>(self, allocator: &'a Allocator) -> StyleXTransform<'a> {
     let had_config = self.config.is_some();
     let mut config = self.config.unwrap_or_default();
 
@@ -266,120 +285,101 @@ where
 
     let stylex_imports = fill_stylex_imports_from_params(&config);
 
-    let mut state = StateManager::new(config.into());
+    let mut state = StateManager::new(allocator, config.into());
 
     state.options.import_sources = stylex_imports.into_iter().collect();
     state.set_plugin_pass(self.plugin_pass);
 
     StyleXTransform {
-      comments: self.comments,
       state,
       emit_log: EmitLog::default(),
+      when_map: std::cell::OnceCell::new(),
     }
   }
-
-  /// Builds the test pass; used only by the test harness and benches.
-  #[doc(hidden)]
-  #[cfg(feature = "swc")]
-  pub fn into_pass(self) -> impl Pass + use<C> {
-    let unresolved_mark = Mark::new();
-    let top_level_mark = Mark::new();
-    let source_map = self.source_map.clone();
-
-    (
-      resolve_factory(unresolved_mark, top_level_mark),
-      InputSourcePass {
-        source_map,
-        transform: self.build(),
-      },
-    )
-  }
 }
 
-/// Test pass: supplies the module's source text to the transform, then runs it.
-#[cfg(feature = "swc")]
-struct InputSourcePass<C>
-where
-  C: Comments,
-{
-  source_map: Option<Lrc<SourceMap>>,
-  transform: StyleXTransform<C>,
-}
-
-#[cfg(feature = "swc")]
-impl<C> Pass for InputSourcePass<C>
-where
-  C: Comments,
-{
-  fn process(&mut self, program: &mut Program) {
-    // Only use the text when the program's span lies inside a file this map parsed; the lookup
-    // returns the last file for positions past its end.
-    if let Some(source_map) = &self.source_map
-      && let Ok(Some(source_file)) = source_map.try_lookup_source_file(program.span_lo())
-      && (source_file.start_pos..source_file.end_pos).contains(&program.span_lo())
-    {
-      self.transform.state.set_input_source_file(source_file);
-    }
-
-    program.visit_mut_with(&mut self.transform);
-  }
-}
-
-impl<C> StyleXTransform<C>
-where
-  C: Comments,
-{
-  pub fn new(comments: C, plugin_pass: PluginPass, config: &mut StyleXOptionsParams) -> Self {
+impl<'a> StyleXTransform<'a> {
+  pub fn new(
+    allocator: &'a Allocator,
+    plugin_pass: PluginPass,
+    config: &mut StyleXOptionsParams,
+  ) -> Self {
     let stylex_imports = fill_stylex_imports_from_params(config);
 
-    let mut state = StateManager::new(config.clone().into());
+    let mut state = StateManager::new(allocator, config.clone().into());
 
     state.options.import_sources = stylex_imports.into_iter().collect();
 
     state.set_plugin_pass(plugin_pass);
 
     StyleXTransform {
-      comments,
       state,
       emit_log: EmitLog::default(),
+      when_map: std::cell::OnceCell::new(),
     }
+  }
+
+  /// A builder over the transform's arena. Builders are a pointer to the arena, so one is made
+  /// where needed instead of borrowing the state's.
+  #[inline]
+  pub(crate) fn ast(&self) -> AstBuilder<'a> {
+    AstBuilder::new(self.state.allocator())
+  }
+
+  /// The call as an expression of its own, for error frames (SWC's `Expr::Call(call.clone())`).
+  pub(crate) fn call_as_expr(&self, call: &CallExpr<'a>) -> Expr<'a> {
+    let allocator = self.state.allocator();
+    Expr::CallExpression(stylex_oxc_ast::allocator::Box::new_in(
+      stylex_oxc_ast::clone_keep(call, allocator),
+      &allocator,
+    ))
+  }
+
+  /// Runs the transform over `program`. Identifiers must carry their binding contexts (the
+  /// front end's binder writes them; see `stylex_oxc_ast::ctxt`).
+  pub fn transform_program(&mut self, program: &mut Program<'a>) {
+    self.visit_program(program);
   }
 
   /// Start building a test transform using the builder / `With` pattern.
-  pub fn test(comments: C) -> StyleXTransformBuilder<C> {
+  pub fn test() -> StyleXTransformBuilder {
     StyleXTransformBuilder {
-      comments,
       plugin_pass: PluginPass::default(),
       config: None,
       runtime_injection: false,
-      source_map: None,
     }
   }
 
-  pub(crate) fn process_declaration(&mut self, call_expr: &CallExpr) -> Option<(Id, String)> {
-    if let Callee::Expr(callee) = &call_expr.callee {
-      // Look through parentheses: `(stylex.create)({…})` names the same function.
-      match normalize_expr(callee) {
-        Expr::Ident(ident) if self.state.is_stylex_binding_for_current_cycle(ident) => {
-          return Some((ident.to_id(), ident.sym.to_string()));
-        },
-        Expr::Member(member) => {
-          if let (Expr::Ident(obj_ident), MemberProp::Ident(prop_ident)) =
-            (normalize_expr(&member.obj), &member.prop)
-            && self.state.is_stylex_binding_for_current_cycle(obj_ident)
-          {
-            return Some((obj_ident.to_id(), prop_ident.sym.to_string()));
-          }
-        },
-        _ => {},
-      }
+  pub(crate) fn process_declaration(
+    &mut self,
+    call_expr: &CallExpr<'a>,
+  ) -> Option<(Id<'a>, String)> {
+    // Look through parentheses: `(stylex.create)({…})` names the same function.
+    match normalize_expr(&call_expr.callee) {
+      Expr::Identifier(ident) if self.state.is_stylex_binding_for_current_cycle(&**ident) => {
+        return Some((ident.to_id(), ident.name.to_string()));
+      },
+      Expr::StaticMemberExpression(_)
+      | Expr::ComputedMemberExpression(_)
+      | Expr::PrivateFieldExpression(_) => {
+        let member = normalize_expr(&call_expr.callee)
+          .as_member_expression()
+          .expect("a member expression");
+        if let (Expr::Identifier(obj_ident), MemberProp::Ident(prop_ident)) =
+          (normalize_expr(member.object()), member_prop(member))
+          && self.state.is_stylex_binding_for_current_cycle(&**obj_ident)
+        {
+          return Some((obj_ident.to_id(), prop_ident.name.to_string()));
+        }
+      },
+      _ => {},
     }
 
     None
   }
 
-  pub(crate) fn transform_call_expression(&mut self, expr: &mut Expr) -> Option<Expr> {
-    if let Expr::Call(ex) = expr {
+  pub(crate) fn transform_call_expression(&mut self, expr: &mut Expr<'a>) -> Option<Expr<'a>> {
+    if let Expr::CallExpression(ex) = expr {
       let declaration = self.process_declaration(ex);
 
       if declaration.is_some() {
@@ -392,53 +392,55 @@ where
 
   pub(crate) fn get_call_var_name(
     &mut self,
-    call: &CallExpr,
-  ) -> (Option<String>, Option<VarDeclarator>) {
-    let parent_var_decl = self.state.find_call_declaration(call).cloned();
+    call: &CallExpr<'a>,
+  ) -> (Option<String>, Option<&'a VarDeclarator<'a>>) {
+    let parent_var_decl = self.state.find_call_declaration(call);
     let var_name = parent_var_decl
-      .as_ref()
-      .and_then(|declarator| declarator.name.as_ident())
-      .map(|ident| ident.sym.to_string());
+      .and_then(|declarator| declarator.id.get_binding_identifier())
+      .map(|ident| ident.name.to_string());
 
     (var_name, parent_var_decl)
   }
 
   /// [`Self::get_call_var_name`] for `create`, with the call's key supplied by the caller.
-  /// `with_init` false omits the initializer to avoid copying the style object.
+  /// `with_init` false gives the declarator without its initializer, as the style var it
+  /// records must not hold the uncompiled style object.
   pub(crate) fn create_call_var_name_keyed(
     &mut self,
-    call: &CallExpr,
+    call: &CallExpr<'a>,
     call_key: impl FnOnce() -> u128,
     with_init: bool,
-  ) -> (Option<String>, Option<VarDeclarator>) {
+  ) -> (Option<String>, Option<&'a VarDeclarator<'a>>) {
+    let allocator = self.state.allocator();
     let parent_var_decl =
       self
         .state
         .find_call_declaration_keyed(call, call_key)
         .map(|declarator| match with_init {
-          true => declarator.clone(),
-          false => VarDeclarator {
-            span: declarator.span,
-            name: declarator.name.clone(),
-            init: None,
-            definite: declarator.definite,
-          },
+          true => declarator,
+          false => &*allocator.alloc(VarDeclarator::new(
+            declarator.span,
+            stylex_oxc_ast::clone_keep(&declarator.id, allocator),
+            stylex_oxc_ast::clone_keep(&declarator.type_annotation, allocator),
+            None,
+            declarator.definite,
+            self.state.builder(),
+          )),
         });
     let var_name = parent_var_decl
-      .as_ref()
-      .and_then(|declarator| declarator.name.as_ident())
-      .map(|ident| ident.sym.to_string());
+      .and_then(|declarator| declarator.id.get_binding_identifier())
+      .map(|ident| ident.name.to_string());
 
     (var_name, parent_var_decl)
   }
 
   /// Name of the variable bound by the declarator that `call` initialises.
-  pub(crate) fn call_var_name(&self, call: &CallExpr) -> Option<String> {
+  pub(crate) fn call_var_name(&self, call: &CallExpr<'a>) -> Option<String> {
     self
       .state
       .find_call_declaration(call)
-      .and_then(|declarator| declarator.name.as_ident())
-      .map(|ident| ident.sym.to_string())
+      .and_then(|declarator| declarator.id.get_binding_identifier())
+      .map(|ident| ident.name.to_string())
   }
 }
 
@@ -459,10 +461,4 @@ fn fill_stylex_imports_from_params(config: &StyleXOptionsParams) -> IndexSet<Imp
   }
 
   stylex_imports
-}
-
-#[warn(clippy::extra_unused_type_parameters)]
-#[cfg(feature = "swc")]
-fn resolve_factory(unresolved_mark: Mark, top_level_mark: Mark) -> impl Pass {
-  resolver(unresolved_mark, top_level_mark, true)
 }
