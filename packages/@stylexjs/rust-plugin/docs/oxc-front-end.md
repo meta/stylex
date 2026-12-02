@@ -28,6 +28,12 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
   Per pass on apps500: parse (and lowering) 85 ms before, 36 ms now; core 164
   ms, now 138; emit 47 ms, now 64 (it reparses the authored text for the
   splice planner).
+- React Native Flow sample (935 files, 3 option sets): 2,796 transforms give
+  the SWC build's output and metadata, 9 fail only with SWC (3 files), none
+  fail only here. Mostly files without StyleX, so the cost is parsing: 0.333
+  ms/file against 0.150 with SWC's Flow parser (Flow's parser is slower).
+- Addon (release, stripped, `--features node`, Linux x86_64): 15,411,744
+  bytes, against 18,689,752 for the SWC build.
 
 ## Pipeline
 

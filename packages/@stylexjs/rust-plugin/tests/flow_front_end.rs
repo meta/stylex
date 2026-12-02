@@ -368,3 +368,55 @@ fn insertions_at_the_end_after_a_hook() {
         );
     }
 }
+
+/// `%match` in a generated string is not a copied `match`.
+#[test]
+fn generated_strings_may_spell_percent_match() {
+    let source = format!(
+        "{STYLES}export const s = stylex.create({{\n  a: {{content: '\"\\x25match\"'}}\n}});\n"
+    );
+    for verify in [true, false] {
+        transform_source(
+            &source,
+            "/app/a.js",
+            &options_with(serde_json::json!({"runtimeInjection": true, "__verifyOutput": verify})),
+        )
+        .unwrap_or_else(|error| panic!("{error:#}"));
+    }
+}
+
+/// An optimizer annotation elsewhere in a file whose arrow signature hides a
+/// comment.
+#[test]
+fn optimizer_annotations_next_to_hidden_signature_comments() {
+    let source = format!(
+        "{STYLES}export const s =\n  /*#__PURE__*/stylex.create({{a: {{color: 'red'}}}});\nexport const f = (x): /*hi\n*/ T => x;\n"
+    );
+    for verify in [true, false] {
+        let output = transform_source(
+            &source,
+            "/app/a.js",
+            &options_with(serde_json::json!({"__verifyOutput": verify})),
+        )
+        .unwrap_or_else(|error| panic!("{error:#}"));
+        assert!(output.code.contains("/*hi\n*/"), "{}", output.code);
+    }
+}
+
+/// An enum with unknown members (`...`) keeps them or is not reprinted.
+#[test]
+fn enum_unknown_members_are_never_dropped() {
+    let source = "import css from '@stylexjs/atoms';\nexport class C {\n  m() {\n    enum E { A, ... }\n    return css.color('red');\n  }\n}\n";
+    if let Ok(output) = transform_source(source, "/app/a.js", &options()) {
+        assert!(output.code.contains("enum E { A, ... }"), "{}", output.code);
+    }
+}
+
+/// `...` inside an enum value is not unknown-member syntax.
+#[test]
+fn enum_values_may_hold_dots() {
+    let source = "import css from '@stylexjs/atoms';\nexport class C {\n  m() {\n    enum E { A = '...' }\n    return css.color('red');\n  }\n}\n";
+    let output = transform_source(source, "/app/a.js", &options())
+        .unwrap_or_else(|error| panic!("{error:#}"));
+    assert!(output.code.contains("A = '...'"), "{}", output.code);
+}
