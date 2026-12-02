@@ -53,3 +53,28 @@ fn parse_errors_in_flow_files_name_the_error() {
         assert!(!message.contains("Flow is not supported"), "{message}");
     }
 }
+
+/// Generated statements that replace a removed one go where it was, as Babel
+/// inserts them, not after the Flow declarations that follow it (blanked, so
+/// not statements in oxc's AST).
+#[test]
+fn insertions_stay_ahead_of_blanked_declarations() {
+    let injected = serde_json::json!({"dev": true, "runtimeInjection": true});
+    let cases = [
+        // The styles statement is removed and its rules injected in its place.
+        format!("{DOCBLOCK}import * as stylex from 'stylex';\nconst A = 1;\nconst styles = stylex.create({{root: {{color: 'red'}}}});\ntype Props = {{a: number}};\nexport type Q = string;\nexport default component Foo() {{\n  return <div {{...stylex.props(styles.root)}} />;\n}}\n"),
+        // Declarations before the styles statement stay before the rules.
+        format!("{DOCBLOCK}import * as stylex from 'stylex';\ntype Before = number;\nconst styles = stylex.create({{root: {{color: 'red'}}}});\ntype Props = {{a: number}};\nexport function Foo(): React.Node {{\n  return <div {{...stylex.props(styles.root)}} />;\n}}\n"),
+        // At the end of the file.
+        format!("{DOCBLOCK}import * as stylex from 'stylex';\nexport const a: string = 'a';\nconst styles = stylex.create({{root: {{color: 'blue'}}}});\ntype Props = {{a: number}};\n"),
+    ];
+    for source in &cases {
+        let code = compile(source, "/app/Foo.js", injected.clone());
+        let inject = code.find("_inject2({").unwrap_or_else(|| panic!("{code}"));
+        let props = code.find("type Props").unwrap_or_else(|| panic!("{code}"));
+        assert!(inject < props, "{code}");
+        if let Some(before) = code.find("type Before") {
+            assert!(before < inject, "{code}");
+        }
+    }
+}
