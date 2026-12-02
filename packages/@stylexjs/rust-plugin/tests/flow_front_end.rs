@@ -1,0 +1,126 @@
+//! Flow through the oxc front end (docs/oxc-front-end.md, Flow): Flow's
+//! parser reads the file, its Flow-only syntax is blanked, and oxc parses
+//! the rest. The output must equal the SWC front end's, keep the types, and
+//! need no SWC Flow fallback.
+//!
+//! One test function per build checks the fallback count, which is
+//! process-wide, so nothing else in this binary may parse Flow at the same
+//! time.
+
+#![cfg(feature = "frontend-oxc")]
+
+use stylex_swc_plugin::{transform_source, StyleXTransformOptions};
+
+fn options(parser: &str) -> StyleXTransformOptions {
+    serde_json::from_value(serde_json::json!({
+        "parser": parser,
+        "sourceMaps": true,
+        "runtimeInjection": true,
+        "__verifyOutput": true,
+    }))
+    .unwrap()
+}
+
+const STYLES: &str = "import * as stylex from '@stylexjs/stylex';\n";
+
+/// Flow sources, each with StyleX code next to a Flow construct.
+fn cases() -> Vec<String> {
+    let body = [
+        // Annotations, optional parameters, returns, `this`, `%checks`.
+        "const s: Styles = stylex.create({root: {color: 'red'}});\nexport function f(this: T, x?: number, ...r: Array<R>): string %checks { return stylex.props(s.root).className ?? ''; }",
+        // Dynamic styles: the emitter reprints the arrow with its annotations.
+        "export const s = stylex.create({root: (color: string, size?: number): StyleObj => ({color, width: size})});",
+        // Type-only imports next to the StyleX import, type declarations, exports.
+        "import type {StyleXStyles} from '@stylexjs/stylex';\nimport typeof React from 'react';\nimport {type A, typeof B} from './x';\ntype P = {+style?: StyleXStyles};\nopaque type O = string;\nexport type {P};\ninterface I { m(): void }\ndeclare var d: number;\nexport const s = stylex.create({root: {color: 'red'}});",
+        // Casts.
+        "const s = stylex.create({root: {color: 'red'}});\nexport const a = (stylex.props(s.root): any);\nexport const b = stylex.props(s.root) as {...};\nexport const c = (stylex.props((s.root: any)));",
+        // Generics: call type arguments, generic arrows, classes.
+        "export const s = stylex.create<{...}>({root: {color: 'red'}});\nexport const g = <T>(x: T): T => x;\nexport class C<+T> extends B<T> implements I { +p: T; declare r: string; m<U>(u: U): U { return u; } }\nexport const n = new C<string>();",
+        // Enums, components and hooks with StyleX inside.
+        "enum E {A, B}\nenum F of string {X = 'x'}\nconst s = stylex.create({root: {color: 'red'}});\nexport component Box(label: string, 'data-x' as x?: string = 'y', ...rest: Props) renders Node { return <div {...stylex.props(s.root)} data-x={x}>{label}</div>; }\nexport hook useBox(x: number): string { return stylex.props(s.root).className ?? ''; }",
+        // JSX type arguments and line breaks in arrow signatures.
+        "const s = stylex.create({root: {color: 'red'}});\nexport const j = <List<Item> {...stylex.props(s.root)} />;\nexport const h = (x): {\n  a: string,\n} => ({a: stylex.props(s.root).className ?? ''});",
+        // A statement that could continue before a blanked one.
+        "const s = stylex.create({root: {color: 'red'}})\ntype T = number\n;[s].forEach(x => x);\nexport const v = stylex.props(s.root);",
+    ];
+    body.iter().map(|b| format!("{STYLES}{b}\n")).collect()
+}
+
+#[cfg(feature = "frontend-swc")]
+#[test]
+fn flow_compiles_like_swc_without_falling_back() {
+    let before = stylex_swc_plugin::flow_fallbacks();
+    for source in cases() {
+        let swc = transform_source(&source, "/app/a.js", &options("swc")).unwrap();
+        let oxc = transform_source(&source, "/app/a.js", &options("oxc"))
+            .unwrap_or_else(|error| panic!("{source}\n{error:#}"));
+        assert_eq!(oxc.code, swc.code, "{source}");
+        assert_eq!(oxc.source_map, swc.source_map, "{source}");
+        assert_eq!(oxc.metadata_stylex, swc.metadata_stylex, "{source}");
+        assert!(!oxc.metadata_stylex.is_empty(), "{source}");
+    }
+    assert_eq!(
+        stylex_swc_plugin::flow_fallbacks(),
+        before,
+        "the oxc front end fell back to SWC"
+    );
+
+    // An annotated loop head: SWC's error, through SWC.
+    let source = "for (const x: T of y) {}";
+    let swc = transform_source(source, "/app/a.js", &options("swc")).unwrap_err();
+    let oxc = transform_source(source, "/app/a.js", &options("oxc")).unwrap_err();
+    assert_eq!(format!("{oxc:#}"), format!("{swc:#}"));
+}
+
+#[cfg(not(feature = "frontend-swc"))]
+#[test]
+fn flow_compiles_without_the_swc_flow_parser() {
+    for source in cases() {
+        let output = transform_source(&source, "/app/a.js", &options("oxc"))
+            .unwrap_or_else(|error| panic!("{source}\n{error:#}"));
+        assert!(!output.metadata_stylex.is_empty(), "{source}");
+    }
+    // Types survive, also in a dynamic style's reprinted arrow.
+    let source = &cases()[1];
+    let output = transform_source(source, "/app/a.js", &options("oxc")).unwrap();
+    assert!(
+        output
+            .code
+            .contains("(color: string, size?: number): StyleObj =>"),
+        "{}",
+        output.code
+    );
+
+    let message = format!(
+        "{:#}",
+        transform_source("for (const x: T of y) {}", "/app/a.js", &options("oxc")).unwrap_err()
+    );
+    assert!(
+        message
+            .contains("The left-hand side of a 'for...of' statement cannot use a type annotation"),
+        "{message}"
+    );
+}
+
+/// Flow `match`, which neither the SWC Flow parser nor Babel's flow plugin
+/// reads, compiles: the StyleX calls in its cases are found and the `match`
+/// stays in the output.
+#[test]
+fn flow_match_compiles() {
+    let source = format!(
+        "{STYLES}const s = stylex.create({{a: {{color: 'red'}}, b: {{color: 'blue'}}}});\nexport const v = (k: string) => match (k) {{\n  'a' => stylex.props(s.a),\n  const other if (other.length > 1) => stylex.props(s.b),\n  _ => null,\n}};\n"
+    );
+    let output = transform_source(&source, "/app/a.js", &options("oxc")).unwrap();
+    assert!(output.code.contains("match (k) {"), "{}", output.code);
+    assert!(
+        output.code.contains("const other if (other.length > 1) =>"),
+        "{}",
+        output.code
+    );
+    assert!(
+        !output.code.contains("stylex.props(s.a)"),
+        "{}",
+        output.code
+    );
+    assert_eq!(output.metadata_stylex.len(), 2);
+}

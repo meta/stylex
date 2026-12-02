@@ -95,6 +95,11 @@ pub struct FlowFacts {
   pub type_args: Vec<Range<u32>>,
   /// Casts: `x as T`, `x as const`, `x satisfies T`, `(x: T)`.
   pub casts: Vec<CastFact>,
+  /// The `;`s left in blanked statements so the next statement does not
+  /// continue the previous one, and where that previous statement ends.
+  /// oxc ends the previous statement at the `;`; SWC ends it at its last
+  /// token.
+  pub semicolons: Vec<(u32, u32)>,
   /// Class property annotations, keyed by the start of the key.
   pub property_annotations: Vec<(u32, Range<u32>)>,
   /// Component declarations, rewritten as functions with one parameter per
@@ -217,6 +222,11 @@ impl FlowFacts {
 
   /// The span SWC gives a node the JavaScript spans `start..end`.
   pub fn adjust(&self, mut start: u32, mut end: u32) -> (u32, u32) {
+    if let Some(semicolon) = end.checked_sub(1)
+      && let Ok(index) = self.semicolons.binary_search_by_key(&semicolon, |s| s.0)
+    {
+      end = self.semicolons[index].1;
+    }
     let original = (start, end);
     if let Ok(index) = self.prefixes.binary_search_by_key(&start, |p| p.0) {
       start = self.prefixes[index].1;
@@ -707,8 +717,14 @@ impl Blanker<'_> {
     if self.in_list && !(hazard && self.prev_continues) {
       return;
     }
-    if let Some(&at) = self.writable(range).first() {
+    if let Some(&at) = self.writable(range.clone()).first() {
       self.write(at, ";");
+      if self.in_list {
+        let previous_end = self
+          .prev_significant_original(range.start)
+          .map_or(at, |i| i + 1);
+        self.facts.semicolons.push((at, previous_end));
+      }
     }
   }
 
@@ -877,6 +893,7 @@ impl Blanker<'_> {
       .casts
       .sort_unstable_by_key(|c| (c.start, c.end, c.cast_end));
     facts.property_annotations.sort_unstable_by_key(|p| p.0);
+    facts.semicolons.sort_unstable();
     let text = String::from_utf8(bytes).map_err(|_| FlowError::Parse {
       message: "the rewritten Flow input is not UTF-8".into(),
       start: 0,
@@ -1847,6 +1864,24 @@ impl Blanker<'_> {
         },
       }
       case.body.visit(self);
+      // The body's location excludes parentheses around it: the case ends
+      // after as many `)` as there are `(` between `=>` and the body.
+      let mut body = body;
+      let mut open_parens = 0;
+      let mut at = arrow + 2;
+      while let Some(next) = self.next_significant(at, body.start) {
+        if self.source.as_bytes()[next as usize] == b'(' {
+          open_parens += 1;
+        }
+        at = next + 1;
+      }
+      let len = self.bytes.len() as u32;
+      for _ in 0..open_parens {
+        match self.next_significant(body.end, len) {
+          Some(close) if self.source.as_bytes()[close as usize] == b')' => body.end = close + 1,
+          _ => break,
+        }
+      }
       let close = match (&case.guard, statement) {
         (Some(_), true) => "}",
         (_, false) => ")",

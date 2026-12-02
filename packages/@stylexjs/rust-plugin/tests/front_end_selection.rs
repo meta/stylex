@@ -76,16 +76,30 @@ fn selecting_swc_without_it_is_an_error() {
     );
 }
 
+/// The oxc-only build reads Flow with Flow's parser and keeps the types in
+/// its output.
 #[cfg(not(feature = "frontend-swc"))]
 #[test]
-fn flow_oxc_rejects_names_the_missing_swc_flow_parser() {
+fn flow_compiles_without_the_swc_flow_parser() {
     for front_end in [None, Some("oxc")] {
-        let message = error("type A = number;\nconst a: A = 1;", "a.js", front_end);
-        assert!(
-            message.contains("Flow syntax") && message.contains("frontend-swc"),
-            "{message}"
-        );
+        let source = "type A = number;\nconst a: A = 1;";
+        let output = transform_source(source, "a.js", &options(front_end)).unwrap();
+        assert_eq!(output.code, source);
     }
+}
+
+/// Flow the oxc front end does not rewrite names the missing SWC Flow
+/// parser in an oxc-only build.
+#[cfg(not(feature = "frontend-swc"))]
+#[test]
+fn unsupported_flow_names_the_missing_swc_flow_parser() {
+    let source = "const v = match (x) { {a: 1 as const y} => y };";
+    let message = error(source, "a.js", None);
+    assert!(
+        message.contains("is not supported by the oxc front end")
+            && message.contains("frontend-swc"),
+        "{message}"
+    );
 }
 
 /// Babel 7 accepts a raw `>` or `}` in JSX text. oxc stops there, so the oxc

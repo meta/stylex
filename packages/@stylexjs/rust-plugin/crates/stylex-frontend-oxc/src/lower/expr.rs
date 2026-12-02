@@ -505,8 +505,16 @@ impl Lowerer<'_> {
     } else {
       Some(self.lower_args(&new.arguments)?)
     };
+    let mut span = self.span(new.span);
+    // `new C<T>` without arguments: SWC spans it over the (blanked) type
+    // arguments.
+    if args.is_none()
+      && let Some(type_args) = &type_args
+    {
+      span.hi = span.hi.max(type_args.span.hi);
+    }
     Ok(ir::Expr::New(ir::NewExpr {
-      span: self.span(new.span),
+      span,
       ctxt: self.ctxt(),
       callee,
       args,
