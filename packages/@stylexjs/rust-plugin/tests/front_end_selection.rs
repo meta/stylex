@@ -113,6 +113,13 @@ fn flow_type_arguments_compile_like_swc() {
         "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T> ({root: {color: 'red'}}).root;",
         "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T>\n({root: {color: 'red'}}).root;",
         "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T> /* c */ ({root: {color: 'red'}}).root;",
+        "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T> // c\n({root: {color: 'red'}}).root;",
+        "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<A<B>>({root: {color: 'red'}}).root;",
+        "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<A<B<C>>>({root: {color: 'red'}}).root;",
+        "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const v = f?.<T>(s.root);",
+        "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const v = new C<T>(s.root);",
+        "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const v = tag<T>`a${s.root}b`;",
+        "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const v = a < b > (s.root);",
     ] {
         let swc = transform_source(source, "a.js", &options(Some("swc"))).unwrap();
         let oxc = transform_source(source, "a.js", &options(Some("oxc"))).unwrap();
