@@ -1,32 +1,30 @@
 //! A JSX spread record must never divert an ordinary call of the same shape.
 use crate::transform::tests::prelude::{resolved_module, test_transform};
-use swc_core::{
-  common::{GLOBALS, Globals},
-  ecma::{
-    ast::{CallExpr, Decl, Expr, MemberProp, ModuleItem, Stmt},
-    visit::{Visit, VisitMutWith, VisitWith},
-  },
+use stylex_oxc_ast::{
+  ast::{CallExpression, Expression, Statement},
+  visit::{Visit, walk},
 };
 
 struct PropsCalls(usize);
-impl Visit for PropsCalls {
-  fn visit_call_expr(&mut self, call: &CallExpr) {
-    if matches!(&call.callee,swc_core::ecma::ast::Callee::Expr(expr) if matches!(expr.as_ref(),Expr::Member(member) if matches!(&member.prop,MemberProp::Ident(name) if name.sym=="props")))
+impl<'a> Visit<'a> for PropsCalls {
+  fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+    if matches!(&call.callee, Expression::StaticMemberExpression(member) if member.property.name == "props")
     {
       self.0 += 1;
     }
-    call.visit_children_with(self);
+    walk::walk_call_expression(self, call);
   }
 }
 fn remaining(source: &str) -> (usize, bool) {
-  GLOBALS.set(&Globals::default(), || {
-    let mut module=resolved_module(source);
-    let mut transform=test_transform(|builder|builder.with_dev(false).with_debug(false));
-    module.visit_mut_with(&mut transform);
-    let mut calls=PropsCalls(0);module.visit_with(&mut calls);
-    let declaration=module.body.iter().any(|item|matches!(item,ModuleItem::Stmt(Stmt::Decl(Decl::Var(vars))) if vars.decls.iter().any(|decl|decl.name.as_ident().is_some_and(|id|id.id.sym=="d0"))));
-    (calls.0,declaration)
-  })
+  let mut program = resolved_module(source);
+  let mut transform = test_transform(|builder| builder.with_dev(false).with_debug(false));
+  transform.transform_program(&mut program);
+  let mut calls = PropsCalls(0);
+  calls.visit_program(&program);
+  let declaration = program.body.iter().any(|item| {
+    matches!(item, Statement::VariableDeclaration(vars) if vars.declarations.iter().any(|decl| decl.id.get_binding_identifier().is_some_and(|id| id.name == "d0")))
+  });
+  (calls.0, declaration)
 }
 #[test]
 fn jsx_call_site_identity_does_not_divert_an_earlier_ordinary_props_call() {

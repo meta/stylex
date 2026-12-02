@@ -1,7 +1,8 @@
 //! The answer table a conditional merge is written out as: every combination once, keyed by
 //! the conditions the runtime reads.
 
-use swc_core::ecma::ast::{Expr, Lit, MemberProp, PropName, PropOrSpread};
+use stylex_ast::ast::views::as_key_value;
+use stylex_oxc_ast::ast::{Expression as Expr, ObjectPropertyKind, PropertyKey};
 
 use crate::shared::utils::core::tests::style_args::compiled;
 use crate::shared::utils::core::{
@@ -9,9 +10,9 @@ use crate::shared::utils::core::{
   parse_nullable_style::{ResolvedArg, StyleObject},
   stylex::stylex,
 };
-use crate::tests::support::expr;
+use crate::tests::support::{builder, expr};
 
-fn behind(test: &str, property: &str, class_name: &str) -> ResolvedArg {
+fn behind(test: &str, property: &str, class_name: &str) -> ResolvedArg<'static> {
   ResolvedArg::conditional(
     expr(test),
     Some(StyleObject::style(compiled(&[(property, class_name)]))),
@@ -20,33 +21,30 @@ fn behind(test: &str, property: &str, class_name: &str) -> ResolvedArg {
 }
 
 fn table_of(values: &[ResolvedArg]) -> (Vec<(String, String)>, String) {
-  let member = match make_string_expression(values, stylex) {
-    Expr::Member(member) => member,
-    other => panic!("the answer is not a read on a table: {other:?}"),
+  let member = match make_string_expression(&builder(), values, stylex) {
+    Expr::ComputedMemberExpression(member) => member,
+    other => panic!("the answer is not a computed read on a table: {other:?}"),
   };
 
-  let answers = match member.obj.as_ref() {
-    Expr::Object(object) => object.props.iter().map(answer_of).collect(),
+  let answers = match &member.object {
+    Expr::ObjectExpression(object) => object.properties.iter().map(answer_of).collect(),
     other => panic!("the table is not an object: {other:?}"),
   };
 
-  let key = match &member.prop {
-    MemberProp::Computed(computed) => rendered(&computed.expr),
-    other => panic!("the table is not read by a computed key: {other:?}"),
-  };
+  let key = rendered(&member.expression);
 
   (answers, key)
 }
 
 /// One entry of the table, as `(key, class name)`.
-fn answer_of(prop: &PropOrSpread) -> (String, String) {
-  let key_value = match prop.as_prop().and_then(|prop| prop.as_key_value()) {
+fn answer_of(prop: &ObjectPropertyKind) -> (String, String) {
+  let key_value = match as_key_value(prop) {
     Some(key_value) => key_value,
     None => panic!("the table holds something that is not an answer: {prop:?}"),
   };
 
   let key = match &key_value.key {
-    PropName::Num(number) => number.value.to_string(),
+    PropertyKey::NumericLiteral(number) => number.value.to_string(),
     other => panic!("the answer is filed under no number: {other:?}"),
   };
 
@@ -56,20 +54,22 @@ fn answer_of(prop: &PropOrSpread) -> (String, String) {
 /// An expression as text; only strings, numbers, names and the two bit-packing operators.
 fn rendered(expr: &Expr) -> String {
   match expr {
-    Expr::Lit(Lit::Str(text)) => match text.value.as_str() {
+    Expr::StringLiteral(text) => match text.value.as_str() {
       Some(text) => text.to_owned(),
       None => panic!("the answer spells no text"),
     },
-    Expr::Lit(Lit::Num(number)) => number.value.to_string(),
-    Expr::Ident(ident) => ident.sym.to_string(),
-    Expr::Unary(unary) => format!("{}{}", unary.op.as_str(), rendered(&unary.arg)),
-    Expr::Bin(binary) => format!(
+    Expr::NumericLiteral(number) => number.value.to_string(),
+    Expr::Identifier(ident) => ident.name.to_string(),
+    Expr::UnaryExpression(unary) => {
+      format!("{}{}", unary.operator.as_str(), rendered(&unary.argument))
+    },
+    Expr::BinaryExpression(binary) => format!(
       "{} {} {}",
       rendered(&binary.left),
-      binary.op.as_str(),
+      binary.operator.as_str(),
       rendered(&binary.right)
     ),
-    Expr::Paren(paren) => rendered(&paren.expr),
+    Expr::ParenthesizedExpression(paren) => rendered(&paren.expression),
     other => panic!("the answer holds a shape no case names: {other:?}"),
   }
 }
@@ -80,7 +80,10 @@ fn writes_one_answer_directly_when_nothing_is_conditional() {
     ("color", "xa"),
   ])))];
 
-  assert_eq!(rendered(&make_string_expression(&values, stylex)), "xa");
+  assert_eq!(
+    rendered(&make_string_expression(&builder(), &values, stylex)),
+    "xa"
+  );
 }
 
 #[test]
@@ -156,11 +159,12 @@ fn writes_one_answer_for_every_combination() {
 #[test]
 fn files_every_answer_as_a_key_value_under_a_name() {
   let table = match make_string_expression(
+    &builder(),
     &[behind("a", "color", "xa"), behind("b", "margin", "xb")],
     stylex,
   ) {
-    Expr::Member(member) => match *member.obj {
-      Expr::Object(object) => object.props,
+    Expr::ComputedMemberExpression(member) => match member.unbox().object {
+      Expr::ObjectExpression(object) => object.unbox().properties,
       other => panic!("the table is not an object: {other:?}"),
     },
     other => panic!("the answer is not a read on a table: {other:?}"),
@@ -173,15 +177,15 @@ fn files_every_answer_as_a_key_value_under_a_name() {
 
   for prop in &table {
     match prop {
-      PropOrSpread::Prop(prop) => match prop.as_key_value() {
+      ObjectPropertyKind::ObjectProperty(_) => match as_key_value(prop) {
         Some(key_value) => assert!(
-          matches!(key_value.key, PropName::Num(_)),
+          matches!(key_value.key, PropertyKey::NumericLiteral(_)) && !key_value.computed,
           "an answer is filed under a numeric key, not {:?}",
           key_value.key
         ),
         None => panic!("an answer is a key-value prop, not {prop:?}"),
       },
-      PropOrSpread::Spread(_) => panic!("a table holds no spread"),
+      ObjectPropertyKind::SpreadProperty(_) => panic!("a table holds no spread"),
     }
   }
 }

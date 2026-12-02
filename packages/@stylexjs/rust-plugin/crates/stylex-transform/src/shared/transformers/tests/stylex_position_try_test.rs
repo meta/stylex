@@ -12,7 +12,10 @@ mod stylex_position_try {
     structures::injectable_style::InjectableStyle,
   };
 
-  fn compile_with_state(code: &str, state: &mut StateManager) -> (String, InjectableStyle) {
+  fn compile_with_state(
+    code: &str,
+    state: &mut StateManager<'static>,
+  ) -> (String, InjectableStyle) {
     let value = EvaluateResultValue::Expr(expr(code));
     let mut host = AstHost::without_functions(state);
     let styles = folded_object(&value, &mut host);
@@ -24,7 +27,7 @@ mod stylex_position_try {
   }
 
   fn compile(code: &str) -> (String, InjectableStyle) {
-    compile_with_state(code, &mut StateManager::default())
+    compile_with_state(code, &mut StateManager::leaked_default())
   }
 
   #[test]
@@ -45,7 +48,7 @@ mod stylex_position_try {
 
   #[test]
   fn configured_logical_key_resolves_to_each_physical_direction() {
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
     state.options.style_resolution = StyleResolution::LegacyExpandShorthands;
     state.options.enable_logical_styles_polyfill = true;
     let (name, style) = compile_with_state("{ insetInlineStart: 8 }", &mut state);

@@ -1,13 +1,9 @@
-use stylex_swc_plugin::{RuntimeInjectionOption, StyleXTransformOptions, TransformOutput};
-#[cfg(feature = "frontend-swc")]
-use swc_core::ecma::parser::{lexer::Lexer, EsSyntax, Parser, StringInput, Syntax};
-use swc_core::{
-    common::{sync::Lrc, FileName, SourceMap},
-    ecma::{
-        ast::*,
-        visit::{Visit, VisitWith},
-    },
+use stylex_oxc_ast::{
+    allocator::Allocator,
+    ast::*,
+    visit::{walk, Visit},
 };
+use stylex_swc_plugin::{RuntimeInjectionOption, StyleXTransformOptions, TransformOutput};
 #[path = "support/current_babel.rs"]
 mod current_babel;
 
@@ -24,53 +20,33 @@ fn transform_source(
 fn transform(source: &str) -> TransformOutput {
     current_babel::transform(source, "fixture.js", &StyleXTransformOptions::default())
 }
-/// Reads generated code back with the oxc front end when SWC's parser is not
-/// built.
-#[cfg(not(feature = "frontend-swc"))]
-fn module(code: &str) -> Module {
-    let cm = Lrc::new(SourceMap::default());
-    let file = cm.new_source_file(
-        FileName::Custom("output.js".to_owned()).into(),
-        code.to_owned(),
-    );
-    let comments = swc_core::common::comments::SingleThreadedComments::default();
-    stylex_frontend_oxc::parse_module(
-        &file,
-        &comments,
+/// Reads generated code back with the oxc front end, into an arena that lives
+/// for the rest of the test.
+fn module(code: &str) -> &'static Program<'static> {
+    let allocator: &'static Allocator = Box::leak(Box::default());
+    let text = allocator.alloc_str(code);
+    let parsed = stylex_frontend_oxc::parse_program(
+        allocator,
+        text,
         stylex_frontend_oxc::Dialect::JavaScript,
         stylex_frontend_oxc::SourceType::Module,
-        None,
     )
-    .expect("valid generated program")
-    .0
+    .expect("valid generated program");
+    allocator.alloc(parsed.program)
 }
-
-#[cfg(feature = "frontend-swc")]
-fn module(code: &str) -> Module {
-    let cm = Lrc::new(SourceMap::default());
-    let file = cm.new_source_file(
-        FileName::Custom("output.js".to_owned()).into(),
-        code.to_owned(),
-    );
-    let lexer = Lexer::new(
-        Syntax::Es(EsSyntax {
-            jsx: true,
-            ..Default::default()
-        }),
-        EsVersion::Es2022,
-        StringInput::from(&*file),
-        None,
-    );
-    Parser::new_from(lexer)
-        .parse_module()
-        .expect("valid generated program")
+/// The name a `let`/`const`/`var` declarator binds, when it binds one name.
+fn declared_name<'a>(declarator: &VariableDeclarator<'a>) -> Option<&'a str> {
+    declarator
+        .id
+        .get_binding_identifier()
+        .map(|binding| binding.name.as_str())
 }
-fn initializer(output: &TransformOutput, name: &str) -> Box<Expr> {
-    for item in module(&output.code).body {
-        if let ModuleItem::Stmt(Stmt::Decl(Decl::Var(vars))) = item {
-            for var in vars.decls {
-                if matches!(&var.name,Pat::Ident(binding) if binding.id.sym.as_ref() == name) {
-                    return var.init.expect("initializer");
+fn initializer(output: &TransformOutput, name: &str) -> &'static Expression<'static> {
+    for item in &module(&output.code).body {
+        if let Statement::VariableDeclaration(vars) = item {
+            for var in &vars.declarations {
+                if declared_name(var) == Some(name) {
+                    return var.init.as_ref().expect("initializer");
                 }
             }
         }
@@ -86,10 +62,33 @@ fn class(output: &TransformOutput, value: &str) -> String {
         .0
         .clone()
 }
-fn unparen(expression: &Expr) -> &Expr {
+fn unparen<'b, 'a>(expression: &'b Expression<'a>) -> &'b Expression<'a> {
     match expression {
-        Expr::Paren(paren) => unparen(&paren.expr),
+        Expression::ParenthesizedExpression(paren) => unparen(&paren.expression),
         _ => expression,
+    }
+}
+/// A plain `key: value` property (SWC's `Prop::KeyValue`): not shorthand, a
+/// method or an accessor.
+fn key_value<'b, 'a>(prop: &'b ObjectPropertyKind<'a>) -> Option<&'b ObjectProperty<'a>> {
+    match prop {
+        ObjectPropertyKind::ObjectProperty(prop)
+            if prop.kind == PropertyKind::Init && !prop.method && !prop.shorthand =>
+        {
+            Some(prop)
+        }
+        _ => None,
+    }
+}
+/// The name a key spells as an identifier or a string, when it is not computed.
+fn key_name<'b>(prop: &'b ObjectProperty<'_>) -> Option<&'b str> {
+    if prop.computed {
+        return None;
+    }
+    match &prop.key {
+        PropertyKey::StaticIdentifier(name) => Some(name.name.as_str()),
+        PropertyKey::StringLiteral(name) => name.value.as_str(),
+        _ => None,
     }
 }
 fn has_call(
@@ -104,29 +103,26 @@ fn has_call(
         argument: Option<&'a str>,
         found: bool,
     }
-    impl Visit for Calls<'_> {
-        fn visit_call_expr(&mut self, call: &CallExpr) {
-            let matches = match &call.callee {
-                Callee::Expr(callee) => match (self.object, unparen(callee)) {
-                    (None, Expr::Ident(ident)) => ident.sym.as_ref() == self.method,
-                    (Some(object), Expr::Member(member)) => {
-                        matches!(unparen(&member.obj),Expr::Ident(ident) if ident.sym.as_ref()==object)
-                            && matches!(&member.prop,MemberProp::Ident(name) if name.sym.as_ref()==self.method)
-                    }
-                    _ => false,
-                },
+    impl<'a> Visit<'a> for Calls<'_> {
+        fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+            let matches = match (self.object, unparen(&call.callee)) {
+                (None, Expression::Identifier(ident)) => ident.name.as_str() == self.method,
+                (Some(object), Expression::StaticMemberExpression(member)) => {
+                    matches!(unparen(&member.object),Expression::Identifier(ident) if ident.name.as_str()==object)
+                        && member.property.name.as_str() == self.method
+                }
                 _ => false,
             };
             if matches
                 && self.argument.is_none_or(|wanted| {
-                    call.args.first().is_some_and(
-            |arg| matches!(unparen(&arg.expr),Expr::Ident(ident) if ident.sym.as_ref()==wanted),
+                    call.arguments.first().and_then(Argument::as_expression).is_some_and(
+            |arg| matches!(unparen(arg),Expression::Identifier(ident) if ident.name.as_str()==wanted),
           )
                 })
             {
                 self.found = true;
             }
-            call.visit_children_with(self);
+            walk::walk_call_expression(self, call);
         }
     }
     let mut calls = Calls {
@@ -135,7 +131,7 @@ fn has_call(
         argument,
         found: false,
     };
-    module(&output.code).visit_with(&mut calls);
+    calls.visit_program(module(&output.code));
     calls.found
 }
 fn has_jsx_attr(output: &TransformOutput, tag: &str, name: &str) -> bool {
@@ -144,10 +140,15 @@ fn has_jsx_attr(output: &TransformOutput, tag: &str, name: &str) -> bool {
         name: &'a str,
         found: bool,
     }
-    impl Visit for Attributes<'_> {
-        fn visit_jsx_opening_element(&mut self, element: &JSXOpeningElement) {
-            if matches!(&element.name,JSXElementName::Ident(tag) if tag.sym.as_ref()==self.tag) && element.attrs.iter().any(|attr|matches!(attr,JSXAttrOrSpread::JSXAttr(attr) if matches!(&attr.name,JSXAttrName::Ident(name) if name.sym.as_ref()==self.name))) { self.found=true; }
-            element.visit_children_with(self);
+    impl<'a> Visit<'a> for Attributes<'_> {
+        fn visit_jsx_opening_element(&mut self, element: &JSXOpeningElement<'a>) {
+            let tag = match &element.name {
+                JSXElementName::Identifier(tag) => Some(tag.name.as_str()),
+                JSXElementName::IdentifierReference(tag) => Some(tag.name.as_str()),
+                _ => None,
+            };
+            if tag == Some(self.tag) && element.attributes.iter().any(|attr|matches!(attr,JSXAttributeItem::Attribute(attr) if matches!(&attr.name,JSXAttributeName::Identifier(name) if name.name.as_str()==self.name))) { self.found=true; }
+            walk::walk_jsx_opening_element(self, element);
         }
     }
     let mut attrs = Attributes {
@@ -155,52 +156,37 @@ fn has_jsx_attr(output: &TransformOutput, tag: &str, name: &str) -> bool {
         name,
         found: false,
     };
-    module(&output.code).visit_with(&mut attrs);
+    attrs.visit_program(module(&output.code));
     attrs.found
 }
-fn object_field(expression: &Expr, name: &str) -> Option<String> {
-    let Expr::Object(object) = unparen(expression) else {
+fn object_field(expression: &Expression, name: &str) -> Option<String> {
+    let Expression::ObjectExpression(object) = unparen(expression) else {
         panic!("expected object, got {expression:?}")
     };
-    object.props.iter().find_map(|prop| {
-        let PropOrSpread::Prop(prop) = prop else {
+    object.properties.iter().find_map(|prop| {
+        let kv = key_value(prop)?;
+        if key_name(kv)? != name {
             return None;
         };
-        let Prop::KeyValue(kv) = &**prop else {
-            return None;
-        };
-        let key = match &kv.key {
-            PropName::Ident(name) => name.sym.as_ref(),
-            PropName::Str(name) => name.value.as_str()?,
-            _ => return None,
-        };
-        if key != name {
-            return None;
-        };
-        let Expr::Lit(Lit::Str(value)) = &*kv.value else {
+        let Expression::StringLiteral(value) = &kv.value else {
             return None;
         };
         value.value.as_str().map(str::to_owned)
     })
 }
-fn branches(expression: &Expr) -> Vec<Expr> {
-    let Expr::Member(member) = unparen(expression) else {
+fn branches<'a>(expression: &'a Expression<'a>) -> Vec<&'a Expression<'a>> {
+    let Some(member) = unparen(expression).as_member_expression() else {
         panic!("expected conditional lookup")
     };
-    let Expr::Object(object) = unparen(&member.obj) else {
+    let Expression::ObjectExpression(object) = unparen(member.object()) else {
         panic!("expected conditional table")
     };
     object
-        .props
+        .properties
         .iter()
         .map(|prop| {
-            let PropOrSpread::Prop(prop) = prop else {
-                panic!()
-            };
-            let Prop::KeyValue(kv) = &**prop else {
-                panic!()
-            };
-            *kv.value.clone()
+            let Some(kv) = key_value(prop) else { panic!() };
+            &kv.value
         })
         .collect()
 }
@@ -213,11 +199,11 @@ fn conditionals_preserve_argument_precedence_for_props_and_legacy() {
   ));
     let blue = class(&output, "color:blue");
     for branch in branches(&initializer(&output, "p")) {
-        assert_eq!(object_field(&branch, "className"), Some(blue.clone()));
+        assert_eq!(object_field(branch, "className"), Some(blue.clone()));
     }
     for branch in branches(&initializer(&output, "c")) {
         assert!(
-            matches!(&branch,Expr::Lit(Lit::Str(value)) if value.value.as_str() == Some(blue.as_str()))
+            matches!(branch,Expression::StringLiteral(value) if value.value.as_str() == Some(blue.as_str()))
         );
     }
 }
@@ -229,20 +215,23 @@ fn array_ternary_branches_are_not_reversed() {
         "{styles} const c=stylex([flag?styles.red:styles.blue]);"
     ));
     let init = initializer(&output, "c");
-    let Expr::Call(call) = unparen(&init) else {
+    let Expression::CallExpression(call) = unparen(init) else {
         panic!("legacy array must remain a runtime call")
     };
-    let Expr::Array(array) = unparen(&call.args[0].expr) else {
+    let Some(Expression::ArrayExpression(array)) = call.arguments[0].as_expression().map(unparen)
+    else {
         panic!("array")
     };
-    let Expr::Cond(conditional) = unparen(&array.elems[0].as_ref().unwrap().expr) else {
+    let Some(Expression::ConditionalExpression(conditional)) =
+        array.elements[0].as_expression().map(unparen)
+    else {
         panic!("ternary")
     };
     assert!(
-        matches!(unparen(&conditional.cons),Expr::Member(member) if matches!(&member.prop,MemberProp::Ident(prop) if prop.sym=="red"))
+        matches!(unparen(&conditional.consequent),Expression::StaticMemberExpression(member) if member.property.name=="red")
     );
     assert!(
-        matches!(unparen(&conditional.alt),Expr::Member(member) if matches!(&member.prop,MemberProp::Ident(prop) if prop.sym=="blue"))
+        matches!(unparen(&conditional.alternate),Expression::StaticMemberExpression(member) if member.property.name=="blue")
     );
 }
 #[test]
@@ -250,7 +239,10 @@ fn fifth_conditional_keeps_runtime_call_instead_of_exponential_table() {
     let output = transform(&format!(
     "{STYLES} const p=stylex.props(a&&styles.red,b&&styles.red,c&&styles.red,d&&styles.red,e&&styles.red);"
   ));
-    assert!(matches!(&*initializer(&output, "p"), Expr::Call(_)));
+    assert!(matches!(
+        initializer(&output, "p"),
+        Expression::CallExpression(_)
+    ));
 }
 #[test]
 fn shadowed_styles_and_imports_are_not_inlined() {
@@ -270,14 +262,14 @@ fn shadowed_styles_and_imports_are_not_inlined() {
     &output,
   );
     struct Calls(usize);
-    impl Visit for Calls {
-        fn visit_call_expr(&mut self, call: &CallExpr) {
+    impl<'a> Visit<'a> for Calls {
+        fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
             self.0 += 1;
-            call.visit_children_with(self);
+            walk::walk_call_expression(self, call);
         }
     }
     let mut calls = Calls(0);
-    module(&output.code).visit_with(&mut calls);
+    calls.visit_program(module(&output.code));
     assert_eq!(calls.0, 2);
 }
 #[test]
@@ -285,7 +277,10 @@ fn mutated_array_retains_runtime_semantics() {
     let output = transform(&format!(
         "{STYLES} const list=[styles.red];list.push(styles.blue);const p=stylex.props(list);"
     ));
-    assert!(matches!(&*initializer(&output, "p"), Expr::Call(_)));
+    assert!(matches!(
+        initializer(&output, "p"),
+        Expression::CallExpression(_)
+    ));
 }
 #[test]
 fn array_bindings_do_not_leak_across_functions() {
@@ -324,10 +319,11 @@ fn named_runtime_import_and_directive_prologue() {
     )
     .unwrap();
     let parsed = module(&output.code);
+    // oxc holds the prologue apart from the body, so the directive leads the module.
     assert!(
-        matches!(&parsed.body[0],ModuleItem::Stmt(Stmt::Expr(stmt)) if matches!(&*stmt.expr,Expr::Lit(Lit::Str(value)) if value.value.as_str()==Some("use client")))
+        matches!(parsed.directives.first(),Some(directive) if directive.expression.value.as_str()==Some("use client"))
     );
-    assert!(parsed.body.iter().any(|item| matches!(item,ModuleItem::ModuleDecl(ModuleDecl::Import(import)) if import.src.value.as_str()==Some("custom-inject") && matches!(&import.specifiers[0],ImportSpecifier::Named(named) if matches!(&named.imported, Some(ModuleExportName::Ident(name)) if name.sym=="inject")))));
+    assert!(parsed.body.iter().any(|item| matches!(item,Statement::ImportDeclaration(import) if import.source.value.as_str()==Some("custom-inject") && matches!(import.specifiers.as_ref().and_then(|specifiers| specifiers.first()),Some(ImportDeclarationSpecifier::ImportSpecifier(named)) if matches!(&named.imported, ModuleExportName::IdentifierName(name) if name.name=="inject")))));
 }
 #[test]
 fn sx_is_intrinsic_only_and_false_disables_it() {
@@ -378,7 +374,10 @@ fn unrelated_default_marker_is_not_treated_as_stylex() {
     let output = transform(&format!(
         "{STYLES}const p=stylex.props(other.defaultMarker());"
     ));
-    assert!(matches!(&*initializer(&output, "p"), Expr::Call(_)));
+    assert!(matches!(
+        initializer(&output, "p"),
+        Expression::CallExpression(_)
+    ));
 }
 #[test]
 fn atoms_static_and_dynamic_paths_use_native_core() {
@@ -403,30 +402,22 @@ fn theme_result_const_is_inlined_but_never_pruned() {
             .unwrap();
     let output=transform_source("import * as stylex from '@stylexjs/stylex';export const vars=stylex.defineVars({color:'red'});const theme=stylex.createTheme(vars,{color:'blue'});const styles=stylex.create({a:{color:'green'}});const p=stylex.props(styles.a,theme);","fixture.stylex.js",&options).unwrap();
     let theme = initializer(&output, "theme");
-    let Expr::Object(object) = unparen(&theme) else {
+    let Expression::ObjectExpression(object) = unparen(theme) else {
         panic!()
     };
     let classes = object
-        .props
+        .properties
         .iter()
-        .find_map(|prop| {
-            let PropOrSpread::Prop(prop) = prop else {
-                return None;
-            };
-            let Prop::KeyValue(kv) = &**prop else {
-                return None;
-            };
-            match &*kv.value {
-                Expr::Lit(Lit::Str(value)) => value.value.as_str().map(str::to_owned),
-                _ => None,
-            }
+        .find_map(|prop| match &key_value(prop)?.value {
+            Expression::StringLiteral(value) => value.value.as_str().map(str::to_owned),
+            _ => None,
         })
         .unwrap();
     assert_eq!(
         object_field(&initializer(&output, "p"), "className"),
         Some(format!("{} {classes}", class(&output, "color:green")))
     );
-    assert!(!module(&output.code).body.iter().any(|item|matches!(item,ModuleItem::Stmt(Stmt::Decl(Decl::Var(vars)))if vars.decls.iter().any(|var|matches!(&var.name,Pat::Ident(binding)if binding.id.sym=="styles")))));
+    assert!(!module(&output.code).body.iter().any(|item|matches!(item,Statement::VariableDeclaration(vars)if vars.declarations.iter().any(|var|declared_name(var)==Some("styles")))));
 }
 #[test]
 fn babel_uid_sequence_is_preserved_for_thirteen_production_hoists() {
@@ -441,14 +432,12 @@ fn babel_uid_sequence_is_preserved_for_thirteen_production_hoists() {
         .body
         .iter()
         .filter_map(|item| match item {
-            ModuleItem::Stmt(Stmt::Decl(Decl::Var(vars))) => Some(vars),
+            Statement::VariableDeclaration(vars) => Some(vars),
             _ => None,
         })
-        .flat_map(|vars| vars.decls.iter())
-        .filter_map(|var| match &var.name {
-            Pat::Ident(binding) if binding.id.sym.starts_with("_temp") => {
-                Some(binding.id.sym.to_string())
-            }
+        .flat_map(|vars| vars.declarations.iter())
+        .filter_map(|var| match declared_name(var) {
+            Some(name) if name.starts_with("_temp") => Some(name.to_string()),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -470,30 +459,21 @@ fn runtime_null_slots_follow_ordered_prefixes_and_real_escapes() {
         let output =
             transform_source(&format!("{source}{suffix}"), "fixture.js", &options).unwrap();
         let init = initializer(&output, "styles");
-        let Expr::Object(object) = unparen(&init) else {
+        let Expression::ObjectExpression(object) = unparen(init) else {
             panic!()
         };
         let namespace = object
-            .props
+            .properties
             .iter()
             .find_map(|property| {
-                let PropOrSpread::Prop(property) = property else {
-                    return None;
-                };
-                let Prop::KeyValue(kv) = &**property else {
-                    return None;
-                };
-                match &kv.key {
-                    PropName::Ident(key) if key.sym == "a" => Some(&*kv.value),
-                    PropName::Str(key) if key.value.as_str() == Some("a") => Some(&*kv.value),
-                    _ => None,
-                }
+                let kv = key_value(property)?;
+                (key_name(kv)? == "a").then_some(&kv.value)
             })
             .unwrap();
-        let Expr::Object(object) = unparen(namespace) else {
+        let Expression::ObjectExpression(object) = unparen(namespace) else {
             panic!()
         };
-        object.props.len()
+        object.properties.len()
     };
     assert_eq!(count("const p=stylex.props(styles.a,external);"), 2);
     assert!(count("const p=stylex.props(external,styles.a);") > 2);

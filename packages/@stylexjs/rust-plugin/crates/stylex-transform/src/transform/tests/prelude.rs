@@ -1,82 +1,45 @@
 //! Shared by the transform's test files: a parse matching the compiler's, and a transform built
 //! over it.
 
-use std::rc::Rc;
-use std::sync::Arc;
-
-use swc_core::{
-  common::{FileName, Mark, SourceMap, comments::SingleThreadedComments, input::StringInput},
-  ecma::{
-    ast::{Module, Pass, Program},
-    parser::{Parser, Syntax, TsSyntax, lexer::Lexer},
-    transforms::base::resolver,
-  },
+use stylex_oxc_ast::{
+  allocator::Allocator,
+  ast::Program,
+  testing::{bind, parse_program_in, test_allocator, ts, tsx},
 };
 
 use crate::{StyleXTransform, StyleXTransformBuilder};
 
-/// No comments, as a module without comments hands the compiler.
-pub(crate) type TestComments = Rc<SingleThreadedComments>;
+/// Parses `code` as TSX in `allocator` and binds it, as the front end does before the StyleX
+/// pass, so identifiers carry binding contexts. TSX reads every module a case here writes.
+pub(crate) fn resolved_module_in(allocator: &'static Allocator, code: &str) -> Program<'static> {
+  let program = parse_program_in(allocator, code, tsx());
+  bind(&program);
+  program
+}
 
-/// Parses `code` as TSX and runs SWC's resolver, as the compiler does before the StyleX pass,
-/// so identifiers carry syntax contexts. TSX reads every module a case here writes.
-pub(crate) fn resolved_module(code: &str) -> Module {
-  resolved_module_in(
-    code,
-    Syntax::Typescript(TsSyntax {
-      tsx: true,
-      ..Default::default()
-    }),
-  )
+/// [`resolved_module_in`] over a fresh leaked arena.
+pub(crate) fn resolved_module(code: &str) -> Program<'static> {
+  resolved_module_in(test_allocator(), code)
 }
 
 /// The same over TypeScript without JSX, the only syntax that reads `<any>value` casts.
-pub(crate) fn resolved_ts_module(code: &str) -> Module {
-  resolved_module_in(code, Syntax::Typescript(Default::default()))
+pub(crate) fn resolved_ts_module(code: &str) -> Program<'static> {
+  let program = parse_program_in(test_allocator(), code, ts());
+  bind(&program);
+  program
 }
 
-fn resolved_module_in(code: &str, syntax: Syntax) -> Module {
-  let source_map = SourceMap::default();
-
-  // Named by syntax, so a parse failure names the parse that failed.
-  let file_name = match syntax {
-    Syntax::Typescript(TsSyntax { tsx: true, .. }) => "input.tsx",
-    _ => "input.ts",
-  };
-
-  let source_file = source_map.new_source_file(
-    Arc::new(FileName::Custom(file_name.to_string())),
-    code.to_string(),
-  );
-
-  let lexer = Lexer::new(
-    syntax,
-    Default::default(),
-    StringInput::from(&*source_file),
-    None,
-  );
-
-  let module = match Parser::new_from(lexer).parse_module() {
-    Ok(module) => module,
-    Err(error) => panic!("failed to parse fixture: {:?}", error),
-  };
-
-  let mut program = Program::Module(module);
-  resolver(Mark::new(), Mark::new(), true).process(&mut program);
-
-  match program {
-    Program::Module(module) => module,
-    Program::Script(_) => unreachable!("a parsed module never becomes a script"),
-  }
+/// A transform built for a test over `allocator`, with `customize` applied to its builder.
+pub(crate) fn test_transform_in(
+  allocator: &'static Allocator,
+  customize: impl FnOnce(StyleXTransformBuilder) -> StyleXTransformBuilder,
+) -> StyleXTransform<'static> {
+  customize(StyleXTransform::test()).build(allocator)
 }
 
-/// A transform built for a test, with `customize` applied to its builder.
+/// [`test_transform_in`] over a fresh leaked arena.
 pub(crate) fn test_transform(
-  customize: impl FnOnce(StyleXTransformBuilder<TestComments>) -> StyleXTransformBuilder<TestComments>,
-) -> StyleXTransform<TestComments> {
-  customize(StyleXTransform::test(comments())).build()
-}
-
-pub(crate) fn comments() -> TestComments {
-  Rc::new(SingleThreadedComments::default())
+  customize: impl FnOnce(StyleXTransformBuilder) -> StyleXTransformBuilder,
+) -> StyleXTransform<'static> {
+  test_transform_in(test_allocator(), customize)
 }

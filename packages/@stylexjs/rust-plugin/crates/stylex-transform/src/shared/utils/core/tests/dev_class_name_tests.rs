@@ -101,21 +101,21 @@ mod test_styles {
 
   use indexmap::IndexMap;
   use stylex_constants::constants::common::COMPILED_KEY;
+  use stylex_oxc_ast::FileName;
   use stylex_state::{
     flat_compiled_styles_value::FlatCompiledStylesValue,
     state_manager::StateManager,
     types::{FlatCompiledStyles, StylesObjectMap},
   };
   use stylex_structures::plugin_pass::PluginPass;
-  use swc_core::common::FileName;
 
   use crate::shared::utils::core::dev_class_name::{
     convert_theme_to_dev_styles, convert_theme_to_test_styles, convert_to_test_styles,
   };
 
   /// The filename is the only part of the state a debug name depends on.
-  fn state_of(filename: &str) -> StateManager {
-    let mut state = StateManager::default();
+  fn state_of(filename: &str) -> StateManager<'static> {
+    let mut state = StateManager::leaked_default();
 
     state.set_plugin_pass(PluginPass {
       cwd: None,

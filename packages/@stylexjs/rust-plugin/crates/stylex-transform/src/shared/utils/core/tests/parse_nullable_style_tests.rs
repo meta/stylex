@@ -3,6 +3,12 @@
 use std::rc::Rc;
 
 use indexmap::IndexMap;
+use stylex_ast::ast::factories::arena_box;
+use stylex_oxc_ast::{
+  DUMMY_SP,
+  ast::{BindingPattern, Expression as Expr, VariableDeclarator},
+  binding_from,
+};
 use stylex_state::{
   evaluate_result_value::EvaluateResultValue,
   flat_compiled_styles_value::FlatCompiledStylesValue,
@@ -10,18 +16,14 @@ use stylex_state::{
   state_manager::StateManager,
   types::{FlatCompiledStyles, StylesObjectMap},
 };
-use swc_core::{
-  common::DUMMY_SP,
-  ecma::ast::{BindingIdent, Expr, Pat, VarDeclarator},
-};
 
 use super::{StyleObject, parse_compiled_styles, parse_nullable_object, parse_nullable_style};
-use crate::tests::support::{expr, value};
+use crate::tests::support::{builder, expr, value};
 
 fn read(code: &str) -> StyleObject {
   parse_nullable_style(
-    &expr(code),
-    &mut StateManager::default(),
+    expr(code),
+    &mut StateManager::leaked_default(),
     &Rc::new(FunctionMap::default()),
   )
 }
@@ -97,7 +99,7 @@ fn reads_an_array_of_objects_as_one_style() {
       EvaluateResultValue::Expr(expr("{ color: 'xa' }")),
       EvaluateResultValue::Expr(expr("{ margin: 'xb' }")),
     ]),
-    &StateManager::default(),
+    &StateManager::leaked_default(),
   );
 
   match result {
@@ -121,7 +123,7 @@ fn reads_a_nested_array_as_part_of_the_same_style() {
     &EvaluateResultValue::Vec(vec![EvaluateResultValue::Vec(vec![
       EvaluateResultValue::Expr(expr("{ color: 'xa' }")),
     ])]),
-    &StateManager::default(),
+    &StateManager::leaked_default(),
   );
 
   match result {
@@ -140,7 +142,7 @@ fn passes_over_an_absent_element_of_an_array() {
       EvaluateResultValue::Null,
       EvaluateResultValue::Expr(expr("{ color: 'xa' }")),
     ]),
-    &StateManager::default(),
+    &StateManager::leaked_default(),
   );
 
   match result {
@@ -156,7 +158,7 @@ fn hands_an_array_that_declares_nothing_to_the_runtime() {
     parse_compiled_styles(
       &mut styles(),
       &EvaluateResultValue::Vec(vec![]),
-      &StateManager::default()
+      &StateManager::leaked_default()
     ),
     Some(StyleObject::Other)
   );
@@ -171,7 +173,7 @@ fn hands_a_theme_reference_to_the_runtime() {
   ));
 
   assert_eq!(
-    parse_compiled_styles(&mut styles(), &theme_ref, &StateManager::default()),
+    parse_compiled_styles(&mut styles(), &theme_ref, &StateManager::leaked_default()),
     Some(StyleObject::Other)
   );
 }
@@ -183,7 +185,7 @@ fn says_nothing_about_a_folded_value_that_is_not_an_object() {
     parse_compiled_styles(
       &mut styles(),
       &EvaluateResultValue::Expr(expr("1")),
-      &StateManager::default()
+      &StateManager::leaked_default()
     ),
     None
   );
@@ -455,7 +457,7 @@ fn refuses_an_array_element_that_is_not_a_style() {
   parse_compiled_styles(
     &mut styles(),
     &EvaluateResultValue::Vec(vec![EvaluateResultValue::Map(IndexMap::new())]),
-    &StateManager::default(),
+    &StateManager::leaked_default(),
   );
 }
 
@@ -465,7 +467,7 @@ fn refuses_a_folded_value_that_is_not_a_style() {
   parse_compiled_styles(
     &mut styles(),
     &EvaluateResultValue::Map(IndexMap::new()),
-    &StateManager::default(),
+    &StateManager::leaked_default(),
   );
 }
 
@@ -474,11 +476,11 @@ fn refuses_a_folded_value_that_is_not_a_style() {
 fn shares_a_declared_style_with_the_state() {
   let read = expr("styles.base");
 
-  let Expr::Member(member) = &read else {
+  let Expr::StaticMemberExpression(member) = read else {
     panic!("the fixture is not a member expression: {read:?}");
   };
 
-  let Some(ident) = member.obj.as_ident() else {
+  let Expr::Identifier(ident) = &member.object else {
     panic!("the fixture does not name a style variable: {member:?}");
   };
 
@@ -494,23 +496,26 @@ fn shares_a_declared_style_with_the_state() {
 
   namespaces.insert("base".to_owned(), Rc::clone(&declared));
 
-  let mut state = StateManager::default();
+  let mut state = StateManager::leaked_default();
 
   state
     .style_map
-    .insert(ident.sym.to_string(), Rc::new(namespaces));
+    .insert(ident.name.to_string(), Rc::new(namespaces));
 
+  let b = builder();
   state.insert_style_var(
-    ident.sym.to_string(),
-    VarDeclarator {
-      span: DUMMY_SP,
-      name: Pat::Ident(BindingIdent::from(ident.clone())),
-      init: None,
-      definite: false,
-    },
+    ident.name.to_string(),
+    &VariableDeclarator::new(
+      DUMMY_SP,
+      BindingPattern::BindingIdentifier(arena_box(&b, binding_from(&b, ident))),
+      None,
+      None,
+      false,
+      &b,
+    ),
   );
 
-  match parse_nullable_style(&read, &mut state, &Rc::new(FunctionMap::default())) {
+  match parse_nullable_style(read, &mut state, &Rc::new(FunctionMap::default())) {
     StyleObject::Style(style) => assert!(
       Rc::ptr_eq(&style, &declared),
       "the argument copied the style the state holds"

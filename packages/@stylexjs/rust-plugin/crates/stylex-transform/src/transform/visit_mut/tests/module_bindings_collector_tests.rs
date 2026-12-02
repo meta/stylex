@@ -1,45 +1,56 @@
 use rustc_hash::FxHashSet;
-use swc_core::{
-  common::{DUMMY_SP, GLOBALS, Globals},
-  ecma::{
-    ast::{
-      AssignExpr, AssignOp, AssignTarget, AssignTargetPat, Decl, Expr, Id, Invalid, Lit, Module,
-      ModuleItem, Number, Pat, Stmt,
-    },
-    visit::{Visit, VisitWith},
-  },
+use stylex_oxc_ast::{
+  Id, IdentLike,
+  ast::{BindingPattern, Expression, Program, Statement},
+  visit::Visit,
 };
 
 use super::ModuleBindingsCollector;
 
 #[test]
 fn current_uid_inventory_excludes_nested_labels_but_keeps_real_identifiers() {
-  GLOBALS.set(&Globals::default(), || {
-    let module = resolved_module("rootLabel:for(;;){break rootLabel;}function g(_temp){_temp3:for(;;){break _temp3;}read(globalRef);}");
-    let mut collector = ModuleBindingsCollector::for_sx();
-    module.visit_with(&mut collector);
-    assert!(collector.bound_names.contains("rootLabel"));
-    assert!(collector.bound_names.contains("_temp"));
-    assert!(collector.bound_names.contains("globalRef"));
-    assert!(!collector.bound_names.contains("_temp3"));
-  });
+  let module = resolved_module(
+    "rootLabel:for(;;){break rootLabel;}function g(_temp){_temp3:for(;;){break _temp3;}read(globalRef);}",
+  );
+  let mut collector = ModuleBindingsCollector::for_sx();
+  collector.visit_program(&module);
+  assert!(collector.bound_names.contains("rootLabel"));
+  assert!(collector.bound_names.contains("_temp"));
+  assert!(collector.bound_names.contains("globalRef"));
+  assert!(!collector.bound_names.contains("_temp3"));
 }
 
 #[test]
 fn current_module_root_bindings_keep_types_but_exclude_nested_type_parameters() {
-  GLOBALS.set(&Globals::default(),||{
-    let module=resolved_ts_module("import type {Imported} from './types';type T=number;interface RootInterface{};const root=1;function f<T>(value:T){type Local=T;const local=value;return local;}");
-    let roots=super::module_root_bindings(&module);
-    for name in ["Imported","T","RootInterface","root","f"] {
-      assert!(roots.iter().any(|id|id.0.as_ref()==name),"missing root {name}");
-    }
-    let function=module.body.iter().find_map(|item|match item {ModuleItem::Stmt(Stmt::Decl(Decl::Fn(function)))=>Some(function),_=>None}).unwrap();
-    let parameter=&function.function.type_params.as_ref().unwrap().params[0].name;
-    assert!(!roots.contains(&parameter.to_id()));
-    let Pat::Ident(value)=&function.function.params[0].pat else{panic!("parameter")};
-    assert!(!roots.contains(&value.id.to_id()));
-    assert!(!roots.iter().any(|id|matches!(id.0.as_ref(),"local"|"Local"|"value")));
-  });
+  let module = resolved_ts_module(
+    "import type {Imported} from './types';type T=number;interface RootInterface{};const root=1;function f<T>(value:T){type Local=T;const local=value;return local;}",
+  );
+  let roots = super::module_root_bindings(&module);
+  for name in ["Imported", "T", "RootInterface", "root", "f"] {
+    assert!(
+      roots.iter().any(|id| id.0.as_str() == name),
+      "missing root {name}"
+    );
+  }
+  let function = module
+    .body
+    .iter()
+    .find_map(|item| match item {
+      Statement::FunctionDeclaration(function) => Some(function),
+      _ => None,
+    })
+    .unwrap();
+  let parameter = &function.type_parameters.as_ref().unwrap().params[0].name;
+  assert!(!roots.contains(&parameter.to_id()));
+  let BindingPattern::BindingIdentifier(value) = &function.params.items[0].pattern else {
+    panic!("parameter")
+  };
+  assert!(!roots.contains(&value.to_id()));
+  assert!(
+    !roots
+      .iter()
+      .any(|id| matches!(id.0.as_str(), "local" | "Local" | "value"))
+  );
 }
 use crate::transform::tests::prelude::{resolved_module, resolved_ts_module};
 
@@ -51,7 +62,7 @@ fn written_names(code: &str) -> FxHashSet<String> {
     .collect()
 }
 
-fn written_ids(code: &str) -> FxHashSet<Id> {
+fn written_ids(code: &str) -> FxHashSet<Id<'static>> {
   collect(code, |collector| {
     collector
       .binding_reassignments
@@ -81,34 +92,35 @@ fn deeply_mutated_names(code: &str) -> FxHashSet<String> {
   }))
 }
 
-fn names(ids: FxHashSet<Id>) -> FxHashSet<String> {
+fn names(ids: FxHashSet<Id<'static>>) -> FxHashSet<String> {
   ids.iter().map(|(sym, _)| sym.to_string()).collect()
 }
 
-fn collect(code: &str, read: impl Fn(&ModuleBindingsCollector) -> FxHashSet<Id>) -> FxHashSet<Id> {
+fn collect(
+  code: &str,
+  read: impl Fn(&ModuleBindingsCollector<'static>) -> FxHashSet<Id<'static>>,
+) -> FxHashSet<Id<'static>> {
   collect_parsed_by(resolved_module, code, read)
 }
 
 /// The same with JSX off, which only an angle-bracket cast needs.
 fn collect_ts(
   code: &str,
-  read: impl Fn(&ModuleBindingsCollector) -> FxHashSet<Id>,
-) -> FxHashSet<Id> {
+  read: impl Fn(&ModuleBindingsCollector<'static>) -> FxHashSet<Id<'static>>,
+) -> FxHashSet<Id<'static>> {
   collect_parsed_by(resolved_ts_module, code, read)
 }
 
 fn collect_parsed_by(
-  parse: fn(&str) -> Module,
+  parse: fn(&str) -> Program<'static>,
   code: &str,
-  read: impl Fn(&ModuleBindingsCollector) -> FxHashSet<Id>,
-) -> FxHashSet<Id> {
-  GLOBALS.set(&Globals::default(), || {
-    let module = parse(code);
-    let mut collector = ModuleBindingsCollector::writes_only();
-    module.visit_with(&mut collector);
+  read: impl Fn(&ModuleBindingsCollector<'static>) -> FxHashSet<Id<'static>>,
+) -> FxHashSet<Id<'static>> {
+  let module = parse(code);
+  let mut collector = ModuleBindingsCollector::writes_only();
+  collector.visit_program(&module);
 
-    read(&collector)
-  })
+  read(&collector)
 }
 
 #[track_caller]
@@ -140,105 +152,134 @@ fn assert_names(actual: FxHashSet<String>, expected: &[&str], code: &str) {
 
 #[test]
 fn opaque_pattern_faults_keep_declaration_spans_and_exclude_default_reads() {
-  GLOBALS.set(&Globals::default(), || {
-    let module = resolved_module("const source={nested:{red:'red'}};const {nested:{red},blue:b=missing,...rest}=source;const [item,...items]=[];");
-    let mut collector = ModuleBindingsCollector::writes_only();
-    module.visit_with(&mut collector);
-    let declarations = module.body.iter().filter_map(|item| match item {
-      ModuleItem::Stmt(Stmt::Decl(Decl::Var(variables))) => Some(variables.decls.as_slice()),
+  let module = resolved_module(
+    "const source={nested:{red:'red'}};const {nested:{red},blue:b=missing,...rest}=source;const [item,...items]=[];",
+  );
+  let mut collector = ModuleBindingsCollector::writes_only();
+  collector.visit_program(&module);
+  let declarations = module
+    .body
+    .iter()
+    .filter_map(|item| match item {
+      Statement::VariableDeclaration(variables) => Some(variables.declarations.as_slice()),
       _ => None,
-    }).flatten().collect::<Vec<_>>();
-    let faults = &collector.opaque_declaration_faults;
-    assert_eq!(faults.len(), 5);
-    assert_eq!(faults.keys().map(|id| id.0.to_string()).collect::<FxHashSet<_>>(),
-      ["red", "b", "rest", "item", "items"].into_iter().map(str::to_owned).collect());
-    for (id, fault) in faults {
-      assert_eq!(fault.kind, super::OpaqueDeclarationKind::VariableDeclarator);
-      let declaration = if matches!(id.0.as_ref(), "red" | "b" | "rest") {
-        declarations[1]
-      } else {
-        declarations[2]
-      };
-      assert_eq!(fault.span, declaration.span);
-    }
-  });
+    })
+    .flatten()
+    .collect::<Vec<_>>();
+  let faults = &collector.opaque_declaration_faults;
+  assert_eq!(faults.len(), 5);
+  assert_eq!(
+    faults
+      .keys()
+      .map(|id| id.0.to_string())
+      .collect::<FxHashSet<_>>(),
+    ["red", "b", "rest", "item", "items"]
+      .into_iter()
+      .map(str::to_owned)
+      .collect()
+  );
+  for (id, fault) in faults {
+    assert_eq!(fault.kind, super::OpaqueDeclarationKind::VariableDeclarator);
+    let declaration = if matches!(id.0.as_str(), "red" | "b" | "rest") {
+      declarations[1]
+    } else {
+      declarations[2]
+    };
+    assert_eq!(fault.span, declaration.span);
+  }
 }
 
 #[test]
 fn opaque_parameter_faults_distinguish_shadowed_binding_ids() {
-  GLOBALS.set(&Globals::default(), || {
-    let module = resolved_module(
-      "const {value}={value:1};function make(value){return value;}const fn=value=>value;",
-    );
-    let mut collector = ModuleBindingsCollector::writes_only();
-    module.visit_with(&mut collector);
-    let ModuleItem::Stmt(Stmt::Decl(Decl::Fn(function))) = &module.body[1] else {
-      panic!("function")
-    };
-    let Pat::Ident(function_parameter) = &function.function.params[0].pat else {
-      panic!("parameter")
-    };
-    let ModuleItem::Stmt(Stmt::Decl(Decl::Var(variables))) = &module.body[2] else {
-      panic!("arrow declaration")
-    };
-    let Expr::Arrow(arrow) = variables.decls[0].init.as_deref().unwrap() else {
-      panic!("arrow")
-    };
-    let Pat::Ident(arrow_parameter) = &arrow.params[0] else {
-      panic!("parameter")
-    };
-    let faults = &collector.opaque_declaration_faults;
-    assert_eq!(faults.len(), 3);
-    assert_ne!(function_parameter.id.to_id(), arrow_parameter.id.to_id());
-    for parameter in [&function_parameter.id, &arrow_parameter.id] {
-      let fault = faults.get(&parameter.to_id()).expect("parameter fault");
-      assert_eq!(fault.kind, super::OpaqueDeclarationKind::Identifier);
-      assert_eq!(fault.span, parameter.span);
-    }
-    assert!(
-      faults
-        .values()
-        .any(|fault| fault.kind == super::OpaqueDeclarationKind::VariableDeclarator)
-    );
-    assert!(!faults.contains_key(&function.ident.to_id()));
-  });
+  let module = resolved_module(
+    "const {value}={value:1};function make(value){return value;}const fn=value=>value;",
+  );
+  let mut collector = ModuleBindingsCollector::writes_only();
+  collector.visit_program(&module);
+  let Statement::FunctionDeclaration(function) = &module.body[1] else {
+    panic!("function")
+  };
+  let BindingPattern::BindingIdentifier(function_parameter) = &function.params.items[0].pattern
+  else {
+    panic!("parameter")
+  };
+  let Statement::VariableDeclaration(variables) = &module.body[2] else {
+    panic!("arrow declaration")
+  };
+  let Expression::ArrowFunctionExpression(arrow) = variables.declarations[0].init.as_ref().unwrap()
+  else {
+    panic!("arrow")
+  };
+  let BindingPattern::BindingIdentifier(arrow_parameter) = &arrow.params.items[0].pattern else {
+    panic!("parameter")
+  };
+  let faults = &collector.opaque_declaration_faults;
+  assert_eq!(faults.len(), 3);
+  assert_ne!(function_parameter.to_id(), arrow_parameter.to_id());
+  for parameter in [&**function_parameter, &**arrow_parameter] {
+    let fault = faults.get(&parameter.to_id()).expect("parameter fault");
+    assert_eq!(fault.kind, super::OpaqueDeclarationKind::Identifier);
+    assert_eq!(fault.span, parameter.span);
+  }
+  assert!(
+    faults
+      .values()
+      .any(|fault| fault.kind == super::OpaqueDeclarationKind::VariableDeclarator)
+  );
+  assert!(!faults.contains_key(&function.id.as_ref().unwrap().to_id()));
 }
 
 #[test]
 fn opaque_fn_expr_parameters_keep_shadowed_ids_and_identifier_spans() {
-  GLOBALS.set(&Globals::default(), || {
-    let module = resolved_module("const {value}={value:1};const anonymous=function(value){return value;};const named=function recur(value){return value;};");
-    let mut collector = ModuleBindingsCollector::writes_only();
-    module.visit_with(&mut collector);
-    let functions = module.body.iter().skip(1).map(|item| {
-      let ModuleItem::Stmt(Stmt::Decl(Decl::Var(variables))) = item else {
+  let module = resolved_module(
+    "const {value}={value:1};const anonymous=function(value){return value;};const named=function recur(value){return value;};",
+  );
+  let mut collector = ModuleBindingsCollector::writes_only();
+  collector.visit_program(&module);
+  let functions = module
+    .body
+    .iter()
+    .skip(1)
+    .map(|item| {
+      let Statement::VariableDeclaration(variables) = item else {
         panic!("function expression declaration")
       };
-      let Expr::Fn(function) = variables.decls[0].init.as_deref().unwrap() else {
+      let Expression::FunctionExpression(function) =
+        variables.declarations[0].init.as_ref().unwrap()
+      else {
         panic!("function expression")
       };
       function
-    }).collect::<Vec<_>>();
-    let parameters = functions.iter().map(|function| {
-      let Pat::Ident(parameter) = &function.function.params[0].pat else {
+    })
+    .collect::<Vec<_>>();
+  let parameters = functions
+    .iter()
+    .map(|function| {
+      let BindingPattern::BindingIdentifier(parameter) = &function.params.items[0].pattern else {
         panic!("simple function-expression parameter")
       };
-      &parameter.id
-    }).collect::<Vec<_>>();
-    let faults = &collector.opaque_declaration_faults;
-    assert_eq!(faults.len(), 3);
-    assert_ne!(parameters[0].to_id(), parameters[1].to_id());
-    for parameter in parameters {
-      let fault = faults.get(&parameter.to_id()).expect("function-expression parameter fault");
-      assert_eq!(fault.kind, super::OpaqueDeclarationKind::Identifier);
-      assert_eq!(fault.span, parameter.span);
-    }
-    let named_function = functions[1].ident.as_ref().expect("named function expression");
-    assert!(!faults.contains_key(&named_function.to_id()));
-    assert_eq!(faults.values().filter(|fault| {
-      fault.kind == super::OpaqueDeclarationKind::VariableDeclarator
-    }).count(), 1);
-  });
+      &**parameter
+    })
+    .collect::<Vec<_>>();
+  let faults = &collector.opaque_declaration_faults;
+  assert_eq!(faults.len(), 3);
+  assert_ne!(parameters[0].to_id(), parameters[1].to_id());
+  for parameter in parameters {
+    let fault = faults
+      .get(&parameter.to_id())
+      .expect("function-expression parameter fault");
+    assert_eq!(fault.kind, super::OpaqueDeclarationKind::Identifier);
+    assert_eq!(fault.span, parameter.span);
+  }
+  let named_function = functions[1].id.as_ref().expect("named function expression");
+  assert!(!faults.contains_key(&named_function.to_id()));
+  assert_eq!(
+    faults
+      .values()
+      .filter(|fault| { fault.kind == super::OpaqueDeclarationKind::VariableDeclarator })
+      .count(),
+    1
+  );
 }
 
 #[test]
@@ -454,42 +495,43 @@ fn keeps_shadowed_bindings_distinct_for_mutations_too() {
 #[track_caller]
 fn assert_only_the_shadowing_binding_is_written(
   code: &str,
-  pick: impl Fn(&ModuleBindingsCollector) -> &FxHashSet<Id>,
+  pick: impl for<'c> Fn(&'c ModuleBindingsCollector<'static>) -> &'c FxHashSet<Id<'static>>,
 ) {
-  GLOBALS.set(&Globals::default(), || {
-    let module = resolved_module(code);
-    let outer_id = first_top_level_binding(&module);
+  let module = resolved_module(code);
+  let outer_id = first_top_level_binding(&module);
 
-    let mut collector = ModuleBindingsCollector::writes_only();
-    module.visit_with(&mut collector);
+  let mut collector = ModuleBindingsCollector::writes_only();
+  collector.visit_program(&module);
 
-    let recorded = pick(&collector);
-    let written: Vec<&Id> = recorded.iter().filter(|(sym, _)| sym == "tokens").collect();
+  let recorded = pick(&collector);
+  let written: Vec<&Id> = recorded
+    .iter()
+    .filter(|(sym, _)| sym.as_str() == "tokens")
+    .collect();
 
-    assert_eq!(
-      written.len(),
-      1,
-      "only the inner `tokens` is written: {:?}",
-      recorded
-    );
-    assert_ne!(
-      *written[0], outer_id,
-      "the write to the shadowing `tokens` must not answer for the outer one"
-    );
-  });
+  assert_eq!(
+    written.len(),
+    1,
+    "only the inner `tokens` is written: {:?}",
+    recorded
+  );
+  assert_ne!(
+    *written[0], outer_id,
+    "the write to the shadowing `tokens` must not answer for the outer one"
+  );
 }
 
 /// `Id` of the first module-level `var`/`let`/`const` binding.
-fn first_top_level_binding(module: &Module) -> Id {
+fn first_top_level_binding(module: &Program<'static>) -> Id<'static> {
   module
     .body
     .iter()
     .find_map(|item| match item {
-      ModuleItem::Stmt(Stmt::Decl(Decl::Var(var_decl))) => var_decl
-        .decls
+      Statement::VariableDeclaration(var_decl) => var_decl
+        .declarations
         .first()
-        .and_then(|declarator| declarator.name.as_ident())
-        .map(|binding_ident| binding_ident.id.to_id()),
+        .and_then(|declarator| declarator.id.get_binding_identifier())
+        .map(|binding_ident| binding_ident.to_id()),
       _ => None,
     })
     .expect("fixture declares a top-level binding")
@@ -567,47 +609,43 @@ fn records_a_binding_that_takes_a_global_name_over() {
 /// Keyed by `Id`, so a parameter shadowing a global stays apart from the global.
 #[test]
 fn keeps_two_bindings_of_one_name_apart() {
-  GLOBALS.set(&Globals::default(), || {
-    let code = "const NaN = 1; function f(NaN) { return NaN; }";
-    let module = resolved_module(code);
-    let outer_id = first_top_level_binding(&module);
+  let code = "const NaN = 1; function f(NaN) { return NaN; }";
+  let module = resolved_module(code);
+  let outer_id = first_top_level_binding(&module);
 
-    let mut collector = ModuleBindingsCollector::writes_only();
-    module.visit_with(&mut collector);
+  let mut collector = ModuleBindingsCollector::writes_only();
+  collector.visit_program(&module);
 
-    let recorded: Vec<&Id> = collector
-      .declared_bindings
-      .iter()
-      .filter(|(sym, _)| sym == "NaN")
-      .collect();
+  let recorded: Vec<&Id> = collector
+    .declared_bindings
+    .iter()
+    .filter(|(sym, _)| sym.as_str() == "NaN")
+    .collect();
 
-    assert_eq!(recorded.len(), 2, "two bindings named NaN: {:?}", recorded);
-    assert!(
-      recorded.contains(&&outer_id),
-      "the module-level binding is one of them"
-    );
-  });
+  assert_eq!(recorded.len(), 2, "two bindings named NaN: {:?}", recorded);
+  assert!(
+    recorded.contains(&&outer_id),
+    "the module-level binding is one of them"
+  );
 }
 
 /// Most modules are scanned in the cheaper mode: the `sx` prop is off by default.
 #[test]
 fn collects_bindings_in_both_modes() {
-  GLOBALS.set(&Globals::default(), || {
-    let module = resolved_module("import { x as NaN } from 'm'; const f = (Infinity) => 1;");
+  let module = resolved_module("import { x as NaN } from 'm'; const f = (Infinity) => 1;");
 
-    for mut collector in [
-      ModuleBindingsCollector::for_sx(),
-      ModuleBindingsCollector::writes_only(),
-    ] {
-      module.visit_with(&mut collector);
+  for mut collector in [
+    ModuleBindingsCollector::for_sx(),
+    ModuleBindingsCollector::writes_only(),
+  ] {
+    collector.visit_program(&module);
 
-      assert_names(
-        names(collector.declared_bindings.clone()),
-        &["NaN", "f", "Infinity"],
-        "both modes record the module's bindings",
-      );
-    }
-  });
+    assert_names(
+      names(collector.declared_bindings.clone()),
+      &["NaN", "f", "Infinity"],
+      "both modes record the module's bindings",
+    );
+  }
 }
 
 // The wrappers and casts TypeScript adds
@@ -640,17 +678,14 @@ fn looks_through_typescript_wrappers_on_a_write_target() {
   assert_ts_written("let a = 1; a as any = 2;", &["a"]);
   assert_ts_written("let a = 1; a satisfies any = 2;", &["a"]);
   assert_ts_written("let a = 1; <any>a = 2;", &["a"]);
-  assert_ts_written("function f<T>(x: T) { return x; } f<number> = 1;", &["f"]);
+  // oxc refuses `f<number> = 1` as a syntax error, so a bare instantiation is no write target.
 
   assert_ts_written("const o = { n: 1 }; ((o as any).n)++;", &["o"]);
   assert_ts_written("const o = { n: 1 }; ((o satisfies any).n)++;", &["o"]);
   assert_ts_written("const o = { n: 1 }; (o!.n as any)++;", &["o"]);
   assert_ts_written("const o = { n: 1 }; ((<any>o).n)++;", &["o"]);
-  // A generic instantiation is the fifth wrapper: `f<number>` names `f`.
-  assert_ts_written(
-    "function f<T>(x: T) { return x; } (f<number>.x) = 1;",
-    &["f"],
-  );
+  // oxc refuses a property access after an instantiation (`f<number>.x`), so the fifth wrapper
+  // only reaches the walk as a deleted member (below).
 }
 
 /// The `delete` operand is read by the member walk, not the assignment-target match.
@@ -666,9 +701,9 @@ fn looks_through_typescript_wrappers_to_a_deleted_member() {
 /// Both optional-chain spellings: the chain a write reaches through, and a `delete` operand.
 #[test]
 fn records_nothing_for_a_write_into_a_call_result() {
-  assert_written("const a = { b: () => ({ c: 1 }) }; a?.b().c = 1;", &[]);
+  // oxc refuses an assignment into an optional chain (`a?.b().c = 1`, `o?.f() = 1`), so only the
+  // `delete` spelling reaches the walk.
   assert_written("const o = { f: () => ({}) }; delete o?.f();", &[]);
-  assert_written("const o = { f: () => ({}) }; o?.f() = 1;", &[]);
 }
 
 /// Passed over rather than deopting the receiver.
@@ -694,63 +729,7 @@ fn records_the_writes_a_loop_head_pattern_performs() {
   assert_written("const o = {}; [(o.x)] = [];", &["o"]);
   assert_ts_written("const o = {}; [(o.x as any)] = [];", &["o"]);
   assert_written("const o = {}; [f().x] = [];", &[]);
-  assert_written("const o = {}; [f()] = [];", &[]);
-  // The parser records an optional member in a pattern as invalid; it names nothing.
-  assert_written("const o = {}; [o?.x] = [];", &[]);
-}
-
-/// Both invalid nodes are no-ops. `Pat::Invalid` comes from `[o?.x] = []`; the other is
-/// unreachable from a module (a syntax error), so it is built directly.
-#[test]
-fn records_nothing_for_an_invalid_pattern() {
-  GLOBALS.set(&Globals::default(), || {
-    assert!(
-      matches!(first_array_pattern_element("[o?.x] = [];"), Pat::Invalid(_)),
-      "the parser answers an optional member in a pattern with an invalid node"
-    );
-
-    let mut collector = ModuleBindingsCollector::writes_only();
-
-    collector.add_pattern_writes(&Pat::Invalid(Invalid { span: DUMMY_SP }));
-    collector.visit_assign_expr(&AssignExpr {
-      span: DUMMY_SP,
-      op: AssignOp::Assign,
-      left: AssignTarget::Pat(AssignTargetPat::Invalid(Invalid { span: DUMMY_SP })),
-      right: Box::new(Expr::Lit(Lit::Num(Number {
-        span: DUMMY_SP,
-        value: 1.0,
-        raw: None,
-      }))),
-    });
-
-    assert!(
-      collector.binding_reassignments.is_empty()
-        && collector.binding_mutations.is_empty()
-        && collector.binding_deep_mutations.is_empty(),
-      "an invalid node names no binding to write"
-    );
-  });
-}
-
-/// The first element of the array pattern `code` assigns to, as the parser built it.
-fn first_array_pattern_element(code: &str) -> Pat {
-  let module = resolved_module(code);
-
-  let assignment = match module.body.last() {
-    Some(ModuleItem::Stmt(Stmt::Expr(statement))) => match statement.expr.as_assign() {
-      Some(assignment) => assignment.clone(),
-      None => panic!("the last statement is an assignment: {code}"),
-    },
-    other => panic!("the module ends in an expression statement: {other:?}"),
-  };
-
-  match &assignment.left {
-    AssignTarget::Pat(AssignTargetPat::Array(pattern)) => match pattern.elems.first() {
-      Some(Some(element)) => element.clone(),
-      _ => panic!("the array pattern holds one element: {code}"),
-    },
-    other => panic!("the assignment target is an array pattern: {other:?}"),
-  }
+  // oxc refuses `[f()] = []` and `[o?.x] = []` as syntax errors, so neither reaches the walk.
 }
 
 /// Kept in one module because llvm-cov scores a function on its best-covered instantiation.

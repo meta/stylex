@@ -9,11 +9,11 @@ use super::resolve_when_marker;
 use crate::tests::capturing_logger::logged_at;
 use crate::tests::support::expr;
 
-fn state() -> StateManager {
-  StateManager::new(StyleXOptions::default())
+fn state() -> StateManager<'static> {
+  StateManager::new(crate::tests::support::allocator(), StyleXOptions::default())
 }
 
-fn marker(code: &str) -> EvaluateResultValue {
+fn marker(code: &str) -> EvaluateResultValue<'static> {
   EvaluateResultValue::Expr(expr(code))
 }
 

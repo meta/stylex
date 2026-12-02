@@ -22,8 +22,8 @@ mod transformer_refusals {
   // goes through the value boundary first.
 
   fn stylex_keyframes(
-    value: &EvaluateResultValue,
-    state: &mut StateManager,
+    value: &EvaluateResultValue<'static>,
+    state: &mut StateManager<'static>,
   ) -> (String, InjectableStyleKind) {
     let mut host = AstHost::without_functions(state);
     let node = folded_object(value, &mut host);
@@ -31,8 +31,8 @@ mod transformer_refusals {
   }
 
   fn stylex_position_try(
-    value: &EvaluateResultValue,
-    state: &mut StateManager,
+    value: &EvaluateResultValue<'static>,
+    state: &mut StateManager<'static>,
   ) -> (String, InjectableStyleKind) {
     let mut host = AstHost::without_functions(state);
     let node = folded_object(value, &mut host);
@@ -40,8 +40,8 @@ mod transformer_refusals {
   }
 
   fn stylex_view_transition_class(
-    value: &EvaluateResultValue,
-    state: &mut StateManager,
+    value: &EvaluateResultValue<'static>,
+    state: &mut StateManager<'static>,
   ) -> (String, InjectableStyleKind) {
     let mut host = AstHost::without_functions(state);
     let node = folded_object(value, &mut host);
@@ -49,8 +49,8 @@ mod transformer_refusals {
   }
 
   fn stylex_define_consts(
-    value: &EvaluateResultValue,
-    state: &mut StateManager,
+    value: &EvaluateResultValue<'static>,
+    state: &mut StateManager<'static>,
   ) -> (FlatCompiledStyles, InjectableStylesMap) {
     let mut host = AstHost::without_functions(state);
     let node = folded_object(value, &mut host);
@@ -58,8 +58,8 @@ mod transformer_refusals {
   }
 
   fn stylex_define_consts_nested(
-    value: &EvaluateResultValue,
-    state: &mut StateManager,
+    value: &EvaluateResultValue<'static>,
+    state: &mut StateManager<'static>,
   ) -> (
     IndexMap<String, UnflattenedCompiledStylesValue>,
     InjectableStylesMap,
@@ -70,8 +70,8 @@ mod transformer_refusals {
   }
 
   fn stylex_define_vars(
-    value: &EvaluateResultValue,
-    state: &mut StateManager,
+    value: &EvaluateResultValue<'static>,
+    state: &mut StateManager<'static>,
   ) -> (FlatCompiledStyles, InjectableStylesMap) {
     let mut host = AstHost::without_functions(state);
     let node = folded_object(value, &mut host);
@@ -79,8 +79,8 @@ mod transformer_refusals {
   }
 
   fn stylex_define_vars_nested(
-    value: &EvaluateResultValue,
-    state: &mut StateManager,
+    value: &EvaluateResultValue<'static>,
+    state: &mut StateManager<'static>,
   ) -> (
     IndexMap<String, UnflattenedCompiledStylesValue>,
     InjectableStylesMap,
@@ -91,9 +91,9 @@ mod transformer_refusals {
   }
 
   fn stylex_create_theme(
-    theme_vars: &EvaluateResultValue,
-    overrides: &EvaluateResultValue,
-    state: &mut StateManager,
+    theme_vars: &EvaluateResultValue<'static>,
+    overrides: &EvaluateResultValue<'static>,
+    state: &mut StateManager<'static>,
     typed_variables: &mut InjectableStylesMap,
   ) -> (FlatCompiledStyles, InjectableStylesMap) {
     let mut host = AstHost::without_functions(state);
@@ -108,9 +108,9 @@ mod transformer_refusals {
   }
 
   fn stylex_create_theme_nested(
-    theme_vars: &EvaluateResultValue,
-    overrides: &EvaluateResultValue,
-    state: &mut StateManager,
+    theme_vars: &EvaluateResultValue<'static>,
+    overrides: &EvaluateResultValue<'static>,
+    state: &mut StateManager<'static>,
     typed_variables: &mut InjectableStylesMap,
   ) -> (FlatCompiledStyles, InjectableStylesMap) {
     let mut host = AstHost::without_functions(state);
@@ -124,17 +124,17 @@ mod transformer_refusals {
     )
   }
 
-  fn folded(code: &str) -> EvaluateResultValue {
+  fn folded(code: &str) -> EvaluateResultValue<'static> {
     EvaluateResultValue::Expr(expr(code))
   }
 
   /// No author code folds to this; stands for kinds no producer reads.
-  fn a_kind_no_producer_reads() -> EvaluateResultValue {
+  fn a_kind_no_producer_reads() -> EvaluateResultValue<'static> {
     EvaluateResultValue::Vec(vec![])
   }
 
-  fn state_with_an_export_id() -> StateManager {
-    let mut state = StateManager::default();
+  fn state_with_an_export_id() -> StateManager<'static> {
+    let mut state = StateManager::leaked_default();
     state.export_id = Some("tokens.stylex.js//tokens".to_owned());
     state
   }
@@ -145,19 +145,19 @@ mod transformer_refusals {
     #[test]
     #[should_panic(expected = "The values argument must be a plain object.")]
     fn is_refused_by_keyframes() {
-      stylex_keyframes(&folded("'from'"), &mut StateManager::default());
+      stylex_keyframes(&folded("'from'"), &mut StateManager::leaked_default());
     }
 
     #[test]
     #[should_panic(expected = "The values argument must be a plain object.")]
     fn is_refused_by_position_try() {
-      stylex_position_try(&folded("42"), &mut StateManager::default());
+      stylex_position_try(&folded("42"), &mut StateManager::leaked_default());
     }
 
     #[test]
     #[should_panic(expected = "The values argument must be a plain object.")]
     fn is_refused_by_view_transition_class() {
-      stylex_view_transition_class(&folded("null"), &mut StateManager::default());
+      stylex_view_transition_class(&folded("null"), &mut StateManager::leaked_default());
     }
 
     #[test]
@@ -189,7 +189,7 @@ mod transformer_refusals {
     fn is_refused_by_create() {
       create_set(
         &folded("{ base: { color: 'red' } }"),
-        &mut StateManager::default(),
+        &mut StateManager::leaked_default(),
         &FunctionMap::default(),
       );
     }
@@ -200,7 +200,7 @@ mod transformer_refusals {
       stylex_create_theme(
         &folded("{ __varGroupHash__: 'xtokens' }"),
         &folded("'red'"),
-        &mut StateManager::default(),
+        &mut StateManager::leaked_default(),
         &mut IndexMap::default(),
       );
     }
@@ -211,7 +211,7 @@ mod transformer_refusals {
       stylex_create_theme_nested(
         &folded("{ __varGroupHash__: 'xtokens' }"),
         &folded("'red'"),
-        &mut StateManager::default(),
+        &mut StateManager::leaked_default(),
         &mut IndexMap::default(),
       );
     }
@@ -222,7 +222,7 @@ mod transformer_refusals {
       stylex_create_theme_nested(
         &folded("'tokens'"),
         &folded("{ color: 'red' }"),
-        &mut StateManager::default(),
+        &mut StateManager::leaked_default(),
         &mut IndexMap::default(),
       );
     }
@@ -235,7 +235,7 @@ mod transformer_refusals {
     stylex_create_theme_nested(
       &a_kind_no_producer_reads(),
       &folded("{ color: 'red' }"),
-      &mut StateManager::default(),
+      &mut StateManager::leaked_default(),
       &mut IndexMap::default(),
     );
   }
@@ -247,13 +247,19 @@ mod transformer_refusals {
     #[test]
     #[should_panic(expected = "Export identifier is not set.")]
     fn is_refused_by_define_vars() {
-      stylex_define_vars(&folded("{ color: 'red' }"), &mut StateManager::default());
+      stylex_define_vars(
+        &folded("{ color: 'red' }"),
+        &mut StateManager::leaked_default(),
+      );
     }
 
     #[test]
     #[should_panic(expected = "Export identifier is not set.")]
     fn is_refused_by_define_consts() {
-      stylex_define_consts(&folded("{ color: 'red' }"), &mut StateManager::default());
+      stylex_define_consts(
+        &folded("{ color: 'red' }"),
+        &mut StateManager::leaked_default(),
+      );
     }
   }
 
@@ -263,7 +269,7 @@ mod transformer_refusals {
 
     use stylex_state::theme_ref::ThemeRef;
 
-    fn a_variable_group() -> EvaluateResultValue {
+    fn a_variable_group() -> EvaluateResultValue<'static> {
       EvaluateResultValue::ThemeRef(ThemeRef::new("tokens.stylex.js", "tokens", "x"))
     }
 
@@ -273,7 +279,7 @@ mod transformer_refusals {
       stylex_create_theme(
         &folded("{ __varGroupHash__: 'xtokens', colour: 'var(--xcolour)' }"),
         &folded("{ padding: '4px' }"),
-        &mut StateManager::default(),
+        &mut StateManager::leaked_default(),
         &mut IndexMap::default(),
       );
     }
@@ -284,7 +290,7 @@ mod transformer_refusals {
       stylex_create_theme(
         &folded("{ __varGroupHash__: 'xtokens', colour: { nested: 1 } }"),
         &folded("{ colour: 'red' }"),
-        &mut StateManager::default(),
+        &mut StateManager::leaked_default(),
         &mut IndexMap::default(),
       );
     }
@@ -296,7 +302,7 @@ mod transformer_refusals {
       stylex_create_theme(
         &a_variable_group(),
         &folded("{ toString: 'red' }"),
-        &mut StateManager::default(),
+        &mut StateManager::leaked_default(),
         &mut IndexMap::default(),
       );
     }

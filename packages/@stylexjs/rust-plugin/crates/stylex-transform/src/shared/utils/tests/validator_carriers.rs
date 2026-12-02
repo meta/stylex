@@ -7,15 +7,15 @@ use crate::transform::value_host::{AstHost, materialized_node, theme_vars_input}
 // The validators are called as the transform calls them: the evaluated value is
 // materialized and converted at the value boundary first.
 
-fn assert_valid_keyframes(value: &EvaluateResultValue, state: &mut StateManager) {
+fn assert_valid_keyframes(value: &EvaluateResultValue<'static>, state: &mut StateManager<'static>) {
   let mut host = AstHost::without_functions(state);
   let node = materialized_node(value, &mut host);
   plain::assert_valid_keyframes(node.as_ref(), &mut host);
 }
 
 fn validate_theme_variables(
-  value: &EvaluateResultValue,
-  state: &StateManager,
+  value: &EvaluateResultValue<'static>,
+  state: &StateManager<'static>,
 ) -> (String, ThemeVars) {
   let mut state = state.clone();
   let mut host = AstHost::without_functions(&mut state);
@@ -23,12 +23,12 @@ fn validate_theme_variables(
 }
 use std::rc::Rc;
 use stylex_evaluator::evaluate_result::EvaluateResult;
+use stylex_oxc_ast::ast::{CallExpression, Expression as Expr, ObjectPropertyKind};
 use stylex_state::{
   evaluate_result_value::{EvaluateResultValue, HostedValue},
   state_manager::StateManager,
 };
 use stylex_structures::stylex_env::*;
-use swc_core::ecma::ast::{Expr, PropOrSpread};
 
 struct DataHost;
 impl HostEnv for DataHost {
@@ -90,15 +90,15 @@ impl HostEnv for DataHost {
     panic!("callback must stay typed")
   }
 }
-fn state() -> StateManager {
-  let mut state = StateManager::default();
+fn state() -> StateManager<'static> {
+  let mut state = StateManager::leaked_default();
   state.options.core.host_environment = Some(HostEnvironment {
     host: Rc::new(DataHost),
     env: None,
   });
   state
 }
-fn data(value: HostValue) -> EvaluateResultValue {
+fn data(value: HostValue) -> EvaluateResultValue<'static> {
   EvaluateResultValue::Host(HostedValue {
     value,
     receiver: HostValue::Undefined,
@@ -112,7 +112,7 @@ fn object(entries: Vec<(&str, HostValue)>) -> HostValue {
       .collect(),
   )
 }
-fn evaluated(value: EvaluateResultValue) -> Box<EvaluateResult> {
+fn evaluated(value: EvaluateResultValue<'static>) -> Box<EvaluateResult<'static>> {
   Box::new(EvaluateResult {
     confident: true,
     value: Some(value),
@@ -122,9 +122,9 @@ fn evaluated(value: EvaluateResultValue) -> Box<EvaluateResult> {
     fns: None,
   })
 }
-fn call() -> swc_core::ecma::ast::CallExpr {
+fn call() -> &'static CallExpression<'static> {
   match crate::tests::support::expr("stylex.defineVars({color:'red'})") {
-    Expr::Call(call) => call,
+    Expr::CallExpression(call) => call,
     _ => panic!("fixture call"),
   }
 }
@@ -138,18 +138,21 @@ fn carrier_data_folded_object_preserves_order_and_value_types() {
   ]);
   let result = folded_style_object_lit(
     evaluated(data(value)),
-    &call,
-    &call.args[0].expr,
+    call,
+    call.arguments[0].to_expression(),
     "defineVars",
     &mut state,
   );
-  assert_eq!(result.props.len(), 2);
-  for (property, name) in result.props.iter().zip(["color", "gap"]) {
-    let PropOrSpread::Prop(property) = property else {
+  assert_eq!(result.properties.len(), 2);
+  for (property, name) in result.properties.iter().zip(["color", "gap"]) {
+    let ObjectPropertyKind::ObjectProperty(_) = property else {
       panic!("data field")
     };
     assert_eq!(
-      stylex_ast::ast::convertors::key_value_name(property.as_key_value().unwrap()).as_ref(),
+      stylex_ast::ast::convertors::key_value_name(
+        stylex_ast::ast::views::as_key_value(property).unwrap()
+      )
+      .as_ref(),
       name
     );
   }
@@ -207,8 +210,8 @@ fn carrier_data_callable_entries_never_render_original_callback_source() {
   let call = call();
   folded_style_object_lit(
     evaluated(value),
-    &call,
-    &call.args[0].expr,
+    call,
+    call.arguments[0].to_expression(),
     "defineVars",
     &mut state(),
   );

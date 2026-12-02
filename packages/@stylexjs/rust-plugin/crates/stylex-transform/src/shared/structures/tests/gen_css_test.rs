@@ -12,8 +12,8 @@ mod converting_pre_rule_to_css {
   use stylex_state::{state_manager::StateManager, types::ClassNameToOriginalPaths};
   use stylex_types::structures::injectable_style::InjectableStyle;
 
-  pub(super) fn get_state() -> StateManager {
-    let mut state_manager = StateManager::default();
+  pub(super) fn get_state() -> StateManager<'static> {
+    let mut state_manager = StateManager::leaked_default();
 
     state_manager.options = state_manager
       .options

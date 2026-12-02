@@ -3,14 +3,16 @@ mod stylex_create {
   use std::rc::Rc;
 
   use indexmap::IndexMap;
-  use stylex_ast::ast::convertors::create_string_expr;
-  use swc_core::ecma::ast::{Expr, ExprOrSpread, KeyValueProp};
+  use stylex_ast::ast::convertors::{create_null_expr, create_string_expr};
+  use stylex_oxc_ast::ast::{Expression as Expr, ObjectProperty, ObjectPropertyKind};
+  use stylex_utils::hash::ExprKey;
 
+  use crate::tests::support::builder;
   use crate::transform::stylex::transform_stylex_atoms::INLINE_NAMESPACE;
   use crate::transform::value_host::testing::create_set;
   use stylex_ast::ast::factories::{
-    create_array_expression, create_key_value_prop, create_key_value_prop_ident,
-    create_nested_object_prop, create_null_lit, create_object_expression,
+    create_array_element, create_array_expression, create_key_value_prop,
+    create_key_value_prop_ident, create_nested_object_prop, create_object_expression,
     create_string_key_value_prop,
   };
   use stylex_constants::constants::common::COMPILED_KEY;
@@ -24,15 +26,38 @@ mod stylex_create {
   use stylex_structures::stylex_state_options::StyleXStateOptions;
   use stylex_types::structures::injectable_style::InjectableStyle;
 
-  fn style_object_factory(args: &[(&str, &[(&str, &str)])]) -> IndexMap<Expr, Vec<KeyValueProp>> {
+  /// The evaluated namespaces `stylex.create` takes: each name with its properties.
+  type StyleObject = IndexMap<ExprKey<'static>, Vec<&'static ObjectProperty<'static>>>;
+
+  /// A namespace name, keyed as the evaluator keys it.
+  fn name_key(expr: Expr<'static>) -> ExprKey<'static> {
+    ExprKey::new(Box::leak(Box::new(expr)))
+  }
+
+  /// The key-value property a factory built, held for the rest of the process.
+  fn kv(prop: ObjectPropertyKind<'static>) -> &'static ObjectProperty<'static> {
+    match prop {
+      ObjectPropertyKind::ObjectProperty(prop) => &**Box::leak(Box::new(prop)),
+      ObjectPropertyKind::SpreadProperty(_) => panic!("a factory built a spread"),
+    }
+  }
+
+  fn style_object_factory(args: &[(&str, &[(&str, &str)])]) -> StyleObject {
+    let b = builder();
     let mut object = IndexMap::new();
 
     for (key, value) in args {
       object.insert(
-        create_string_expr(key),
+        name_key(create_string_expr(&b, key)),
         value
           .iter()
-          .map(|(key, value)| create_key_value_prop_ident(key, create_string_expr(value)))
+          .map(|(key, value)| {
+            kv(create_key_value_prop_ident(
+              &b,
+              key,
+              create_string_expr(&b, value),
+            ))
+          })
           .collect(),
       );
     }
@@ -42,26 +67,27 @@ mod stylex_create {
 
   type StyleNestedObjectFactoryArgs<'a> = [(&'a str, &'a [(&'a str, &'a [(&'a str, &'a str)])])];
 
-  fn style_nested_object_factory(
-    args: &StyleNestedObjectFactoryArgs,
-  ) -> IndexMap<Expr, Vec<KeyValueProp>> {
+  fn style_nested_object_factory(args: &StyleNestedObjectFactoryArgs) -> StyleObject {
+    let b = builder();
     let mut object = IndexMap::new();
 
     for (key, value) in args {
       object.insert(
-        create_string_expr(key),
+        name_key(create_string_expr(&b, key)),
         value
           .iter()
           .map(|(key, value)| {
-            create_key_value_prop_ident(
+            kv(create_key_value_prop_ident(
+              &b,
               key,
               create_object_expression(
+                &b,
                 value
                   .iter()
-                  .map(|(key, value)| create_string_key_value_prop(key, value))
+                  .map(|(key, value)| create_string_key_value_prop(&b, key, value))
                   .collect(),
               ),
-            )
+            ))
           })
           .collect(),
       );
@@ -79,7 +105,6 @@ mod stylex_create {
     One(&'a str),
     Two(&'a [(&'a str, &'a StringOrNull<'a>)]),
     Three(&'a [(&'a str, &'a [(&'a str, &'a str)])]),
-    // Four(&'a [(&'a str, &'a [(&'a str, &'a [(&'a str, &'a str)])])]),
   }
 
   type StyleMultipleDepthNestedObjectFactoryArgs<'a> = [(
@@ -89,76 +114,60 @@ mod stylex_create {
 
   fn style_multiple_depth_nested_object_factory(
     args: &StyleMultipleDepthNestedObjectFactoryArgs,
-  ) -> IndexMap<Expr, Vec<KeyValueProp>> {
+  ) -> StyleObject {
+    let b = builder();
+    let b = &b;
     let mut object = IndexMap::new();
 
     for (key, value) in args {
       object.insert(
-        create_string_expr(key),
+        name_key(create_string_expr(b, key)),
         value
           .iter()
           .map(|(key, value)| {
-            create_key_value_prop_ident(
+            kv(create_key_value_prop_ident(
+              b,
               key,
               create_object_expression(
+                b,
                 value
                   .iter()
                   .map(|(key, values)| match values {
-                    DepthProps::One(strng) => create_string_key_value_prop(key, strng),
+                    DepthProps::One(strng) => create_string_key_value_prop(b, key, strng),
                     DepthProps::Two(arr) => create_nested_object_prop(
+                      b,
                       key,
                       arr
                         .iter()
                         .map(|(key, value)| match value {
-                          StringOrNull::String(strng) => create_string_key_value_prop(key, strng),
-                          StringOrNull::Null => {
-                            create_key_value_prop(key, Expr::Lit(create_null_lit()))
+                          StringOrNull::String(strng) => {
+                            create_string_key_value_prop(b, key, strng)
                           },
+                          StringOrNull::Null => create_key_value_prop(b, key, create_null_expr(b)),
                         })
                         .collect(),
                     ),
                     DepthProps::Three(arr) => create_nested_object_prop(
+                      b,
                       key,
                       arr
                         .iter()
                         .map(|(key, values)| {
                           create_nested_object_prop(
+                            b,
                             key,
                             values
                               .iter()
-                              .map(|(key, value)| create_string_key_value_prop(key, value))
+                              .map(|(key, value)| create_string_key_value_prop(b, key, value))
                               .collect(),
                           )
                         })
                         .collect(),
                     ),
-                    // DepthProps::Four(arr) => create_nested_object_prop(
-                    //   key,
-                    //   arr
-                    //     .iter()
-                    //     .map(|(key, values)| {
-                    //       create_nested_object_prop(
-                    //         key,
-                    //         values
-                    //           .iter()
-                    //           .map(|(key, values)| {
-                    //             create_nested_object_prop(
-                    //               key,
-                    //               values
-                    //                 .iter()
-                    //                 .map(|(key, value)| create_string_key_value_prop(key, value))
-                    //                 .collect(),
-                    //             )
-                    //           })
-                    //           .collect(),
-                    //       )
-                    //     })
-                    //     .collect(),
-                    // ),
                   })
                   .collect(),
               ),
-            )
+            ))
           })
           .collect(),
       );
@@ -168,28 +177,26 @@ mod stylex_create {
   }
 
   type StyleArrayObjectFactoryArgs<'a> = [(&'a str, &'a [(&'a str, &'a [&'a str])])];
-  fn style_array_object_factory(
-    args: &StyleArrayObjectFactoryArgs,
-  ) -> IndexMap<Expr, Vec<KeyValueProp>> {
+  fn style_array_object_factory(args: &StyleArrayObjectFactoryArgs) -> StyleObject {
+    let b = builder();
     let mut object = IndexMap::new();
 
     for (key, value) in args {
       object.insert(
-        create_string_expr(key),
+        name_key(create_string_expr(&b, key)),
         value
           .iter()
           .map(|(key, value)| {
             let elems = value
               .iter()
-              .map(|arg| {
-                Some(ExprOrSpread {
-                  spread: None,
-                  expr: Box::new(create_string_expr(arg)),
-                })
-              })
-              .collect::<Vec<Option<ExprOrSpread>>>();
+              .map(|arg| create_array_element(create_string_expr(&b, arg)))
+              .collect();
 
-            create_key_value_prop_ident(key, create_array_expression(elems))
+            kv(create_key_value_prop_ident(
+              &b,
+              key,
+              create_array_expression(&b, elems),
+            ))
           })
           .collect(),
       );
@@ -263,11 +270,15 @@ mod stylex_create {
   }
 
   fn stylex_create(
-    style_object: IndexMap<Expr, Vec<KeyValueProp>>,
+    style_object: StyleObject,
   ) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
     create_set(
       &EvaluateResultValue::Map(style_object),
-      &mut StateManager::for_test(None, StyleXStateOptions::default().with_debug(true)),
+      &mut StateManager::for_test(
+        crate::tests::support::allocator(),
+        None,
+        StyleXStateOptions::default().with_debug(true),
+      ),
       &FunctionMap::default(),
     )
   }
@@ -1000,12 +1011,16 @@ mod stylex_create {
       ],
     )]);
 
-    let def = object.get_mut(&create_string_expr("default")).unwrap();
+    let b = builder();
+    let def = object
+      .get_mut(&name_key(create_string_expr(&b, "default")))
+      .unwrap();
 
-    def.push(create_key_value_prop_ident(
+    def.push(kv(create_key_value_prop_ident(
+      &b,
       "backgroundColor",
-      create_string_expr("red"),
-    ));
+      create_string_expr(&b, "red"),
+    )));
 
     let (resolved_namespaces, injected_styles, class_paths_in_namespace) = stylex_create(object);
 
@@ -1069,14 +1084,16 @@ mod stylex_create {
   #[test]
   #[should_panic(expected = "Expected a string value but received a non-string expression.")]
   fn refuses_a_namespace_name_that_spells_no_text() {
+    let b = builder();
     let mut object = IndexMap::new();
 
     object.insert(
-      create_object_expression(vec![]),
-      vec![create_key_value_prop_ident(
+      name_key(create_object_expression(&b, vec![])),
+      vec![kv(create_key_value_prop_ident(
+        &b,
         "color",
-        create_string_expr("red"),
-      )],
+        create_string_expr(&b, "red"),
+      ))],
     );
 
     stylex_create(object);
@@ -1085,14 +1102,16 @@ mod stylex_create {
   /// A merge below the namespace can still take the valueless property away.
   #[test]
   fn names_a_property_that_declares_nothing_and_injects_no_rule() {
+    let b = builder();
     let mut object = IndexMap::new();
 
     object.insert(
-      create_string_expr("default"),
-      vec![create_key_value_prop_ident(
+      name_key(create_string_expr(&b, "default")),
+      vec![kv(create_key_value_prop_ident(
+        &b,
         "color",
-        Expr::Lit(create_null_lit()),
-      )],
+        create_null_expr(&b),
+      ))],
     );
 
     let (resolved_namespaces, injected_styles, class_paths_in_namespace) = stylex_create(object);
@@ -1117,17 +1136,22 @@ mod stylex_create {
   /// A conditional set that declares nothing compiles to no class name.
   #[test]
   fn names_a_set_of_rules_that_all_declare_nothing() {
+    let b = builder();
     let mut object = IndexMap::new();
 
     object.insert(
-      create_string_expr("default"),
-      vec![create_key_value_prop_ident(
+      name_key(create_string_expr(&b, "default")),
+      vec![kv(create_key_value_prop_ident(
+        &b,
         "color",
-        create_object_expression(vec![
-          create_key_value_prop("default", Expr::Lit(create_null_lit())),
-          create_key_value_prop(":hover", Expr::Lit(create_null_lit())),
-        ]),
-      )],
+        create_object_expression(
+          &b,
+          vec![
+            create_key_value_prop(&b, "default", create_null_expr(&b)),
+            create_key_value_prop(&b, ":hover", create_null_expr(&b)),
+          ],
+        ),
+      ))],
     );
 
     let (resolved_namespaces, injected_styles, _) = stylex_create(object);

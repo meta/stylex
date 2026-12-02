@@ -314,7 +314,7 @@ fn or_refuse_handled_template<'b, 'a>(tpl: Option<&'b Tpl<'a>>) -> &'b Tpl<'a> {
   }
 }
 
-/// Test entry points that run the plain transformers on SWC-built values, the
+/// Test entry points that run the plain transformers on AST-built values, the
 /// way the transform calls them.
 #[cfg(test)]
 pub(crate) mod testing {
@@ -326,7 +326,7 @@ pub(crate) mod testing {
   };
 
   use indexmap::IndexMap;
-  use swc_core::ecma::ast::KeyValueProp;
+  use stylex_oxc_ast::ast::ObjectProperty as KeyValueProp;
 
   use super::{AstHost, create_namespaces};
   use crate::shared::{
@@ -335,10 +335,10 @@ pub(crate) mod testing {
   };
 
   /// `flatten_raw_style_object` on evaluated properties.
-  pub(crate) fn flatten(
-    style: &[KeyValueProp],
-    state: &mut StateManager,
-    functions: &FunctionMap,
+  pub(crate) fn flatten<'a>(
+    style: &[&'a KeyValueProp<'a>],
+    state: &mut StateManager<'a>,
+    functions: &FunctionMap<'a>,
   ) -> IndexMap<String, PreRules> {
     let mut host = AstHost::new(state, functions);
     let style = host.key_values(style);
@@ -346,10 +346,10 @@ pub(crate) mod testing {
   }
 
   /// `stylex_create_set` on an evaluated namespace map.
-  pub(crate) fn create_set(
-    value: &EvaluateResultValue,
-    state: &mut StateManager,
-    functions: &FunctionMap,
+  pub(crate) fn create_set<'a>(
+    value: &EvaluateResultValue<'a>,
+    state: &mut StateManager<'a>,
+    functions: &FunctionMap<'a>,
   ) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
     let mut host = AstHost::new(state, functions);
     let namespaces = create_namespaces(value, &mut host);

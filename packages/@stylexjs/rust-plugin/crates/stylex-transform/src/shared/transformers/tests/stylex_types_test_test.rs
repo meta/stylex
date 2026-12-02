@@ -1,25 +1,34 @@
 #[cfg(test)]
 mod class_methods {
 
-  use swc_core::ecma::ast::Expr;
+  use stylex_oxc_ast::{
+    AstBuilder, ast::Expression as Expr, print::expression_text, span::ContentEq,
+  };
 
   use crate::shared::transformers::stylex_types::FN_MAP;
+  use crate::tests::support::builder;
   use stylex_ast::ast::factories::{create_object_expression, create_string_key_value_prop};
   use stylex_enums::value_with_default::ValueWithDefault;
 
   fn assert_type_factory(syntax: &str, value: ValueWithDefault, expected_value: &str) {
     let angle = FN_MAP.get(syntax).unwrap();
+    let b = builder();
 
-    let result: Expr = angle(value).into();
+    let result: Expr = angle(value).to_expr(&b);
+    let expected = type_factory(&b, syntax, expected_value);
 
-    assert_eq!(result, type_factory(syntax, expected_value));
+    assert_eq!(expression_text(&result), expression_text(&expected));
+    assert!(result.content_eq(&expected));
   }
 
-  fn type_factory(syntax: &str, value: &str) -> Expr {
-    create_object_expression(vec![
-      create_string_key_value_prop("syntax", format!("<{}>", syntax).as_str()),
-      create_string_key_value_prop("value", value),
-    ])
+  fn type_factory<'a>(b: &AstBuilder<'a>, syntax: &str, value: &str) -> Expr<'a> {
+    create_object_expression(
+      b,
+      vec![
+        create_string_key_value_prop(b, "syntax", format!("<{}>", syntax).as_str()),
+        create_string_key_value_prop(b, "value", value),
+      ],
+    )
   }
 
   #[test]

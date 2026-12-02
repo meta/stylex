@@ -1,67 +1,59 @@
-//! Parses source text into the SWC AST nodes this crate's unit tests take.
+//! Parses source text into the oxc AST nodes this crate's unit tests take.
+//!
+//! Every fixture lives in a leaked arena, so its nodes are `'static` and can be
+//! handed around like owned values.
 
-use std::sync::Arc;
-
-use swc_core::{
-  common::{FileName, SourceMap, input::StringInput},
-  ecma::{
-    ast::{Expr, Module, ModuleItem, ObjectLit, Stmt},
-    parser::{EsSyntax, Parser, Syntax, lexer::Lexer},
-  },
+use stylex_oxc_ast::{
+  AstBuilder,
+  allocator::Allocator,
+  ast::{Expression, ObjectExpression, Program},
+  testing::{es_jsx, parse_expr, parse_program, test_allocator},
 };
 
-/// The module `code` spells. Panics when the text does not parse.
-pub(crate) fn module(code: &str) -> Module {
-  module_in(code, Syntax::Es(EsSyntax::default()))
+/// The arena fixtures are parsed into: one leaked arena per call.
+pub(crate) fn allocator() -> &'static Allocator {
+  test_allocator()
 }
 
-fn module_in(code: &str, syntax: Syntax) -> Module {
-  let source_map = SourceMap::default();
-  let source_file = source_map.new_source_file(
-    Arc::new(FileName::Custom("unit_test_fixture.js".to_owned())),
-    code.to_owned(),
-  );
-
-  let lexer = Lexer::new(
-    syntax,
-    Default::default(),
-    StringInput::from(&*source_file),
-    None,
-  );
-
-  match Parser::new_from(lexer).parse_module() {
-    Ok(parsed) => parsed,
-    Err(error) => panic!("the fixture {code} does not parse: {error:?}"),
-  }
+/// A builder over a fresh leaked arena.
+pub(crate) fn builder() -> AstBuilder<'static> {
+  AstBuilder::new(test_allocator())
 }
 
-/// The expression `code` spells, parsed inside parentheses so `{` starts an object.
-pub(crate) fn expr(code: &str) -> Expr {
-  expr_of(module(&format!("({code});")), code)
+/// The module `code` spells, with no binding contexts. Panics when the text
+/// does not parse.
+pub(crate) fn module(code: &str) -> Program<'static> {
+  parse_program(code, es_jsx())
+}
+
+/// The expression `code` spells, leaked so readers can hold it for the
+/// arena's life. `{` starts an object; parentheses the text writes are kept.
+pub(crate) fn expr(code: &str) -> &'static Expression<'static> {
+  Box::leak(Box::new(parse_expr(code)))
 }
 
 /// The folded value an evaluated expression stands for, converted as the transform converts it.
 pub(crate) fn value(code: &str) -> stylex_values::Node {
-  stylex_ast::ast::values::Numbering::default().node(&expr(code))
+  stylex_ast::ast::values::Numbering::default().node(expr(code))
 }
 
-fn expr_of(module: Module, code: &str) -> Expr {
-  let body = module.body;
-
-  let statement = match body.into_iter().next() {
-    Some(ModuleItem::Stmt(Stmt::Expr(statement))) => *statement.expr,
-    other => panic!("the fixture {code} is not one expression: {other:?}"),
-  };
-
-  match statement {
-    Expr::Paren(paren) => *paren.expr,
-    other => other,
-  }
-}
-
-pub(crate) fn object(code: &str) -> ObjectLit {
+/// The object literal `code` spells.
+pub(crate) fn object(code: &str) -> &'static ObjectExpression<'static> {
   match expr(code) {
-    Expr::Object(object) => object,
+    Expression::ObjectExpression(object) => object,
     other => panic!("the fixture {code} is not an object literal: {other:?}"),
   }
+}
+
+/// The key-value properties of the object literal `code`, in order. Panics on
+/// anything else (spreads, shorthands, methods).
+pub(crate) fn key_values(code: &str) -> Vec<&'static stylex_oxc_ast::ast::ObjectProperty<'static>> {
+  object(code)
+    .properties
+    .iter()
+    .map(|prop| match stylex_ast::ast::views::as_key_value(prop) {
+      Some(key_value) => key_value,
+      None => panic!("the fixture {code} holds a property that is not a key-value pair"),
+    })
+    .collect()
 }
