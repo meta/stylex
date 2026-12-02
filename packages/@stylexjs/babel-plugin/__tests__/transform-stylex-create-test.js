@@ -109,6 +109,33 @@ describe('@stylexjs/babel-plugin', () => {
         `);
       });
 
+      test('text-wrap shorthand and longhands', () => {
+        const { code, metadata } = transform(`
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            shorthand: {
+              textWrap: 'balance',
+            },
+            longhands: {
+              textWrapMode: 'nowrap',
+              textWrapStyle: 'pretty',
+            }
+          });
+        `);
+        const rules = metadata.stylex.map(([, rule, priority]) => [
+          rule.ltr,
+          priority,
+        ]);
+        expect(rules).toEqual(
+          expect.arrayContaining([
+            [expect.stringContaining('{text-wrap:balance}'), 2000],
+            [expect.stringContaining('{text-wrap-mode:nowrap}'), 3000],
+            [expect.stringContaining('{text-wrap-style:pretty}'), 3000],
+          ]),
+        );
+        expect(code.match(/: null/g)).toHaveLength(2);
+      });
+
       test('stylex.env resolves compile-time constants', () => {
         const { code, metadata } = transform(
           `
