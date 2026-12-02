@@ -19,7 +19,7 @@ mod convert_style_to_class_name {
       &mut [],
       &mut [],
       &mut [],
-      &mut StateManager::default(),
+      &mut StateManager::leaked_default(),
     )
     .map(|(_, _, rule)| extract_body(rule.ltr))
   }

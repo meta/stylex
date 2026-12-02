@@ -1,27 +1,31 @@
 //! Flattening one authored style object into the rules it stands for.
 
 use indexmap::IndexMap;
+use stylex_ast::ast::views::as_key_value;
+use stylex_oxc_ast::ast::{ObjectProperty, Statement};
 use stylex_state::{functions::FunctionMap, state_manager::StateManager};
-use swc_core::ecma::ast::{KeyValueProp, ModuleItem, Stmt};
 
 use super::{PreRules, flatten_raw_style_object_logic};
 use crate::tests::support::{module, object};
 use crate::transform::value_host::AstHost;
 
-fn pairs(code: &str) -> Vec<KeyValueProp> {
+fn pairs(code: &str) -> Vec<&'static ObjectProperty<'static>> {
   object(code)
-    .props
-    .into_iter()
-    .filter_map(|prop| prop.prop().and_then(|prop| prop.key_value()))
+    .properties
+    .iter()
+    .filter_map(as_key_value)
     .collect()
 }
 
 /// The rules the object `code` flattens to, in the order it wrote them.
 fn flatten(code: &str) -> IndexMap<String, PreRules> {
-  flatten_in(code, &mut StateManager::default())
+  flatten_in(code, &mut StateManager::leaked_default())
 }
 
-fn flatten_in(code: &str, traversal_state: &mut StateManager) -> IndexMap<String, PreRules> {
+fn flatten_in(
+  code: &str,
+  traversal_state: &mut StateManager<'static>,
+) -> IndexMap<String, PreRules> {
   let pairs = pairs(code);
   let functions = FunctionMap::default();
   let mut host = AstHost::new(traversal_state, &functions);
@@ -29,12 +33,12 @@ fn flatten_in(code: &str, traversal_state: &mut StateManager) -> IndexMap<String
   flatten_raw_style_object_logic(&style, &mut vec![], &mut host)
 }
 
-fn state_declaring(code: &str) -> StateManager {
-  let mut state = StateManager::default();
+fn state_declaring(code: &str) -> StateManager<'static> {
+  let mut state = StateManager::leaked_default();
 
-  for item in module(code).body {
-    if let ModuleItem::Stmt(Stmt::Decl(swc_core::ecma::ast::Decl::Var(declaration))) = item {
-      for declarator in declaration.decls {
+  for item in &module(code).body {
+    if let Statement::VariableDeclaration(declaration) = item {
+      for declarator in &declaration.declarations {
         state.push_declaration(declarator);
       }
     }

@@ -74,10 +74,10 @@ pub(crate) fn inline_unwritable(property: &str) -> FlatCompiledStyles {
   )
 }
 
-pub(crate) fn style_of(properties: &[(&str, &str)]) -> ResolvedArg {
+pub(crate) fn style_of(properties: &[(&str, &str)]) -> ResolvedArg<'static> {
   ResolvedArg::style_object(StyleObject::style(compiled(properties)))
 }
 
-pub(crate) fn styles(styles: FlatCompiledStyles) -> ResolvedArg {
+pub(crate) fn styles(styles: FlatCompiledStyles) -> ResolvedArg<'static> {
   ResolvedArg::style_object(StyleObject::style(styles))
 }

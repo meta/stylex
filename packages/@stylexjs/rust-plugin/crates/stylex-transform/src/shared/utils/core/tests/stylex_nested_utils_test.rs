@@ -2,15 +2,16 @@ use std::rc::Rc;
 
 use indexmap::IndexMap;
 use stylex_ast::ast::convertors::convert_lit_to_number;
-use stylex_ast::ast::convertors::get_key_values_from_object;
+use stylex_ast::ast::views::as_key_value;
 use stylex_nested_config::nested::{NestedVarsValue, flatten_nested_vars_config};
+use stylex_oxc_ast::ast::Expression as Expr;
 use stylex_structures::nested::{NestedStringValue, flatten_nested_string_config};
-use swc_core::ecma::ast::{Expr, Lit};
 
 use crate::shared::utils::core::{
   js_to_ast::convert_unflattened_object_to_ast,
   stylex_nested_utils::{UnflattenedCompiledStylesValue, unflatten_object},
 };
+use crate::tests::support::builder;
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles,
 };
@@ -39,24 +40,28 @@ fn lit_string(node: &stylex_values::Node) -> String {
 }
 
 fn lit_number(expr: &Expr) -> f64 {
-  let Some(lit) = expr.as_lit() else {
+  if !expr.is_literal() {
     panic!("expected number literal")
-  };
+  }
 
-  match convert_lit_to_number(lit) {
+  match convert_lit_to_number(expr) {
     Ok(value) => value,
     Err(_) => panic!("expected number literal"),
   }
 }
 
-fn object_prop(expr: &Expr, name: &str) -> Expr {
-  let Some(obj) = expr.as_object() else {
+fn object_prop<'e, 'a>(expr: &'e Expr<'a>, name: &str) -> &'e Expr<'a> {
+  let Expr::ObjectExpression(obj) = expr else {
     panic!("expected object expression")
   };
 
-  for key_value in get_key_values_from_object(obj) {
-    if stylex_ast::ast::convertors::convert_key_value_to_str(&key_value) == name {
-      return key_value.value.as_ref().clone();
+  for key_value in obj
+    .properties
+    .iter()
+    .map(|prop| as_key_value(prop).unwrap_or_else(|| panic!("expected a key-value property")))
+  {
+    if stylex_ast::ast::convertors::convert_key_value_to_str(key_value) == name {
+      return &key_value.value;
     }
   }
 
@@ -85,19 +90,19 @@ fn unflattened_object_converts_back_to_nested_ast() {
     ("nullable", FlatCompiledStylesValue::Null),
   ]));
 
-  let ast = convert_unflattened_object_to_ast(&result);
+  let ast = convert_unflattened_object_to_ast(&builder(), &result);
 
   assert_eq!(
-    lit_number(&object_prop(&object_prop(&ast, "spacing"), "sm")),
+    lit_number(object_prop(object_prop(&ast, "spacing"), "sm")),
     4.0
   );
-  match object_prop(&ast, "enabled").as_lit() {
-    Some(Lit::Bool(value)) => assert!(value.value),
+  match object_prop(&ast, "enabled") {
+    Expr::BooleanLiteral(value) => assert!(value.value),
     _ => panic!("expected bool literal"),
   }
   assert!(matches!(
-    object_prop(&ast, "nullable").as_lit(),
-    Some(Lit::Null(_))
+    object_prop(&ast, "nullable"),
+    Expr::NullLiteral(_)
   ));
 }
 

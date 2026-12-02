@@ -24,10 +24,13 @@ fn current_unnamed_source_short_filename_uses_cwd_package_context() {
   let child = fixture.0.join("inner");
   std::fs::create_dir(&child).unwrap();
   std::fs::write(child.join("package.json"), "{\"name\":\"inner-package\"}").unwrap();
-  let mut state = stylex_state::state_manager::StateManager::new(Default::default());
+  let mut state = stylex_state::state_manager::StateManager::new(
+    crate::tests::support::allocator(),
+    Default::default(),
+  );
   state.set_plugin_pass(stylex_structures::plugin_pass::PluginPass {
     cwd: Some(child),
-    filename: swc_core::common::FileName::Custom(String::new()),
+    filename: stylex_oxc_ast::FileName::Custom(String::new()),
   });
   assert_eq!(
     super::create_short_filename("", &state, &mut rustc_hash::FxHashMap::default()),
@@ -75,7 +78,7 @@ mod short_filenames {
       }
     }
     let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
     state.options.core.debug_file_namer = Some(std::rc::Rc::new(Namer(calls.clone())));
     let mut values = IndexMap::new();
     let mut seen = FxHashMap::default();
@@ -107,7 +110,7 @@ mod short_filenames {
         Ok(String::new())
       }
     }
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
     state.options.core.debug_file_namer = Some(std::rc::Rc::new(Namer));
     let mut values = IndexMap::new();
     insert_compiled_entry(
@@ -136,7 +139,7 @@ mod short_filenames {
       }
     }
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
     state.options.core.debug_file_namer = Some(std::rc::Rc::new(Namer(calls.clone())));
     let mut values = IndexMap::new();
     let mut seen = FxHashMap::default();
@@ -175,69 +178,60 @@ mod short_filenames {
         Err("original debug callback error".to_owned())
       }
     }
-    swc_core::common::GLOBALS.set(&swc_core::common::Globals::default(), || {
-      use swc_core::common::{FileName, Mark, SourceMap, input::StringInput};
-      use swc_core::ecma::{
-        ast::{Pass, Program},
-        parser::{EsSyntax, Parser, Syntax, lexer::Lexer},
-        transforms::base::resolver,
+    {
+      use stylex_oxc_ast::{
+        FileName, SourceFile,
+        testing::{bind, es_jsx, parse_program_in},
       };
-      let source_map = SourceMap::default();
+      const SOURCE: &str = "import * as stylex from '@stylexjs/stylex';const styles=stylex.create({a:{color:'red'},b:{color:'blue'}});use(styles);";
+      let allocator = crate::tests::support::allocator();
       let filename = FileName::Real("/absolute/Foo.tsx".into());
-      let file = source_map.new_source_file(
-        std::sync::Arc::new(filename.clone()),
-        "import * as stylex from '@stylexjs/stylex';const styles=stylex.create({a:{color:'red'},b:{color:'blue'}});use(styles);"
-          .to_owned(),
-      );
-      let lexer = Lexer::new(
-        Syntax::Es(EsSyntax::default()),
-        Default::default(),
-        StringInput::from(&*file),
-        None,
-      );
-      let mut module = Parser::new_from(lexer)
-        .parse_module()
-        .expect("valid two-namespace fixture");
-      let mut program = Program::Module(module);
-      resolver(Mark::new(), Mark::new(), true).process(&mut program);
-      module = match program {
-        Program::Module(module) => module,
-        _ => unreachable!(),
-      };
+      let file = SourceFile::new(filename.clone(), SOURCE);
+      let mut program = parse_program_in(allocator, SOURCE, es_jsx());
+      bind(&program);
       let calls = std::rc::Rc::new(std::cell::Cell::new(0));
-      let comments = swc_core::common::comments::SingleThreadedComments::default();
       let mut options = stylex_structures::stylex_options::StyleXOptionsParams {
         dev: Some(true),
         ..Default::default()
       };
       let pass = stylex_structures::plugin_pass::PluginPass::default().with_filename(filename);
-      let mut transform = crate::StyleXTransform::new(&comments, pass, &mut options);
+      let mut transform = crate::StyleXTransform::new(allocator, pass, &mut options);
       transform.state.set_input_source_file(file);
       transform.state.options.core.debug_file_namer =
         Some(std::rc::Rc::new(ThrowingNamer(calls.clone())));
       let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
       let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        swc_core::ecma::visit::VisitMutWith::visit_mut_with(&mut module, &mut transform);
+        transform.transform_program(&mut program);
       }));
-      assert!(outcome.is_err(), "a throwing debug callback must abort the transform");
-      assert_eq!(calls.get(), 1, "the second namespace must never invoke the callback");
+      assert!(
+        outcome.is_err(),
+        "a throwing debug callback must abort the transform"
+      );
+      assert_eq!(
+        calls.get(),
+        1,
+        "the second namespace must never invoke the callback"
+      );
       let error = outcome.unwrap_err();
       let message = error
         .downcast_ref::<String>()
         .map(String::as_str)
         .or_else(|| error.downcast_ref::<&str>().copied())
         .unwrap_or("");
-      assert!(message.contains("original debug callback error"), "{message}");
-    });
+      assert!(
+        message.contains("original debug callback error"),
+        "{message}"
+      );
+    }
   }
 
-  fn short_filename_of(path: &str, state: &StateManager) -> String {
+  fn short_filename_of(path: &str, state: &StateManager<'static>) -> String {
     create_short_filename(path, state, &mut FxHashMap::default())
   }
 
   #[test]
   fn names_a_file_after_the_package_it_came_from() {
-    let state = StateManager::default();
+    let state = StateManager::leaked_default();
 
     assert_eq!(
       short_filename_of("/somewhere/node_modules/@acme/ui/src/Card.tsx", &state),
@@ -282,7 +276,7 @@ mod short_filenames {
 
   #[test]
   fn keeps_the_last_two_parts_of_a_path() {
-    let state = StateManager::default();
+    let state = StateManager::leaked_default();
 
     assert_eq!(get_short_path("/a/b/c/Card.tsx", &state), "c/Card.tsx");
     assert_eq!(get_short_path("Card.tsx", &state), "Card.tsx");
@@ -290,12 +284,13 @@ mod short_filenames {
 
   #[test]
   fn names_a_path_relative_to_the_root_the_project_declares() {
-    let state = StateManager::new(StyleXOptions::default().with_unstable_module_resolution(
-      CheckModuleResolution::CommonJs {
+    let state = StateManager::new(
+      crate::tests::support::allocator(),
+      StyleXOptions::default().with_unstable_module_resolution(CheckModuleResolution::CommonJs {
         root_dir: Some("/project".to_owned()),
         theme_file_extension: None,
-      },
-    ));
+      }),
+    );
 
     assert_eq!(
       get_short_path("/project/src/components/Card.tsx", &state),
@@ -312,12 +307,13 @@ mod short_filenames {
   /// A haste name is unique across the whole project.
   #[test]
   fn names_a_haste_file_by_itself() {
-    let state = StateManager::new(StyleXOptions::default().with_unstable_module_resolution(
-      CheckModuleResolution::Haste {
+    let state = StateManager::new(
+      crate::tests::support::allocator(),
+      StyleXOptions::default().with_unstable_module_resolution(CheckModuleResolution::Haste {
         root_dir: None,
         theme_file_extension: None,
-      },
-    ));
+      }),
+    );
 
     assert_eq!(
       short_filename_of("/somewhere/src/Card.tsx", &state),
@@ -328,7 +324,7 @@ mod short_filenames {
   #[test]
   fn names_the_package_a_file_belongs_to() {
     let root = package_at("stylex_named_package", Some("@acme/ui"));
-    let state = StateManager::default();
+    let state = StateManager::leaked_default();
 
     assert_eq!(
       short_filename_of(&format!("{root}/src/Card.tsx"), &state),
@@ -340,7 +336,7 @@ mod short_filenames {
   #[test]
   fn names_a_package_that_has_no_name_as_babel_does() {
     let root = package_at("stylex_unnamed_package", None);
-    let state = StateManager::default();
+    let state = StateManager::leaked_default();
 
     assert_eq!(
       short_filename_of(&format!("{root}/src/Card.tsx"), &state),
@@ -352,10 +348,10 @@ mod short_filenames {
   #[test]
   fn names_no_package_for_a_file_of_the_package_it_runs_in() {
     let root = package_at("stylex_same_package_context", Some("fixture"));
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
     state.set_plugin_pass(stylex_structures::plugin_pass::PluginPass {
       cwd: Some(PathBuf::from(&root).join("src")),
-      filename: swc_core::common::FileName::Custom(String::new()),
+      filename: stylex_oxc_ast::FileName::Custom(String::new()),
     });
     assert_eq!(
       short_filename_of(&format!("{root}/src/Card.tsx"), &state),
@@ -383,7 +379,7 @@ mod short_filenames {
 
   #[test]
   fn shortens_a_path_that_belongs_to_no_package() {
-    let state = StateManager::default();
+    let state = StateManager::leaked_default();
 
     assert_eq!(
       short_filename_of("/elsewhere/src/Card.tsx", &state),
@@ -394,7 +390,7 @@ mod short_filenames {
   #[test]
   fn names_a_file_of_a_working_directory_that_is_in_no_package() {
     let cwd = directory_in_no_package("stylex_cwd_without_a_package");
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
 
     state.set_plugin_pass(PluginPass::default().with_cwd(cwd.clone()));
 
@@ -413,7 +409,7 @@ mod short_filenames {
       .into_owned()
   }
 
-  fn annotation_of(state: &mut StateManager, line: usize) -> FlatCompiledStylesValue {
+  fn annotation_of(state: &mut StateManager<'static>, line: usize) -> FlatCompiledStylesValue {
     let mut inner_map: IndexMap<String, Rc<FlatCompiledStylesValue>> = IndexMap::new();
 
     insert_compiled_entry(
@@ -430,7 +426,7 @@ mod short_filenames {
 
   #[test]
   fn names_the_file_and_the_line() {
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
 
     assert_eq!(
       annotation_of(&mut state, 12),
@@ -441,7 +437,7 @@ mod short_filenames {
   /// Without a line the entry is the plain unannotated marker.
   #[test]
   fn writes_the_plain_marker_without_a_line() {
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
 
     assert_eq!(
       annotation_of(&mut state, 0),
@@ -452,7 +448,7 @@ mod short_filenames {
   /// The second namespace reuses the cached shortening.
   #[test]
   fn shortens_one_path_once() {
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
 
     let first = annotation_of(&mut state, 1);
     let second = annotation_of(&mut state, 1);
@@ -466,10 +462,10 @@ mod short_filenames {
 
   #[test]
   fn lets_the_project_name_the_file() {
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
 
-    state.options.debug_file_path = Some(JSFunction::new(|_| {
-      create_string_expr("named by the project")
+    state.options.debug_file_path = Some(JSFunction::new(|b, _| {
+      create_string_expr(b, "named by the project")
     }));
 
     assert_eq!(
@@ -480,9 +476,9 @@ mod short_filenames {
 
   #[test]
   fn writes_the_plain_marker_for_a_name_that_spells_nothing() {
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
 
-    state.options.debug_file_path = Some(JSFunction::new(|_| create_string_expr("")));
+    state.options.debug_file_path = Some(JSFunction::new(|b, _| create_string_expr(b, "")));
 
     assert_eq!(
       annotation_of(&mut state, 3),
@@ -498,21 +494,21 @@ mod annotations {
   use log::Level;
   use rustc_hash::FxHashMap;
   use stylex_constants::constants::common::COMPILED_KEY;
+  use stylex_oxc_ast::ast::{CallExpression, Expression as Expr};
   use stylex_state::{
     flat_compiled_styles_value::FlatCompiledStylesValue,
     functions::FunctionMap,
     state_manager::StateManager,
     types::{FlatCompiledStyles, StylesObjectMap},
   };
-  use swc_core::ecma::ast::{CallExpr, Expr};
 
   use super::super::add_source_map_data;
   use crate::tests::capturing_logger::logged_at;
   use crate::tests::support::expr;
 
-  fn call(code: &str) -> CallExpr {
+  fn call(code: &str) -> &'static CallExpression<'static> {
     match expr(code) {
-      Expr::Call(call) => call,
+      Expr::CallExpression(call) => call,
       other => panic!("the fixture {code} is not a call: {other:?}"),
     }
   }
@@ -534,11 +530,19 @@ mod annotations {
     obj
   }
 
+  /// The authored text the state holds does not parse, so no frame is found and the reader
+  /// reports. (The SWC suite got there by running without `GLOBALS`; oxc needs none, and with
+  /// no text at all it would quote a module printed from the call.)
   fn annotate(code: &str, names: &[&str]) -> StylesObjectMap {
+    let mut state = StateManager::leaked_default();
+    state.set_input_source_file(stylex_oxc_ast::SourceFile::new(
+      stylex_oxc_ast::FileName::Anon,
+      "this is ) not a module",
+    ));
     add_source_map_data(
       namespaces(names),
-      &call(code),
-      &mut StateManager::default(),
+      call(code),
+      &mut state,
       &mut FxHashMap::default(),
       &FunctionMap::default(),
     )
@@ -646,6 +650,11 @@ mod over_the_authored_text {
   use rustc_hash::FxHashMap;
   use std::rc::Rc;
   use stylex_constants::constants::common::COMPILED_KEY;
+  use stylex_oxc_ast::{
+    FileName, SourceFile,
+    ast::{CallExpression as CallExpr, Expression as Expr, Statement},
+    testing::{es_jsx, parse_program},
+  };
   use stylex_state::{
     flat_compiled_styles_value::FlatCompiledStylesValue,
     functions::FunctionMap,
@@ -653,11 +662,6 @@ mod over_the_authored_text {
     types::{FlatCompiledStyles, StylesObjectMap},
   };
   use stylex_structures::plugin_pass::PluginPass;
-  use swc_core::common::{
-    FileName, GLOBALS, Globals, SourceMap as SwcSourceMap, input::StringInput,
-  };
-  use swc_core::ecma::ast::{CallExpr, Decl, Expr, ModuleItem, Stmt};
-  use swc_core::ecma::parser::{EsSyntax, Parser, Syntax, lexer::Lexer};
 
   use super::super::add_source_map_data;
   use crate::tests::capturing_logger::logged_at;
@@ -665,26 +669,11 @@ mod over_the_authored_text {
   const CODE: &str = "const styles = create({\n  root: { color: 'red' },\n});\n";
 
   /// One parse, so the call's key spans are positions in the state's source file.
-  fn call_and_state() -> (CallExpr, StateManager) {
-    let source_map = SwcSourceMap::default();
-    let source_file = source_map.new_source_file(
-      Arc::new(FileName::Custom("Card.tsx".to_owned())),
-      CODE.to_owned(),
-    );
+  fn call_and_state() -> (&'static CallExpr<'static>, StateManager<'static>) {
+    let source_file = SourceFile::new(FileName::Custom("Card.tsx".to_owned()), CODE);
+    let module = Box::leak(Box::new(parse_program(CODE, es_jsx())));
 
-    let lexer = Lexer::new(
-      Syntax::Es(EsSyntax::default()),
-      Default::default(),
-      StringInput::from(&*source_file),
-      None,
-    );
-
-    let module = match Parser::new_from(lexer).parse_module() {
-      Ok(module) => module,
-      Err(error) => panic!("the fixture does not parse: {error:?}"),
-    };
-
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
 
     // A real name (an unnamed file shortens to nothing); no directory, so only the line is read.
     state.set_plugin_pass(
@@ -692,11 +681,11 @@ mod over_the_authored_text {
     );
     state.set_input_source_file(source_file);
 
-    for item in module.body {
-      if let ModuleItem::Stmt(Stmt::Decl(Decl::Var(declaration))) = item {
-        for declarator in declaration.decls {
-          if let Some(Expr::Call(call)) = declarator.init.as_deref() {
-            return (call.clone(), state);
+    for item in &module.body {
+      if let Statement::VariableDeclaration(declaration) = item {
+        for declarator in &declaration.declarations {
+          if let Some(Expr::CallExpression(call)) = &declarator.init {
+            return (call, state);
           }
         }
       }
@@ -720,18 +709,17 @@ mod over_the_authored_text {
     obj
   }
 
-  /// Runs inside `GLOBALS`, which the code-frame source map needs; without them the reader
-  /// reports instead.
-  fn annotate(state: &mut StateManager, call: &CallExpr) -> FlatCompiledStylesValue {
-    let result = GLOBALS.set(&Globals::default(), || {
-      add_source_map_data(
-        namespace(),
-        call,
-        state,
-        &mut FxHashMap::default(),
-        &FunctionMap::default(),
-      )
-    });
+  fn annotate(
+    state: &mut StateManager<'static>,
+    call: &CallExpr<'static>,
+  ) -> FlatCompiledStylesValue {
+    let result = add_source_map_data(
+      namespace(),
+      call,
+      state,
+      &mut FxHashMap::default(),
+      &FunctionMap::default(),
+    );
 
     match result
       .get("root")
@@ -748,7 +736,7 @@ mod over_the_authored_text {
     let (call, mut state) = call_and_state();
 
     assert_eq!(
-      annotate(&mut state, &call),
+      annotate(&mut state, call),
       FlatCompiledStylesValue::String("src/Card.tsx:2".to_owned())
     );
   }
@@ -762,7 +750,7 @@ mod over_the_authored_text {
       state.set_input_source_file(other_source_file());
 
       assert_eq!(
-        annotate(&mut state, &call),
+        annotate(&mut state, call),
         FlatCompiledStylesValue::Bool(true)
       );
     });
@@ -784,7 +772,7 @@ mod over_the_authored_text {
 
       state.set_input_source_file(other_source_file());
 
-      annotate(&mut state, &call);
+      annotate(&mut state, call);
     });
 
     assert!(
@@ -797,10 +785,10 @@ mod over_the_authored_text {
     );
   }
 
-  fn other_source_file() -> Arc<swc_core::common::SourceFile> {
-    SwcSourceMap::default().new_source_file(
-      Arc::new(FileName::Custom("Other.tsx".to_owned())),
-      "const unrelated = 1;\n".to_owned(),
+  fn other_source_file() -> Arc<SourceFile> {
+    SourceFile::new(
+      FileName::Custom("Other.tsx".to_owned()),
+      "const unrelated = 1;\n",
     )
   }
 }
@@ -808,7 +796,7 @@ mod over_the_authored_text {
 /// Matches Babel's resolved name for the same file (`D:\repo\Comp.js` on Windows).
 #[test]
 fn the_short_path_keeps_the_last_two_segments_for_either_separator() {
-  let state = StateManager::default();
+  let state = StateManager::leaked_default();
   assert_eq!(
     super::get_short_path("/repo/Comp.js", &state),
     "repo/Comp.js"
