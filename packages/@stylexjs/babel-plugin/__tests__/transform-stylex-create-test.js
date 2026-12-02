@@ -110,7 +110,8 @@ describe('@stylexjs/babel-plugin', () => {
       });
 
       test('text-wrap shorthand and longhands', () => {
-        const { code, metadata } = transform(`
+        const { code, metadata } = transform(
+          `
           import * as stylex from '@stylexjs/stylex';
           export const styles = stylex.create({
             shorthand: {
@@ -121,7 +122,9 @@ describe('@stylexjs/babel-plugin', () => {
               textWrapStyle: 'pretty',
             }
           });
-        `);
+        `,
+          { styleResolution: 'application-order', enableMinifiedKeys: false },
+        );
         const rules = metadata.stylex.map(([, rule, priority]) => [
           rule.ltr,
           priority,
@@ -133,7 +136,8 @@ describe('@stylexjs/babel-plugin', () => {
             [expect.stringContaining('{text-wrap-style:pretty}'), 3000],
           ]),
         );
-        expect(code.match(/: null/g)).toHaveLength(2);
+        expect(code).toContain('textWrapMode: null');
+        expect(code).toContain('textWrapStyle: null');
       });
 
       test('white-space and conditional text-wrap share a priority group', () => {
@@ -175,18 +179,8 @@ describe('@stylexjs/babel-plugin', () => {
       });
 
       test('white-space resets its longhands in application order', () => {
-        const keyFor = (style) => {
-          const { code } = transform(`
-            import * as stylex from '@stylexjs/stylex';
-            export const styles = stylex.create({ root: ${style} });
-          `);
-          return code.match(/(\w+): "x/)[1];
-        };
-        const modeKey = keyFor(`{ textWrapMode: 'nowrap' }`);
-        const collapseKey = keyFor(`{ whiteSpaceCollapse: 'preserve' }`);
-        const styleKey = keyFor(`{ textWrapStyle: 'balance' }`);
-
-        const { code, metadata } = transform(`
+        const { code, metadata } = transform(
+          `
           import * as stylex from '@stylexjs/stylex';
           export const styles = stylex.create({
             root: {
@@ -196,16 +190,18 @@ describe('@stylexjs/babel-plugin', () => {
               },
             }
           });
-        `);
+        `,
+          { styleResolution: 'application-order', enableMinifiedKeys: false },
+        );
         const rules = metadata.stylex.map(([, rule]) => rule.ltr);
         expect(rules).toEqual(
           expect.arrayContaining([
             expect.stringContaining('{white-space:normal}'),
           ]),
         );
-        expect(code).toContain(`${modeKey}: null`);
-        expect(code).toContain(`${collapseKey}: null`);
-        expect(code).not.toContain(`${styleKey}: null`);
+        expect(code).toContain('textWrapMode: null');
+        expect(code).toContain('whiteSpaceCollapse: null');
+        expect(code).not.toContain('textWrapStyle: null');
       });
 
       test('stylex.env resolves compile-time constants', () => {
