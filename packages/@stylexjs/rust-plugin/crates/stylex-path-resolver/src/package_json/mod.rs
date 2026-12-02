@@ -73,6 +73,71 @@ pub fn get_package_json(
   }
 }
 
+/// Process-wide memo of package names, keyed by `package.json` path and
+/// checked against the file's modification time and length on every use, so
+/// an edited file is read again. Bounded: cleared when it grows past
+/// `NAME_CACHE_CAP` entries.
+mod name_cache {
+  use rustc_hash::FxHashMap;
+  use std::path::{Path, PathBuf};
+  use std::sync::Mutex;
+  use std::time::SystemTime;
+
+  const NAME_CACHE_CAP: usize = 4096;
+  type Stamp = (Option<SystemTime>, u64);
+  static CACHE: Mutex<Option<FxHashMap<PathBuf, (Stamp, Option<String>)>>> = Mutex::new(None);
+
+  pub(super) fn stamp(file: &Path) -> Option<Stamp> {
+    let metadata = std::fs::metadata(file).ok()?;
+    Some((metadata.modified().ok(), metadata.len()))
+  }
+
+  pub(super) fn get(file: &Path, stamp: Stamp) -> Option<Option<String>> {
+    let cache = CACHE.lock().ok()?;
+    let (cached, name) = cache.as_ref()?.get(file)?;
+    (*cached == stamp && stamp.0.is_some()).then(|| name.clone())
+  }
+
+  pub(super) fn put(file: &Path, stamp: Stamp, name: Option<String>) {
+    if stamp.0.is_none() {
+      return;
+    }
+    if let Ok(mut cache) = CACHE.lock() {
+      let cache = cache.get_or_insert_with(FxHashMap::default);
+      if cache.len() >= NAME_CACHE_CAP {
+        cache.clear();
+      }
+      cache.insert(file.to_path_buf(), (stamp, name));
+    }
+  }
+}
+
+/// The `name` of the `package.json` closest to `path`, as
+/// `get_package_json(path, ..).0.name`, without parsing the file again while
+/// it is unchanged on disk.
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub fn get_package_json_name(
+  path: &Path,
+  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
+) -> Option<String> {
+  let (package_json_path, _) = get_package_json_path(path);
+  let Some(file) = package_json_path else {
+    return get_package_json(path, package_json_seen).0.name;
+  };
+  if let Some(json) = package_json_seen.get(file.display().to_string().as_str()) {
+    return json.name.clone();
+  }
+  let stamp = name_cache::stamp(&file);
+  if let Some(name) = stamp.and_then(|stamp| name_cache::get(&file, stamp)) {
+    return name;
+  }
+  let name = get_package_json(path, package_json_seen).0.name;
+  if let Some(stamp) = stamp {
+    name_cache::put(&file, stamp, name.clone());
+  }
+  name
+}
+
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub(crate) fn get_package_json_path(path: &Path) -> (Option<PathBuf>, PackageJsonManager) {
   let mut manager = PackageJsonManager::new();

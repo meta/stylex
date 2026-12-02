@@ -6,7 +6,7 @@ use crate::utils::parser::ParsedModule;
 
 #[path = "../source_edits.rs"]
 pub(crate) mod source_edits;
-pub(super) use source_edits::SourcePreservingOutput;
+pub(super) use source_edits::{EmitOptions, SourcePreservingOutput};
 
 /// Output for a module the core cannot change; the caller must prove that.
 pub(super) fn emit_verbatim(
@@ -25,11 +25,20 @@ pub(super) fn emit_verbatim(
 }
 
 /// `original` is cloned after the resolver and before StyleXTransform.
+#[cfg_attr(not(all(test, feature = "frontend-swc")), allow(dead_code))]
 pub(super) fn emit_module_with_origins(
     parsed: &ParsedModule,
     original: &Module,
 ) -> Result<SourcePreservingOutput> {
-    source_edits::emit_source_preserving_with_syntax(
+    emit_module_with_options(parsed, original, EmitOptions::default())
+}
+
+pub(super) fn emit_module_with_options(
+    parsed: &ParsedModule,
+    original: &Module,
+    options: EmitOptions,
+) -> Result<SourcePreservingOutput> {
+    source_edits::emit_source_preserving_with_options(
         &parsed.file,
         original,
         &parsed.module,
@@ -38,6 +47,7 @@ pub(super) fn emit_module_with_origins(
             syntax: parsed.syntax,
             source_type: parsed.source_type,
         },
+        options,
     )
 }
 

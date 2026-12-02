@@ -9,7 +9,7 @@ use stylex_macros::stylex_panic;
 use indexmap::{IndexMap, IndexSet};
 use log::{debug, warn};
 use stylex_path_resolver::{
-  package_json::{PackageJsonExtended, find_closest_package_json_folder, get_package_json},
+  package_json::{PackageJsonExtended, find_closest_package_json_folder, get_package_json_name},
   resolvers::{EXTENSIONS, resolve_file_path},
   utils::relative_path,
 };
@@ -1708,12 +1708,9 @@ impl StateManager {
     let package_json_path = find_closest_package_json_folder(Path::new(filepath));
 
     if let Some(package_json_path) = package_json_path {
-      let (package_json, _) = get_package_json(&package_json_path, package_json_seen);
+      let name = get_package_json_name(&package_json_path, package_json_seen);
 
-      Some((
-        package_json.name,
-        package_json_path.to_string_lossy().into_owned(),
-      ))
+      Some((name, package_json_path.to_string_lossy().into_owned()))
     } else {
       if folder.parent().is_some() && !folder.as_os_str().is_empty() {
         StateManager::get_package_name_and_path(

@@ -26,7 +26,7 @@ use crate::utils::parser::{bind_with_resolver, parse_module_bound, syntax_for_fi
 use crate::utils::syntax::Syntax;
 
 use options::{normalize_options, TransformState};
-use render::emit_module_with_origins;
+use render::{emit_module_with_options, EmitOptions};
 
 /// Stack every later pass may use: the parser bounds input nesting, but the
 /// core, rendering, postflight checks and AST destruction all recurse over the
@@ -592,7 +592,15 @@ fn transform_on_stack(
         }
 
         let started = std::time::Instant::now();
-        let emitted = emit_module_with_origins(&parsed, &original_module)?;
+        let emit_options = EmitOptions {
+            source_map: options.bool_option("sourceMaps", false)
+                || options
+                    .additional_options
+                    .get("inputSourceMap")
+                    .is_some_and(|map| map.is_object()),
+            verify: verify_output(&options),
+        };
+        let emitted = emit_module_with_options(&parsed, &original_module, emit_options)?;
         phase_timing::add(phase_timing::EMIT, started);
         // A map from an earlier transform of this file composes with ours, so
         // the result maps to the original source.
@@ -614,6 +622,22 @@ fn transform_on_stack(
             source_map,
         })
     })
+}
+
+/// Whether the emitter reparses its whole output to check it: the internal
+/// `__verifyOutput` option, else `STYLEX_VERIFY_OUTPUT` (`1` or `0`).
+fn verify_output(options: &StyleXTransformOptions) -> bool {
+    if let Some(value) = options
+        .additional_options
+        .get("__verifyOutput")
+        .and_then(|value| value.as_bool())
+    {
+        return value;
+    }
+    match std::env::var_os("STYLEX_VERIFY_OUTPUT") {
+        Some(value) => value != "0",
+        None => true,
+    }
 }
 
 pub fn transform_file(

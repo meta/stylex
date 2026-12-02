@@ -236,12 +236,31 @@ fn import_literal_only_changed(before: &ImportDecl, after: &ImportDecl) -> bool 
     header == *after
 }
 
+#[cfg(test)]
 pub(super) fn emit(
     file: &SourceFile,
     original: &Module,
     transformed: &Module,
     comments: &SingleThreadedComments,
     grammar: ParseOptions,
+) -> Result<SourcePreservingOutput> {
+    emit_with(
+        file,
+        original,
+        transformed,
+        comments,
+        grammar,
+        EmitOptions::default(),
+    )
+}
+
+pub(super) fn emit_with(
+    file: &SourceFile,
+    original: &Module,
+    transformed: &Module,
+    comments: &SingleThreadedComments,
+    grammar: ParseOptions,
+    options: EmitOptions,
 ) -> Result<SourcePreservingOutput> {
     if original.shebang != transformed.shebang {
         bail!("source-preserving emission cannot rewrite a shebang");
@@ -266,7 +285,15 @@ pub(super) fn emit(
     let before: Vec<_> = original.body.iter().map(Root::Module).collect();
     let after: Vec<_> = transformed.body.iter().map(Root::Module).collect();
     let edits = planner.list(&before, &after, file.src.len())?;
-    finish_source_output(file, original, transformed, &ranges, edits, grammar)
+    finish_source_output(
+        file,
+        original,
+        transformed,
+        &ranges,
+        edits,
+        grammar,
+        options,
+    )
 }
 
 struct TypedPlanner<'a> {
