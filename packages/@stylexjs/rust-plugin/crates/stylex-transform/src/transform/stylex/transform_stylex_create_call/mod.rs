@@ -163,13 +163,13 @@ impl<'a> StyleXTransform<'a> {
       // Read from the positions recorded by the discovery pass.
       let is_program_level = self.state.is_program_level_call(call);
 
-      // The only producer that rewrites its argument, so the only one that copies it.
-      let first_arg = clone_keep(argument_at(call, 0, STYLEX_CREATE), b.arena());
+      // Read in place: evaluation keeps its own arena copies of whatever it holds on to.
+      let first_arg = argument_at(call, 0, STYLEX_CREATE);
 
       let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::default();
       let function_map = build_runtime_function_map(self);
 
-      let evaluated_arg = evaluate_stylex_create_arg(&first_arg, &mut self.state, &function_map);
+      let evaluated_arg = evaluate_stylex_create_arg(first_arg, &mut self.state, &function_map);
 
       // A refusal keeps its own message and position; a confident fold with no value (only the
       // evaluator's memo produces one, unreachable here) uses this message.
@@ -178,7 +178,7 @@ impl<'a> StyleXTransform<'a> {
           "{}",
           build_code_frame_error(
             &Expr::CallExpression(b.alloc(clone_keep(call, b.arena()))),
-            refusal_site(evaluated_arg.deopt, &first_arg),
+            refusal_site(evaluated_arg.deopt, first_arg),
             evaluated_arg
               .reason
               .as_deref()
