@@ -174,22 +174,38 @@ describe('@stylexjs/babel-plugin', () => {
         }
       });
 
-      test('white-space resets text-wrap-mode in application order', () => {
+      test('white-space resets its longhands in application order', () => {
+        const keyFor = (style) => {
+          const { code } = transform(`
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({ root: ${style} });
+          `);
+          return code.match(/(\w+): "x/)[1];
+        };
+        const modeKey = keyFor(`{ textWrapMode: 'nowrap' }`);
+        const collapseKey = keyFor(`{ whiteSpaceCollapse: 'preserve' }`);
+        const styleKey = keyFor(`{ textWrapStyle: 'balance' }`);
+
         const { code, metadata } = transform(`
           import * as stylex from '@stylexjs/stylex';
           export const styles = stylex.create({
             root: {
-              whiteSpace: 'pre',
+              whiteSpace: {
+                default: null,
+                ':hover': 'normal',
+              },
             }
           });
         `);
         const rules = metadata.stylex.map(([, rule]) => rule.ltr);
         expect(rules).toEqual(
           expect.arrayContaining([
-            expect.stringContaining('{white-space:pre}'),
+            expect.stringContaining('{white-space:normal}'),
           ]),
         );
-        expect(code.match(/: null/g)).toHaveLength(1);
+        expect(code).toContain(`${modeKey}: null`);
+        expect(code).toContain(`${collapseKey}: null`);
+        expect(code).not.toContain(`${styleKey}: null`);
       });
 
       test('stylex.env resolves compile-time constants', () => {
