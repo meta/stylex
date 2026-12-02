@@ -342,10 +342,7 @@ where
         + for<'a> VisitWith<FindSourceType<'a>>
         + for<'a> VisitWith<FindSourceStmt<'a>>
         + for<'a> VisitWith<FindSourceTypeParams<'a>>,
-    N: Node
-        + Clone
-        + VisitMutWith<GeneratedStrings>
-        + for<'a> VisitMutWith<TypedSourceReuse<'a, B>>,
+    N: PrintNode + Clone + for<'a> VisitMutWith<TypedSourceReuse<'a, B>>,
 {
     emit_region_from_source_cached(&source_unique_prefix(file), file, before, after)
 }
@@ -362,10 +359,7 @@ where
         + for<'a> VisitWith<FindSourceType<'a>>
         + for<'a> VisitWith<FindSourceStmt<'a>>
         + for<'a> VisitWith<FindSourceTypeParams<'a>>,
-    N: Node
-        + Clone
-        + VisitMutWith<GeneratedStrings>
-        + for<'a> VisitMutWith<TypedSourceReuse<'a, B>>,
+    N: PrintNode + Clone + for<'a> VisitMutWith<TypedSourceReuse<'a, B>>,
 {
     let mut after = after.clone();
     let mut reuse = TypedSourceReuse {

@@ -25,6 +25,7 @@ swc_core = { workspace = true, features = ["common", "ecma_ast"] }
 swc_core = { workspace = true, features = ["common", "ecma_ast", "ecma_visit", "ecma_transforms"] }
 swc_ecma_parser = { workspace = true, features = ["flow", "unstable", "typescript"] }
 pretty_assertions = "1.4.1"
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

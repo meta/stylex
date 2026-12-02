@@ -34,6 +34,8 @@ mod source_jsx;
 
 #[path = "source_compare.rs"]
 mod source_compare;
+#[path = "source_print.rs"]
+pub(crate) mod source_print;
 #[path = "source_regions.rs"]
 mod source_regions;
 #[path = "source_typed.rs"]
@@ -289,16 +291,23 @@ impl VisitMut for GeneratedStrings {
     }
 }
 
+/// A node `emit_owned_node` prints.
+pub(super) trait PrintNode:
+    Node + VisitMutWith<GeneratedStrings> + Serialize + 'static
+{
+}
+impl<N: Node + VisitMutWith<GeneratedStrings> + Serialize + 'static> PrintNode for N {}
+
 pub(super) fn emit_node<N>(node: &N) -> Result<String>
 where
-    N: Node + Clone + VisitMutWith<GeneratedStrings>,
+    N: PrintNode + Clone,
 {
     emit_owned_node(node.clone())
 }
 
 fn emit_owned_node<N>(mut node: N) -> Result<String>
 where
-    N: Node + VisitMutWith<GeneratedStrings>,
+    N: PrintNode,
 {
     // No original comments or source map, so generated spans pull no original text.
     node.visit_mut_with(&mut GeneratedStrings);
@@ -313,7 +322,9 @@ where
         };
         node.emit_with(&mut emitter)?;
     }
-    Ok(String::from_utf8(output)?)
+    let code = String::from_utf8(output)?;
+    source_print::capture(&node, &code);
+    Ok(code)
 }
 
 #[derive(Clone)]
