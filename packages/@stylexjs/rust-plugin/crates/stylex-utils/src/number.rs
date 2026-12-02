@@ -155,7 +155,6 @@ pub fn write_js_number(out: &mut impl fmt::Write, value: f64) -> fmt::Result {
   Ok(())
 }
 
-
 /// Renders an `f64` exactly as JS `String(Number)` does.
 pub fn to_js_string(value: f64) -> String {
   let mut result = String::with_capacity(24);

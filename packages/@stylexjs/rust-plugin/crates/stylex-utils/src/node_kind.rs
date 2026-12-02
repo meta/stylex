@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use stylex_oxc_ast::{
-  ast::{ChainElement, Declaration, Expression, Statement, TSType, TSTypeName, VariableDeclarationKind},
+  ast::{
+    ChainElement, Declaration, Expression, Statement, TSType, TSTypeName, VariableDeclarationKind,
+  },
   span::SourceType,
 };
 

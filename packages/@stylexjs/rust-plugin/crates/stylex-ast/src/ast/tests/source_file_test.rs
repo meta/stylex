@@ -3,7 +3,7 @@
 use std::{any::Any, path::PathBuf};
 
 use stylex_constants::constants::messages::INVALID_UTF8;
-use swc_core::common::FileName;
+use stylex_oxc_ast::FileName;
 
 use crate::ast::source_file::{
   extract_filename_from_path, extract_filename_with_ext_from_path, extract_path,
@@ -147,11 +147,6 @@ mod virtual_file_tests {
   fn virtual_names() -> Vec<FileName> {
     vec![
       FileName::Anon,
-      FileName::Macros("stylex".to_string()),
-      FileName::QuoteExpansion,
-      FileName::MacroExpansion,
-      FileName::ProcMacroSourceCode,
-      FileName::Internal("generated".to_string()),
       FileName::Custom("<stdin>".to_string()),
       FileName::Custom(String::new()),
     ]

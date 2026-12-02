@@ -104,7 +104,10 @@ pub fn first_expression<'a, 'p>(program: &'p Program<'a>) -> &'p Expression<'a> 
 /// references [`Ctxt::UNRESOLVED`]. Close to SWC's resolver for the code
 /// tests use; production contexts come from the front end's binder.
 pub fn bind(program: &Program<'_>) {
-  let scoping = SemanticBuilder::new().build(program).semantic.into_scoping();
+  let scoping = SemanticBuilder::new()
+    .build(program)
+    .semantic
+    .into_scoping();
   let mut writer = ContextWriter { scoping };
   writer.visit_program(program);
 }
@@ -135,12 +138,9 @@ impl<'a> Visit<'a> for ContextWriter {
   }
 
   fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-    let ctxt = it
-      .symbol_id
-      .get()
-      .map_or(Ctxt::EMPTY, |symbol| {
-        self.scope_ctxt(self.scoping.symbol_scope_id(symbol))
-      });
+    let ctxt = it.symbol_id.get().map_or(Ctxt::EMPTY, |symbol| {
+      self.scope_ctxt(self.scoping.symbol_scope_id(symbol))
+    });
     it.set_ctxt(ctxt);
   }
 

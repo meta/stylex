@@ -171,9 +171,27 @@ mod unspanned_fast_path_tests {
   #[test]
   fn the_key_tells_different_code_apart() {
     let sources = [
-      "a + 1", "a - 1", "a + 2", "b + 1", "a.b", "a[b]", "a?.b", "'a'", "\"a\"", "1", "1.0",
-      "f(a)", "f?.(a)", "f(...a)", "[a]", "[...a]", "[a, ,]", "x => x", "async x => x",
-      "function () {}", "function* () {}",
+      "a + 1",
+      "a - 1",
+      "a + 2",
+      "b + 1",
+      "a.b",
+      "a[b]",
+      "a?.b",
+      "'a'",
+      "\"a\"",
+      "1",
+      "1.0",
+      "f(a)",
+      "f?.(a)",
+      "f(...a)",
+      "[a]",
+      "[...a]",
+      "[a, ,]",
+      "x => x",
+      "async x => x",
+      "function () {}",
+      "function* () {}",
     ];
     let keys: Vec<u128> = sources
       .iter()
@@ -181,7 +199,11 @@ mod unspanned_fast_path_tests {
       .collect();
     for (i, left) in keys.iter().enumerate() {
       for (j, right) in keys.iter().enumerate().skip(i + 1) {
-        assert_ne!(left, right, "`{}` and `{}` share a key", sources[i], sources[j]);
+        assert_ne!(
+          left, right,
+          "`{}` and `{}` share a key",
+          sources[i], sources[j]
+        );
       }
     }
   }
@@ -292,7 +314,9 @@ mod key_edge_case_tests {
   }
 
   fn object_source(len: usize, nested: Option<&str>) -> String {
-    let mut items: Vec<String> = (0..len).map(|index| format!("'key{index}': {index}")).collect();
+    let mut items: Vec<String> = (0..len)
+      .map(|index| format!("'key{index}': {index}"))
+      .collect();
     if let Some(nested) = nested {
       items.push(format!("'nested': {nested}"));
     }

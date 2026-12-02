@@ -254,7 +254,11 @@ impl<'a, H: Hasher> Visit<'a> for ContextHasher<'_, H> {
     walk::walk_arrow_function_expression(self, it);
   }
 
-  fn visit_function(&mut self, it: &Function<'a>, flags: stylex_oxc_ast::syntax::scope::ScopeFlags) {
+  fn visit_function(
+    &mut self,
+    it: &Function<'a>,
+    flags: stylex_oxc_ast::syntax::scope::ScopeFlags,
+  ) {
     it.ctxt().hash(self.state);
     walk::walk_function(self, it, flags);
   }
@@ -275,7 +279,9 @@ pub fn create_short_hash(value: &str) -> String {
 
 fn hash_expr_unspanned<H: Hasher>(expr: &Expression<'_>, state: &mut H) -> bool {
   match expr {
-    Expression::StaticMemberExpression(member) => return hash_static_member_unspanned(member, state),
+    Expression::StaticMemberExpression(member) => {
+      return hash_static_member_unspanned(member, state);
+    },
     Expression::ComputedMemberExpression(member) => {
       return hash_computed_member_unspanned(member, state);
     },

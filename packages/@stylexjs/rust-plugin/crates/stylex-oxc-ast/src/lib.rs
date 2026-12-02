@@ -22,7 +22,7 @@ pub mod source;
 #[cfg(feature = "testing")]
 pub mod testing;
 
-pub use clone::{CloneKeep, clone_keep};
+pub use clone::{CloneKeep, alloc_keep, clone_keep};
 pub use ctxt::{Ctxt, CtxtCarrier, CtxtGen, Id, binding_id, reference_id};
 pub use line_index::LineIndex;
 pub use source::{FileName, SourceFile};
@@ -36,6 +36,11 @@ pub use oxc_parser as parser;
 pub use oxc_span as span;
 pub use oxc_str as str;
 pub use oxc_syntax as syntax;
+
+/// An owned name: SWC's `Atom` where a name is computed or kept apart from
+/// the AST (keys, namespace names, configured function names). Names read
+/// straight off an identifier stay `oxc_str::Ident<'a>` (see [`Id`]).
+pub type Atom = oxc_str::CompactStr;
 
 /// The AST builder every factory takes.
 pub use oxc_ast::builder::AstBuilder;

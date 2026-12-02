@@ -28,7 +28,10 @@ fn a_reference_shares_the_context_of_its_binding() {
   let Statement::FunctionDeclaration(function) = &program.body[1] else {
     panic!("not a function")
   };
-  let parameter = function.params.items[0].pattern.get_binding_identifier().unwrap();
+  let parameter = function.params.items[0]
+    .pattern
+    .get_binding_identifier()
+    .unwrap();
   assert_ne!(parameter.ctxt(), top_binding.ctxt());
   assert_eq!(parameter.name, top_binding.name);
 }

@@ -37,7 +37,10 @@ impl LineIndex {
 
   /// The byte offset where 1-based `line` starts, if the text has it.
   pub fn line_start(&self, line: usize) -> Option<u32> {
-    line.checked_sub(1).and_then(|index| self.starts.get(index)).copied()
+    line
+      .checked_sub(1)
+      .and_then(|index| self.starts.get(index))
+      .copied()
   }
 
   /// How many lines the text has.

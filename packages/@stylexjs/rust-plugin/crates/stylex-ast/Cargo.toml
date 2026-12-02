@@ -1,5 +1,5 @@
 [package]
-description = "AST factories, convertors and helpers for StyleX SWC plugin"
+description = "AST factories, convertors and helpers for the StyleX compiler, on oxc"
 edition.workspace = true
 license.workspace = true
 name = "stylex_ast"
@@ -16,13 +16,15 @@ doctest = false
 anyhow.workspace = true
 indexmap.workspace = true
 rustc-hash.workspace = true
-swc_core = { workspace = true, features = ["common", "ecma_utils"] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
+unicode-id-start = "1.5.0"
 
 stylex_constants = { path = "../stylex-constants" }
 stylex_macros = { path = "../stylex-macros" }
 stylex_utils = { path = "../stylex-utils" }
 
 [dev-dependencies]
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
 ctor.workspace = true
 pretty_env_logger.workspace = true
 

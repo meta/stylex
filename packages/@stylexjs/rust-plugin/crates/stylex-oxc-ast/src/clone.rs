@@ -26,3 +26,14 @@ pub trait CloneKeep<'a>: CloneIn<'a> {
 }
 
 impl<'a, T: CloneIn<'a>> CloneKeep<'a> for T {}
+
+/// Clones `node` into `allocator`, keeping every context, and moves the clone
+/// into the arena. For values that hold a node and must be `Clone` (a shared
+/// reference copies freely; the clone is never mutated).
+#[inline]
+pub fn alloc_keep<'a, T>(node: &T, allocator: &'a Allocator) -> &'a T::Cloned
+where
+  T: CloneIn<'a>,
+{
+  allocator.alloc(node.clone_in_with_semantic_ids(allocator))
+}

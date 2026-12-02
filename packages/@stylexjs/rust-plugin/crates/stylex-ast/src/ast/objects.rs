@@ -5,24 +5,26 @@ use std::hash::BuildHasher;
 
 use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
+use stylex_oxc_ast::{Atom, ast::ObjectPropertyKind as PropOrSpread};
 use stylex_utils::number::to_js_string;
-use swc_core::atoms::Atom;
-use swc_core::ecma::ast::{Prop, PropName, PropOrSpread};
 
-use super::convertors::convert_wtf8_to_atom;
+use super::{
+  convertors::{big_int_digits, convert_wtf8_to_atom},
+  views::{Prop, PropName, prop_name, prop_of},
+};
 
 /// The name a property declares; `None` for spreads, accessors, methods and computed keys.
-fn prop_key(prop: &PropOrSpread) -> Option<Atom> {
+fn prop_key(prop: &PropOrSpread<'_>) -> Option<Atom> {
   match prop {
-    PropOrSpread::Prop(prop) => match prop.as_ref() {
-      Prop::Shorthand(ident) => Some(ident.sym.clone()),
-      Prop::KeyValue(key_val) => match &key_val.key {
-        PropName::Ident(ident) => Some(ident.sym.clone()),
+    PropOrSpread::ObjectProperty(prop) => match prop_of(prop) {
+      Prop::Shorthand(ident) => Some(Atom::from(ident.name.as_str())),
+      Prop::KeyValue(key_val) => match prop_name(key_val) {
+        PropName::Ident(ident) => Some(Atom::from(ident.name.as_str())),
         PropName::Str(strng) => Some(convert_wtf8_to_atom(&strng.value)),
         // `{ 42: x }` and `{ '42': x }` name one property; spelled via `to_js_string` (`1e+21`).
         PropName::Num(number) => Some(Atom::from(to_js_string(number.value))),
         // `{ 1n: x }` names the property `"1"`.
-        PropName::BigInt(big_int) => Some(Atom::from(big_int.value.to_string())),
+        PropName::BigInt(big_int) => Some(Atom::from(big_int_digits(big_int.value.as_str()))),
         _ => None,
       },
       _ => None,
@@ -73,19 +75,19 @@ fn number_array_index(value: f64) -> Option<u32> {
 }
 
 /// The array index a property's key spells; must agree with `array_index_of(prop_key(..))`.
-fn prop_array_index(prop: &PropOrSpread) -> Option<u32> {
-  let PropOrSpread::Prop(prop) = prop else {
+fn prop_array_index(prop: &PropOrSpread<'_>) -> Option<u32> {
+  let PropOrSpread::ObjectProperty(prop) = prop else {
     return None;
   };
 
-  match prop.as_ref() {
-    Prop::Shorthand(ident) => array_index_of(&ident.sym),
-    Prop::KeyValue(key_val) => match &key_val.key {
-      PropName::Ident(ident) => array_index_of(&ident.sym),
+  match prop_of(prop) {
+    Prop::Shorthand(ident) => array_index_of(&ident.name),
+    Prop::KeyValue(key_val) => match prop_name(key_val) {
+      PropName::Ident(ident) => array_index_of(&ident.name),
       // Same convertor as `prop_key`, so unspellable text is refused the same way.
       PropName::Str(strng) => array_index_of(&convert_wtf8_to_atom(&strng.value)),
       PropName::Num(number) => number_array_index(number.value),
-      PropName::BigInt(big_int) => array_index_of(&big_int.value.to_string()),
+      PropName::BigInt(big_int) => array_index_of(big_int.value.as_str()),
       _ => None,
     },
     _ => None,
@@ -94,9 +96,9 @@ fn prop_array_index(prop: &PropOrSpread) -> Option<u32> {
 
 /// Reorders properties into JavaScript enumeration order: array-index keys ascending, then the
 /// rest in insertion order. This decides stylesheet order, so it must match upstream.
-pub fn order_own_keys(props: Vec<PropOrSpread>) -> Vec<PropOrSpread> {
-  let mut indexed: Vec<(u32, PropOrSpread)> = Vec::new();
-  let mut named: Vec<PropOrSpread> = Vec::with_capacity(props.len());
+pub fn order_own_keys<'a>(props: Vec<PropOrSpread<'a>>) -> Vec<PropOrSpread<'a>> {
+  let mut indexed: Vec<(u32, PropOrSpread<'a>)> = Vec::new();
+  let mut named: Vec<PropOrSpread<'a>> = Vec::with_capacity(props.len());
 
   for prop in props {
     match prop_array_index(&prop) {
@@ -134,9 +136,9 @@ pub fn order_own_map_keys<K, V, S>(
 
 /// Keeps the last property under each name, in the position the name first took, and drops
 /// unnamed properties (like `Object.entries({ color: 1, opacity: 2, color: 3 })`).
-pub fn remove_duplicates(props: Vec<PropOrSpread>) -> Vec<PropOrSpread> {
+pub fn remove_duplicates<'a>(props: Vec<PropOrSpread<'a>>) -> Vec<PropOrSpread<'a>> {
   let mut positions: FxHashMap<Atom, usize> = FxHashMap::default();
-  let mut result: Vec<PropOrSpread> = Vec::with_capacity(props.len());
+  let mut result: Vec<PropOrSpread<'a>> = Vec::with_capacity(props.len());
 
   for prop in props {
     let Some(key) = prop_key(&prop) else {
@@ -157,11 +159,11 @@ pub fn remove_duplicates(props: Vec<PropOrSpread>) -> Vec<PropOrSpread> {
 
 /// The properties of `{ ...old_props, ...new_props }`: a shallow `Object.assign`, where a
 /// repeated key takes the later value at the position it first took.
-pub fn assign_props(
-  old_props: Vec<PropOrSpread>,
-  new_props: Vec<PropOrSpread>,
-) -> Vec<PropOrSpread> {
-  let mut merged: Vec<PropOrSpread> = Vec::with_capacity(old_props.len() + new_props.len());
+pub fn assign_props<'a>(
+  old_props: Vec<PropOrSpread<'a>>,
+  new_props: Vec<PropOrSpread<'a>>,
+) -> Vec<PropOrSpread<'a>> {
+  let mut merged: Vec<PropOrSpread<'a>> = Vec::with_capacity(old_props.len() + new_props.len());
   let mut positions: FxHashMap<Atom, usize> = FxHashMap::default();
 
   for prop in old_props.into_iter().chain(new_props) {

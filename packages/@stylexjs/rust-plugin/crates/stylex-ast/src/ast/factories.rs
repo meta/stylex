@@ -1,14 +1,23 @@
+//! Node factories. Every node is built in the arena of the builder passed in,
+//! with `DUMMY_SP` and no contexts (SWC's `SyntaxContext::empty()`), as the
+//! SWC factories built them.
+
 use stylex_macros::stylex_panic;
-use swc_core::{
-  common::{DUMMY_SP, Span, SyntaxContext},
-  ecma::ast::{
-    ArrayLit, ArrowExpr, ArrowFunctionBody, BigInt, BinExpr, BinaryOp, BindingIdent, CallExpr,
-    Callee, ComputedPropName, CondExpr, Expr, ExprOrSpread, Ident, IdentName, ImportDecl,
-    ImportPhase, ImportSpecifier, ImportStarAsSpecifier, JSXAttr, JSXAttrName, JSXAttrOrSpread,
-    JSXAttrValue, KeyValueProp, Lit, MemberExpr, MemberProp, ModuleDecl, ModuleItem, Null,
-    ObjectLit, ParenExpr, Pat, Prop, PropName, PropOrSpread, SpreadElement, Str, UnaryExpr,
-    VarDeclarator,
+use stylex_oxc_ast::{
+  AstBuilder, DUMMY_SP,
+  allocator::{Box as ArenaBox, GetAllocator, Vec as ArenaVec},
+  ast::{
+    Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, BigIntLiteral,
+    BinaryExpression, BinaryOperator, BindingIdentifier, BindingPattern, BooleanLiteral,
+    CallExpression, Expression, FormalParameter, FormalParameterKind, FormalParameters,
+    IdentifierName, IdentifierReference, ImportDeclaration, ImportDeclarationSpecifier,
+    ImportOrExportKind, JSXAttribute, JSXAttributeItem, JSXAttributeName, JSXAttributeValue,
+    LogicalExpression, LogicalOperator, MemberExpression, NullLiteral, NumberBase, NumericLiteral,
+    ObjectExpression, ObjectPropertyKind, PropertyKey, PropertyKind, SpreadElement, Statement,
+    StringLiteral, UnaryExpression, VariableDeclarator,
   },
+  clone_keep,
+  str::{Ident, JSStr, Str},
 };
 
 use super::convertors::{
@@ -16,593 +25,576 @@ use super::convertors::{
   create_string_expr,
 };
 
-/// Wraps an owned expression in a `ParenExpr` with `DUMMY_SP`.
-///
-/// # Example
-/// ```ignore
-/// let wrapped = wrap_in_paren(some_expr);
-/// ```
+/// Moves `value` into the arena.
 #[inline]
-pub fn wrap_in_paren(expr: Expr) -> Expr {
-  Expr::Paren(ParenExpr {
-    span: DUMMY_SP,
-    expr: Box::new(expr),
-  })
+pub fn arena_box<'a, T>(b: &AstBuilder<'a>, value: T) -> ArenaBox<'a, T> {
+  ArenaBox::new_in(value, b)
 }
 
-/// Wraps a clone of an expression in a `ParenExpr` with `DUMMY_SP`.
-///
-/// # Example
-/// ```ignore
-/// let wrapped = wrap_in_paren_ref(&path);
-/// ```
+/// A name in the arena.
 #[inline]
-pub fn wrap_in_paren_ref(expr: &Expr) -> Expr {
-  wrap_in_paren(expr.clone())
+pub fn ident_name<'a>(b: &AstBuilder<'a>, name: &str) -> Ident<'a> {
+  Ident::from_str_in(name, b)
 }
 
-/// Creates an `ObjectLit` from a vector of `PropOrSpread`.
-///
-/// # Example
-/// ```ignore
-/// let object_lit = create_object_lit(vec![prop_or_spread_factory(key, value)]);
-/// ```
+/// Wraps an owned expression in a parenthesized expression with `DUMMY_SP`.
 #[inline]
-pub fn create_object_lit(props: Vec<PropOrSpread>) -> ObjectLit {
-  ObjectLit {
-    span: DUMMY_SP,
-    props,
-  }
+pub fn wrap_in_paren<'a>(b: &AstBuilder<'a>, expr: Expression<'a>) -> Expression<'a> {
+  Expression::new_parenthesized_expression(DUMMY_SP, expr, b)
 }
 
-/// Creates an `ArrayLit` from a vector of `ExprOrSpread`.
-///
-/// # Example
-/// ```ignore
-/// let array_lit = create_array_lit(vec![create_expr_or_spread(value)]);
-/// ```
+/// Wraps a clone of an expression (contexts kept) in a parenthesized expression.
 #[inline]
-pub fn create_array_lit(elems: Vec<Option<ExprOrSpread>>) -> ArrayLit {
-  ArrayLit {
-    span: DUMMY_SP,
-    elems,
-  }
+pub fn wrap_in_paren_ref<'a>(b: &AstBuilder<'a>, expr: &Expression<'a>) -> Expression<'a> {
+  wrap_in_paren(b, clone_keep(expr, b.allocator()))
 }
 
-/// Creates an `Expr::Object` from a vector of `PropOrSpread`.
-///
-/// # Example
-/// ```ignore
-/// let object_expression = create_object_expression(vec![prop_or_spread_factory(key, value)]);
-/// ```
+/// An object literal of `props`.
 #[inline]
-pub fn create_object_expression(props: Vec<PropOrSpread>) -> Expr {
-  Expr::from(create_object_lit(props))
+pub fn create_object_lit<'a>(
+  b: &AstBuilder<'a>,
+  props: Vec<ObjectPropertyKind<'a>>,
+) -> ObjectExpression<'a> {
+  ObjectExpression::new(DUMMY_SP, ArenaVec::from_iter_in(props, b), b)
+}
+
+/// An array literal of `elems`; see [`create_array_element`] and [`create_array_hole`].
+#[inline]
+pub fn create_array_lit<'a>(
+  b: &AstBuilder<'a>,
+  elems: Vec<ArrayExpressionElement<'a>>,
+) -> ArrayExpression<'a> {
+  ArrayExpression::new(DUMMY_SP, ArenaVec::from_iter_in(elems, b), b)
+}
+
+/// An object literal expression of `props`.
+#[inline]
+pub fn create_object_expression<'a>(
+  b: &AstBuilder<'a>,
+  props: Vec<ObjectPropertyKind<'a>>,
+) -> Expression<'a> {
+  Expression::ObjectExpression(arena_box(b, create_object_lit(b, props)))
 }
 
 #[inline]
-pub fn create_array_expression(elems: Vec<Option<ExprOrSpread>>) -> Expr {
-  Expr::from(create_array_lit(elems))
+pub fn create_array_expression<'a>(
+  b: &AstBuilder<'a>,
+  elems: Vec<ArrayExpressionElement<'a>>,
+) -> Expression<'a> {
+  Expression::ArrayExpression(arena_box(b, create_array_lit(b, elems)))
+}
+
+/// An array element holding `expr` (SWC's `Some(ExprOrSpread { spread: None, .. })`).
+#[inline]
+pub fn create_array_element<'a>(expr: Expression<'a>) -> ArrayExpressionElement<'a> {
+  ArrayExpressionElement::from(expr)
+}
+
+/// A hole in an array literal (SWC's `None` element).
+#[inline]
+pub fn create_array_hole<'a>(b: &AstBuilder<'a>) -> ArrayExpressionElement<'a> {
+  ArrayExpressionElement::new_elision(DUMMY_SP, b)
+}
+
+/// SWC's `BinExpr` for an arithmetic, comparison or bitwise operator.
+#[inline]
+pub fn create_bin_expr<'a>(
+  b: &AstBuilder<'a>,
+  op: BinaryOperator,
+  left: Expression<'a>,
+  right: Expression<'a>,
+) -> Expression<'a> {
+  Expression::BinaryExpression(arena_box(
+    b,
+    BinaryExpression::new(DUMMY_SP, left, op, right, b),
+  ))
+}
+
+/// SWC's `BinExpr` for `&&`, `||` and `??`, which oxc keeps apart.
+#[inline]
+pub fn create_logical_expr<'a>(
+  b: &AstBuilder<'a>,
+  op: LogicalOperator,
+  left: Expression<'a>,
+  right: Expression<'a>,
+) -> Expression<'a> {
+  Expression::LogicalExpression(arena_box(
+    b,
+    LogicalExpression::new(DUMMY_SP, left, op, right, b),
+  ))
 }
 
 #[inline]
-pub fn create_bin_expr(op: BinaryOp, left: Expr, right: Expr) -> Expr {
-  Expr::from(BinExpr {
-    span: DUMMY_SP,
-    op,
-    left: Box::new(left),
-    right: Box::new(right),
-  })
+pub fn create_cond_expr<'a>(
+  b: &AstBuilder<'a>,
+  test: Expression<'a>,
+  cons: Expression<'a>,
+  alt: Expression<'a>,
+) -> Expression<'a> {
+  Expression::new_conditional_expression(DUMMY_SP, test, cons, alt, b)
+}
+
+/// A property `key: value`, the key an identifier when `key` may be one, else a string.
+#[inline]
+pub fn create_key_value_prop<'a>(
+  b: &AstBuilder<'a>,
+  key: &str,
+  value: Expression<'a>,
+) -> ObjectPropertyKind<'a> {
+  ObjectPropertyKind::new_object_property(
+    DUMMY_SP,
+    PropertyKind::Init,
+    convert_string_to_prop_name(b, key),
+    value,
+    false,
+    false,
+    false,
+    b,
+  )
+}
+
+/// A binding of `name`, with no context.
+#[inline]
+pub fn create_binding_ident<'a>(b: &AstBuilder<'a>, name: &str) -> BindingIdentifier<'a> {
+  BindingIdentifier::new(DUMMY_SP, ident_name(b, name), b)
+}
+
+/// A string literal with no raw text (SWC's `Lit::from(&str)`).
+#[inline]
+pub fn create_string_lit<'a>(b: &AstBuilder<'a>, value: &str) -> StringLiteral<'a> {
+  StringLiteral::new(DUMMY_SP, JSStr::from_str_in(value, b), None, b)
+}
+
+/// A number literal with no raw text (SWC's `Lit::from(f64)`).
+#[inline]
+pub fn create_number_lit<'a>(b: &AstBuilder<'a>, value: f64) -> NumericLiteral<'a> {
+  NumericLiteral::new(DUMMY_SP, value, None, NumberBase::Decimal, b)
+}
+
+/// A bigint literal from its base-10 digits, with no raw text.
+#[inline]
+pub fn create_big_int_lit<'a>(b: &AstBuilder<'a>, value: &str) -> BigIntLiteral<'a> {
+  BigIntLiteral::new(
+    DUMMY_SP,
+    Str::from_str_in(value, b),
+    None,
+    stylex_oxc_ast::ast::BigintBase::Decimal,
+    b,
+  )
 }
 
 #[inline]
-pub fn create_cond_expr(test: Expr, cons: Expr, alt: Expr) -> Expr {
-  Expr::from(CondExpr {
-    span: DUMMY_SP,
-    test: Box::new(test),
-    cons: Box::new(cons),
-    alt: Box::new(alt),
-  })
-}
-
-/// Creates a `PropOrSpread` from a key and value.
-///
-/// # Example
-/// ```ignore
-/// let prop_or_spread = create_key_value_prop("key", value);
-#[inline]
-pub fn create_key_value_prop(key: &str, value: Expr) -> PropOrSpread {
-  PropOrSpread::from(Prop::from(KeyValueProp {
-    key: convert_string_to_prop_name(key),
-    value: Box::new(value),
-  }))
-}
-
-/// Creates a `BindingIdent` from an `Ident`.
-///
-/// # Example
-/// ```ignore
-/// let binding_ident = create_binding_ident(ident);
-/// ```
-#[inline]
-pub fn create_binding_ident(ident: Ident) -> BindingIdent {
-  BindingIdent::from(ident)
-}
-
-/// Creates a `Lit::Str` from a string.
-///
-/// # Example
-/// ```ignore
-/// let lit_str = create_string_lit("value");
-/// ```
-#[inline]
-pub fn create_string_lit(value: &str) -> Lit {
-  Lit::from(value)
-}
-
-/// Creates a `Lit::Number` from a number.
-#[inline]
-pub fn create_number_lit(value: f64) -> Lit {
-  Lit::from(value)
-}
-
-/// Creates a `Lit::BigInt` from a `BigInt`.
-///
-/// # Example
-/// ```ignore
-/// let lit_big_int = create_big_int_lit(BigInt::from(123));
-/// ```
-#[inline]
-pub fn create_big_int_lit(value: BigInt) -> Lit {
-  Lit::from(value)
-}
-
-/// Creates a `Lit::Boolean` from a boolean.
-///
-/// # Example
-/// ```ignore
-/// let lit_boolean = create_boolean_lit(true);
-/// ```
-#[inline]
-pub fn create_boolean_lit(value: bool) -> Lit {
-  Lit::from(value)
-}
-
-/// Creates a `Lit::Null` from a `Null`.
-///
-/// # Example
-/// ```ignore
-/// let lit_null = create_null_lit();
-/// ```
-#[inline]
-pub fn create_null_lit() -> Lit {
-  Lit::Null(Null { span: DUMMY_SP })
-}
-
-/// Creates an `Ident` from a string.
-///
-/// # Example
-/// ```ignore
-/// let ident = create_ident("props");
-/// ```
-#[inline]
-pub fn create_ident(name: &str) -> Ident {
-  Ident::from(name)
+pub fn create_boolean_lit<'a>(b: &AstBuilder<'a>, value: bool) -> BooleanLiteral {
+  BooleanLiteral::new(DUMMY_SP, value, b)
 }
 
 #[inline]
-pub fn create_nested_object_prop(key: &str, values: Vec<PropOrSpread>) -> PropOrSpread {
-  let object = ObjectLit {
-    span: DUMMY_SP,
-    props: values,
-  };
-
-  create_key_value_prop(key, Expr::Object(object))
+pub fn create_null_lit<'a>(b: &AstBuilder<'a>) -> NullLiteral {
+  NullLiteral::new(DUMMY_SP, b)
 }
 
-/// Creates a `KeyValueProp` with an `IdentName` key.
-///
-/// # Example
-/// ```ignore
-/// let key_value = create_key_value_prop_ident("props", value);
+/// A reference to `name`, with no context (SWC's `Ident::from(&str)`).
 #[inline]
-pub fn create_key_value_prop_ident(key: &str, value: Expr) -> KeyValueProp {
-  KeyValueProp {
-    key: PropName::Ident(IdentName::new(key.into(), DUMMY_SP)),
-    value: Box::new(value),
-  }
+pub fn create_ident<'a>(b: &AstBuilder<'a>, name: &str) -> IdentifierReference<'a> {
+  IdentifierReference::new(DUMMY_SP, ident_name(b, name), b)
 }
 
-/// Creates a `PropOrSpread` with an unconditional `PropName::Ident` key, skipping identifier
-/// validation (for keys like `@media …` that callers read back with `.as_ident()`).
 #[inline]
-pub fn create_ident_key_value_prop(key: &str, value: Expr) -> PropOrSpread {
-  PropOrSpread::from(Prop::from(KeyValueProp {
-    key: PropName::Ident(IdentName::new(key.into(), DUMMY_SP)),
-    value: Box::new(value),
-  }))
+pub fn create_nested_object_prop<'a>(
+  b: &AstBuilder<'a>,
+  key: &str,
+  values: Vec<ObjectPropertyKind<'a>>,
+) -> ObjectPropertyKind<'a> {
+  create_key_value_prop(b, key, create_object_expression(b, values))
 }
 
-/// Creates a `PropOrSpread` with an unconditional `PropName::Str` key (e.g. `$$css`).
-///
-/// # Example
-/// ```ignore
-/// let prop_or_spread = create_str_key_value_prop("$$css", create_bool_expr(true));
-/// ```
+/// A property with an identifier key, skipping identifier validation (for keys like
+/// `@media …` that callers read back as names).
 #[inline]
-pub fn create_str_key_value_prop(key: &str, value: Expr) -> PropOrSpread {
-  PropOrSpread::from(Prop::from(KeyValueProp {
-    key: PropName::Str(Str {
-      span: DUMMY_SP,
-      value: key.into(),
-      raw: None,
-    }),
-    value: Box::new(value),
-  }))
+pub fn create_ident_key_value_prop<'a>(
+  b: &AstBuilder<'a>,
+  key: &str,
+  value: Expression<'a>,
+) -> ObjectPropertyKind<'a> {
+  ObjectPropertyKind::new_object_property(
+    DUMMY_SP,
+    PropertyKind::Init,
+    PropertyKey::new_static_identifier(DUMMY_SP, ident_name(b, key), b),
+    value,
+    false,
+    false,
+    false,
+    b,
+  )
 }
 
-/// Creates a `PropOrSpread` with a string key and string value.
-///
-/// # Example
-/// ```ignore
-/// let prop_or_spread = create_string_key_value_prop("key", "value");
+/// Same as [`create_ident_key_value_prop`]; SWC's `KeyValueProp` with an `IdentName` key.
 #[inline]
-pub fn create_string_key_value_prop(key: &str, value: &str) -> PropOrSpread {
-  let value = create_string_expr(value);
+pub fn create_key_value_prop_ident<'a>(
+  b: &AstBuilder<'a>,
+  key: &str,
+  value: Expression<'a>,
+) -> ObjectPropertyKind<'a> {
+  create_ident_key_value_prop(b, key, value)
+}
 
-  create_key_value_prop(key, value)
+/// A property with a string key, unconditionally (e.g. `$$css`).
+#[inline]
+pub fn create_str_key_value_prop<'a>(
+  b: &AstBuilder<'a>,
+  key: &str,
+  value: Expression<'a>,
+) -> ObjectPropertyKind<'a> {
+  ObjectPropertyKind::new_object_property(
+    DUMMY_SP,
+    PropertyKind::Init,
+    PropertyKey::StringLiteral(arena_box(b, create_string_lit(b, key))),
+    value,
+    false,
+    false,
+    false,
+    b,
+  )
+}
+
+/// A property with a string value.
+#[inline]
+pub fn create_string_key_value_prop<'a>(
+  b: &AstBuilder<'a>,
+  key: &str,
+  value: &str,
+) -> ObjectPropertyKind<'a> {
+  let value = create_string_expr(b, value);
+
+  create_key_value_prop(b, key, value)
 }
 
 // NOTE: Tests only using this function
 #[allow(dead_code)]
-pub fn create_string_array_prop(key: &str, value: &[&str]) -> PropOrSpread {
-  let array = ArrayLit {
-    span: DUMMY_SP,
-    elems: value
-      .iter()
-      .map(|v| Some(create_string_expr_or_spread(v)))
-      .collect::<Vec<Option<ExprOrSpread>>>(),
-  };
+pub fn create_string_array_prop<'a>(
+  b: &AstBuilder<'a>,
+  key: &str,
+  value: &[&str],
+) -> ObjectPropertyKind<'a> {
+  let elems = value
+    .iter()
+    .map(|v| create_array_element(create_string_expr(b, v)))
+    .collect();
 
-  create_key_value_prop(key, Expr::from(array))
+  create_key_value_prop(b, key, create_array_expression(b, elems))
 }
 
-/// Creates a `PropOrSpread` with a boolean key and value.
-///
-/// # Example
-/// ```ignore
-/// let prop_or_spread = prop_or_spread_boolean_factory("key", true);
+/// A property with a boolean value.
 #[inline]
-pub fn create_boolean_prop(key: &str, value: Option<bool>) -> PropOrSpread {
+pub fn create_boolean_prop<'a>(
+  b: &AstBuilder<'a>,
+  key: &str,
+  value: Option<bool>,
+) -> ObjectPropertyKind<'a> {
   match value {
-    Some(value) => create_key_value_prop(key, create_bool_expr(value)),
+    Some(value) => create_key_value_prop(b, key, create_bool_expr(b, value)),
     None => stylex_panic!("Value is not a boolean"),
   }
 }
 
-/// Wraps an expression in `ExprOrSpread` with no spread.
+/// A call argument holding `expr`, with no spread (SWC's `ExprOrSpread`).
 #[inline]
-pub fn create_expr_or_spread(expr: Expr) -> ExprOrSpread {
-  ExprOrSpread {
-    expr: Box::new(expr),
-    spread: None,
-  }
+pub fn create_expr_or_spread<'a>(expr: Expression<'a>) -> Argument<'a> {
+  Argument::from(expr)
 }
 
-/// Creates an `ExprOrSpread` with a string value.
-///
-/// # Example
-/// ```ignore
-/// let expr_or_spread = create_string_expr_or_spread("value");
-/// ```
+/// A call argument holding a string.
 #[inline]
-pub fn create_string_expr_or_spread(value: &str) -> ExprOrSpread {
-  create_expr_or_spread(create_string_expr(value))
+pub fn create_string_expr_or_spread<'a>(b: &AstBuilder<'a>, value: &str) -> Argument<'a> {
+  create_expr_or_spread(create_string_expr(b, value))
 }
 
 #[inline]
-pub fn create_number_expr_or_spread(value: f64) -> ExprOrSpread {
-  create_expr_or_spread(create_number_expr(value))
+pub fn create_number_expr_or_spread<'a>(b: &AstBuilder<'a>, value: f64) -> Argument<'a> {
+  create_expr_or_spread(create_number_expr(b, value))
 }
 
 // NOTE: Tests only using this function
 #[allow(dead_code)]
-pub fn create_array(values: &[Expr]) -> ArrayLit {
-  array_fabric(values, None)
+pub fn create_array<'a>(b: &AstBuilder<'a>, values: &[Expression<'a>]) -> ArrayExpression<'a> {
+  array_fabric(b, values, false)
 }
 
-/// Creates an `ArrayLit` with a spread.
-///
-/// # Example
-/// ```ignore
-/// let array_lit = _create_spreaded_array(vec![expr1, expr2, expr3]);
-/// ```
+/// An array literal spreading each of `values` (`[...a, ...b]`).
 #[inline]
-pub fn create_spreaded_array(values: &[Expr]) -> ArrayLit {
-  array_fabric(values, Some(DUMMY_SP))
+pub fn create_spreaded_array<'a>(
+  b: &AstBuilder<'a>,
+  values: &[Expression<'a>],
+) -> ArrayExpression<'a> {
+  array_fabric(b, values, true)
 }
 
-/// Creates an `ArrayLit` with a spread.
-///
-/// # Example
-/// ```ignore
-/// let array_lit = array_fabric(vec![expr1, expr2, expr3], Some(DUMMY_SP));
-// NOTE: Tests only using this function
-#[allow(dead_code)]
-fn array_fabric(values: &[Expr], spread: Option<Span>) -> ArrayLit {
-  ArrayLit {
-    span: DUMMY_SP,
-    elems: values
-      .iter()
-      .map(|value| {
-        Some(ExprOrSpread {
-          spread,
-          expr: Box::new(value.clone()),
-        })
-      })
-      .collect(),
+fn array_fabric<'a>(
+  b: &AstBuilder<'a>,
+  values: &[Expression<'a>],
+  spread: bool,
+) -> ArrayExpression<'a> {
+  let elems = values
+    .iter()
+    .map(|value| {
+      let value = clone_keep(value, b.allocator());
+      match spread {
+        true => ArrayExpressionElement::new_spread_element(DUMMY_SP, value, b),
+        false => create_array_element(value),
+      }
+    })
+    .collect();
+
+  create_array_lit(b, elems)
+}
+
+/// An identifier name (a property name), from a string.
+#[inline]
+pub fn create_ident_name<'a>(b: &AstBuilder<'a>, name: &str) -> IdentifierName<'a> {
+  IdentifierName::new(DUMMY_SP, ident_name(b, name), b)
+}
+
+/// A spread of `expr`.
+#[inline]
+pub fn create_spread_element<'a>(b: &AstBuilder<'a>, expr: Expression<'a>) -> SpreadElement<'a> {
+  SpreadElement::new(DUMMY_SP, expr, b)
+}
+
+/// An object spread (`{ ...expr }`).
+#[inline]
+pub fn create_spread_prop<'a>(b: &AstBuilder<'a>, expr: Expression<'a>) -> ObjectPropertyKind<'a> {
+  ObjectPropertyKind::new_spread_property(DUMMY_SP, expr, b)
+}
+
+/// `obj.name`.
+#[inline]
+pub fn create_static_member_expr<'a>(
+  b: &AstBuilder<'a>,
+  obj: Expression<'a>,
+  name: &str,
+) -> MemberExpression<'a> {
+  MemberExpression::new_static_member_expression(
+    DUMMY_SP,
+    obj,
+    create_ident_name(b, name),
+    false,
+    b,
+  )
+}
+
+/// `obj[expr]`.
+#[inline]
+pub fn create_computed_member_expr<'a>(
+  b: &AstBuilder<'a>,
+  obj: Expression<'a>,
+  expr: Expression<'a>,
+) -> MemberExpression<'a> {
+  MemberExpression::new_computed_member_expression(DUMMY_SP, obj, expr, false, b)
+}
+
+/// `obj.<key>`: an identifier property when `key` is a valid identifier (same rule as
+/// [`convert_string_to_prop_name`]), else a computed string key (`obj["--c"]`).
+#[inline]
+pub fn create_member_expr_from_key<'a>(
+  b: &AstBuilder<'a>,
+  obj: Expression<'a>,
+  key: &str,
+) -> MemberExpression<'a> {
+  match convert_string_to_prop_name(b, key) {
+    PropertyKey::StaticIdentifier(_) => create_static_member_expr(b, obj, key),
+    _ => create_computed_member_expr(b, obj, create_string_expr(b, key)),
   }
 }
 
-/// Creates an `IdentName` from a string.
-///
-/// # Example
-/// ```ignore
-/// let ident_name = create_ident_name("props");
-/// ```
+/// `callee_member(...args)`.
 #[inline]
-pub fn create_ident_name(name: &str) -> IdentName {
-  IdentName::new(name.into(), DUMMY_SP)
+pub fn create_member_call_expr<'a>(
+  b: &AstBuilder<'a>,
+  callee_member: MemberExpression<'a>,
+  args: Vec<Argument<'a>>,
+) -> CallExpression<'a> {
+  create_call_expr(b, Expression::from(callee_member), args)
 }
 
-/// Creates a `SpreadElement` for spreading an expression.
-///
-/// # Example
-/// ```ignore
-/// let spread = create_spread_element(obj_expr);
-/// ```
+/// `(<callee>)(...args)`.
 #[inline]
-pub fn create_spread_element(expr: Expr) -> SpreadElement {
-  SpreadElement {
-    dot3_token: DUMMY_SP,
-    expr: Box::new(expr),
-  }
+pub fn create_call_expr<'a>(
+  b: &AstBuilder<'a>,
+  callee: Expression<'a>,
+  args: Vec<Argument<'a>>,
+) -> CallExpression<'a> {
+  CallExpression::new(
+    DUMMY_SP,
+    callee,
+    None,
+    ArenaVec::from_iter_in(args, b),
+    false,
+    b,
+  )
 }
 
-/// Creates a `PropOrSpread::Spread` for an object literal.
-///
-/// # Example
-/// ```ignore
-/// let spread = create_spread_prop(call_expr);
-/// ```
+/// `func(...args)` for an identifier callee.
 #[inline]
-pub fn create_spread_prop(expr: Expr) -> PropOrSpread {
-  PropOrSpread::Spread(create_spread_element(expr))
-}
-
-/// Creates a `MemberExpr` (`obj.prop` or `obj[expr]`).
-///
-/// # Example
-/// ```ignore
-/// let member = create_member_expr(obj_expr, create_computed_member_prop(key_expr));
-/// ```
-#[inline]
-pub fn create_member_expr(obj: Expr, prop: MemberProp) -> MemberExpr {
-  MemberExpr {
-    span: DUMMY_SP,
-    obj: Box::new(obj),
-    prop,
-  }
-}
-
-/// A `MemberProp` for `obj.<key>`: an ident when `key` is a valid identifier (same rule as
-/// [`convert_string_to_prop_name`]), else a computed string key.
-///
-/// # Example
-/// ```ignore
-/// let prop = create_member_prop_from_key("color"); // -> obj.color
-/// let prop = create_member_prop_from_key("--c");    // -> obj["--c"]
-/// ```
-#[inline]
-pub fn create_member_prop_from_key(key: &str) -> MemberProp {
-  match convert_string_to_prop_name(key) {
-    PropName::Ident(ident) => MemberProp::Ident(ident),
-    _ => create_computed_member_prop(create_string_expr(key)),
-  }
-}
-
-/// Creates a computed `MemberProp` (the `[expr]` in `obj[expr]`).
-///
-/// # Example
-/// ```ignore
-/// let prop = create_computed_member_prop(create_string_expr("--custom-prop"));
-/// ```
-#[inline]
-pub fn create_computed_member_prop(expr: Expr) -> MemberProp {
-  MemberProp::Computed(ComputedPropName {
-    span: DUMMY_SP,
-    expr: Box::new(expr),
-  })
-}
-
-/// Creates a `CallExpr` with a member callee (`obj.method(...args)`).
-///
-/// # Example
-/// ```ignore
-/// let member = member_expr_factory("stylex", "props");
-/// let call = create_member_call_expr(member, vec![arg1, arg2]);
-/// ```
-#[inline]
-pub fn create_member_call_expr(callee_member: MemberExpr, args: Vec<ExprOrSpread>) -> CallExpr {
-  create_call_expr(Expr::Member(callee_member), args)
-}
-
-/// Creates a `CallExpr` from an arbitrary callee expression (`(<callee>)(...args)`).
-#[inline]
-pub fn create_call_expr(callee: Expr, args: Vec<ExprOrSpread>) -> CallExpr {
-  CallExpr {
-    span: DUMMY_SP,
-    callee: Callee::Expr(Box::new(callee)),
+pub fn create_ident_call_expr<'a>(
+  b: &AstBuilder<'a>,
+  callee_ident: &str,
+  args: Vec<Argument<'a>>,
+) -> CallExpression<'a> {
+  create_call_expr(
+    b,
+    Expression::Identifier(arena_box(b, create_ident(b, callee_ident))),
     args,
-    type_args: None,
-    ctxt: SyntaxContext::empty(),
-  }
+  )
 }
 
-/// Creates a `CallExpr` with an identifier callee (e.g., `func(...args)`).
-///
-/// # Example
-/// ```ignore
-/// let call = create_ident_call_expr("merge", vec![arg1]);
-/// ```
+/// `() => expr`.
 #[inline]
-pub fn create_ident_call_expr(callee_ident: &str, args: Vec<ExprOrSpread>) -> CallExpr {
-  create_call_expr(Expr::Ident(create_ident(callee_ident)), args)
+pub fn create_arrow_expression<'a>(
+  b: &AstBuilder<'a>,
+  body_expr: Expression<'a>,
+) -> Expression<'a> {
+  create_arrow_expression_with_params(b, vec![], body_expr)
 }
 
-/// Creates an arrow expression `() => expr`.
-///
-/// # Example
-/// ```ignore
-/// let arrow = create_arrow_expression(call_expr);
-/// ```
+/// `(params) => expr` for plain identifier parameters.
 #[inline]
-pub fn create_arrow_expression(body_expr: Expr) -> Expr {
-  create_arrow_expression_with_params(vec![], body_expr)
-}
+pub fn create_arrow_expression_with_params<'a>(
+  b: &AstBuilder<'a>,
+  params: Vec<BindingIdentifier<'a>>,
+  body_expr: Expression<'a>,
+) -> Expression<'a> {
+  let items = params.into_iter().map(|param| {
+    FormalParameter::new(
+      DUMMY_SP,
+      ArenaVec::new_in(b),
+      BindingPattern::BindingIdentifier(arena_box(b, param)),
+      None,
+      None,
+      false,
+      None,
+      false,
+      false,
+      b,
+    )
+  });
+  let params = FormalParameters::boxed(
+    DUMMY_SP,
+    FormalParameterKind::ArrowFormalParameters,
+    ArenaVec::from_iter_in(items, b),
+    None,
+    b,
+  );
 
-/// Creates an arrow expression with parameters `(params) => expr`.
-///
-/// # Example
-/// ```ignore
-/// let arrow = create_arrow_expression_with_params(
-///   vec![Pat::Ident(create_binding_ident(create_ident("_v")))],
-///   body_expr,
-/// );
-/// ```
-#[inline]
-pub fn create_arrow_expression_with_params(params: Vec<Pat>, body_expr: Expr) -> Expr {
-  Expr::Arrow(ArrowExpr {
-    span: DUMMY_SP,
+  Expression::new_arrow_function_expression(
+    DUMMY_SP,
+    false,
+    None,
     params,
-    body: Box::new(ArrowFunctionBody::Expr(Box::new(body_expr))),
-    is_async: false,
-    is_generator: false,
-    type_params: None,
-    return_type: None,
-    ctxt: SyntaxContext::empty(),
-  })
+    None,
+    ArrowFunctionBody::from(body_expr),
+    b,
+  )
 }
 
-/// Creates a `JSXAttrOrSpread::SpreadElement` for JSX attributes.
-///
-/// # Example
-/// ```ignore
-/// let jsx_spread = create_jsx_spread_attr(props_call);
-/// ```
+/// `{...expr}` as a JSX attribute.
 #[inline]
-pub fn create_jsx_spread_attr(expr: Expr) -> JSXAttrOrSpread {
-  JSXAttrOrSpread::SpreadElement(create_spread_element(expr))
+pub fn create_jsx_spread_attr<'a>(
+  b: &AstBuilder<'a>,
+  expr: Expression<'a>,
+) -> JSXAttributeItem<'a> {
+  JSXAttributeItem::new_spread_attribute(DUMMY_SP, expr, b)
 }
 
-/// Creates a `JSXAttrOrSpread::JSXAttr` wrapper.
-///
-/// # Example
-/// ```ignore
-/// let jsx_attr = create_jsx_attr_or_spread(attr);
-/// ```
+/// A JSX attribute as an attribute item.
 #[inline]
-pub fn create_jsx_attr_or_spread(attr: JSXAttr) -> JSXAttrOrSpread {
-  use JSXAttrOrSpread;
-  JSXAttrOrSpread::JSXAttr(attr)
+pub fn create_jsx_attr_or_spread<'a>(
+  b: &AstBuilder<'a>,
+  attr: JSXAttribute<'a>,
+) -> JSXAttributeItem<'a> {
+  JSXAttributeItem::Attribute(arena_box(b, attr))
 }
 
-/// Creates a `JSXAttr` from a name and value.
-///
-/// # Example
-/// ```ignore
-/// let jsx_attr = create_jsx_attr("name", value);
-/// ```
+/// `name={value}` and the like.
 #[allow(dead_code)]
 #[inline]
-pub fn create_jsx_attr(name: &str, value: JSXAttrValue) -> JSXAttr {
-  JSXAttr {
-    span: DUMMY_SP,
-    name: JSXAttrName::Ident(IdentName::from(name)),
-    value: Some(value),
-  }
+pub fn create_jsx_attr<'a>(
+  b: &AstBuilder<'a>,
+  name: &str,
+  value: JSXAttributeValue<'a>,
+) -> JSXAttribute<'a> {
+  JSXAttribute::new(
+    DUMMY_SP,
+    JSXAttributeName::new_identifier(DUMMY_SP, Str::from_str_in(name, b), b),
+    Some(value),
+    b,
+  )
 }
 
-/// Creates a `VarDeclarator` with an expression initializer.
-///
-/// # Example
-/// ```ignore
-/// let decl = create_var_declarator(my_ident, some_expr);
-/// ```
+/// `<binding> = init`; the binding keeps its context.
 #[inline]
-pub fn create_var_declarator(ident: Ident, init: Expr) -> VarDeclarator {
-  VarDeclarator {
-    span: DUMMY_SP,
-    name: Pat::Ident(create_binding_ident(ident)),
-    init: Some(Box::new(init)),
-    definite: false,
-  }
+pub fn create_var_declarator<'a>(
+  b: &AstBuilder<'a>,
+  binding: BindingIdentifier<'a>,
+  init: Expression<'a>,
+) -> VariableDeclarator<'a> {
+  VariableDeclarator::new(
+    DUMMY_SP,
+    BindingPattern::BindingIdentifier(arena_box(b, binding)),
+    None,
+    Some(init),
+    false,
+    b,
+  )
 }
 
-/// Creates a `VarDeclarator` initialized to `null`.
-///
-/// # Example
-/// ```ignore
-/// let decl = var_declarator_null_init_factory(my_ident);
-/// ```
+/// `<binding> = null`.
 #[inline]
-pub fn create_null_var_declarator(ident: Ident) -> VarDeclarator {
-  create_var_declarator(ident, create_null_expr())
+pub fn create_null_var_declarator<'a>(
+  b: &AstBuilder<'a>,
+  binding: BindingIdentifier<'a>,
+) -> VariableDeclarator<'a> {
+  create_var_declarator(b, binding, create_null_expr(b))
 }
 
-/// Creates a `VarDeclarator` initialized to a string.
-///
-/// # Example
-/// ```ignore
-/// let decl = create_string_var_declarator(my_ident, "value");
-/// ```
+/// `<binding> = 'value'`.
 #[inline]
-pub fn create_string_var_declarator(ident: Ident, value: &str) -> VarDeclarator {
-  create_var_declarator(ident, create_string_expr(value))
+pub fn create_string_var_declarator<'a>(
+  b: &AstBuilder<'a>,
+  binding: BindingIdentifier<'a>,
+  value: &str,
+) -> VariableDeclarator<'a> {
+  create_var_declarator(b, binding, create_string_expr(b, value))
 }
 
-/// Creates a namespace import `import * as <local> from '<source>'` as a `ModuleItem`.
-///
-/// # Example
-/// ```ignore
-/// let item = create_import_namespace_decl("stylex", "@stylexjs/stylex");
-/// ```
+/// `import * as <local> from '<source>'`, as a statement.
 #[inline]
-pub fn create_import_namespace_decl(local: &str, source: &str) -> ModuleItem {
-  ModuleItem::ModuleDecl(ModuleDecl::Import(ImportDecl {
-    span: DUMMY_SP,
-    specifiers: vec![ImportSpecifier::Namespace(ImportStarAsSpecifier {
-      span: DUMMY_SP,
-      local: create_ident(local),
-    })],
-    src: Box::new(Str {
-      span: DUMMY_SP,
-      value: source.into(),
-      raw: None,
-    }),
-    type_only: false,
-    with: None,
-    phase: ImportPhase::Evaluation,
-  }))
+pub fn create_import_namespace_decl<'a>(
+  b: &AstBuilder<'a>,
+  local: &str,
+  source: &str,
+) -> Statement<'a> {
+  let specifiers = ArenaVec::from_iter_in(
+    [ImportDeclarationSpecifier::new_import_namespace_specifier(
+      DUMMY_SP,
+      create_binding_ident(b, local),
+      b,
+    )],
+    b,
+  );
+
+  Statement::ImportDeclaration(ImportDeclaration::boxed(
+    DUMMY_SP,
+    Some(specifiers),
+    create_string_lit(b, source),
+    None,
+    None,
+    ImportOrExportKind::Value,
+    b,
+  ))
 }
 
-/// Rebuilds a borrowed unary expression as an owned `Expr` (deep-copies the operand).
-///
-/// # Example
-/// ```ignore
-/// let path = create_unary_expr(unary);
-/// ```
+/// A clone of a unary expression as an expression (deep-copies the operand, contexts kept).
 #[inline]
-pub fn create_unary_expr(unary: &UnaryExpr) -> Expr {
-  Expr::Unary(unary.clone())
+pub fn create_unary_expr<'a>(b: &AstBuilder<'a>, unary: &UnaryExpression<'a>) -> Expression<'a> {
+  Expression::UnaryExpression(arena_box(b, clone_keep(unary, b.allocator())))
 }

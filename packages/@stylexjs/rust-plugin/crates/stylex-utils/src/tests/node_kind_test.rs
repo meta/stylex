@@ -344,7 +344,10 @@ mod stmt_kind {
   fn names_a_using_declaration_after_the_variable_form() {
     // A script may only hold `using` inside a block.
     let using = parse_stmt("{ using a = f(); }", es());
-    assert_eq!(get_stmt_node_kind(first_in_body(&using)), "VariableDeclaration");
+    assert_eq!(
+      get_stmt_node_kind(first_in_body(&using)),
+      "VariableDeclaration"
+    );
     assert_eq!(
       get_stmt_node_kind(first_in_body(&using)),
       get_stmt_node_kind(&parse_stmt("const a = f();", es()))
@@ -469,7 +472,10 @@ mod file_syntax {
 
   fn admits_jsx(file: &str) -> bool {
     let source_type = source_type_for_file(Path::new(file));
-    assert!(source_type.is_typescript(), "{file} is not parsed as TypeScript");
+    assert!(
+      source_type.is_typescript(),
+      "{file} is not parsed as TypeScript"
+    );
     source_type.is_jsx()
   }
 

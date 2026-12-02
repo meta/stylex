@@ -2,7 +2,7 @@
 
 use stylex_constants::constants::messages::INVALID_UTF8;
 use stylex_macros::stylex_panic;
-use swc_core::common::FileName;
+use stylex_oxc_ast::FileName;
 
 /// The file name without its extension, or an empty string for a virtual file.
 pub fn extract_filename_from_path(path: &FileName) -> String {
