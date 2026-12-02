@@ -2452,7 +2452,11 @@ impl<'a> StateManager<'a> {
       module: module_ident,
       var: var_ident,
     };
-    self.injection.inject_import_inserted = Some(idents);
+    self.injection.inject_import_inserted = Some(idents.clone());
+    let InjectImportIdents {
+      module: module_ident,
+      var: var_ident,
+    } = idents;
     let b = &*self.builder.0;
     let import = match &name {
       Some(name) => add_inject_named_import_expression(b, module_ident, name, &source),
