@@ -55,9 +55,9 @@ binding is about 20% cheaper than SWC's parse plus resolver. These are
 single-thread warm numbers on the measured corpora, not build throughput.
 
 Addon size (release cdylib, `--features node`, stripped): SWC only
-17,939,256 bytes; both front ends 21,102,392; oxc only 17,525,880. Flow's
-parser adds about 1.6 MB to each build with oxc (before it: 19,472,440 and
-15,863,288).
+17,970,296 bytes; both front ends 21,180,664; oxc only 17,573,816. Flow's
+parser adds about 1.7 MB to each build with oxc (before it: 17,939,256,
+19,472,440 and 15,863,288).
 
 ## What #2008 is today
 
