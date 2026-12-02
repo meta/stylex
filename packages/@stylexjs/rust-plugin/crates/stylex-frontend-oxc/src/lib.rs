@@ -18,10 +18,12 @@ use swc_core::common::{SourceFile, comments::SingleThreadedComments};
 use swc_core::ecma::ast as ir;
 
 pub mod bind;
-pub mod ctxt;
+pub mod comment_map;
 mod comments;
+pub mod ctxt;
 mod early_errors;
 mod limits;
+pub mod line_index;
 mod lower;
 pub mod print;
 pub mod print_oxc;
@@ -319,7 +321,11 @@ pub fn lower_bound(
 pub mod testing {
   use super::*;
 
-  fn lowerer<'s>(source: &'s str, tokens: &'s [oxc_parser::Token], dialect: Dialect) -> lower::Lowerer<'s> {
+  fn lowerer<'s>(
+    source: &'s str,
+    tokens: &'s [oxc_parser::Token],
+    dialect: Dialect,
+  ) -> lower::Lowerer<'s> {
     let mut lowerer = lower::Lowerer::new(source, 0, dialect, tokens);
     lowerer.flow_guard = dialect == Dialect::Flow;
     lowerer
