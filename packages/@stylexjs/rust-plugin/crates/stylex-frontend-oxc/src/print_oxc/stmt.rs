@@ -27,6 +27,10 @@ pub(crate) fn items<'b, 'a>(
 impl P<'_> {
   fn item(&mut self, item: &Item<'_, '_>) -> R {
     match item {
+      Item::Directive(d) if self.reused(super::ReuseKind::Stmt, super::address_of(*d)) => {
+        self.w.line();
+        Ok(())
+      },
       Item::Directive(d) => {
         self.str_lit(&d.expression);
         self.p(";");
@@ -39,6 +43,13 @@ impl P<'_> {
 
   pub(crate) fn stmt(&mut self, stmt: &Statement<'_>) -> R {
     use Statement as S;
+    if self.reused(
+      super::ReuseKind::Stmt,
+      oxc_allocator::GetAddress::address(stmt),
+    ) {
+      self.w.line();
+      return Ok(());
+    }
     match stmt {
       S::BlockStatement(b) => return self.braced(&items(&[], &b.body)),
       S::ExpressionStatement(e) => {

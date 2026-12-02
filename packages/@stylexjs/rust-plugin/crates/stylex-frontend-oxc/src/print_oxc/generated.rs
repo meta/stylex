@@ -13,12 +13,49 @@ use oxc_ast::{ast::*, builder::AstBuilder};
 use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::SPAN;
 
-use super::is_dummy;
+use oxc_allocator::GetAddress;
+
+use super::{Reuse, ReuseKind, is_dummy};
 
 /// Prepares a generated expression for printing, as the emitter does
 /// before it prints a node: see the module docs.
 pub fn prepare_generated_expression<'a>(allocator: &'a Allocator, node: &mut Expression<'a>) {
   Generated::new(allocator).visit_expression(node);
+}
+
+/// [`prepare_generated_expression`] for a node printed with `reuse`: the
+/// reused subtrees are copied text, so they are not visited and count as
+/// atoms (as the placeholder identifiers of today's region printer do).
+pub fn prepare_generated_expression_with<'a>(
+  allocator: &'a Allocator,
+  node: &mut Expression<'a>,
+  reuse: &Reuse,
+) {
+  let mut pass = Generated::new(allocator);
+  pass.reuse = Some(reuse);
+  pass.visit_expression(node);
+}
+
+/// [`prepare_generated_expression_with`] for a statement.
+pub fn prepare_generated_statement_with<'a>(
+  allocator: &'a Allocator,
+  node: &mut Statement<'a>,
+  reuse: &Reuse,
+) {
+  let mut pass = Generated::new(allocator);
+  pass.reuse = Some(reuse);
+  pass.visit_statement(node);
+}
+
+/// [`prepare_generated_expression_with`] for a JSX attribute.
+pub fn prepare_generated_jsx_attribute_item_with<'a>(
+  allocator: &'a Allocator,
+  node: &mut JSXAttributeItem<'a>,
+  reuse: &Reuse,
+) {
+  let mut pass = Generated::new(allocator);
+  pass.reuse = Some(reuse);
+  pass.visit_jsx_attribute_item(node);
 }
 
 /// [`prepare_generated_expression`] for a statement.
@@ -42,21 +79,46 @@ pub fn prepare_generated_object_property<'a>(
   Generated::new(allocator).visit_object_property_kind(node);
 }
 
-impl<'a> Generated<'a> {
+impl<'a> Generated<'a, '_> {
   fn new(allocator: &'a Allocator) -> Self {
     Self {
       builder: AstBuilder::new(allocator),
       allocator,
       chain: false,
+      reuse: None,
     }
+  }
+
+  fn atom(&self, e: &Expression<'_>) -> bool {
+    self
+      .reuse
+      .is_some_and(|reuse| reuse.contains(ReuseKind::Expr, e.address()))
+  }
+
+  fn prec(&self, e: &Expression<'_>) -> i8 {
+    if self.atom(e) { 15 } else { precedence(e) }
+  }
+
+  /// `matches!(e, kinds)` for a node that is not a reused atom.
+  fn is(&self, e: &Expression<'_>, kinds: fn(&Expression<'_>) -> bool) -> bool {
+    !self.atom(e) && kinds(e)
+  }
+
+  fn needs_grouping(&self, parent: Parent, child: &Expression<'_>, right: bool) -> bool {
+    if self.atom(child) {
+      return 15 < parent.prec;
+    }
+    needs_grouping(parent, child, right)
   }
 }
 
-struct Generated<'a> {
+struct Generated<'a, 'r> {
   builder: AstBuilder<'a>,
   allocator: &'a Allocator,
   /// Inside an optional chain, at a member or call (`OptChainExpr` in the IR).
   chain: bool,
+  /// Subtrees printed as copied source text: not visited, atoms.
+  reuse: Option<&'r Reuse>,
 }
 
 /// `generated_expression_precedence`.
@@ -165,7 +227,7 @@ fn chain_has_optional(expr: &Expression<'_>) -> bool {
   super::chain_has_optional(expr)
 }
 
-impl<'a> Generated<'a> {
+impl<'a> Generated<'a, '_> {
   fn group(&self, e: &mut Expression<'a>) {
     let inner = e.take_in(&self.allocator);
     *e = Expression::new_parenthesized_expression(SPAN, inner, &self.builder);
@@ -185,8 +247,11 @@ impl<'a> Generated<'a> {
   }
 }
 
-impl<'a> VisitMut<'a> for Generated<'a> {
+impl<'a> VisitMut<'a> for Generated<'a, '_> {
   fn visit_expression(&mut self, it: &mut Expression<'a>) {
+    if self.atom(it) {
+      return;
+    }
     let saved = self.chain;
     if !matches!(
       it,
@@ -230,10 +295,10 @@ impl<'a> VisitMut<'a> for Generated<'a> {
       nullish: false,
       logical: false,
     };
-    if needs_grouping(parent, &it.left, false) {
+    if self.needs_grouping(parent, &it.left, false) {
       self.group(&mut it.left);
     }
-    if needs_grouping(parent, &it.right, true) {
+    if self.needs_grouping(parent, &it.right, true) {
       self.group(&mut it.right);
     }
   }
@@ -249,10 +314,10 @@ impl<'a> VisitMut<'a> for Generated<'a> {
       nullish: it.operator == LogicalOperator::Coalesce,
       logical: it.operator != LogicalOperator::Coalesce,
     };
-    if needs_grouping(parent, &it.left, false) {
+    if self.needs_grouping(parent, &it.left, false) {
       self.group(&mut it.left);
     }
-    if needs_grouping(parent, &it.right, true) {
+    if self.needs_grouping(parent, &it.right, true) {
       self.group(&mut it.right);
     }
   }
@@ -265,27 +330,31 @@ impl<'a> VisitMut<'a> for Generated<'a> {
       nullish: false,
       logical: false,
     };
-    if needs_grouping(parent, &it.right, true) {
+    if self.needs_grouping(parent, &it.right, true) {
       self.group(&mut it.right);
     }
   }
 
   fn visit_conditional_expression(&mut self, it: &mut ConditionalExpression<'a>) {
     walk_mut::walk_conditional_expression(self, it);
-    if precedence(&it.test) <= 0 {
+    if self.prec(&it.test) <= 0 {
       self.group(&mut it.test);
     }
-    if matches!(it.consequent, Expression::SequenceExpression(_)) {
+    if self.is(&it.consequent, |e| {
+      matches!(e, Expression::SequenceExpression(_))
+    }) {
       self.group(&mut it.consequent);
     }
-    if matches!(it.alternate, Expression::SequenceExpression(_)) {
+    if self.is(&it.alternate, |e| {
+      matches!(e, Expression::SequenceExpression(_))
+    }) {
       self.group(&mut it.alternate);
     }
   }
 
   fn visit_unary_expression(&mut self, it: &mut UnaryExpression<'a>) {
     walk_mut::walk_unary_expression(self, it);
-    if precedence(&it.argument) < 12 {
+    if self.prec(&it.argument) < 12 {
       self.group(&mut it.argument);
     }
   }
@@ -348,6 +417,36 @@ impl<'a> VisitMut<'a> for Generated<'a> {
       // Parenthesize only where JavaScript precedence requires it.
       self.group(&mut it.callee);
     }
+  }
+
+  fn visit_statement(&mut self, it: &mut Statement<'a>) {
+    if self
+      .reuse
+      .is_some_and(|reuse| reuse.contains(ReuseKind::Stmt, it.address()))
+    {
+      return;
+    }
+    walk_mut::walk_statement(self, it);
+  }
+
+  fn visit_ts_type(&mut self, it: &mut TSType<'a>) {
+    if self
+      .reuse
+      .is_some_and(|reuse| reuse.contains(ReuseKind::Type, it.address()))
+    {
+      return;
+    }
+    walk_mut::walk_ts_type(self, it);
+  }
+
+  fn visit_binding_pattern(&mut self, it: &mut BindingPattern<'a>) {
+    if self
+      .reuse
+      .is_some_and(|reuse| reuse.contains(ReuseKind::Pat, it.address()))
+    {
+      return;
+    }
+    walk_mut::walk_binding_pattern(self, it);
   }
 
   fn visit_string_literal(&mut self, it: &mut StringLiteral<'a>) {

@@ -1,0 +1,705 @@
+//! Splice emission on oxc: an edit list applied to the original text.
+//!
+//! The core records every rewrite as an [`Edit`] (replace an authored
+//! expression, rewrite a JSX opening element's attributes, insert
+//! statements, remove a statement). [`emit`] turns the edits into text edits
+//! on the original source with the rules of today's IR emitter
+//! (`src/utils/source_typed.rs`, `source_guided.rs`, `source_regions.rs` in
+//! the root crate):
+//!
+//! - a replacement rewrites as little of the authored text as the old and
+//!   new nodes allow (`plan`), copies authored subtrees the new node keeps
+//!   (`reuse`) and prints the rest with the SWC-layout printer
+//!   (`print_oxc`), keeping comments it would drop;
+//! - inserted statements print whole, each on its own line, and removed
+//!   statements keep their comments;
+//! - a statement whose new text starts with `(`, `[`, a template, a regex or
+//!   a sign gets a `;` after the nearest surviving statement before it when
+//!   that one could continue (`guard`);
+//! - the source map is built from the text edits (`source_map`), with the
+//!   mappings of today's writer.
+//!
+//! [`check_output`] reparses emitted code and compares it with the
+//! rewritten program, ignoring spans and parentheses (oxc's `ContentEq`).
+
+mod guard;
+mod plan;
+mod reuse;
+mod same;
+pub mod source_map;
+
+use std::ops::Range;
+
+use anyhow::{Result, anyhow, bail};
+use oxc_allocator::Allocator;
+use oxc_ast::ast::*;
+use oxc_ast_visit::{Visit, walk};
+use oxc_span::{GetSpan, Span};
+
+pub use guard::starts_risky;
+pub use source_map::SourceMap;
+
+/// A text edit on the original source: UTF-8 byte offsets, half open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextEdit {
+  pub start: usize,
+  pub end: usize,
+  pub new_text: String,
+}
+
+/// One rewrite the core made. `'p` borrows the authored program, `'a` is
+/// the arena of both programs' nodes.
+///
+/// Old and new nodes are compared with oxc's `ContentEq`, whose identifier
+/// equality includes the precomputed name hash: parse with
+/// `enable_ident_hashes` (oxc's default) and build names from `&str` (which
+/// hashes), so an authored name and its copy compare equal.
+///
+/// Identifiers also compare by context, as SWC compares `SyntaxContext`s:
+/// the emitter reads a binder context (`bind::Ctxt` as a `u32`) from the
+/// semantic-id cell (`reference_id` of an `IdentifierReference`,
+/// `symbol_id` of a `BindingIdentifier`). A copy of an authored name with a
+/// different context is printed rather than copied from the source. Cells
+/// left empty compare equal to each other.
+pub enum Edit<'p, 'a> {
+  /// Replace the authored expression `old` (a node of the program passed to
+  /// [`emit`]) by `new`. Subtrees of `new` that keep their authored spans
+  /// and content are copied from the source.
+  ReplaceExpr {
+    old: &'p Expression<'a>,
+    new: Expression<'a>,
+  },
+  /// Rewrite the attributes of the authored opening element `old` to those
+  /// of `new` (same name, type arguments and closing tag). Attributes `new`
+  /// keeps from `old` (same span) stay in place.
+  ReplaceJsxOpening {
+    old: &'p JSXOpeningElement<'a>,
+    new: JSXOpeningElement<'a>,
+  },
+  /// Insert statements before the authored statement starting at `at`, or
+  /// at the end of the statement list ending at `at` (the program's end, a
+  /// block's closing brace).
+  InsertItems { at: u32, items: Vec<Statement<'a>> },
+  /// Remove the authored statement with this span (its comments stay).
+  RemoveItem { span: Span },
+}
+
+/// What [`emit`] produces besides the code.
+#[derive(Clone, Copy, Debug)]
+pub struct EmitOptions<'s> {
+  /// Build the source map.
+  pub source_map: bool,
+  /// The name the map gives the file (`file` and `sources`).
+  pub file_name: &'s str,
+}
+
+#[derive(Clone, Debug)]
+pub struct EmitOutput {
+  pub code: String,
+  /// The text edits applied, sorted.
+  pub edits: Vec<TextEdit>,
+  pub map: Option<SourceMap>,
+  /// Some edit left the result to the output check: an inserted item that
+  /// is not a generated import or `const`, or a statement boundary the
+  /// guard could not decide (today's `Verify::Unguided`).
+  pub unguided: bool,
+}
+
+/// A statement of a list: a directive (the IR's string statement) or a
+/// statement.
+#[derive(Clone, Copy)]
+pub(crate) enum Item<'b, 'a> {
+  Directive(&'b Directive<'a>),
+  Stmt(&'b Statement<'a>),
+}
+
+impl Item<'_, '_> {
+  pub(crate) fn span(&self) -> Span {
+    match self {
+      Item::Directive(d) => d.span,
+      Item::Stmt(s) => s.span(),
+    }
+  }
+
+  /// `Root::terminated`: the item can end with its own `;`.
+  pub(crate) fn terminated(&self) -> bool {
+    let Item::Stmt(s) = self else {
+      return true;
+    };
+    match s {
+      Statement::ImportDeclaration(_)
+      | Statement::ExportNamedDeclaration(_)
+      | Statement::ExportFromDeclaration(_)
+      | Statement::ExportAllDeclaration(_) => true,
+      Statement::ExportDefaultDeclaration(d) => d.declaration.is_expression(),
+      Statement::ExportDeclaration(e) => {
+        matches!(&e.declaration, Declaration::VariableDeclaration(v) if !v.kind.is_using())
+      },
+      Statement::VariableDeclaration(v) => !v.kind.is_using(),
+      Statement::ExpressionStatement(_)
+      | Statement::ReturnStatement(_)
+      | Statement::ThrowStatement(_)
+      | Statement::BreakStatement(_)
+      | Statement::ContinueStatement(_)
+      | Statement::DebuggerStatement(_) => true,
+      _ => false,
+    }
+  }
+
+  /// `ends_with_expression`: the item's last token can be continued by
+  /// `(`, `[`, a template, a regex or a sign on the next line.
+  pub(crate) fn expression_ending(&self) -> bool {
+    fn statement(s: &Statement<'_>) -> bool {
+      match s {
+        Statement::ExpressionStatement(_)
+        | Statement::ThrowStatement(_)
+        | Statement::VariableDeclaration(_) => true,
+        Statement::ReturnStatement(r) => r.argument.is_some(),
+        Statement::IfStatement(i) => statement(i.alternate.as_ref().unwrap_or(&i.consequent)),
+        Statement::ForStatement(l) => statement(&l.body),
+        Statement::ForInStatement(l) => statement(&l.body),
+        Statement::ForOfStatement(l) => statement(&l.body),
+        Statement::WhileStatement(l) => statement(&l.body),
+        Statement::WithStatement(w) => statement(&w.body),
+        Statement::LabeledStatement(l) => statement(&l.body),
+        _ => false,
+      }
+    }
+    match self {
+      Item::Directive(_) => true,
+      Item::Stmt(s) => match s {
+        Statement::ExportDefaultDeclaration(d) => d.declaration.is_expression(),
+        Statement::ExportDeclaration(e) => {
+          matches!(e.declaration, Declaration::VariableDeclaration(_))
+        },
+        Statement::TSImportEqualsDeclaration(_) => false,
+        s if s.is_module_declaration() => false,
+        s => statement(s),
+      },
+    }
+  }
+}
+
+/// A statement of a list, as the emitter needs it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ItemInfo {
+  pub(crate) span: Span,
+  pub(crate) terminated: bool,
+  pub(crate) expression_ending: bool,
+}
+
+impl From<Item<'_, '_>> for ItemInfo {
+  fn from(item: Item<'_, '_>) -> Self {
+    Self {
+      span: item.span(),
+      terminated: item.terminated(),
+      expression_ending: item.expression_ending(),
+    }
+  }
+}
+
+/// A statement list of the program and where it ends.
+pub(crate) struct List {
+  pub(crate) items: Vec<ItemInfo>,
+  pub(crate) end: usize,
+}
+
+fn infos(directives: &[Directive<'_>], body: &[Statement<'_>]) -> Vec<ItemInfo> {
+  directives
+    .iter()
+    .map(|d| Item::Directive(d).into())
+    .chain(body.iter().map(|s| Item::Stmt(s).into()))
+    .collect()
+}
+
+/// Every statement list of `program` (module items, blocks, function and
+/// static-block bodies, module blocks, switch cases).
+pub(crate) fn lists(program: &Program<'_>) -> Vec<List> {
+  struct Lists(Vec<List>);
+  impl<'a> Visit<'a> for Lists {
+    fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+      self.0.push(List {
+        items: infos(&[], &it.body),
+        end: it.span.end as usize - 1,
+      });
+      walk::walk_block_statement(self, it);
+    }
+    fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
+      self.0.push(List {
+        items: infos(&it.directives, &it.statements),
+        end: it.span.end as usize - 1,
+      });
+      walk::walk_function_body(self, it);
+    }
+    fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
+      self.0.push(List {
+        items: infos(&[], &it.body),
+        end: it.span.end as usize - 1,
+      });
+      walk::walk_static_block(self, it);
+    }
+    fn visit_ts_module_block(&mut self, it: &TSModuleBlock<'a>) {
+      self.0.push(List {
+        items: infos(&it.directives, &it.body),
+        end: it.span.end as usize - 1,
+      });
+      walk::walk_ts_module_block(self, it);
+    }
+    fn visit_switch_case(&mut self, it: &SwitchCase<'a>) {
+      self.0.push(List {
+        items: infos(&[], &it.consequent),
+        end: it.span.end as usize,
+      });
+      walk::walk_switch_case(self, it);
+    }
+  }
+  let mut lists = Lists(vec![List {
+    items: infos(&program.directives, &program.body),
+    end: program.source_text.len(),
+  }]);
+  lists.visit_program(program);
+  lists.0
+}
+
+pub(crate) fn comment_ranges(program: &Program<'_>) -> Vec<Range<usize>> {
+  let mut ranges: Vec<_> = program
+    .comments
+    .iter()
+    .map(|c| c.span.start as usize..c.span.end as usize)
+    .collect();
+  ranges.sort_by_key(|r| (r.start, r.end));
+  ranges.dedup();
+  ranges
+}
+
+/// `statement_range`: an item's range, through the `;` after it when the
+/// item can take one (within `limit`).
+pub(crate) fn statement_range(
+  source: &str,
+  comments: &[Range<usize>],
+  item: ItemInfo,
+  limit: usize,
+) -> Result<Range<usize>> {
+  let span = item.span;
+  let mut range = span.start as usize..span.end as usize;
+  if source.get(range.clone()).is_none() {
+    bail!("statement span is not owned by the source");
+  }
+  if !item.terminated || source[range.clone()].ends_with(';') {
+    return Ok(range);
+  }
+  let mut cursor = range.end;
+  while cursor < limit {
+    if let Some(comment) = comments
+      .iter()
+      .find(|c| c.start == cursor && c.end <= limit)
+    {
+      cursor = comment.end;
+      continue;
+    }
+    let Some(c) = source[cursor..limit].chars().next() else {
+      break;
+    };
+    if c.is_whitespace() {
+      cursor += c.len_utf8();
+      continue;
+    }
+    if c == ';' {
+      range.end = cursor + 1;
+    }
+    break;
+  }
+  Ok(range)
+}
+
+fn needs_asi_terminator(source: &str, item: ItemInfo, range: &Range<usize>, next: &str) -> bool {
+  !source[range.clone()].ends_with(';') && item.expression_ending && starts_risky(next)
+}
+
+/// Splices `edits` into `source` (the text of `program`). `allocator` is
+/// the arena of the edits' nodes (copies are made there for printing).
+pub fn emit<'a>(
+  allocator: &'a Allocator,
+  source: &str,
+  program: &Program<'a>,
+  edits: Vec<Edit<'_, 'a>>,
+  options: EmitOptions<'_>,
+) -> Result<EmitOutput> {
+  let comments = comment_ranges(program);
+  let mut planner = plan::Planner {
+    source,
+    comments: &comments,
+    allocator,
+  };
+  let mut text_edits = Vec::new();
+  let mut inserts: Vec<(u32, Vec<Statement<'a>>)> = Vec::new();
+  let mut removes: Vec<Span> = Vec::new();
+  for edit in edits {
+    match edit {
+      Edit::ReplaceExpr { old, new } => text_edits.extend(planner.expr(old, &new)?),
+      Edit::ReplaceJsxOpening { old, new } => {
+        if !same::same_opening_header(old, &new) {
+          bail!("JSX opening element header changed");
+        }
+        text_edits.extend(planner.jsx_attributes(old, &new)?);
+      },
+      Edit::InsertItems { at, items } => inserts.push((at, items)),
+      Edit::RemoveItem { span } => removes.push(span),
+    }
+  }
+  let all_lists = lists(program);
+  let mut unguided = false;
+  if !inserts.is_empty() || !removes.is_empty() {
+    let mut used = vec![false; inserts.len()];
+    let mut used_removes = vec![false; removes.len()];
+    for list in &all_lists {
+      let list_inserts: Vec<usize> = (0..inserts.len())
+        .filter(|&i| !used[i])
+        .filter(|&i| {
+          let at = inserts[i].0 as usize;
+          at == list.end || list.items.iter().any(|item| item.span.start as usize == at)
+        })
+        .collect();
+      let list_removes: Vec<usize> = (0..removes.len())
+        .filter(|&i| !used_removes[i])
+        .filter(|&i| list.items.iter().any(|item| item.span == removes[i]))
+        .collect();
+      if list_inserts.is_empty() && list_removes.is_empty() {
+        continue;
+      }
+      for &i in &list_inserts {
+        used[i] = true;
+      }
+      for &i in &list_removes {
+        used_removes[i] = true;
+      }
+      let ops = ListOps {
+        inserts: list_inserts
+          .iter()
+          .map(|&i| (inserts[i].0, &inserts[i].1[..]))
+          .collect(),
+        removes: list_removes.iter().map(|&i| removes[i]).collect(),
+      };
+      let (edits, list_unguided) = list_edits(&planner, list, &ops)?;
+      unguided |= list_unguided;
+      text_edits.extend(edits);
+    }
+    if used.contains(&false) {
+      bail!("an insertion point is not the start or end of a statement list");
+    }
+    if used_removes.contains(&false) {
+      bail!("a removed span is not a statement of the program");
+    }
+  }
+  unguided |= guard::terminate_before_risky_starts(source, &comments, &all_lists, &mut text_edits);
+  planner_annotations(source, &comments, program, &text_edits)?;
+  let mut output = apply_text_edits(source, options.file_name, text_edits, options.source_map)?;
+  output.unguided = unguided;
+  Ok(output)
+}
+
+/// Rejects edits that touch `/*#__PURE__*/`-style annotations: today's
+/// emitter strips the marker from an annotation whose target it rewrites
+/// (`annotation_changes`); that rule is not ported yet.
+fn planner_annotations(
+  source: &str,
+  comments: &[Range<usize>],
+  _program: &Program<'_>,
+  edits: &[TextEdit],
+) -> Result<()> {
+  if edits.is_empty() {
+    return Ok(());
+  }
+  for comment in comments {
+    let text = &source[comment.clone()];
+    if [
+      "#__PURE__",
+      "@__PURE__",
+      "#__NO_SIDE_EFFECTS__",
+      "@__NO_SIDE_EFFECTS__",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
+    {
+      bail!("the emitter does not rewrite near optimizer annotations yet");
+    }
+  }
+  Ok(())
+}
+
+struct ListOps<'e, 'a> {
+  inserts: Vec<(u32, &'e [Statement<'a>])>,
+  removes: Vec<Span>,
+}
+
+/// `list` for the insertions and removals in one statement list.
+fn list_edits(
+  planner: &plan::Planner<'_, '_>,
+  list: &List,
+  ops: &ListOps<'_, '_>,
+) -> Result<(Vec<TextEdit>, bool)> {
+  let source = planner.source;
+  let comments = planner.comments;
+  let mut ranges = Vec::with_capacity(list.items.len());
+  for (i, item) in list.items.iter().enumerate() {
+    let limit = list
+      .items
+      .get(i + 1)
+      .map_or(list.end, |next| next.span.start as usize);
+    ranges.push(statement_range(source, comments, *item, limit)?);
+  }
+  let removed: Vec<bool> = list
+    .items
+    .iter()
+    .map(|item| ops.removes.contains(&item.span))
+    .collect();
+  // The new sequence: kept original items and inserted items, in order.
+  enum Entry<'e, 'a> {
+    Kept(usize),
+    New(&'e Statement<'a>),
+  }
+  let mut after: Vec<Entry<'_, '_>> = Vec::new();
+  let mut unguided = false;
+  let inserted_at = |at: usize| -> Vec<&Statement<'_>> {
+    ops
+      .inserts
+      .iter()
+      .filter(|(pos, _)| *pos as usize == at)
+      .flat_map(|(_, items)| items.iter())
+      .collect()
+  };
+  let mut placed = 0usize;
+  for (i, item) in list.items.iter().enumerate() {
+    if removed[i] {
+      continue;
+    }
+    for stmt in inserted_at(item.span.start as usize) {
+      after.push(Entry::New(stmt));
+      placed += 1;
+    }
+    after.push(Entry::Kept(i));
+  }
+  for stmt in inserted_at(list.end) {
+    after.push(Entry::New(stmt));
+    placed += 1;
+  }
+  let total: usize = ops.inserts.iter().map(|(_, items)| items.len()).sum();
+  if placed != total {
+    bail!("an insertion point is the start of a removed statement");
+  }
+  let mut generated = Vec::new();
+  for entry in &after {
+    if let Entry::New(stmt) = entry {
+      generated.push(planner.emit_statement(stmt)?);
+    }
+  }
+  let mut edits = Vec::new();
+  let mut terminators = rustc_hash::FxHashSet::default();
+  let mut new_index = 0;
+  let mut generated_at = Vec::new();
+  for entry in &after {
+    generated_at.push(match entry {
+      Entry::New(_) => {
+        new_index += 1;
+        Some(new_index - 1)
+      },
+      Entry::Kept(_) => None,
+    });
+  }
+  for i in 0..after.len().saturating_sub(1) {
+    let Entry::Kept(old) = after[i] else {
+      continue;
+    };
+    if matches!(after[i + 1], Entry::Kept(next) if next == old + 1) {
+      continue;
+    }
+    let next = match after[i + 1] {
+      Entry::Kept(next) => source[ranges[next].clone()].to_owned(),
+      Entry::New(_) => generated[generated_at[i + 1].expect("a new entry")].clone(),
+    };
+    if needs_asi_terminator(source, list.items[old], &ranges[old], &next)
+      && terminators.insert(ranges[old].end)
+    {
+      edits.push(TextEdit {
+        start: ranges[old].end,
+        end: ranges[old].end,
+        new_text: ";".into(),
+      });
+    }
+  }
+  for (i, r) in ranges.iter().enumerate() {
+    if removed[i] {
+      edits.push(TextEdit {
+        start: r.start,
+        end: r.end,
+        new_text: plan::retain_comments(source, comments, r, &[], String::new())?,
+      });
+    }
+  }
+  // Pending inserted items flush before the next kept item, or at the end.
+  let mut pending: Vec<(usize, &Statement<'_>)> = Vec::new();
+  let flush = |pending: &mut Vec<(usize, &Statement<'_>)>, position: usize, unguided: &mut bool| {
+    let mut code = String::from("\n");
+    for (index, stmt) in pending.drain(..) {
+      let text = &generated[index];
+      let self_contained = matches!(
+        stmt,
+        Statement::ImportDeclaration(_) | Statement::VariableDeclaration(_)
+      ) && !matches!(stmt, Statement::VariableDeclaration(v) if v.kind.is_using())
+        && text.trim_end().ends_with(';');
+      if !self_contained {
+        *unguided = true;
+      }
+      code.push_str(text);
+      code.push('\n');
+    }
+    TextEdit {
+      start: position,
+      end: position,
+      new_text: code,
+    }
+  };
+  for (entry, index) in after.iter().zip(&generated_at) {
+    match entry {
+      Entry::Kept(i) => {
+        if !pending.is_empty() {
+          edits.push(flush(&mut pending, ranges[*i].start, &mut unguided));
+        }
+      },
+      Entry::New(stmt) => pending.push((index.expect("a new entry"), stmt)),
+    }
+  }
+  if !pending.is_empty() {
+    edits.push(flush(&mut pending, list.end, &mut unguided));
+  }
+  Ok((edits, unguided))
+}
+
+/// `apply_source_edits_with`: applies sorted, non-overlapping `edits` to
+/// `source`, with the source map when `with_map`.
+pub fn apply_text_edits(
+  source: &str,
+  file_name: &str,
+  mut edits: Vec<TextEdit>,
+  with_map: bool,
+) -> Result<EmitOutput> {
+  edits.sort_by_key(|edit| (edit.start, edit.end));
+  let mut previous_end = 0;
+  for edit in &edits {
+    if edit.start < previous_end
+      || edit.end < edit.start
+      || source.get(edit.start..edit.end).is_none()
+    {
+      bail!(
+        "overlapping or out-of-range source edit {}..{}",
+        edit.start,
+        edit.end
+      );
+    }
+    previous_end = edit.end;
+  }
+  let mut code =
+    String::with_capacity(source.len() + edits.iter().map(|e| e.new_text.len()).sum::<usize>());
+  let mut cursor = 0;
+  for edit in &edits {
+    code.push_str(&source[cursor..edit.start]);
+    code.push_str(&edit.new_text);
+    cursor = edit.end;
+  }
+  code.push_str(&source[cursor..]);
+  let map = if with_map {
+    Some(source_map::from_edits(source, file_name, &edits)?)
+  } else {
+    None
+  };
+  Ok(EmitOutput {
+    code,
+    edits,
+    map,
+    unguided: false,
+  })
+}
+
+/// The output check: parses `code` (as `source_type`) and compares it with
+/// `expected`, the rewritten program, ignoring spans, `raw` text and
+/// parentheses. Errors name the first difference.
+pub fn check_output(
+  code: &str,
+  source_type: oxc_span::SourceType,
+  expected: &Program<'_>,
+) -> Result<()> {
+  use oxc_span::ContentEq;
+  let allocator = Allocator::default();
+  let ret = oxc_parser::Parser::new(&allocator, code, source_type)
+    .with_options(oxc_parser::ParseOptions {
+      preserve_parens: false,
+      enable_ident_hashes: true,
+      ..oxc_parser::ParseOptions::default()
+    })
+    .parse();
+  if let Some(error) = ret.diagnostics.first() {
+    return Err(anyhow!("emitted code does not parse: {}", error.message));
+  }
+  let scratch = Allocator::default();
+  let mut expected = oxc_allocator::CloneIn::clone_in(expected, &scratch);
+  strip_parens(&scratch, &mut expected);
+  if ret.program.directives.len() != expected.directives.len()
+    || !ret
+      .program
+      .directives
+      .iter()
+      .zip(&expected.directives)
+      .all(|(a, b)| a.content_eq(b))
+  {
+    bail!("emitted code changes the directive prologue");
+  }
+  if ret.program.body.len() != expected.body.len() {
+    bail!(
+      "emitted code has {} statements, the rewritten program {}",
+      ret.program.body.len(),
+      expected.body.len()
+    );
+  }
+  for (index, (a, b)) in ret.program.body.iter().zip(&expected.body).enumerate() {
+    if !a.content_eq(b) {
+      bail!("emitted statement {index} differs from the rewritten program");
+    }
+  }
+  Ok(())
+}
+
+fn strip_parens<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
+  use oxc_allocator::TakeIn;
+  use oxc_ast_visit::{VisitMut, walk_mut};
+  // Also rehashes identifiers: `Ident` equality includes oxc's precomputed
+  // hash, and the rewritten program may mix hashed and unhashed names.
+  struct Strip<'a>(&'a Allocator);
+  impl<'a> VisitMut<'a> for Strip<'a> {
+    fn visit_identifier_reference(&mut self, it: &mut IdentifierReference<'a>) {
+      it.name = it.name.as_str().into();
+    }
+    fn visit_binding_identifier(&mut self, it: &mut BindingIdentifier<'a>) {
+      it.name = it.name.as_str().into();
+    }
+    fn visit_identifier_name(&mut self, it: &mut IdentifierName<'a>) {
+      it.name = it.name.as_str().into();
+    }
+    fn visit_label_identifier(&mut self, it: &mut LabelIdentifier<'a>) {
+      it.name = it.name.as_str().into();
+    }
+    fn visit_private_identifier(&mut self, it: &mut PrivateIdentifier<'a>) {
+      it.name = it.name.as_str().into();
+    }
+    fn visit_jsx_identifier(&mut self, it: &mut JSXIdentifier<'a>) {
+      it.name = it.name.as_str().into();
+    }
+    fn visit_expression(&mut self, it: &mut Expression<'a>) {
+      while let Expression::ParenthesizedExpression(p) = it {
+        let inner = p.expression.take_in(&self.0);
+        *it = inner;
+      }
+      walk_mut::walk_expression(self, it);
+    }
+  }
+  Strip(allocator).visit_program(program);
+}

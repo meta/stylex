@@ -309,10 +309,11 @@ pub(super) fn emit_with(
     };
     let before: Vec<_> = original.body.iter().map(Root::Module).collect();
     let after: Vec<_> = transformed.body.iter().map(Root::Module).collect();
+    shadow::start(options.log.is_some(), file, original);
     let mut edits = planner.list(&before, &after, file.src.len())?;
     planner.terminate_before_risky_starts(original, &mut edits);
     let unguided = planner.unguided;
-    finish_source_output(
+    let output = finish_source_output(
         file,
         original,
         transformed,
@@ -321,11 +322,15 @@ pub(super) fn emit_with(
         grammar,
         options,
         unguided,
-    )
+    );
+    shadow::finish(file, grammar, options.source_map, unguided, &output);
+    output
 }
 
 #[path = "source_guided.rs"]
 mod guided;
+#[path = "source_shadow.rs"]
+mod shadow;
 
 struct TypedPlanner<'a> {
     file: &'a SourceFile,
@@ -1299,6 +1304,7 @@ impl TypedPlanner<'_> {
         }
         for (i, range) in ranges.iter().enumerate() {
             if !kept.contains(&i) {
+                shadow::remove(self.file, before[i].span());
                 edits.push(TextEdit {
                     start: range.start,
                     end: range.end,
@@ -1320,6 +1326,7 @@ impl TypedPlanner<'_> {
                     Some(guided) => edits.extend(guided),
                     None => {
                         self.unguided = true;
+                        shadow::invalidate();
                         edits.extend(self.root(before[i], *item)?)
                     }
                 }
@@ -1366,6 +1373,7 @@ impl TypedPlanner<'_> {
         }
     }
     fn insert(&mut self, position: usize, items: &[Root<'_>]) -> Result<TextEdit> {
+        shadow::insert(position, items);
         let mut code = String::from("\n");
         for item in items {
             let text = self.generated(*item)?;

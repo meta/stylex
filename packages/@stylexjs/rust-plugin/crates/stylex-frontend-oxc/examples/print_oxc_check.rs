@@ -143,6 +143,7 @@ impl Checker<'_, '_> {
   fn options(&self) -> PrintOptions<'_> {
     PrintOptions {
       source: Some(self.source),
+      reuse: None,
     }
   }
 }
@@ -276,6 +277,7 @@ fn reparse_print(kind: &str, code: &str) -> Option<anyhow::Result<String>> {
     }
     let options = PrintOptions {
       source: Some(&wrapped),
+      reuse: None,
     };
     let [stmt] = ret.program.body.as_slice() else {
       continue;

@@ -30,6 +30,7 @@ mod stmt;
 mod ts;
 
 use anyhow::{Result, bail};
+use oxc_allocator::{Address, GetAddress};
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 
@@ -37,8 +38,9 @@ use crate::print::writer::Writer;
 use list::ListFormat;
 
 pub use generated::{
-  js_string_literal, prepare_generated_expression, prepare_generated_jsx_attribute_item,
-  prepare_generated_object_property, prepare_generated_statement,
+  js_string_literal, prepare_generated_expression, prepare_generated_expression_with,
+  prepare_generated_jsx_attribute_item, prepare_generated_jsx_attribute_item_with,
+  prepare_generated_object_property, prepare_generated_statement, prepare_generated_statement_with,
 };
 
 pub(crate) type R = Result<()>;
@@ -50,6 +52,57 @@ pub struct PrintOptions<'s> {
   /// parentheses around assignment targets and the empty class members
   /// oxc's AST drops. Ignored for nodes with dummy spans.
   pub source: Option<&'s str>,
+  /// Source text to copy instead of printing some subtrees (the emitter's
+  /// reuse of authored code inside a printed node, see `emit`).
+  pub reuse: Option<&'s Reuse>,
+}
+
+/// The kind of subtree a [`Reuse`] entry stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReuseKind {
+  /// An expression, keyed by its span.
+  Expr,
+  /// A binding pattern, keyed by its span (a parameter with a default: from
+  /// the pattern's start to the default's end).
+  Pat,
+  /// A TypeScript type.
+  Type,
+  /// A statement or directive.
+  Stmt,
+  /// A type parameter list (`<T>`).
+  TypeParams,
+}
+
+/// Text the printer writes in place of subtrees, by kind and node address
+/// (two copies of one authored subtree are different nodes: one may be
+/// copied, the other printed).
+#[derive(Clone, Debug, Default)]
+pub struct Reuse {
+  entries: rustc_hash::FxHashMap<(ReuseKind, Address), String>,
+}
+
+/// The address of a node that is not an enum of boxes.
+pub fn address_of<T>(node: &T) -> Address {
+  // SAFETY: `from_ptr` only records the pointer's value.
+  unsafe { Address::from_ptr(std::ptr::from_ref(node)) }
+}
+
+impl Reuse {
+  pub fn insert(&mut self, kind: ReuseKind, node: Address, text: String) {
+    self.entries.insert((kind, node), text);
+  }
+
+  pub fn get(&self, kind: ReuseKind, node: Address) -> Option<&str> {
+    self.entries.get(&(kind, node)).map(String::as_str)
+  }
+
+  pub fn contains(&self, kind: ReuseKind, node: Address) -> bool {
+    self.entries.contains_key(&(kind, node))
+  }
+
+  pub fn is_empty(&self) -> bool {
+    self.entries.is_empty()
+  }
 }
 
 /// Prints an expression.
@@ -121,6 +174,7 @@ fn run(options: PrintOptions<'_>, print: impl FnOnce(&mut P<'_>) -> R) -> Result
   let mut printer = P {
     w: Writer::new(0, true),
     src: options.source,
+    reuse: options.reuse,
   };
   print(&mut printer)?;
   Ok(printer.w.out)
@@ -129,6 +183,7 @@ fn run(options: PrintOptions<'_>, print: impl FnOnce(&mut P<'_>) -> R) -> Result
 pub(crate) struct P<'s> {
   pub(crate) w: Writer,
   pub(crate) src: Option<&'s str>,
+  pub(crate) reuse: Option<&'s Reuse>,
 }
 
 /// SWC's `ExprPrecedence` (only non-finite numbers read it).
@@ -338,6 +393,17 @@ impl P<'_> {
     Ok(())
   }
 
+  /// Writes the reused text for a subtree, if there is one.
+  pub(crate) fn reused(&mut self, kind: ReuseKind, node: Address) -> bool {
+    if let Some(reuse) = self.reuse
+      && let Some(text) = reuse.get(kind, node)
+    {
+      self.w.write(text);
+      return true;
+    }
+    false
+  }
+
   pub(crate) fn name(&mut self, name: &str) {
     self.p(name);
   }
@@ -355,6 +421,9 @@ impl P<'_> {
   /// chain (the IR's `OptChainExpr` nodes).
   fn expr_in(&mut self, e: &Expression<'_>, chain: bool) -> R {
     use Expression as E;
+    if self.reused(ReuseKind::Expr, e.address()) {
+      return Ok(());
+    }
     match e {
       E::BooleanLiteral(b) => self.p(if b.value { "true" } else { "false" }),
       E::NullLiteral(_) => self.p("null"),
@@ -679,7 +748,13 @@ impl P<'_> {
     let mut current = bin(e).expect("a binary expression");
     loop {
       match &current.left {
-        Left::Expr(left) if let Some(inner) = bin(left) => {
+        // A copied operand is text, not part of the chain.
+        Left::Expr(left)
+          if !self
+            .reuse
+            .is_some_and(|r| r.contains(ReuseKind::Expr, left.address()))
+            && let Some(inner) = bin(left) =>
+        {
           nodes.push(current);
           current = inner;
         },
@@ -1016,6 +1091,9 @@ impl P<'_> {
     type_ann: Option<&TSTypeAnnotation<'_>>,
     optional: bool,
   ) -> R {
+    if self.reused(ReuseKind::Pat, pat.address()) {
+      return Ok(());
+    }
     match pat {
       BindingPattern::BindingIdentifier(id) => {
         self.name(id.name.as_str());
@@ -1138,6 +1216,9 @@ impl P<'_> {
   pub(crate) fn param_pat(&mut self, param: &ParamRef<'_, '_>) -> R {
     match param {
       ParamRef::Item(param) => {
+        if param.initializer.is_some() && self.reused(ReuseKind::Pat, address_of(*param)) {
+          return Ok(());
+        }
         self.binding_pattern(
           &param.pattern,
           param.type_annotation.as_deref(),

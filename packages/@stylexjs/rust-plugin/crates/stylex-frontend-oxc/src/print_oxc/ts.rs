@@ -46,6 +46,9 @@ impl P<'_> {
     n: &TSTypeParameterDeclaration<'_>,
     format: ListFormat,
   ) -> R {
+    if self.reused(super::ReuseKind::TypeParams, super::address_of(n)) {
+      return Ok(());
+    }
     self.p("<");
     self.list(&n.params, format, |p, t| p.ts_type_param(t, false))?;
     self.p(">");
@@ -265,6 +268,12 @@ impl P<'_> {
 
   pub(crate) fn ts_type(&mut self, ty: &TSType<'_>) -> R {
     use TSType as T;
+    if self.reused(
+      super::ReuseKind::Type,
+      oxc_allocator::GetAddress::address(ty),
+    ) {
+      return Ok(());
+    }
     match ty {
       T::TSAnyKeyword(_) => self.p("any"),
       T::TSUnknownKeyword(_) => self.p("unknown"),

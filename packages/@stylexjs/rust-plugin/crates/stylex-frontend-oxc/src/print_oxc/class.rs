@@ -395,6 +395,7 @@ impl P<'_> {
         let mut scratch = P {
           w: crate::print::writer::Writer::new(0, true),
           src: None,
+          reuse: None,
         };
         scratch.prop_key(&m.key, m.computed)?;
       }

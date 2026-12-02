@@ -22,11 +22,16 @@ pub mod comment_map;
 mod comments;
 pub mod ctxt;
 mod early_errors;
+pub mod emit;
 mod limits;
 pub mod line_index;
 mod lower;
 pub mod print;
 pub mod print_oxc;
+#[doc(hidden)]
+pub mod raise_ir;
+#[doc(hidden)]
+pub mod shadow;
 
 /// The grammar a file is parsed with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
