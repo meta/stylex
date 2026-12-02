@@ -2801,15 +2801,11 @@ dependencies = [
  "smallvec",
  "stacker",
  "stylex_ast",
- "stylex_diagnostics",
  "stylex_macros",
+ "stylex_oxc_ast",
  "stylex_regex",
  "stylex_state_index",
- "stylex_swc_core",
  "stylex_utils",
- "swc_compiler_base",
- "swc_config",
- "url",
 ]
 
 [[package]]

@@ -8,16 +8,7 @@ use std::{
   },
 };
 
-use swc_core::atoms::Atom;
-use swc_core::common::{
-  BytePos, DUMMY_SP, FileName, GLOBALS, Globals, SourceFile, SourceMap, Span, SyntaxContext,
-};
-use swc_core::ecma::ast::{
-  ArrowExpr, ArrowFunctionBody, BindingIdent, CallExpr, Callee, Expr, ExprOrSpread, Ident,
-  ImportDecl, ImportNamedSpecifier, ImportSpecifier, Module, ModuleDecl, ModuleItem, Pat, Program,
-  Script, Str,
-};
-
+use stylex_oxc_ast::testing::{parse_expr, parse_program, parse_ts_expr, test_allocator};
 use stylex_state_index::key_span_index::CallLookup;
 
 use super::*;
@@ -27,6 +18,11 @@ use stylex_ast::ast::{
   convertors::create_string_expr,
   factories::{create_key_value_prop, create_nested_object_prop, create_object_expression},
 };
+
+/// A builder over a fresh leaked arena, for nodes a test builds by hand.
+fn builder() -> AstBuilder<'static> {
+  AstBuilder::new(test_allocator())
+}
 
 static TEST_FILE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -99,52 +95,63 @@ fn write_fixture(name: &str, source: &str) -> TempFixture {
   TempFixture { dir, path }
 }
 
-/// The text a state memoizes, registered in its own source map rather than the shared one.
+/// The text a state memoizes, as a source file of its own.
 fn memoized_source_file(source: &str) -> Arc<SourceFile> {
-  let source_map = SourceMap::default();
-
-  source_map.new_source_file(Arc::new(FileName::Anon), source.to_owned())
+  SourceFile::new(FileName::Anon, source)
 }
 
-fn compiled_create_call() -> CallExpr {
-  let compiled_arg = create_object_expression(vec![
-    create_nested_object_prop(
-      "root",
-      vec![create_key_value_prop("color", create_string_expr("red"))],
-    ),
-    create_nested_object_prop(
-      "other",
-      vec![create_key_value_prop("display", create_string_expr("flex"))],
-    ),
-  ]);
+/// `create({ root: { color: 'red' }, other: { display: 'flex' } })`, built with dummy spans as the
+/// compiler builds it.
+fn compiled_create_call() -> &'static CallExpression<'static> {
+  let b = &builder();
+  let compiled_arg = create_object_expression(
+    b,
+    vec![
+      create_nested_object_prop(
+        b,
+        "root",
+        vec![create_key_value_prop(
+          b,
+          "color",
+          create_string_expr(b, "red"),
+        )],
+      ),
+      create_nested_object_prop(
+        b,
+        "other",
+        vec![create_key_value_prop(
+          b,
+          "display",
+          create_string_expr(b, "flex"),
+        )],
+      ),
+    ],
+  );
 
-  CallExpr {
-    span: DUMMY_SP,
-    ctxt: SyntaxContext::empty(),
-    callee: Callee::Expr(Box::new(Expr::Ident(Ident::new(
-      "create".into(),
-      DUMMY_SP,
-      SyntaxContext::empty(),
-    )))),
-    args: vec![ExprOrSpread {
-      spread: None,
-      expr: Box::new(compiled_arg),
-    }],
-    type_args: None,
-  }
+  let mut arguments = ArenaVec::new_in(b);
+  arguments.push(Argument::from(compiled_arg));
+
+  b.allocator().alloc(CallExpression::new(
+    DUMMY_SP,
+    Expression::new_identifier(DUMMY_SP, "create", b),
+    None::<stylex_oxc_ast::allocator::Box<'static, TSTypeParameterInstantiation<'static>>>,
+    arguments,
+    false,
+    b,
+  ))
 }
 
 fn state_for_fixture(path: &Path) -> StateDouble {
   StateDouble::for_file(path.to_string_lossy())
 }
 
-/// An expression absent from the fixture, with a span from a foreign source map.
-fn unmatched_expression_with_foreign_span() -> Expr {
-  Expr::Ident(Ident::new(
-    "identifier_not_present_in_fixture".into(),
-    Span::new(BytePos(17), BytePos(27)),
-    SyntaxContext::empty(),
-  ))
+/// An expression absent from the fixture, with a span from another file.
+fn unmatched_expression_with_foreign_span() -> Expression<'static> {
+  Expression::new_identifier(
+    Span::new(17, 27),
+    "identifier_not_present_in_fixture",
+    &builder(),
+  )
 }
 
 #[test]
@@ -153,15 +160,13 @@ fn unmatched_expression_yields_dummy_span() {
   let mut state = state_for_fixture(&path);
   let target = unmatched_expression_with_foreign_span();
 
-  let span = GLOBALS.set(&Globals::default(), || {
-    match get_span_from_source_code(&target, &target, &mut state) {
-      Ok((_code_frame, span)) => span,
-      Err(error) => panic!("failed to get source span: {error}"),
-    }
-  });
+  let span = match get_span_from_source_code(&target, &target, &mut state) {
+    Ok((_code_frame, span)) => span,
+    Err(error) => panic!("failed to get source span: {error}"),
+  };
 
   assert!(
-    span.is_dummy(),
+    is_dummy(span),
     "an expression that cannot be located in the source must not leak its \
      foreign span (got {:?}); foreign byte offsets can land inside multi-byte \
      characters and panic on source-map lookups",
@@ -169,51 +174,26 @@ fn unmatched_expression_yields_dummy_span() {
   );
 }
 
-/// Printing a module with foreign spans against a multi-byte source must not panic.
-/// The codegen samples snippets for non-dummy list spans, so spans must be dropped first.
+/// Printing a module whose spans index another text, longer and multi-byte, must not panic.
+/// The printer must not read the program's text through spans that are not its own.
 #[test]
 fn print_module_ignores_foreign_spans_over_multibyte_sources() {
-  let code_frame = CodeFrame::new();
-
   // After the two-byte "//" prefix, one of any two consecutive offsets is mid-character.
   let multibyte_source = format!("//{}", "λ".repeat(300_000));
-  code_frame.source_map.new_source_file(
-    Arc::new(FileName::Custom("foreign_span_fixture.tsx".to_string())),
-    multibyte_source,
+  let mut module = parse_program(
+    "import { exampleExport } from 'example-package';\nimport { exampleExport } from 'example-package';\n",
+    stylex_oxc_ast::testing::es_jsx(),
   );
-
-  // Named specifier lists are where the codegen samples a snippet for a trailing comma.
-  let import_with_span = |lo: u32, hi: u32| {
-    ModuleItem::ModuleDecl(ModuleDecl::Import(ImportDecl {
-      span: Span::new(BytePos(lo), BytePos(hi)),
-      specifiers: vec![ImportSpecifier::Named(ImportNamedSpecifier {
-        span: DUMMY_SP,
-        local: Ident::new("exampleExport".into(), DUMMY_SP, SyntaxContext::empty()),
-        imported: None,
-        is_type_only: false,
-      })],
-      src: Box::new(Str {
-        span: DUMMY_SP,
-        value: "example-package".into(),
-        raw: None,
-      }),
-      type_only: false,
-      with: None,
-      phase: Default::default(),
-    }))
-  };
+  module.source_text = test_allocator().alloc_str(&multibyte_source);
 
   // Consecutive parities, so one of these spans starts or ends mid-character.
-  let module = Module {
-    span: DUMMY_SP,
-    body: vec![
-      import_with_span(100_000, 100_010),
-      import_with_span(100_001, 100_011),
-    ],
-    shebang: None,
-  };
+  for (statement, start) in module.body.iter_mut().zip([100_000, 100_001]) {
+    if let Statement::ImportDeclaration(import) = statement {
+      import.span = Span::new(start, start + 10);
+    }
+  }
 
-  let printed = print_module(module, PrintStyle::Default);
+  let printed = print_module(&module, PrintStyle::Default);
 
   assert!(
     printed.contains("exampleExport"),
@@ -224,7 +204,7 @@ fn print_module_ignores_foreign_spans_over_multibyte_sources() {
 
 /// `get_key_span_from_source_code` over a freshly built [`CallLookup`].
 fn key_span_for(
-  call_expr: &CallExpr,
+  call_expr: &'static CallExpression<'static>,
   namespace_key: &str,
   state: &mut StateDouble,
 ) -> Result<(CodeFrame, Span), anyhow::Error> {
@@ -251,16 +231,14 @@ export const styles = create({
   let mut state = state_for_fixture(&path);
   let call_expr = compiled_create_call();
 
-  let result = GLOBALS.set(&Globals::default(), || {
-    key_span_for(&call_expr, "other", &mut state)
-  });
+  let result = key_span_for(call_expr, "other", &mut state);
   let (code_frame, span) = match result {
     Ok(result) => result,
     Err(error) => panic!("failed to get source span: {error}"),
   };
 
   assert!(
-    !span.is_dummy(),
+    !is_dummy(span),
     "the namespace key must be locatable even though the values differ"
   );
   assert_eq!(
@@ -291,9 +269,7 @@ export const styles = create({
   let mut state = state_for_fixture(&path);
   let call_expr = compiled_create_call();
 
-  let result = GLOBALS.set(&Globals::default(), || {
-    key_span_for(&call_expr, "other", &mut state)
-  });
+  let result = key_span_for(call_expr, "other", &mut state);
   let (code_frame, span) = match result {
     Ok(result) => result,
     Err(error) => panic!("failed to get source span: {error}"),
@@ -331,16 +307,14 @@ export const second = create({
   let mut state = state_for_fixture(&path);
   let call_expr = compiled_create_call();
 
-  let result = GLOBALS.set(&Globals::default(), || {
-    key_span_for(&call_expr, "other", &mut state)
-  });
+  let result = key_span_for(call_expr, "other", &mut state);
   let (_code_frame, span) = match result {
     Ok(result) => result,
     Err(error) => panic!("failed to get source span: {error}"),
   };
 
   assert!(
-    span.is_dummy(),
+    is_dummy(span),
     "ambiguous dummy-span calls must fall back to value-expression matching"
   );
 }
@@ -354,9 +328,7 @@ fn panic_reports_real_message_for_multibyte_source() {
   let error_message = "A style value must be static";
 
   let panic_payload = match std::panic::catch_unwind(AssertUnwindSafe(|| {
-    GLOBALS.set(&Globals::default(), || {
-      build_code_frame_error_and_panic(&target, &target, error_message, &mut state)
-    })
+    build_code_frame_error_and_panic(&target, &target, error_message, &mut state)
   })) {
     Ok(()) => panic!("expected build_code_frame_error_and_panic to panic"),
     Err(panic_payload) => panic_payload,
@@ -383,15 +355,14 @@ fn panic_reports_real_message_for_multibyte_source() {
 }
 
 /// A refused reference, and the ident the evaluator hands the frame for it.
-fn reference(name: &str) -> Expr {
-  Expr::Ident(Ident::new(name.into(), DUMMY_SP, SyntaxContext::empty()))
+fn reference(name: &str) -> Expression<'static> {
+  let b = builder();
+  Expression::new_identifier(DUMMY_SP, b.allocator().alloc_str(name), &b)
 }
 
 #[track_caller]
-fn framed_line(target: &Expr, state: &mut StateDouble) -> Option<usize> {
-  let result = GLOBALS.set(&Globals::default(), || {
-    get_span_from_source_code(target, target, state)
-  });
+fn framed_line(target: &Expression<'static>, state: &mut StateDouble) -> Option<usize> {
+  let result = get_span_from_source_code(target, target, state);
 
   match result {
     Ok((code_frame, span)) => code_frame.try_get_span_line_number(span),
@@ -501,14 +472,12 @@ fn an_unparseable_source_frames_nothing_and_does_not_abort() {
 
   frame_declaration_of(&Atom::from("c"), &target, &mut state);
 
-  let result = GLOBALS.set(&Globals::default(), || {
-    get_span_from_source_code(&target, &target, &mut state)
-  });
+  let result = get_span_from_source_code(&target, &target, &mut state);
 
   // An error or no position are both fine; a panic or a span from the failed parse is not.
   if let Ok((_code_frame, span)) = result {
     assert!(
-      span.is_dummy(),
+      is_dummy(span),
       "an unparseable source cannot resolve a position, got {span:?}"
     );
   }
@@ -541,13 +510,11 @@ export const styles = create({ x: { color: c, width: px(1) } });
 
   frame_declaration_of(&Atom::from("c"), &target, &mut state);
 
-  let result = GLOBALS.set(&Globals::default(), || {
-    get_span_from_source_code(&target, &target, &mut state)
-  });
+  let result = get_span_from_source_code(&target, &target, &mut state);
 
   if let Ok((_code_frame, span)) = result {
     assert!(
-      span.is_dummy(),
+      is_dummy(span),
       "read as TSX the generic arrow does not parse, so no position can be resolved, got {span:?}"
     );
   }
@@ -681,11 +648,7 @@ export const styles = create({ x: { color: c } });
 
   assert_eq!(framed_line(&raised_on, &mut state), Some(1));
 
-  let rebuilt = Expr::Ident(Ident::new(
-    "c".into(),
-    Span::new(BytePos(11), BytePos(12)),
-    SyntaxContext::empty(),
-  ));
+  let rebuilt = Expression::new_identifier(Span::new(11, 12), "c", &builder());
 
   assert_eq!(
     framed_line(&rebuilt, &mut state),
@@ -703,22 +666,18 @@ fn the_error_message_is_returned_whether_or_not_a_frame_is_drawn() {
   let mut state = state_for_fixture(&path);
   let target = reference("c");
 
-  let framed = GLOBALS.set(&Globals::default(), || {
-    build_code_frame_error(&target, &target, "A style value must be static", &mut state)
-  });
+  let framed = build_code_frame_error(&target, &target, "A style value must be static", &mut state);
 
   assert_eq!(framed, "A style value must be static");
 
   let mut forgetful = StateDouble::forgetful();
 
-  let unframed = GLOBALS.set(&Globals::default(), || {
-    build_code_frame_error(
-      &target,
-      &target,
-      "A style value must be static",
-      &mut forgetful,
-    )
-  });
+  let unframed = build_code_frame_error(
+    &target,
+    &target,
+    "A style value must be static",
+    &mut forgetful,
+  );
 
   assert_eq!(unframed, "A style value must be static");
 }
@@ -729,14 +688,12 @@ fn a_link_in_the_message_is_repeated_as_a_note() {
   let mut state = state_for_fixture(&path);
   let target = reference("c");
 
-  GLOBALS.set(&Globals::default(), || {
-    build_code_frame_error(
-      &target,
-      &target,
-      "See https://stylexjs.com/docs/api for the supported values",
-      &mut state,
-    )
-  });
+  build_code_frame_error(
+    &target,
+    &target,
+    "See https://stylexjs.com/docs/api for the supported values",
+    &mut state,
+  );
 }
 
 /// `build_code_frame_error_and_panic_at` frames one expression as both context and fault.
@@ -747,9 +704,7 @@ fn framing_one_expression_reports_it_as_both_context_and_fault() {
   let target = reference("c");
 
   let panicked = std::panic::catch_unwind(AssertUnwindSafe(|| {
-    GLOBALS.set(&Globals::default(), || {
-      build_code_frame_error_and_panic_at(&target, "A style value must be static", &mut state)
-    })
+    build_code_frame_error_and_panic_at(&target, "A style value must be static", &mut state)
   }));
 
   assert!(panicked.is_err(), "the reporter has to diverge");
@@ -804,20 +759,20 @@ export const styles = create({
   let mut state = state_for_fixture(&path);
   let call = compiled_create_call();
 
-  let (first, second) = GLOBALS.set(&Globals::default(), || {
-    let first = match key_span_for(&call, "root", &mut state) {
+  let (first, second) = {
+    let first = match key_span_for(call, "root", &mut state) {
       Ok((_, span)) => span,
       Err(error) => panic!("failed to locate the key span: {error}"),
     };
-    let second = match key_span_for(&call, "root", &mut state) {
+    let second = match key_span_for(call, "root", &mut state) {
       Ok((_, span)) => span,
       Err(error) => panic!("failed to locate the key span: {error}"),
     };
     (first, second)
-  });
+  };
 
   assert_eq!(first, second);
-  assert!(!first.is_dummy());
+  assert!(!is_dummy(first));
 }
 
 #[test]
@@ -825,9 +780,7 @@ fn a_state_that_forgets_the_module_reports_no_key_span() {
   let mut state = StateDouble::forgetful();
   let call = compiled_create_call();
 
-  let located = GLOBALS.set(&Globals::default(), || {
-    key_span_for(&call, "root", &mut state)
-  });
+  let located = key_span_for(call, "root", &mut state);
 
   assert!(located.is_err());
 }
@@ -837,9 +790,7 @@ fn a_state_that_forgets_the_module_reports_no_expression_span() {
   let mut state = StateDouble::forgetful();
   let target = reference("c");
 
-  let located = GLOBALS.set(&Globals::default(), || {
-    get_span_from_source_code(&target, &target, &mut state)
-  });
+  let located = get_span_from_source_code(&target, &target, &mut state);
 
   assert!(located.is_err());
 }
@@ -848,26 +799,25 @@ fn a_state_that_forgets_the_module_reports_no_expression_span() {
 fn a_module_memoized_without_its_text_is_printed_back_out() {
   let mut state = StateDouble::for_file("printed_back.tsx");
   let target = reference("c");
-  let module = create_module(&Expr::Ident(Ident::new_no_ctxt(Atom::from("c"), DUMMY_SP)));
+  let b = builder();
+  let module = create_module(&b, &reference("c"));
 
-  state.set_seen_module_source_code(&module, None);
+  state.set_seen_module_source_code(b.allocator().alloc(module), None);
 
   assert_eq!(framed_line(&target, &mut state), Some(1));
 }
 
-/// Memoizes `source` parsed but without its text; must run inside the globals.
+/// Memoizes `source` parsed but without its text.
 fn memoize_without_text(state: &mut StateDouble, source: &str) {
-  let frame = CodeFrame::new();
-  let source_file = frame
-    .source_map
-    .new_source_file(Arc::new(FileName::Anon), source.to_owned());
+  let allocator = state.allocator();
+  let source_file = SourceFile::new(FileName::Anon, source);
   let program =
-    match parse_and_normalize_program(&source_file, &frame, "memoized.tsx", &reference("c")) {
+    match parse_and_normalize_program(allocator, &source_file, "memoized.tsx", &reference("c")) {
       Some(program) => program,
       None => panic!("the fixture must parse"),
     };
 
-  state.set_seen_module_source_code(expect_module(&program), None);
+  state.set_seen_module_source_code(allocator.alloc(program), None);
 }
 
 /// A debug build memoizes the module without text, and printing it moves keys to later lines.
@@ -882,14 +832,14 @@ export const styles = create({
   let mut state = StateDouble::for_file("/nonexistent/authored.tsx").with_input_source(source);
   let call = compiled_create_call();
 
-  let line = GLOBALS.set(&Globals::default(), || {
+  let line = {
     memoize_without_text(&mut state, source);
 
-    match key_span_for(&call, "other", &mut state) {
+    match key_span_for(call, "other", &mut state) {
       Ok((code_frame, span)) => code_frame.try_get_span_line_number(span),
       Err(error) => panic!("failed to get the key span: {error}"),
     }
-  });
+  };
 
   assert_eq!(line, Some(3));
 }
@@ -908,22 +858,24 @@ export const styles = create({
   let mut state = state_for_fixture(&path).with_input_source(given);
   let call = compiled_create_call();
 
-  let line = GLOBALS.set(&Globals::default(), || {
-    match key_span_for(&call, "other", &mut state) {
-      Ok((code_frame, span)) => code_frame.try_get_span_line_number(span),
-      Err(error) => panic!("failed to get the key span: {error}"),
-    }
-  });
+  let line = match key_span_for(call, "other", &mut state) {
+    Ok((code_frame, span)) => code_frame.try_get_span_line_number(span),
+    Err(error) => panic!("failed to get the key span: {error}"),
+  };
 
   assert_eq!(line, Some(4));
 }
 
-/// The disk, given text and printed module put the key on lines 4, 3 and 5 respectively.
+/// The disk, given text and printed module put the key on lines 6, 5 and 3 respectively.
+/// The printed layout is the installed printer's. These tests install none, so `oxc_codegen`
+/// prints, without the authored blank lines.
 #[test]
 fn a_memoized_module_is_printed_when_the_option_is_off() {
   let source = "\
 export const styles = create({
+
   root: { color: 'red' },
+
   other: { display: 'flex' },
 });
 ";
@@ -933,17 +885,14 @@ export const styles = create({
     .with_disk_reads_off();
   let call = compiled_create_call();
 
-  let line = GLOBALS.set(&Globals::default(), || {
-    memoize_without_text(&mut state, source);
+  memoize_without_text(&mut state, source);
 
-    match key_span_for(&call, "other", &mut state) {
-      Ok((code_frame, span)) => code_frame.try_get_span_line_number(span),
-      Err(error) => panic!("failed to get the key span: {error}"),
-    }
-  });
+  let line = match key_span_for(call, "other", &mut state) {
+    Ok((code_frame, span)) => code_frame.try_get_span_line_number(span),
+    Err(error) => panic!("failed to get the key span: {error}"),
+  };
 
-  // The printer lays `root` out over three lines, so `other` moves to line 5.
-  assert_eq!(line, Some(5));
+  assert_eq!(line, Some(3));
 }
 
 /// Runs `locate` behind the panic boundary, checks the shared sentence, and returns the detail.
@@ -995,13 +944,31 @@ fn a_panic_outside_the_boundary_still_reaches_the_previous_hook() {
   assert!(panicked.is_err());
 }
 
+/// Spans past the end of the text, inside a character, or dummy still render.
 #[test]
 fn emitting_against_an_unplaceable_span_is_survivable() {
-  let code_frame = CodeFrame::new();
+  let code_frame = CodeFrame::new(SourceFile::new(
+    FileName::Custom("unplaceable.tsx".to_owned()),
+    "const c = 'λ';\n",
+  ));
 
-  code_frame.emit_error(
-    Span::new(BytePos(1), BytePos(2)),
-    "A style value must be static",
+  for span in [
+    Span::new(1, 2),
+    Span::new(100, 200),
+    Span::new(12, 13),
+    DUMMY_SP,
+  ] {
+    code_frame.emit_error(span, "A style value must be static");
+  }
+
+  assert_eq!(
+    code_frame.try_get_span_line_number(Span::new(100, 200)),
+    None
+  );
+  assert_eq!(code_frame.try_get_span_line_number(DUMMY_SP), None);
+  assert_eq!(
+    code_frame.try_get_span_line_number(Span::new(12, 13)),
+    Some(1)
   );
 }
 
@@ -1012,63 +979,35 @@ fn a_source_file_is_read_from_every_name_that_points_at_one() {
 
   assert!(read_source_file(&FileName::Real(fixture.to_path_buf())).is_ok());
   assert!(read_source_file(&FileName::Custom(path)).is_ok());
-
-  let url = match url::Url::from_file_path(&*fixture) {
-    Ok(url) => url,
-    Err(()) => panic!("the fixture path is not absolute"),
-  };
-  assert!(read_source_file(&FileName::Url(url)).is_ok());
-
   assert!(read_source_file(&FileName::Anon).is_err());
 }
 
-/// A `file:` URL's path is percent-decoded, including `/D:/` on Windows; other schemes are refused.
+/// A cached answer quotes the source file the state memoized, without building another.
 #[test]
-fn a_file_url_is_read_from_the_path_it_names() {
-  let fixture = write_fixture("named source 100%.tsx", "const c = 'red';\n");
+fn a_cached_answer_reuses_the_memoized_source_file() {
+  let source = "const c = 'red';\nexport const styles = create({ x: { color: c } });\n";
+  let path = write_fixture("reused_source_file.tsx", source);
+  let mut state = state_for_fixture(&path);
+  let target = reference("c");
 
-  let url = match url::Url::from_file_path(&*fixture) {
-    Ok(url) => url,
-    Err(()) => panic!("the fixture path is not absolute"),
+  let (first, _) = match get_span_from_source_code(&target, &target, &mut state) {
+    Ok(located) => located,
+    Err(error) => panic!("failed to get source span: {error}"),
   };
-  assert!(url.path().contains("%20"), "{url}");
-  assert_eq!(
-    read_source_file(&FileName::Url(url)).ok().as_deref(),
-    Some("const c = 'red';\n")
-  );
-
-  let other = match url::Url::parse("https://example.com/named_source.tsx") {
-    Ok(url) => url,
-    Err(error) => panic!("{error}"),
+  let (second, _) = match get_span_from_source_code(&target, &target, &mut state) {
+    Ok(located) => located,
+    Err(error) => panic!("failed to get source span: {error}"),
   };
-  assert!(read_source_file(&FileName::Url(other)).is_err());
-}
 
-/// The shared source map is never cleared, so a duplicate would live for the whole process.
-#[test]
-fn one_file_is_registered_with_the_shared_source_map_only_once() {
-  let code_frame = CodeFrame::new();
-  let file_name = FileName::Custom("registered_once.tsx".to_owned());
-
-  code_frame.register_source_once(&file_name, "const c = 'red';\n");
-
-  // The closure only runs on a miss, so a module's text is not cloned per lookup.
-  let produced = code_frame.register_produced_source_once(&file_name, || {
-    panic!("the source is only produced on a miss")
-  });
-
-  assert!(produced.is_ok());
+  assert!(Arc::ptr_eq(first.source_file(), second.source_file()));
 }
 
 #[test]
-fn a_source_that_cannot_be_produced_is_reported() {
-  let code_frame = CodeFrame::new();
+fn a_source_that_cannot_be_read_is_reported() {
+  let state = StateDouble::for_file("/nonexistent/unproducible.tsx");
   let file_name = FileName::Custom("/nonexistent/unproducible.tsx".to_owned());
 
-  let produced = code_frame
-    .register_produced_source_once(&file_name, || Err(anyhow::anyhow!("no source to give")));
-
-  assert!(produced.is_err());
+  assert!(load_code_frame_from_cache_for_state(&file_name, &state).is_err());
 }
 
 // ── the order the cache key hashes a namespace's value keys in ─────
@@ -1139,9 +1078,7 @@ fn a_cached_answer_for_an_unreadable_file_yields_no_frame() {
     .diagnostic_memo_mut()
     .insert_cached_span(compute_cache_key(&target), DUMMY_SP);
 
-  let located = GLOBALS.set(&Globals::default(), || {
-    get_span_from_source_code(&target, &target, &mut state)
-  });
+  let located = get_span_from_source_code(&target, &target, &mut state);
 
   assert!(located.is_err());
 }
@@ -1150,16 +1087,14 @@ fn a_cached_answer_for_an_unreadable_file_yields_no_frame() {
 fn a_cached_key_answer_for_an_unreadable_file_yields_no_frame() {
   let mut state = StateDouble::for_file("/nonexistent/cached_key_unreadable.tsx");
   let call = compiled_create_call();
-  let lookup = CallLookup::new(&call, None);
+  let lookup = CallLookup::new(call, None);
 
   state.diagnostic_memo_mut().insert_cached_span(
     compute_key_span_cache_key(lookup.digest(), &lookup.query("root")),
     DUMMY_SP,
   );
 
-  let located = GLOBALS.set(&Globals::default(), || {
-    get_key_span_from_source_code(&lookup, "root", &mut state)
-  });
+  let located = get_key_span_from_source_code(&lookup, "root", &mut state);
 
   assert!(located.is_err());
 }
@@ -1173,9 +1108,7 @@ fn a_key_lookup_over_an_unparseable_source_frames_nothing() {
   let mut state = state_for_fixture(&path);
   let call = compiled_create_call();
 
-  let located = GLOBALS.set(&Globals::default(), || {
-    key_span_for(&call, "root", &mut state)
-  });
+  let located = key_span_for(call, "root", &mut state);
 
   assert!(located.is_err());
 }
@@ -1187,9 +1120,7 @@ fn a_reporting_panic_without_a_frame_still_diverges() {
   let target = reference("c");
 
   let panicked = std::panic::catch_unwind(AssertUnwindSafe(|| {
-    GLOBALS.set(&Globals::default(), || {
-      build_code_frame_error_and_panic_at(&target, "A style value must be static", &mut state)
-    })
+    build_code_frame_error_and_panic_at(&target, "A style value must be static", &mut state)
   }));
 
   assert!(panicked.is_err(), "the reporter has to diverge");
@@ -1204,23 +1135,15 @@ fn a_target_that_binds_names_is_matched_across_type_annotations() {
   );
   let mut state = state_for_fixture(&path);
 
-  let target = Expr::Arrow(ArrowExpr {
-    span: DUMMY_SP,
-    ctxt: SyntaxContext::empty(),
-    params: vec![Pat::Ident(BindingIdent {
-      id: Ident::new_no_ctxt(Atom::from("value"), DUMMY_SP),
-      type_ann: None,
-    })],
-    body: Box::new(ArrowFunctionBody::Expr(Box::new(Expr::Ident(
-      Ident::new_no_ctxt(Atom::from("value"), DUMMY_SP),
-    )))),
-    is_async: false,
-    is_generator: false,
-    type_params: None,
-    return_type: None,
-  });
+  let target = parse_expr("(value) => value");
 
   assert_eq!(framed_line(&target, &mut state), Some(1));
+
+  // The target's own annotation is dropped before matching too.
+  let annotated = parse_ts_expr("(value: string) => value");
+  let mut state = state_for_fixture(&path);
+
+  assert_eq!(framed_line(&annotated, &mut state), Some(1));
 }
 
 #[test]
@@ -1244,14 +1167,16 @@ fn a_cached_answer_is_quoted_from_the_memoized_text() {
   let mut state = StateDouble::for_file(format!("memoized_only_{}.tsx", id));
   let target = reference("c");
 
-  state.set_seen_module_source_code(&create_module(&target), Some(memoized_source_file(source)));
+  let b = builder();
+  state.set_seen_module_source_code(
+    b.allocator().alloc(create_module(&b, &target)),
+    Some(memoized_source_file(source)),
+  );
   state
     .diagnostic_memo_mut()
     .insert_cached_span(compute_cache_key(&target), DUMMY_SP);
 
-  let located = GLOBALS.set(&Globals::default(), || {
-    get_span_from_source_code(&target, &target, &mut state)
-  });
+  let located = get_span_from_source_code(&target, &target, &mut state);
 
   assert!(
     located.is_ok(),
@@ -1268,9 +1193,7 @@ fn a_frame_that_cannot_be_built_is_reported_at_both_log_levels() {
 
   let verbose = crate::capturing_logger::logged_at(log::Level::Debug, || {
     let mut state = StateDouble::forgetful();
-    GLOBALS.set(&Globals::default(), || {
-      build_code_frame_error(&target, &target, "A style value must be static", &mut state)
-    });
+    build_code_frame_error(&target, &target, "A style value must be static", &mut state);
   });
 
   assert!(
@@ -1280,9 +1203,7 @@ fn a_frame_that_cannot_be_built_is_reported_at_both_log_levels() {
 
   let terse = crate::capturing_logger::logged_at(log::Level::Warn, || {
     let mut state = StateDouble::forgetful();
-    GLOBALS.set(&Globals::default(), || {
-      build_code_frame_error(&target, &target, "A style value must be static", &mut state)
-    });
+    build_code_frame_error(&target, &target, "A style value must be static", &mut state);
   });
 
   assert!(
@@ -1301,9 +1222,7 @@ fn an_unparseable_source_is_reported_at_both_log_levels() {
   let verbose = crate::capturing_logger::logged_at(log::Level::Debug, || {
     let path = write_fixture("logged_unparseable_debug.tsx", source);
     let mut state = state_for_fixture(&path);
-    GLOBALS.set(&Globals::default(), || {
-      build_code_frame_error(&target, &target, "A style value must be static", &mut state)
-    });
+    build_code_frame_error(&target, &target, "A style value must be static", &mut state);
   });
 
   assert!(
@@ -1316,9 +1235,7 @@ fn an_unparseable_source_is_reported_at_both_log_levels() {
   let terse = crate::capturing_logger::logged_at(log::Level::Warn, || {
     let path = write_fixture("logged_unparseable_warn.tsx", source);
     let mut state = state_for_fixture(&path);
-    GLOBALS.set(&Globals::default(), || {
-      build_code_frame_error(&target, &target, "A style value must be static", &mut state)
-    });
+    build_code_frame_error(&target, &target, "A style value must be static", &mut state);
   });
 
   assert!(
@@ -1331,21 +1248,8 @@ fn an_unparseable_source_is_reported_at_both_log_levels() {
 
 #[test]
 fn a_print_that_fails_leaves_an_empty_quote() {
-  let printed = nothing_printed(anyhow::anyhow!("the printer gave up"));
-
-  assert!(printed.code.is_empty());
-  assert!(printed.map.is_none());
-}
-
-/// `parse_and_normalize_program` parses with `IsModule::Bool(true)`, so a parse is always a module.
-#[test]
-#[should_panic(expected = "Expected a module program")]
-fn a_program_that_is_not_a_module_stops_the_memoization() {
-  expect_module(&Program::Script(Script {
-    span: DUMMY_SP,
-    body: Vec::new(),
-    shebang: None,
-  }));
+  assert!(printed_or_empty(Err("the printer gave up".to_owned())).is_empty());
+  assert_eq!(printed_or_empty(Ok("c;\n".to_owned())), "c;\n");
 }
 
 /// The disk file may not be the JavaScript the compiler was fed, such as an `.mdx` or stale read.
@@ -1364,12 +1268,127 @@ export const styles = create({
   let mut state = state_for_fixture(&path).with_input_source(given);
   let call = compiled_create_call();
 
-  let line = GLOBALS.set(&Globals::default(), || {
-    match key_span_for(&call, "other", &mut state) {
-      Ok((code_frame, span)) => code_frame.try_get_span_line_number(span),
-      Err(error) => panic!("failed to get the key span: {error}"),
-    }
-  });
+  let line = match key_span_for(call, "other", &mut state) {
+    Ok((code_frame, span)) => code_frame.try_get_span_line_number(span),
+    Err(error) => panic!("failed to get the key span: {error}"),
+  };
 
   assert_eq!(line, Some(3));
+}
+
+/// An empty sequence with a real span is the evaluator's stand-in for SWC's `Invalid`: a fault
+/// that only names a source range. It is reported at that range and matches no authored node.
+#[test]
+fn an_invalid_fault_is_reported_at_its_span_and_frames_nothing() {
+  let path = write_fixture("invalid_fault.tsx", "const c = (1, 2);\n");
+  let mut state = state_for_fixture(&path);
+  let b = builder();
+  let invalid = Expression::new_sequence_expression(Span::new(10, 16), ArenaVec::new_in(&b), &b);
+
+  match get_span_from_source_code(&invalid, &invalid, &mut state) {
+    Ok((_code_frame, span)) => assert!(is_dummy(span), "got {span:?}"),
+    Err(error) => panic!("failed to get source span: {error}"),
+  }
+
+  let hole = unlocated_hole_fault(&b);
+  assert!(is_dummy(hole.span()));
+  assert!(matches!(&hole, Expression::SequenceExpression(seq) if seq.expressions.is_empty()));
+}
+
+/// A host renders its own frame from the recorded span, in oxc offsets of the compiled file.
+#[test]
+fn the_fault_span_is_recorded_for_the_host_in_oxc_offsets() {
+  use stylex_macros::stylex_error::{take_panic_declaration, take_panic_span};
+
+  let b = builder();
+  let mut state = StateDouble::forgetful();
+
+  let located = Expression::new_identifier(Span::new(4, 9), "color", &b);
+  build_code_frame_error(
+    &located,
+    &located,
+    "A style value must be static",
+    &mut state,
+  );
+  assert_eq!(take_panic_span(), Some((4, 9)));
+
+  let invalid = Expression::new_sequence_expression(Span::new(10, 16), ArenaVec::new_in(&b), &b);
+  build_code_frame_error(
+    &invalid,
+    &invalid,
+    "A style value must be static",
+    &mut state,
+  );
+  assert_eq!(take_panic_span(), Some((10, 16)));
+
+  let hole = unlocated_hole_fault(&b);
+  build_code_frame_error(&hole, &hole, "A style value must be static", &mut state);
+  assert_eq!(take_panic_span(), Some((0, 0)));
+
+  let framed = reference("c");
+  frame_declaration_of(&Atom::from("c"), &framed, &mut state);
+  build_code_frame_error(&framed, &framed, "A style value must be static", &mut state);
+  assert_eq!(take_panic_declaration().as_deref(), Some("c"));
+}
+
+thread_local! {
+  static RENDERED: std::cell::RefCell<Vec<CodeFrameReport>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn capture_report(report: &CodeFrameReport) {
+  RENDERED.with(|rendered| rendered.borrow_mut().push(report.clone()));
+}
+
+/// The renderer gets the parts SWC's emitter drew: the prefixed message, the placeholder
+/// warning and a note listing the message's links.
+#[test]
+fn an_installed_renderer_gets_the_report() {
+  // The first installation wins; this binary installs no other.
+  install_code_frame_renderer(capture_report);
+  assert!(!install_code_frame_renderer(capture_report));
+
+  let path = write_fixture(
+    "rendered.tsx",
+    "const c = 'red';\nexport const s = create({ x: { color: c } });\n",
+  );
+  let mut state = state_for_fixture(&path);
+  let target = reference("c");
+
+  build_code_frame_error(
+    &target,
+    &target,
+    "See https://stylexjs.com/docs/api and https://stylexjs.com/docs/learn for more",
+    &mut state,
+  );
+
+  let reports = RENDERED.with(|rendered| rendered.take());
+  let [report] = reports.as_slice() else {
+    panic!("expected one report, got {reports:?}");
+  };
+
+  assert_eq!(
+    report.message,
+    "[StyleX] See https://stylexjs.com/docs/api and https://stylexjs.com/docs/learn for more"
+  );
+  assert_eq!(
+    report.warning,
+    "Line number isn't real, it's just a placeholder, Please check the actual line number in your editor."
+  );
+  assert_eq!(
+    report.note,
+    "\nhttps://stylexjs.com/docs/api\nhttps://stylexjs.com/docs/learn"
+  );
+  assert_eq!(report.source_file.text(report.span), Some("c"));
+  assert_eq!(report.source_file.line_of(report.span.start), 2);
+}
+
+#[test]
+fn the_plain_fallback_locates_the_span() {
+  let report = CodeFrame::new(SourceFile::new(
+    FileName::Custom("plain.tsx".to_owned()),
+    "const a = 1;\nconst λ = c;\n",
+  ))
+  .create_report(Span::new(24, 25), "A style value must be static");
+
+  assert_eq!(located_line(&report), Some((2, 11, "const λ = c;", 1)));
 }

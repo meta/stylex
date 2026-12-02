@@ -4,31 +4,13 @@
 
 use super::*;
 
-use swc_core::{
-  common::{DUMMY_SP, FileName, SourceMap, sync::Lrc},
-  ecma::{
-    ast::EsVersion,
-    parser::{Parser, StringInput, Syntax, TsSyntax, lexer::Lexer},
-  },
+use stylex_oxc_ast::{
+  ctxt::is_dummy,
+  testing::{parse_program, tsx},
 };
 
-fn parse(source: &str) -> Module {
-  let source_map: Lrc<SourceMap> = Default::default();
-  let source_file = source_map.new_source_file(FileName::Anon.into(), source.to_owned());
-  let lexer = Lexer::new(
-    Syntax::Typescript(TsSyntax {
-      tsx: true,
-      ..Default::default()
-    }),
-    EsVersion::EsNext,
-    StringInput::from(&*source_file),
-    None,
-  );
-
-  match Parser::new_from(lexer).parse_module() {
-    Ok(module) => module,
-    Err(error) => panic!("failed to parse the fixture: {:?}", error),
-  }
+fn parse(source: &str) -> Program<'static> {
+  parse_program(source, tsx())
 }
 
 /// Runs `work` on a stack grown for `levels` of nesting, as the compiler does with `stacker`.
@@ -37,19 +19,18 @@ fn on_a_stack_for<R>(levels: usize, work: impl FnOnce() -> R) -> R {
   stacker::maybe_grow(claim, claim, work)
 }
 
-/// The source text `name`'s declaration span covers.
-/// Each fixture's source map starts at `BytePos(1)`, so a span's offset is `lo - 1`.
+/// The source text `name`'s declaration span covers. oxc spans are 0-based offsets.
 #[track_caller]
 fn declaration_text(source: &str, name: &str) -> String {
   let span = find_declaration_span(&parse(source), &Atom::from(name));
 
   assert!(
-    !span.is_dummy(),
+    !is_dummy(span),
     "nothing was found declaring `{name}` in:\n{source}"
   );
 
-  let start = span.lo.0 as usize - 1;
-  let end = span.hi.0 as usize - 1;
+  let start = span.start as usize;
+  let end = span.end as usize;
 
   match source.get(start..end) {
     Some(text) => text.to_owned(),
@@ -63,11 +44,11 @@ fn declaration_line(source: &str, name: &str) -> usize {
   let span = find_declaration_span(&parse(source), &Atom::from(name));
 
   assert!(
-    !span.is_dummy(),
+    !is_dummy(span),
     "nothing was found declaring `{name}` in:\n{source}"
   );
 
-  source[..span.lo.0 as usize - 1].matches('\n').count() + 1
+  source[..span.start as usize].matches('\n').count() + 1
 }
 
 #[track_caller]
@@ -75,7 +56,7 @@ fn declares_nothing(source: &str, name: &str) {
   let span = find_declaration_span(&parse(source), &Atom::from(name));
 
   assert!(
-    span.is_dummy(),
+    is_dummy(span),
     "`{name}` is not declared in the fixture, but a span was found for it:\n{source}"
   );
 }
@@ -151,7 +132,7 @@ fn a_destructured_name_is_framed_at_the_declarator_that_binds_it() {
   assert_eq!(declaration_text(defaulted, "c"), "{ c = 'red' } = theme");
 }
 
-/// Covers `Pat::Rest` and `Pat::Assign`, which only array patterns and renamed defaults reach.
+/// Covers rest elements and assignment patterns, which only array patterns and renamed defaults reach.
 #[test]
 fn an_array_rest_and_a_defaulted_element_are_framed_at_their_declarator() {
   let array_rest = "const [first, ...c] = pair;\n";
@@ -203,7 +184,7 @@ fn a_single_line_module_frames_the_declarator_it_is_about() {
   assert_eq!(declaration_text(source, "b"), "b='green'");
 }
 
-/// `strip` lowers an `enum` or value `namespace` into a `var` plus an IIFE.
+/// An `enum` or a value `namespace` binds a value, which the frame points at.
 #[test]
 fn a_name_a_value_emitting_typescript_declaration_binds_is_found() {
   assert_eq!(
@@ -228,7 +209,7 @@ fn an_object_key_is_not_a_declaration() {
   declares_nothing("const theme = { c: 'red' };\n", "c");
 }
 
-/// `[holder.c] = pair;` is an assignment expression, so it never reaches the `Pat::Expr` arm.
+/// `[holder.c] = pair;` is an assignment expression, not a binding pattern.
 #[test]
 fn a_name_spelled_only_as_an_assignment_target_declares_nothing() {
   declares_nothing("[holder.c] = pair;\n", "c");
@@ -549,19 +530,13 @@ function outer(c) {
   assert_eq!(declaration_line(source, "c"), 1);
 }
 
-/// No parsed declarator reaches these patterns, so they are passed to `binds_name` directly.
+/// SWC held these names as plain identifiers, not binding identifiers, so they bound nothing.
+/// oxc holds them as binding identifiers; the walk skips them to keep that answer.
 #[test]
-fn an_assignment_target_and_an_error_node_bind_nothing() {
-  let name = Atom::from("c");
-
-  let target = Pat::Expr(Box::new(Expr::Ident(Ident::new_no_ctxt(
-    name.clone(),
-    DUMMY_SP,
-  ))));
-
-  assert!(!binds_name(&target, &name));
-  assert!(!binds_name(
-    &Pat::Invalid(Invalid { span: DUMMY_SP }),
-    &name
-  ));
+fn names_swc_held_as_plain_identifiers_declare_nothing() {
+  declares_nothing("namespace N { enum c { A } }\n", "c");
+  declares_nothing("namespace N { namespace c { } }\n", "c");
+  declares_nothing("import c = require('./vars');\n", "c");
+  declares_nothing("function f<c>(value: c) { return value; }\n", "c");
+  declares_nothing("const f = (value: { c: string }) => value;\n", "c");
 }
