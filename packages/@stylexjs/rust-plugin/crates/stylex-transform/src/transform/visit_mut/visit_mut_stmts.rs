@@ -8,11 +8,12 @@ impl<'a> StyleXTransform<'a> {
     if self.state.cycle == TransformationCycle::Finalize {
       // The emitter removes them from the authored text.
       let kept = &self.kept_empty_statements;
-      let removed =
-        |stmt: &Statement<'_>| matches!(stmt, Statement::EmptyStatement(empty) if !kept.contains(&empty.span.start));
+      let removed = |stmt: &Statement<'_>| matches!(stmt, Statement::EmptyStatement(empty) if !kept.contains(&empty.span.start));
       for stmt in stmts.iter() {
         if removed(stmt) {
-          self.emit_log.removed_statement(stylex_oxc_ast::span::GetSpan::span(stmt));
+          self
+            .emit_log
+            .removed_statement(stylex_oxc_ast::span::GetSpan::span(stmt));
         }
       }
       stmts.retain(|stmt| !removed(stmt));

@@ -220,8 +220,16 @@ fn options_with(extra: serde_json::Value) -> StyleXTransformOptions {
 #[test]
 fn blanked_statements_keep_the_reading() {
     for (source, source_type, ok) in [
-        ("type T = number;\n\"use strict\";\nwith (a) {}", "script", true),
-        ("function f() { type T = number; \"use strict\"; with (a) {} }", "script", true),
+        (
+            "type T = number;\n\"use strict\";\nwith (a) {}",
+            "script",
+            true,
+        ),
+        (
+            "function f() { type T = number; \"use strict\"; with (a) {} }",
+            "script",
+            true,
+        ),
         ("export type T = number;\nwith (a) {}", "unambiguous", false),
     ] {
         let result = transform_source(
@@ -241,8 +249,12 @@ fn guard_refusals_stand() {
     let guarded = "using r = get();\nexport const v = f<T>(x);\n";
     assert!(transform_source(guarded, "/app/a.js", &options()).is_err());
     let property = "using r = get();\nobj.declare\nclass C {}\n";
-    transform_source(property, "/app/a.js", &options_with(serde_json::json!({"__verifyOutput": false})))
-        .unwrap();
+    transform_source(
+        property,
+        "/app/a.js",
+        &options_with(serde_json::json!({"__verifyOutput": false})),
+    )
+    .unwrap();
 }
 
 /// `match` keeps its meaning for the core: an expression is not evaluated as
@@ -258,7 +270,11 @@ fn flow_match_keeps_its_meaning() {
         "{STYLES}const s = stylex.create({{root: {{color: 'red'}}}});\nexport function f(x) {{ match (x) {{ _ => {{ var stylex; }} }} return stylex.props(s.root); }}\n"
     );
     let output = transform_source(&shadowed, "/app/a.js", &options()).unwrap();
-    assert!(output.code.contains("return stylex.props(s.root);"), "{}", output.code);
+    assert!(
+        output.code.contains("return stylex.props(s.root);"),
+        "{}",
+        output.code
+    );
 }
 
 /// A copied `match` is refused rather than printed as its rewrite, with or
@@ -345,6 +361,10 @@ fn insertions_at_the_end_after_a_hook() {
             &options_with(serde_json::json!({"runtimeInjection": runtime})),
         )
         .unwrap_or_else(|error| panic!("{error:#}"));
-        assert!(output.code.contains("export hook useV()"), "{}", output.code);
+        assert!(
+            output.code.contains("export hook useV()"),
+            "{}",
+            output.code
+        );
     }
 }

@@ -206,12 +206,11 @@ impl FlowSource {
     let mut shift: i64 = 0;
     let mut from = 0usize;
     let edits: &[(u32, u32, u32, u32)] = self.map.as_ref().map_or(&[], |map| &map.edits);
-    for &(new_start, new_len, old_start, old_len) in edits.iter().chain(std::iter::once(&(
-      u32::MAX,
-      0,
-      original.len() as u32,
-      0,
-    ))) {
+    for &(new_start, new_len, old_start, old_len) in
+      edits
+        .iter()
+        .chain(std::iter::once(&(u32::MAX, 0, original.len() as u32, 0)))
+    {
       let until = (old_start as usize).min(original.len());
       for at in from..until {
         let t = at as i64 + shift;

@@ -90,14 +90,19 @@ pub fn apply<'a>(
   // Comments the rewrite blanked with an arrow signature they would break.
   if !flow.facts.hidden_comments.is_empty() {
     for &(start, end, block) in &flow.facts.hidden_comments {
-      let kind = match (block, original[start as usize..end as usize].contains(['\n', '\r'])) {
+      let kind = match (
+        block,
+        original[start as usize..end as usize].contains(['\n', '\r']),
+      ) {
         (false, _) => CommentKind::Line,
         (true, false) => CommentKind::SingleLineBlock,
         (true, true) => CommentKind::MultiLineBlock,
       };
       program.comments.push(Comment::new(start, end, kind));
     }
-    program.comments.sort_by_key(|comment| (comment.span.start, comment.span.end));
+    program
+      .comments
+      .sort_by_key(|comment| (comment.span.start, comment.span.end));
   }
   restored
 }
@@ -266,7 +271,10 @@ impl<'a> Types<'a, '_> {
     let fact = self.facts.annotation(span.start, span.end)?;
     if fact.optional {
       // The `?` after the binding, up to the annotation.
-      let end = fact.annotation.as_ref().map_or(fact.end + 1, |range| range.start);
+      let end = fact
+        .annotation
+        .as_ref()
+        .map_or(fact.end + 1, |range| range.start);
       self.restored.borrow_mut().push(fact.end..end);
     }
     Some((
@@ -337,7 +345,10 @@ impl<'a> Types<'a, '_> {
         let before = &self.original[fact.id.end as usize..fact.id.end as usize + at];
         fact.id.end + before.trim_end().len() as u32
       });
-    self.restored.borrow_mut().push(fact.span.start..fact.id.end);
+    self
+      .restored
+      .borrow_mut()
+      .push(fact.span.start..fact.id.end);
     self.restored.borrow_mut().push(body_start..fact.span.end);
     let body = TSEnumBody::new(Self::span(&fact.span), members, &self.b);
     Some(ArenaBox::new_in(
@@ -552,15 +563,12 @@ impl<'a> VisitMut<'a> for Types<'a, '_> {
     {
       let span = array.span;
       let elements = std::mem::replace(&mut array.elements, ArenaVec::new_in(&self.b));
-      let arguments: Vec<Argument<'a>> = elements
-        .into_iter()
-        .filter_map(|element| match element {
-          ArrayExpressionElement::SpreadElement(spread) => Some(Argument::SpreadElement(spread)),
-          ArrayExpressionElement::Elision(_) => None,
-          element => Some(Argument::from(element.into_expression())),
-        })
-        .collect();
-      *it = self.match_call(span, arguments.into_iter());
+      let arguments = elements.into_iter().filter_map(|element| match element {
+        ArrayExpressionElement::SpreadElement(spread) => Some(Argument::SpreadElement(spread)),
+        ArrayExpressionElement::Elision(_) => None,
+        element => Some(Argument::from(element.into_expression())),
+      });
+      *it = self.match_call(span, arguments);
     }
     for index in pending {
       let cast = &self.facts.casts[index];
@@ -597,9 +605,10 @@ mod unrestorable_tests {
     let allocator = oxc_allocator::Allocator::default();
     let rewritten = flow::to_javascript(source).unwrap();
     let text = allocator.alloc_str(&rewritten.text);
-    let mut program = oxc_parser::Parser::new(&allocator, text, oxc_span::SourceType::mjs().with_jsx(true))
-      .parse()
-      .program;
+    let mut program =
+      oxc_parser::Parser::new(&allocator, text, oxc_span::SourceType::mjs().with_jsx(true))
+        .parse()
+        .program;
     let restored = super::apply(&mut program, &allocator, source, &rewritten);
     rewritten
       .unrestorable(source, &restored)
@@ -628,7 +637,10 @@ mod unrestorable_tests {
     assert!(!ranges("class K extends B<T> {}").is_empty());
     assert!(!ranges("enum E of symbol { A, B }").is_empty());
     // With a length-changing rewrite (`hook`): the keyword is not kept.
-    assert_eq!(ranges("hook useV(x: number): number { return x; }"), vec!["hook".to_owned()]);
+    assert_eq!(
+      ranges("hook useV(x: number): number { return x; }"),
+      vec!["hook".to_owned()]
+    );
     assert_eq!(ranges("enum E { A, B }"), Vec::<String>::new());
     assert!(!ranges("const f = (function () { type T = number; return 1; }: any);").is_empty());
   }

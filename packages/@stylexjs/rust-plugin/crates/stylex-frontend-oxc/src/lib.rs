@@ -200,8 +200,7 @@ fn flow_type_argument_tokens(tokens: &[oxc_parser::Token]) -> Option<oxc_span::S
     }
     let mut at = index + 1;
     let mut callee = false;
-    loop {
-      let Some(next) = tokens.get(at) else { break };
+    while let Some(next) = tokens.get(at) {
       match next.kind() {
         Kind::LParen | Kind::LBrack if !callee || next.kind() == Kind::LBrack => {
           // A balanced group: the parenthesized callee, or a computed link.
@@ -226,7 +225,10 @@ fn flow_type_argument_tokens(tokens: &[oxc_parser::Token]) -> Option<oxc_span::S
           callee = true;
         },
         Kind::Dot if callee => {
-          if !tokens.get(at + 1).is_some_and(|t| t.kind().is_identifier_name()) {
+          if !tokens
+            .get(at + 1)
+            .is_some_and(|t| t.kind().is_identifier_name())
+          {
             break;
           }
           at += 2;
@@ -399,7 +401,9 @@ pub fn parse_program<'a>(
     // (newer syntax); oxc's error on the original is the file's error. A
     // guard's error stands too: the JavaScript reading may be wrong.
     Err(flow::FlowError::Parse { .. }) => Err(fast_error),
-    Err(flow::FlowError::TooDeep { at }) => Err(ParseError::resource_limit(at as usize, at as usize)),
+    Err(flow::FlowError::TooDeep { at }) => {
+      Err(ParseError::resource_limit(at as usize, at as usize))
+    },
     Err(error) => {
       let (start, end) = error.range();
       Err(ParseError {
