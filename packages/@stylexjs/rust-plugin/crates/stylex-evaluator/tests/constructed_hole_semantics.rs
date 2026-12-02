@@ -1,34 +1,18 @@
 use stylex_evaluator::{evaluate, evaluate_result::EvaluateResult};
+use stylex_oxc_ast::{
+  ast::{ArrayExpressionElement, Expression},
+  testing::{es_jsx, parse_expr_in, test_allocator},
+};
 use stylex_state::{functions::FunctionMap, state_manager::StateManager};
 use stylex_structures::stylex_options::StyleXOptions;
-use swc_core::{
-  common::{FileName, GLOBALS, Globals, SourceMap},
-  ecma::{
-    ast::{Expr, Lit},
-    parser::{EsSyntax, Parser, StringInput, Syntax},
-  },
-};
-fn fold(source: &str) -> Box<EvaluateResult> {
-  GLOBALS.set(&Globals::new(), || {
-    let map = SourceMap::default();
-    let file = map.new_source_file(
-      FileName::Custom("holes.js".into()).into(),
-      source.to_owned(),
-    );
-    let mut parser = Parser::new(
-      Syntax::Es(EsSyntax::default()),
-      StringInput::from(&*file),
-      None,
-    );
-    let expression = parser
-      .parse_expr()
-      .unwrap_or_else(|error| panic!("{error:?}"));
-    evaluate::evaluate(
-      &expression,
-      &mut StateManager::new(StyleXOptions::default()),
-      &FunctionMap::default(),
-    )
-  })
+fn fold(source: &str) -> Box<EvaluateResult<'static>> {
+  let allocator = test_allocator();
+  let expression = parse_expr_in(allocator, source, es_jsx());
+  evaluate::evaluate(
+    &expression,
+    &mut StateManager::new(allocator, StyleXOptions::default()),
+    &FunctionMap::default(),
+  )
 }
 #[test]
 fn constructed_holes_join_without_becoming_textual_undefined() {
@@ -44,7 +28,7 @@ fn constructed_holes_join_without_becoming_textual_undefined() {
     let result = fold(source);
     assert!(result.confident, "{source}: {:?}", result.reason);
     match result.value.as_ref().and_then(|value| value.as_expr()) {
-      Some(Expr::Lit(Lit::Str(value))) => {
+      Some(Expression::StringLiteral(value)) => {
         assert_eq!(value.value.as_str(), Some(expected), "{source}")
       },
       value => panic!("{source}: {value:?}"),
@@ -80,7 +64,7 @@ fn copying_and_iterating_choose_absence_or_get_exactly() {
     let result = fold(source);
     assert!(result.confident, "{source}: {:?}", result.reason);
     match result.value.as_ref().and_then(|value| value.as_expr()) {
-      Some(Expr::Lit(Lit::Num(value))) => assert_eq!(value.value, expected, "{source}"),
+      Some(Expression::NumericLiteral(value)) => assert_eq!(value.value, expected, "{source}"),
       value => panic!("{source}: {value:?}"),
     }
   }
@@ -97,13 +81,18 @@ fn materialization_keeps_absent_slots_and_effectful_literal_lengths_refuse() {
   let value = result
     .value
     .unwrap_or_else(|| panic!("{:?}", result.reason));
-  let state = StateManager::new(StyleXOptions::default());
+  let state = StateManager::new(test_allocator(), StyleXOptions::default());
   let expression = match evaluate::materialize_result(&value, &state) {
-    Ok(Some(Expr::Array(array))) => array,
+    Ok(Some(Expression::ArrayExpression(array))) => array,
     value => panic!("{value:?}"),
   };
-  assert_eq!(expression.elems.len(), 3);
-  assert!(expression.elems.iter().all(Option::is_none));
+  assert_eq!(expression.elements.len(), 3);
+  assert!(
+    expression
+      .elements
+      .iter()
+      .all(|element| matches!(element, ArrayExpressionElement::Elision(_)))
+  );
   for source in [
     "[missing,,].length",
     "[...['x'],,].length",
