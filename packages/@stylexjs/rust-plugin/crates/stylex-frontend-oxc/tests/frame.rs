@@ -325,3 +325,50 @@ fn member_targets_that_are_ir_expressions() {
     Some((10, 30))
   );
 }
+
+#[test]
+fn update_identifiers_chain_spans_and_scope_cells() {
+  // Review 7: an identifier update operand is an IR expression; a stripped
+  // chain ends at its last link; a bound target (scope cells set) never
+  // matches, as the IR compares scope contexts.
+  let alloc = Allocator::default();
+  let parse = |text: &'static str| {
+    oxc_parser::Parser::new(&alloc, text, oxc_span::SourceType::mjs())
+      .parse_expression()
+      .unwrap()
+  };
+  let find = |source: &'static str, target: &Expression<'_>, dialect: Dialect| {
+    let module = FrameModule::parse(&alloc, source, dialect, SourceType::Module).unwrap();
+    module
+      .find_expression(&alloc, target)
+      .map(|s| (s.start, s.end))
+  };
+  let js = Dialect::JavaScript;
+  assert_eq!(
+    find("unknown++;\nconst x = unknown;", &parse("unknown"), js),
+    Some((0, 7))
+  );
+  assert_eq!(
+    find("unknown = 1;\nconst x = unknown;", &parse("unknown"), js),
+    Some((23, 30))
+  );
+  assert_eq!(
+    find(
+      "const x = Math?.random()!;",
+      &parse("Math?.random()"),
+      Dialect::TypeScript
+    ),
+    Some((10, 24))
+  );
+  let function = parse("function(){}");
+  assert_eq!(
+    find("const f = function(){};", &function, js),
+    Some((10, 22))
+  );
+  let Expression::FunctionExpression(f) = &function else {
+    panic!()
+  };
+  f.scope_id
+    .set(Some(oxc_syntax::scope::ScopeId::from_usize(3)));
+  assert_eq!(find("const f = function(){};", &function, js), None);
+}

@@ -76,7 +76,14 @@ impl<'a> FrameModule<'a> {
 
   /// The span of the first expression equal to `target` (see the module
   /// docs), or `None`.
+  ///
+  /// Scope contexts count as in the IR search, which compares them: a
+  /// target holding a function, arrow or block whose scope cell is set (a
+  /// bound tree) never matches the unbound module.
   pub fn find_expression(&self, allocator: &'a Allocator, target: &Expression<'_>) -> Option<Span> {
+    if has_scope_cells(target) {
+      return None;
+    }
     let mut cleaned = target.clone_in(allocator);
     Cleaner.visit_expression(&mut cleaned);
     crate::emit::ClearHints.visit_expression(&mut cleaned);
@@ -313,6 +320,29 @@ impl<'a> Visit<'a> for DeclarationFinder<'_> {
   fn visit_ts_type_parameter_instantiation(&mut self, _: &TSTypeParameterInstantiation<'a>) {}
 }
 
+/// Whether a function, arrow or block in `e` carries a scope cell.
+fn has_scope_cells(e: &Expression<'_>) -> bool {
+  #[derive(Default)]
+  struct Cells(bool);
+  impl<'a> Visit<'a> for Cells {
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+      self.0 |= it.scope_id.get().is_some();
+      walk::walk_function(self, it, flags);
+    }
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+      self.0 |= it.scope_id.get().is_some();
+      walk::walk_arrow_function_expression(self, it);
+    }
+    fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+      self.0 |= it.scope_id.get().is_some();
+      walk::walk_block_statement(self, it);
+    }
+  }
+  let mut cells = Cells::default();
+  cells.visit_expression(e);
+  cells.0
+}
+
 fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
   struct Finder<'t, 'a> {
     target: &'t Expression<'a>,
@@ -398,6 +428,21 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
         return;
       }
       walk::walk_simple_assignment_target(self, it);
+    }
+
+    // An update operand is an expression in the IR, identifiers included.
+    fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
+      if self.found.is_some() {
+        return;
+      }
+      if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &it.argument
+        && let Expression::Identifier(target) = self.target
+        && (**target).content_eq(&**id)
+      {
+        self.found = Some(id.span);
+        return;
+      }
+      self.visit_simple_assignment_target(&it.argument);
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
@@ -648,6 +693,7 @@ impl<'a> VisitMut<'a> for StripTypes<'a> {
     while let ChainElement::TSNonNullExpression(non_null) = &mut it.expression {
       let mut inner = non_null.expression.take_in(&self.alloc);
       unwrap_ts(&mut inner, self.alloc);
+      let span = inner.span();
       it.expression = match inner {
         Expression::CallExpression(call) => ChainElement::CallExpression(call),
         member if member.is_member_expression() => {
@@ -659,6 +705,8 @@ impl<'a> VisitMut<'a> for StripTypes<'a> {
           break;
         },
       };
+      // The chain ends where its last link does.
+      it.span = span;
     }
     walk_mut::walk_chain_expression(self, it);
   }
