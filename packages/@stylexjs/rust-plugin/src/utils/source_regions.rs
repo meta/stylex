@@ -370,6 +370,7 @@ where
         prefix,
         next: 0,
         any_expression_slot: false,
+        chain_position: false,
     };
     after.visit_mut_with(&mut reuse);
     let code = emit_owned_node(after)?;
@@ -652,6 +653,9 @@ pub(super) struct TypedSourceReuse<'a, B> {
     /// parentheses there. Extra ones would differ from Babel, and minifiers keep them around
     /// functions as an eager-compile hint.
     any_expression_slot: bool,
+    /// The next expression is a member object or a callee, where a link of an
+    /// optional chain must not be copied in parentheses.
+    chain_position: bool,
 }
 impl<B> TypedSourceReuse<'_, B>
 where
@@ -690,6 +694,19 @@ where
         Ident::new(marker.into(), DUMMY_SP, Default::default())
     }
 }
+/// Whether `expr` is part of an optional chain that continues past it.
+fn continues_optional_chain(expr: &Expr) -> bool {
+    match expr {
+        Expr::OptChain(_) => true,
+        Expr::Member(member) => continues_optional_chain(&member.obj),
+        Expr::Call(call) => match &call.callee {
+            Callee::Expr(callee) => continues_optional_chain(callee),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 impl<B> VisitMut for TypedSourceReuse<'_, B>
 where
     B: for<'a> VisitWith<FindSourceExpr<'a>>
@@ -752,7 +769,12 @@ where
     }
     fn visit_mut_expr(&mut self, node: &mut Expr) {
         let any_expression_slot = std::mem::take(&mut self.any_expression_slot);
-        if !node.span().is_dummy() && self.available(node.span()) {
+        // A link of an optional chain (`a?.b.c` as a callee or object) cannot
+        // be copied in parentheses: `(a?.b.c)()` no longer short-circuits.
+        // Print it and reuse its parts instead.
+        let chain_position = std::mem::take(&mut self.chain_position);
+        let chain_link = chain_position && continues_optional_chain(node);
+        if !chain_link && !node.span().is_dummy() && self.available(node.span()) {
             let mut finder = FindSourceExpr {
                 needle: node,
                 file: self.file,
@@ -769,6 +791,27 @@ where
     }
     fn visit_mut_expr_or_spread(&mut self, node: &mut ExprOrSpread) {
         self.visit_any_expression_slot(&mut node.expr);
+    }
+    fn visit_mut_member_expr(&mut self, node: &mut MemberExpr) {
+        self.chain_position = true;
+        node.obj.visit_mut_with(self);
+        node.prop.visit_mut_with(self);
+    }
+    fn visit_mut_call_expr(&mut self, node: &mut CallExpr) {
+        if let Callee::Expr(callee) = &mut node.callee {
+            self.chain_position = true;
+            callee.visit_mut_with(self);
+        } else {
+            node.callee.visit_mut_with(self);
+        }
+        node.args.visit_mut_with(self);
+        node.type_args.visit_mut_with(self);
+    }
+    fn visit_mut_opt_call(&mut self, node: &mut OptCall) {
+        self.chain_position = true;
+        node.callee.visit_mut_with(self);
+        node.args.visit_mut_with(self);
+        node.type_args.visit_mut_with(self);
     }
     fn visit_mut_key_value_prop(&mut self, node: &mut KeyValueProp) {
         node.key.visit_mut_with(self);

@@ -1104,3 +1104,24 @@ export const C = () => (
     assert!(code.contains("items={[() => 1, x || y]}"), "{code}");
     assert!(code.contains("pair={(a, b)}"), "{code}");
 }
+
+#[test]
+fn optional_chain_callees_are_never_copied_in_parentheses() {
+    // `(list?.items.map)(…)` would throw where `list?.items.map(…)` short-circuits.
+    let source = r#"import * as stylex from '@stylexjs/stylex';
+const s = stylex.create({a: {color: 'red'}});
+export const C = ({list}) => (
+  <ul>
+    {list?.items.map((d) => (
+      <li key={d} {...stylex.props(s.a)}>{d}</li>
+    ))}
+  </ul>
+);
+"#;
+    let options = stylex_swc_plugin::StyleXTransformOptions::default();
+    let code = stylex_swc_plugin::transform_source(source, "/x/c.jsx", &options)
+        .unwrap()
+        .code;
+    assert!(code.contains("?.items.map("), "{code}");
+    assert!(!code.contains(".map)("), "{code}");
+}
