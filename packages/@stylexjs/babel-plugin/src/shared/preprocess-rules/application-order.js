@@ -783,6 +783,7 @@ const shorthands: $ReadOnly<{ [key: string]: (TStyleValue) => TReturn }> = {
   whiteSpace: (value: TStyleValue): TReturn => [
     ['whiteSpace', value],
     ['textWrapMode', null],
+    ['whiteSpaceCollapse', null],
   ],
 };
 
