@@ -150,6 +150,9 @@ impl Lowerer<'_> {
       stmts.push(self.lower_directive(directive));
     }
     for stmt in &body.statements {
+      if self.is_flow_prologue_guard(stmt) {
+        continue;
+      }
       stmts.push(self.lower_stmt(stmt)?);
     }
     Ok(ir::FunctionBody {

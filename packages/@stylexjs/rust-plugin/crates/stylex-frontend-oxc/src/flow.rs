@@ -100,6 +100,21 @@ pub struct FlowFacts {
   /// oxc ends the previous statement at the `;`; SWC ends it at its last
   /// token.
   pub semicolons: Vec<(u32, u32)>,
+  /// Original ranges of `match` expressions (rewritten as arrays of arrows).
+  /// The lowering makes them calls the core cannot evaluate.
+  pub match_expressions: Vec<(u32, u32)>,
+  /// Comments blanked with an arrow signature they would break (a line
+  /// comment, or a block comment with a line break, between the parameters
+  /// and `=>`): range and whether it is a block comment. The front end adds
+  /// them to the file's comments, as SWC has them.
+  pub hidden_comments: Vec<(u32, u32, bool)>,
+  /// Whether the file has `import` or `export` declarations only types use
+  /// (blanked), which make it a module.
+  pub type_only_module_syntax: bool,
+  /// `;` written before a string-literal statement that would otherwise
+  /// become a directive once the statement before it is blanked. The
+  /// lowering drops the empty statement.
+  pub prologue_guards: Vec<u32>,
   /// Class property annotations, keyed by the start of the key.
   pub property_annotations: Vec<(u32, Range<u32>)>,
   /// Component declarations, rewritten as functions with one parameter per
@@ -341,8 +356,8 @@ pub enum FlowError {
     start: u32,
     end: u32,
   },
-  /// The input nests too deeply for Flow's parser's stack.
-  TooDeep,
+  /// The input nests too deeply for Flow's parser or the rewrite: where.
+  TooDeep { at: u32 },
 }
 
 impl FlowError {
@@ -353,7 +368,7 @@ impl FlowError {
         format!("Flow {what} is not supported by the oxc front end")
       },
       FlowError::Invalid { message, .. } => (*message).to_owned(),
-      FlowError::TooDeep => "syntax nests too deeply for Flow's parser".to_owned(),
+      FlowError::TooDeep { .. } => "syntax nests too deeply for Flow's parser".to_owned(),
     }
   }
 
@@ -362,7 +377,7 @@ impl FlowError {
       FlowError::Parse { start, end, .. }
       | FlowError::Unsupported { start, end, .. }
       | FlowError::Invalid { start, end, .. } => (*start, *end),
-      FlowError::TooDeep => (0, 0),
+      FlowError::TooDeep { at } => (*at, *at),
     }
   }
 }
@@ -434,23 +449,40 @@ impl Lines {
 
 /// Rewrites Flow `source` as JavaScript for oxc (see the module docs).
 pub fn to_javascript(source: &str) -> Result<FlowSource, FlowError> {
-  let lines = Lines::new(source);
-  let parsed = std::panic::catch_unwind(|| {
-    flow_parser::parse_program_without_file(false, None, Some(parse_options()), Ok(source))
+  // Flow's parser and the rewrite recurse per level of nesting, like oxc:
+  // the same pre-parse bound applies. Past it, or with less than
+  // `flow_parser::depth::RED_ZONE` of stack left in either, the input is
+  // too deep.
+  crate::limits::scan(source, true).map_err(|at| FlowError::TooDeep { at: at as u32 })?;
+  // Flow's parser builds operator and member chains in loops, but its AST
+  // is freed recursively, one frame per level, and each level takes at least
+  // two bytes of source. Run on a stack that holds that many frames.
+  let stack = STACK_PER_BYTE * source.len() + (16 << 20);
+  let rewritten = stacker::maybe_grow(stack, stack, || {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rewrite(source)))
   });
-  let (program, errors) = match parsed {
+  match rewritten {
     Ok(result) => result,
     Err(payload) if payload.is::<flow_parser::depth::DepthExceeded>() => {
-      return Err(FlowError::TooDeep);
+      Err(FlowError::TooDeep { at: 0 })
     },
-    Err(_) => {
-      return Err(FlowError::Parse {
-        message: "Flow's parser failed".into(),
-        start: 0,
-        end: 0,
-      });
-    },
-  };
+    Err(_) => Err(FlowError::Parse {
+      message: "Flow's parser failed".into(),
+      start: 0,
+      end: 0,
+    }),
+  }
+}
+
+/// Stack to plan per byte of Flow input (see `to_javascript`). Measured:
+/// 3,000,000 levels of `a&&` (9 MB) fit in 256 MiB, under 30 bytes per
+/// byte; this leaves a margin.
+const STACK_PER_BYTE: usize = 128;
+
+fn rewrite(source: &str) -> Result<FlowSource, FlowError> {
+  let lines = Lines::new(source);
+  let (program, errors) =
+    flow_parser::parse_program_without_file(false, None, Some(parse_options()), Ok(source));
   if let Some((loc, error)) = errors
     .iter()
     .min_by_key(|(loc, _)| (loc.start.line, loc.start.column))
@@ -484,6 +516,7 @@ pub fn to_javascript(source: &str) -> Result<FlowSource, FlowError> {
     in_list: false,
     in_param: false,
     class_start: None,
+    directive_list: false,
   };
   let Ok(()) = blanker.program(&program);
   if let Some(error) = blanker.error {
@@ -512,9 +545,41 @@ struct Blanker<'a> {
   in_param: bool,
   /// The start of the class being visited, for its type parameters.
   class_start: Option<u32>,
+  /// The next statement list is a program or function body, where leading
+  /// string statements are directives.
+  directive_list: bool,
 }
 
 type R = Result<(), Infallible>;
+
+/// The byte length of the JavaScript whitespace or line terminator `bytes`
+/// starts with, 0 if it starts with something else.
+fn js_space_len(bytes: &[u8]) -> u32 {
+  let Some(&first) = bytes.first() else {
+    return 0;
+  };
+  if first < 0x80 {
+    return u32::from(matches!(first, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C));
+  }
+  let len = match first {
+    0xC0..=0xDF => 2,
+    0xE0..=0xEF => 3,
+    _ => return 0,
+  };
+  let Some(c) = bytes
+    .get(..len)
+    .and_then(|b| std::str::from_utf8(b).ok())
+    .and_then(|s| s.chars().next())
+  else {
+    return 0;
+  };
+  let space = matches!(
+    c,
+    '\u{A0}' | '\u{FEFF}' | '\u{1680}' | '\u{2000}'
+      ..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+  );
+  if space { len as u32 } else { 0 }
+}
 
 impl Blanker<'_> {
   fn start(&self, loc: &Loc) -> u32 {
@@ -589,18 +654,27 @@ impl Blanker<'_> {
 
   /// Turns the line breaks in a blanked `range` into spaces. A comment that
   /// needs its line break (a line comment, or a block comment spanning lines)
-  /// makes the construct at `loc` unsupported.
-  fn flatten(&mut self, range: Range<u32>, loc: &Loc) {
+  /// is blanked too and recorded in `FlowFacts::hidden_comments`.
+  fn flatten(&mut self, range: Range<u32>) {
     let mut i = range.start;
     while i < range.end {
       if let Some((start, end)) = self.comment_at(i) {
         let text = &self.source.as_bytes()[start as usize..end as usize];
-        if text.starts_with(b"//")
+        let line_comment = text.starts_with(b"//");
+        if line_comment
           || text.iter().any(|b| matches!(b, b'\n' | b'\r'))
           || self.source[start as usize..end as usize].contains(['\u{2028}', '\u{2029}'])
         {
-          self.unsupported("line breaks in comments in arrow signatures", loc);
-          return;
+          // It would put a line break before `=>`: blank it, and the front
+          // end adds it back to the file's comments.
+          self.facts.hidden_comments.push((start, end, !line_comment));
+          let index = self.comments.binary_search(&(start, end)).ok();
+          if let Some(index) = index {
+            self.comments.remove(index);
+          }
+          self.blank(start..end);
+          // No longer a comment: its line breaks are flattened below.
+          continue;
         }
         i = end;
         continue;
@@ -637,16 +711,10 @@ impl Blanker<'_> {
         i = end;
         continue;
       }
-      let byte = self.bytes[i as usize];
-      if byte.is_ascii_whitespace() {
-        i += 1;
-        continue;
+      match js_space_len(&self.bytes[i as usize..]) {
+        0 => return Some(i),
+        len => i += len,
       }
-      if byte == 0xE2 || byte == 0xC2 || byte == 0xEF {
-        // NBSP, U+2028/9, U+FEFF and other Unicode spaces count as
-        // significant here; callers only look for ASCII punctuation.
-      }
-      return Some(i);
     }
     None
   }
@@ -661,7 +729,11 @@ impl Blanker<'_> {
         i = start;
         continue;
       }
-      if !self.bytes[i as usize].is_ascii_whitespace() {
+      // Back to the first byte of a UTF-8 sequence.
+      while i > 0 && self.bytes[i as usize] & 0xC0 == 0x80 {
+        i -= 1;
+      }
+      if js_space_len(&self.bytes[i as usize..]) == 0 {
         return Some(i);
       }
     }
@@ -735,6 +807,21 @@ impl Blanker<'_> {
     }
   }
 
+  /// Writes a `;` in the blanked statement at `loc` (after any `;` it has
+  /// already), so the string statement after it does not become a
+  /// directive. The lowering drops the empty statement.
+  fn prologue_guard(&mut self, loc: &Loc) {
+    let range = self.range(loc);
+    let free = self
+      .writable(range)
+      .into_iter()
+      .find(|&at| self.bytes[at as usize] == b' ');
+    if let Some(at) = free {
+      self.write(at, ";");
+      self.facts.prologue_guards.push(at);
+    }
+  }
+
   /// Blanks `as T`, `as const` or `satisfies T` after `operand` up to the
   /// end of `whole`. The operand's location excludes any parentheses around
   /// it, so the operator is found after them.
@@ -754,6 +841,19 @@ impl Blanker<'_> {
         // A cast already blanked inside the operand (`x as A as B`) leaves
         // the operand ending earlier.
         let operand_end = self.prev_significant(next).map_or(at, |i| i + 1);
+        // `x as T` followed by `(`, `[` or a template on the next line ends
+        // its statement in Flow (nothing else could follow the type), but
+        // the bare operand would continue into it.
+        let len = self.bytes.len() as u32;
+        let follows = self
+          .next_significant(end, len)
+          .map(|i| self.bytes[i as usize]);
+        if matches!(follows, Some(b'(' | b'[' | b'`')) {
+          if let Some(&semicolon) = self.writable(next..end).first() {
+            self.write(semicolon, ";");
+            self.facts.semicolons.push((semicolon, end));
+          }
+        }
         self.facts.cast_suffixes.push(Suffix {
           start,
           end: operand_end,
@@ -826,6 +926,7 @@ impl Blanker<'_> {
       | S::EnumDeclaration { .. }
       | S::FunctionDeclaration { .. }
       | S::Switch { .. }
+      | S::Match { .. }
       | S::Try { .. } => false,
       _ => true,
     }
@@ -841,7 +942,10 @@ impl Blanker<'_> {
         i = start;
         continue;
       }
-      if !self.source.as_bytes()[i as usize].is_ascii_whitespace() {
+      while i > 0 && self.source.as_bytes()[i as usize] & 0xC0 == 0x80 {
+        i -= 1;
+      }
+      if js_space_len(&self.source.as_bytes()[i as usize..]) == 0 {
         return Some(i);
       }
     }
@@ -901,6 +1005,9 @@ impl Blanker<'_> {
       .sort_unstable_by_key(|c| (c.start, c.end, c.cast_end));
     facts.property_annotations.sort_unstable_by_key(|p| p.0);
     facts.semicolons.sort_unstable();
+    facts.match_expressions.sort_unstable();
+    facts.prologue_guards.sort_unstable();
+    facts.hidden_comments.sort_unstable();
     let text = String::from_utf8(bytes).map_err(|_| FlowError::Parse {
       message: "the rewritten Flow input is not UTF-8".into(),
       start: 0,
@@ -969,14 +1076,34 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
     ast_visitor::for_of_left_declaration_default(self, left)
   }
 
+  fn toplevel_statement_list(&mut self, stmts: &'ast [ast::statement::Statement<Loc, Loc>]) -> R {
+    self.directive_list = true;
+    self.statement_list(stmts)
+  }
+
+  fn function_body(&mut self, body: &'ast (Loc, ast::statement::Block<Loc, Loc>)) -> R {
+    self.directive_list = true;
+    ast_visitor::function_body_default(self, body)
+  }
+
   fn statement_list(&mut self, stmts: &'ast [ast::statement::Statement<Loc, Loc>]) -> R {
     let saved = (self.prev_continues, self.in_list);
+    // Leading string statements of a program or function body are
+    // directives. One after a blanked statement is not, so it must not
+    // become one once that statement is gone.
+    let mut prologue = std::mem::take(&mut self.directive_list);
     let mut prev_continues = false;
-    for stmt in stmts {
+    for (index, stmt) in stmts.iter().enumerate() {
       self.prev_continues = prev_continues;
       self.in_list = true;
       self.statement(stmt)?;
-      if !is_blanked_statement(stmt) {
+      if is_blanked_statement(stmt) {
+        if prologue && stmts.get(index + 1).is_some_and(is_string_statement) {
+          self.prologue_guard(stmt.loc());
+          prologue = false;
+        }
+      } else {
+        prologue = prologue && is_string_statement(stmt);
         prev_continues = self.can_continue(stmt);
       }
     }
@@ -986,8 +1113,15 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
 
   fn statement(&mut self, stmt: &'ast ast::statement::Statement<Loc, Loc>) -> R {
     use ast::statement::StatementInner as S;
+    flow_parser::depth::check();
     let in_list = std::mem::replace(&mut self.in_list, false);
     if is_blanked_statement(stmt) {
+      if matches!(
+        &**stmt,
+        S::ExportNamedDeclaration { .. } | S::DeclareExportDeclaration { .. }
+      ) {
+        self.facts.type_only_module_syntax = true;
+      }
       self.in_list = in_list;
       self.blank_statement(stmt.loc());
       self.in_list = false;
@@ -995,8 +1129,7 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
     }
     match &**stmt {
       S::Match { loc, inner } => {
-        let guard = in_list && self.prev_continues;
-        self.convert_match(loc, inner, true, guard);
+        self.convert_match(loc, inner, true);
         Ok(())
       },
       S::RecordDeclaration { loc, .. } => {
@@ -1021,9 +1154,10 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
 
   fn expression(&mut self, expr: &'ast ast::expression::Expression<Loc, Loc>) -> R {
     use ast::expression::ExpressionInner as X;
+    flow_parser::depth::check();
     match &**expr {
       X::Match { loc, inner } => {
-        self.convert_match(loc, inner, false, false);
+        self.convert_match(loc, inner, false);
         Ok(())
       },
       X::Record { loc, .. } => {
@@ -1161,6 +1295,7 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
         return Ok(());
       }
     }
+
     let params_end = self.end(&function.params.loc);
     let mut annotation: Option<Range<u32>> = match &function.return_ {
       ast::function::ReturnAnnot::Missing(_) => None,
@@ -1186,6 +1321,37 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       self.facts.returns.push((params_end, range));
     }
     ast_visitor::function_default(self, loc, function)
+  }
+
+  fn arrow_function(
+    &mut self,
+    loc: &'ast Loc,
+    function: &'ast ast::function::Function<Loc, Loc>,
+  ) -> R {
+    let suffixes_before = self.facts.binding_suffixes.len();
+    ast_visitor::arrow_function_default(self, loc, function)?;
+    self.arrow_param_spans(function, suffixes_before);
+    // JavaScript allows no line break between an arrow's parameters and
+    // `=>`, nor after `async` or `return` before an arrow. Flow allows them
+    // inside a return type or type parameters, so once those are blanked
+    // their line breaks become spaces.
+    if let Some(tparams) = &function.tparams {
+      let range = self.range(&tparams.loc);
+      // SWC starts the arrow at its type parameters (unless `async` comes
+      // first).
+      if self.start(loc) == range.start {
+        if let Some(open) = self.next_significant(range.end, self.bytes.len() as u32) {
+          self.facts.prefixes.push((open, range.start));
+        }
+      }
+      self.flatten(range);
+    }
+    let params_end = self.end(&function.params.loc);
+    let len = self.bytes.len() as u32;
+    if let Some(arrow) = self.next_significant(params_end, len) {
+      self.flatten(params_end..arrow);
+    }
+    Ok(())
   }
 
   fn type_cast(&mut self, loc: &'ast Loc, expr: &'ast ast::expression::TypeCast<Loc, Loc>) -> R {
@@ -1245,6 +1411,55 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
     self.expression(&expr.expression)?;
     let ty = self.range(expr.annot.annotation.loc());
     self.blank_postfix_operator(expr.expression.loc(), loc, CastKind::Satisfies, ty);
+    Ok(())
+  }
+
+  fn class_body(&mut self, body: &'ast ast::class::Body<Loc, Loc>) -> R {
+    // A blanked member after a field with an initializer: the next member
+    // could continue the initializer (`x = foo` `[z] = 1`), so the blanked
+    // member keeps a `;`.
+    let mut prev_open_field = None;
+    for elem in body.body.iter() {
+      self.class_element(elem)?;
+      if is_blanked_class_element(elem) {
+        if let Some(previous_end) = prev_open_field {
+          let range = self.range(class_element_loc(elem));
+          let len = self.bytes.len() as u32;
+          let hazard = self.next_significant(range.end, len).is_some_and(|i| {
+            matches!(
+              self.bytes[i as usize],
+              b'('
+                | b'['
+                | b'`'
+                | b'+'
+                | b'-'
+                | b'/'
+                | b'*'
+                | b'<'
+                | b'.'
+                | b'?'
+                | b'='
+                | b'%'
+                | b'&'
+                | b'|'
+                | b'^'
+                | b'>'
+                | b'!'
+                | b','
+            )
+          });
+          if hazard {
+            if let Some(&at) = self.writable(range).first() {
+              self.write(at, ";");
+              self.facts.semicolons.push((at, previous_end));
+              prev_open_field = None;
+            }
+          }
+        }
+      } else {
+        prev_open_field = open_field_end(self, elem);
+      }
+    }
     Ok(())
   }
 
@@ -1577,37 +1792,6 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
     ast_visitor::jsx_opening_element_default(self, elem)
   }
 
-  fn arrow_function(
-    &mut self,
-    loc: &'ast Loc,
-    function: &'ast ast::function::Function<Loc, Loc>,
-  ) -> R {
-    let suffixes_before = self.facts.binding_suffixes.len();
-    ast_visitor::arrow_function_default(self, loc, function)?;
-    self.arrow_param_spans(function, suffixes_before);
-    // JavaScript allows no line break between an arrow's parameters and
-    // `=>`, nor after `async` or `return` before an arrow. Flow allows them
-    // inside a return type or type parameters, so once those are blanked
-    // their line breaks become spaces.
-    if let Some(tparams) = &function.tparams {
-      let range = self.range(&tparams.loc);
-      // SWC starts the arrow at its type parameters (unless `async` comes
-      // first).
-      if self.start(loc) == range.start {
-        if let Some(open) = self.next_significant(range.end, self.bytes.len() as u32) {
-          self.facts.prefixes.push((open, range.start));
-        }
-      }
-      self.flatten(range, loc);
-    }
-    let params_end = self.end(&function.params.loc);
-    let len = self.bytes.len() as u32;
-    if let Some(arrow) = self.next_significant(params_end, len) {
-      self.flatten(params_end..arrow, loc);
-    }
-    Ok(())
-  }
-
   fn pattern(
     &mut self,
     kind: Option<ast::VariableKind>,
@@ -1757,12 +1941,20 @@ impl Blanker<'_> {
   /// such form (bindings inside `|` alternatives, `as` or instance
   /// patterns nested in another pattern, non-block statement bodies) is
   /// unsupported.
+  /// Rewrites `match`. An expression becomes an array of the argument and
+  /// one arrow per case: `match (x) { P if (g) => e, }` reads
+  /// `[(x), (P)=>(   (g), e),]`, where `P` is the case's pattern as the
+  /// arrow's parameters (bindings as names, constants as the defaults of
+  /// empty object patterns); Flow allows no `await` or `yield` in them. The
+  /// lowering makes the array a call the core cannot evaluate. A statement becomes blocks, so `var`, `return`,
+  /// `break`, `continue`, `await` and `yield` in its cases keep their
+  /// meaning: `match (x) { P if (g) => {...} }` reads
+  /// `{    (x) ;{let [P]=0;if (g)   {...}} }`.
   fn convert_match<B: MatchBody>(
     &mut self,
     loc: &Loc,
     m: &ast::match_::Match<Loc, Loc, B>,
     statement: bool,
-    after_open_statement: bool,
   ) {
     let range = self.range(loc);
     let keyword = self.range(&m.match_keyword_loc);
@@ -1776,16 +1968,13 @@ impl Blanker<'_> {
       self.unsupported("match in this form", loc);
       return;
     }
-    // `[` would continue a previous statement that ends with an expression.
-    if after_open_statement {
-      self
-        .insertions
-        .push((keyword.start..keyword.start, ";".into()));
-    }
     self.blank(keyword.clone());
-    self.write(keyword.start, "[");
+    self.write(keyword.start, if statement { "{" } else { "[" });
+    if !statement {
+      self.facts.match_expressions.push((range.start, range.end));
+    }
     let Ok(()) = self.expression(&m.arg);
-    // `(x) {` -> `(x),`
+    // `(x) {` -> `(x),` or `(x);`
     let len = self.bytes.len() as u32;
     let mut at = self.end(m.arg.loc());
     let open = loop {
@@ -1798,7 +1987,7 @@ impl Blanker<'_> {
         },
       }
     };
-    self.write(open, ",");
+    self.write(open, if statement { ";" } else { "," });
     for case in m.cases.iter() {
       if self.error.is_some() {
         return;
@@ -1816,9 +2005,10 @@ impl Blanker<'_> {
           pattern_start = bar;
         }
       }
-      self
-        .insertions
-        .push((pattern_start..pattern_start, "(".into()));
+      self.insertions.push((
+        pattern_start..pattern_start,
+        if statement { "{let [" } else { "(" }.into(),
+      ));
       if self.match_pattern(&case.pattern, true).is_err() {
         self.unsupported("match patterns in this form", case.pattern.loc());
         return;
@@ -1846,17 +2036,16 @@ impl Blanker<'_> {
             self.unsupported("match in this form", &case.loc);
             return;
           };
-          self.blank(if_kw..if_kw + 2);
           let Ok(()) = self.expression(guard);
           if statement {
-            // `P if (g) => {...}` -> `(P)=>{ if (g)    {...}}`
+            // `P if (g) => {...}` -> `{let [P]=0;if (g)   {...}}`
             self
               .insertions
-              .push((pattern.end..pattern.end, ")=>{".into()));
-            self.write(if_kw, "if");
+              .push((pattern.end..pattern.end, "]=0;".into()));
             self.blank(arrow..arrow + 2);
           } else {
             // `P if (g) => e` -> `(P)=>(   (g), e)`
+            self.blank(if_kw..if_kw + 2);
             self
               .insertions
               .push((pattern.end..pattern.end, ")=>(".into()));
@@ -1864,8 +2053,13 @@ impl Blanker<'_> {
           }
         },
         None => {
-          self.insertions.push((pattern.end..pattern.end, ")".into()));
-          if !statement {
+          if statement {
+            self
+              .insertions
+              .push((pattern.end..pattern.end, "]=0;".into()));
+            self.blank(arrow..arrow + 2);
+          } else {
+            self.insertions.push((pattern.end..pattern.end, ")".into()));
             self.insertions.push((arrow + 2..arrow + 2, "(".into()));
           }
         },
@@ -1889,23 +2083,23 @@ impl Blanker<'_> {
           _ => break,
         }
       }
-      let close = match (&case.guard, statement) {
-        (Some(_), true) => "}",
-        (_, false) => ")",
-        (None, true) => "",
-      };
       let len = self.bytes.len() as u32;
       let comma = self
         .next_significant(body.end, len)
-        .is_some_and(|i| self.bytes[i as usize] == b',');
-      let text = format!("{close}{}", if comma { "" } else { "," });
-      if !text.is_empty() {
+        .filter(|&i| self.bytes[i as usize] == b',');
+      if statement {
+        // Close the case's block; a `,` between cases goes.
+        self.insertions.push((body.end..body.end, "}".into()));
+        if let Some(comma) = comma {
+          self.blank(comma..comma + 1);
+        }
+      } else {
+        let text = if comma.is_some() { ")" } else { ")," };
         self.insertions.push((body.end..body.end, text.into()));
       }
     }
-    self.write(range.end - 1, "]");
-    if statement {
-      self.insertions.push((range.end..range.end, ";".into()));
+    if !statement {
+      self.write(range.end - 1, "]");
     }
   }
 
@@ -2178,6 +2372,62 @@ fn is_constant_pattern(pattern: &ast::match_pattern::MatchPattern<Loc, Loc>) -> 
 }
 
 /// Whether a statement is Flow-only and blanked whole.
+
+fn class_element_loc(elem: &ast::class::BodyElement<Loc, Loc>) -> &Loc {
+  use ast::class::BodyElement as B;
+  match elem {
+    B::Property(prop) => &prop.loc,
+    B::PrivateField(prop) => &prop.loc,
+    B::DeclareMethod(method) => &method.loc,
+    B::IndexSignature(indexer) => &indexer.loc,
+    B::Method(method) => &method.loc,
+    B::StaticBlock(block) => &block.loc,
+    B::AbstractMethod(method) => &method.loc,
+    B::AbstractProperty(prop) => &prop.loc,
+  }
+}
+
+/// Whether the class member `elem` is blanked whole (see `class_element`).
+fn is_blanked_class_element(elem: &ast::class::BodyElement<Loc, Loc>) -> bool {
+  use ast::class::BodyElement as B;
+  match elem {
+    B::Property(prop) => matches!(prop.value, ast::class::property::Value::Declared),
+    B::PrivateField(prop) => matches!(prop.value, ast::class::property::Value::Declared),
+    B::DeclareMethod(_) | B::IndexSignature(_) => true,
+    _ => false,
+  }
+}
+
+/// For a field whose initializer the next member could continue (no `;`
+/// after it), where it ends.
+fn open_field_end(blanker: &Blanker<'_>, elem: &ast::class::BodyElement<Loc, Loc>) -> Option<u32> {
+  use ast::class::BodyElement as B;
+  let (loc, initialized) = match elem {
+    B::Property(prop) => (
+      &prop.loc,
+      matches!(prop.value, ast::class::property::Value::Initialized(_)),
+    ),
+    B::PrivateField(prop) => (
+      &prop.loc,
+      matches!(prop.value, ast::class::property::Value::Initialized(_)),
+    ),
+    _ => return None,
+  };
+  let end = blanker.end(loc);
+  let last = blanker.prev_significant_original(end)?;
+  (initialized && blanker.source.as_bytes()[last as usize] != b';').then_some(last + 1)
+}
+
+/// Whether `stmt` is a string literal statement (a directive at the start
+/// of a program or function body).
+fn is_string_statement(stmt: &ast::statement::Statement<Loc, Loc>) -> bool {
+  matches!(
+    &**stmt,
+    ast::statement::StatementInner::Expression { inner, .. }
+      if matches!(&*inner.expression, ast::expression::ExpressionInner::StringLiteral { .. })
+  )
+}
+
 fn is_blanked_statement(stmt: &ast::statement::Statement<Loc, Loc>) -> bool {
   use ast::statement::StatementInner as S;
   match &**stmt {
@@ -2312,7 +2562,7 @@ mod tests {
   }
 
   #[test]
-  fn rewrites_match_as_arrows_with_the_case_bindings() {
+  fn rewrites_match_as_arrows_and_blocks_with_the_case_bindings() {
     let out = |source: &str| to_javascript(source).unwrap().text;
     assert_eq!(
       out("const v = match (x) { 1 => 'a', _ => 'b' };"),
@@ -2326,14 +2576,20 @@ mod tests {
       out("const v = match (x) { | A.B | 'c' => 1 };"),
       "const v = [     (x) , ({}=(  A.B , 'c')) =>( 1), ];"
     );
+    // Statements become blocks, so `var`, `return`, `break` and `await`
+    // keep their meaning.
     assert_eq!(
       out("match (x) {\n  1 => { f(); }\n  const y if (y) => { g(y); }\n}"),
-      "[     (x) ,\n  ({}=1) => { f(); },\n  (      y)=>{ if (y)    { g(y); }},\n];"
+      "{     (x) ;\n  {let [{}=1]=0;    { f(); }}\n  {let [      y]=0; if (y)    { g(y); }}\n}"
     );
-    // A match statement after a statement that could continue.
     assert_eq!(
-      out("a\nmatch (x) { _ => {} }"),
-      "a\n;[     (x) , ( ) => {}, ];"
+      out("a\nmatch (x) { _ => {}, }"),
+      "a\n{     (x) ; {let [ ]=0;    {}}  }"
+    );
+    // `await` in a statement case stays in the enclosing async function.
+    assert_eq!(
+      out("async function f() { match (x) { _ => { await g(); } } }"),
+      "async function f() { {     (x) ; {let [ ]=0;    { await g(); }} } }"
     );
     let map = to_javascript("const v = match (x) { 1 => 'a' };")
       .unwrap()
@@ -2342,5 +2598,17 @@ mod tests {
     // `x` keeps its offset; `'a'` comes after the inserted `{}=` and `(`.
     assert_eq!(map.original(17), 17);
     assert_eq!(map.original(33), 27);
+  }
+
+  /// `to_javascript` bounds nesting itself, so a caller without the front
+  /// end's checks (and a test thread's small stack) gets an error, not a
+  /// stack overflow.
+  #[test]
+  fn deep_input_is_too_deep() {
+    let source = format!("type T = number; const v = {}a;", "a&&".repeat(200_000));
+    assert!(matches!(
+      to_javascript(&source),
+      Err(FlowError::TooDeep { .. })
+    ));
   }
 }

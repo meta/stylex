@@ -266,9 +266,7 @@ fn parse_flow(
 ) -> Result<(ir::Module, SourceType, bool), ParseError> {
   let dialect = Dialect::Flow;
   let clock = phases.as_ref().map(|_| std::time::Instant::now());
-  if checks {
-    limits::scan(&file.src, true).map_err(|at| ParseError::resource_limit(at, at))?;
-  }
+  // `to_javascript` runs the pre-parse bound itself.
   let rewritten = flow::to_javascript(&file.src);
   if let (Some(start), Some(phases)) = (clock, phases.as_deref_mut()) {
     phases.flow += start.elapsed();
@@ -279,6 +277,11 @@ fn parse_flow(
         original: &file.src,
         map: flow.map.as_ref(),
         facts: &flow.facts,
+      };
+      // `export type` makes a file a module; blanked, it no longer shows.
+      let source_type = match source_type {
+        SourceType::Unambiguous if flow.facts.type_only_module_syntax => SourceType::Module,
+        other => other,
       };
       parse_text(
         file,
@@ -309,7 +312,9 @@ fn parse_flow(
         phases,
       ),
     },
-    Err(flow::FlowError::TooDeep) => Err(ParseError::resource_limit(0, 0)),
+    Err(flow::FlowError::TooDeep { at }) => {
+      Err(ParseError::resource_limit(at as usize, at as usize))
+    },
     Err(error @ (flow::FlowError::Unsupported { .. } | flow::FlowError::Invalid { .. })) => {
       let (start, end) = error.range();
       Err(ParseError {
@@ -369,6 +374,13 @@ fn parse_text(
     return Err(to_original(lower::parse_error(error, source.len())));
   }
   if flow_guard {
+    if let Some(span) = flow_keyword_before_line_break(&ret.tokens, source) {
+      return Err(ParseError {
+        message: "a Flow declaration keyword reads as an identifier in JavaScript".into(),
+        start: span.start as usize,
+        end: span.end as usize,
+      });
+    }
     if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
       return Err(ParseError {
         message: "Flow type arguments read as comparisons in JavaScript".into(),
@@ -438,8 +450,41 @@ fn parse_text(
     },
     comments,
   );
+  if let Some(flow) = flow {
+    add_hidden_comments(flow, file.start_pos.0, comments);
+  }
   lap(|p| &mut p.comments, &mut phases);
   Ok((module, resolved, binder.is_some()))
+}
+
+/// Adds the comments the Flow rewrite blanked (`FlowFacts::hidden_comments`)
+/// as leading comments of the next token, where SWC has them.
+fn add_hidden_comments(flow: lower::FlowInput<'_>, base: u32, comments: &SingleThreadedComments) {
+  use swc_core::common::{
+    BytePos, Span,
+    comments::{Comment, CommentKind, Comments},
+  };
+  for &(start, end, block) in &flow.facts.hidden_comments {
+    let text = if block {
+      &flow.original[start as usize + 2..end as usize - 2]
+    } else {
+      &flow.original[start as usize + 2..end as usize]
+    };
+    let rest = &flow.original[end as usize..];
+    let next = end as usize + (rest.len() - rest.trim_start().len());
+    comments.add_leading(
+      BytePos(base + next as u32),
+      Comment {
+        kind: if block {
+          CommentKind::Block
+        } else {
+          CommentKind::Line
+        },
+        span: Span::new(BytePos(base + start), BytePos(base + end)),
+        text: text.into(),
+      },
+    );
+  }
 }
 
 /// Lowers `program` (parsed with tokens, from text at `base`) with `binder`
@@ -624,6 +669,29 @@ mod flow_ambiguity_tests {
     ));
     assert!(parse("a < b; c > d;", Dialect::Flow));
   }
+}
+
+/// `component` or `declare` followed by a name on the next line
+/// (`component\nC() {}` split as `component\nC()\n{}`, `declare\nvar x`)
+/// is also valid JavaScript: an identifier statement, then the rest. Flow
+/// (like the SWC Flow parser and Babel) reads a declaration, so the fast
+/// path leaves such a file to Flow's parser.
+fn flow_keyword_before_line_break(
+  tokens: &[oxc_parser::Token],
+  source: &str,
+) -> Option<oxc_span::Span> {
+  use oxc_parser::Kind;
+  tokens.windows(2).find_map(|pair| {
+    let (a, b) = (pair[0], pair[1]);
+    (a.kind() == Kind::Ident
+      && b.is_on_new_line()
+      && b.kind().is_identifier_name()
+      && matches!(
+        source.get(a.start() as usize..a.end() as usize),
+        Some("component" | "declare")
+      ))
+    .then(|| oxc_span::Span::new(a.start(), b.end()))
+  })
 }
 
 /// Flow call and tagged-template type arguments (`f<T>(x)`, `f<A, B>(x).y`,

@@ -40,10 +40,34 @@ fn cases() -> Vec<String> {
         "enum E {A, B}\nenum F of string {X = 'x'}\nconst s = stylex.create({root: {color: 'red'}});\nexport component Box(label: string, 'data-x' as x?: string = 'y', ...rest: Props) renders Node { return <div {...stylex.props(s.root)} data-x={x}>{label}</div>; }\nexport hook useBox(x: number): string { return stylex.props(s.root).className ?? ''; }",
         // JSX type arguments and line breaks in arrow signatures.
         "const s = stylex.create({root: {color: 'red'}});\nexport const j = <List<Item> {...stylex.props(s.root)} />;\nexport const h = (x): {\n  a: string,\n} => ({a: stylex.props(s.root).className ?? ''});",
+        // A dynamic style whose return type has a comment with a line break.
+        "export const s = stylex.create({root: (color: string): /*hi\n*/ {color: string} => ({color})});",
         // A statement that could continue before a blanked one.
         "const s = stylex.create({root: {color: 'red'}})\ntype T = number\n;[s].forEach(x => x);\nexport const v = stylex.props(s.root);",
     ];
     body.iter().map(|b| format!("{STYLES}{b}\n")).collect()
+}
+
+/// Flow sources without StyleX whose reading depends on what the blanking
+/// leaves: (source, `__sourceType`).
+const READINGS: &[(&str, &str)] = &[
+    // A string statement after a blanked one is not a directive.
+    ("type T = number;\n\"use strict\";\nwith (a) {}", "script"),
+    (
+        "function f() { type T = number; \"use strict\"; with (a) {} }",
+        "script",
+    ),
+    // `export type` makes the file a module, so `with` is an error.
+    ("export type T = number;\nwith (a) {}", "unambiguous"),
+];
+
+fn reading_options(parser: &str, source_type: &str) -> StyleXTransformOptions {
+    serde_json::from_value(serde_json::json!({
+        "parser": parser,
+        "__sourceType": source_type,
+        "__verifyOutput": true,
+    }))
+    .unwrap()
 }
 
 #[cfg(feature = "frontend-swc")]
@@ -58,6 +82,15 @@ fn flow_compiles_like_swc_without_falling_back() {
         assert_eq!(oxc.source_map, swc.source_map, "{source}");
         assert_eq!(oxc.metadata_stylex, swc.metadata_stylex, "{source}");
         assert!(!oxc.metadata_stylex.is_empty(), "{source}");
+    }
+    for (source, source_type) in READINGS {
+        let swc = transform_source(source, "/app/a.js", &reading_options("swc", source_type))
+            .map(|output| output.code)
+            .map_err(|error| format!("{error:#}"));
+        let oxc = transform_source(source, "/app/a.js", &reading_options("oxc", source_type))
+            .map(|output| output.code)
+            .map_err(|error| format!("{error:#}"));
+        assert_eq!(oxc, swc, "{source}");
     }
     assert_eq!(
         stylex_swc_plugin::flow_fallbacks(),
@@ -79,6 +112,11 @@ fn flow_compiles_without_the_swc_flow_parser() {
         let output = transform_source(&source, "/app/a.js", &options("oxc"))
             .unwrap_or_else(|error| panic!("{source}\n{error:#}"));
         assert!(!output.metadata_stylex.is_empty(), "{source}");
+    }
+    for (source, source_type) in READINGS {
+        let result = transform_source(source, "/app/a.js", &reading_options("oxc", source_type));
+        // SWC compiles the first two and rejects the third.
+        assert_eq!(result.is_ok(), *source_type != "unambiguous", "{source}");
     }
     // Types survive, also in a dynamic style's reprinted arrow.
     let source = &cases()[1];
@@ -123,4 +161,24 @@ fn flow_match_compiles() {
         output.code
     );
     assert_eq!(output.metadata_stylex.len(), 2);
+}
+
+/// `match` keeps its meaning for the core: an expression is not evaluated as
+/// the array it is rewritten to, and a `var` in a statement case belongs to
+/// the enclosing function (here it shadows the StyleX import).
+#[test]
+fn flow_match_keeps_its_meaning() {
+    let folded = format!(
+        "{STYLES}export const s = stylex.create({{root: {{opacity: (match (0) {{ _ => false }}) ? 1 : 0}}}});\n"
+    );
+    assert!(transform_source(&folded, "/app/a.js", &options("oxc")).is_err());
+    let shadowed = format!(
+        "{STYLES}const s = stylex.create({{root: {{color: 'red'}}}});\nexport function f(x) {{ match (x) {{ _ => {{ var stylex; }} }} return stylex.props(s.root); }}\n"
+    );
+    let output = transform_source(&shadowed, "/app/a.js", &options("oxc")).unwrap();
+    assert!(
+        output.code.contains("return stylex.props(s.root);"),
+        "{}",
+        output.code
+    );
 }

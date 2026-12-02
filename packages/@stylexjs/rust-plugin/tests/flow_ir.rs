@@ -29,6 +29,17 @@ const CASES: &[&str] = &[
     "enum E {A, B}\nenum F of string {A = 'a', B = 'b'}\nenum G of number {A = 1, B = 2,}\nenum H of boolean {A = true, B = false}\nenum I {A, B, ...}\nexport enum J {}\nconst k = E.A;",
     // Components and hooks.
     "component Foo(a: string, b?: number = 2, 'data-c' as c = 1, d as {e}, ...rest: R) renders Bar { return a; }\nexport default component Baz() { return null; }\nhook useX(a: number): number { return a; }\nexport hook useY<T>(a: T) { return a; }",
+    // Unicode whitespace before a statement that could continue the one
+    // before a blanked statement.
+    "a\ntype T = number\n\u{a0}(b);\nc\ntype U = number\u{2028}(d);",
+    // A cast ends its statement before `(` or a template on the next line.
+    "const x = foo as {a:\n number}\n(bar);\nconst y = foo as T\n`t`;",
+    // A blanked class member after a field with an initializer.
+    "class C { x=foo\ndeclare y:T;\n[z]=1; }",
+    // `component` and a line break before its name.
+    "component\nC()\n{}",
+    // Comments with line breaks in an arrow's return type.
+    "const f = (x: T): /* a\n */ {a: T} => x;\nconst g = (x): {\n  // b\n  a: T,\n} => x;",
     // Comments inside blanked syntax and multibyte text.
     "const x: /* c */ {\n  // d\n  a: 'é',\n} = {a: 'é'};\nfunction f(a /* e */: T /* f */) {}",
 ];

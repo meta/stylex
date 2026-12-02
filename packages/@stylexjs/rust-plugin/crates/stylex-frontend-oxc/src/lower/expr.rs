@@ -154,7 +154,10 @@ impl Lowerer<'_> {
       E::TemplateLiteral(tpl) => ir::Expr::Tpl(self.lower_tpl(tpl)?),
       E::Identifier(id) => ir::Expr::Ident(self.ident_ref(id)),
       E::Super(sup) => return Err(self.unsupported("`super` outside a member or call", sup.span)),
-      E::ArrayExpression(array) => self.lower_array(array)?,
+      E::ArrayExpression(array) => {
+        let lowered = self.lower_array(array)?;
+        self.flow_match(array.span, lowered)
+      },
       E::ArrowFunctionExpression(arrow) => ir::Expr::Arrow(self.lower_arrow(arrow)?),
       E::AssignmentExpression(assign) => ir::Expr::Assign(ir::AssignExpr {
         span: self.span(assign.span),
