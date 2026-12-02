@@ -9,6 +9,8 @@ use stylex_structures::stylex_env::{HostRef, HostValue};
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
 use stylex_types::structures::style_key::RuleKey;
 
+use crate::evaluate_result_value::EvaluateResultValue;
+
 /// Anything the evaluation heap can witness by identity. SWC's port used `dyn Any`, which needs
 /// `'static`; evaluated values borrow the file's arena, so the heap keys any `T` by address
 /// and liveness instead.
@@ -24,10 +26,64 @@ struct Promotion<'a> {
   allocation: Weak<dyn HeapAllocation + 'a>,
   reference: HostRef,
 }
+/// What a `'static` store (the native engine's binding store and function values) holds in
+/// place of an evaluated value, which borrows the file's arena: a token naming the value the
+/// [`EvaluationHeap`] keeps. The heap keeps the value while a token for it is alive.
+#[derive(Debug)]
+pub struct KeptValue {
+  heap: u64,
+  index: u64,
+}
+
+/// Values kept for `'static` stores, by token.
+#[derive(Default)]
+struct KeptValues<'a> {
+  /// The heap's identity, so a token from another heap reads as absent. Zero until the first
+  /// value is kept.
+  heap: u64,
+  next: u64,
+  values: FxHashMap<u64, (Weak<KeptValue>, EvaluateResultValue<'a>)>,
+  /// The size at which the next sweep of dropped tokens runs.
+  sweep_at: usize,
+}
+
+static NEXT_HEAP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl<'a> KeptValues<'a> {
+  fn keep(&mut self, value: EvaluateResultValue<'a>) -> Rc<KeptValue> {
+    if self.heap == 0 {
+      self.heap = NEXT_HEAP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    if self.values.len() >= self.sweep_at {
+      self.values.retain(|_, (token, _)| token.strong_count() > 0);
+      self.sweep_at = (self.values.len() * 2).max(64);
+    }
+    let index = self.next;
+    self.next += 1;
+    let token = Rc::new(KeptValue {
+      heap: self.heap,
+      index,
+    });
+    self.values.insert(index, (Rc::downgrade(&token), value));
+    token
+  }
+
+  fn get(&self, token: &KeptValue) -> Option<EvaluateResultValue<'a>> {
+    if self.heap == 0 || token.heap != self.heap {
+      return None;
+    }
+    self
+      .values
+      .get(&token.index)
+      .map(|(_, value)| value.clone())
+  }
+}
+
 #[derive(Default)]
 pub struct EvaluationHeap<'a> {
   promotions: FxHashMap<(u64, u8, usize), Promotion<'a>>,
   functions: FxHashMap<(u64, usize), (Weak<dyn HeapAllocation + 'a>, HostValue)>,
+  kept: KeptValues<'a>,
   /// Effects an immutable host operation produced, waiting for a writer that holds the state mutably.
   pending: Vec<EvaluationEffect>,
   /// Whether the queue refused an effect for want of room, which is terminal.
@@ -75,6 +131,16 @@ impl<'a> EvaluationHeap<'a> {
 impl<'a> StateManager<'a> {
   pub fn evaluation_heap(&self) -> Rc<RefCell<EvaluationHeap<'a>>> {
     self.evaluation_heap.clone()
+  }
+
+  /// Keeps `value` for a `'static` store, which holds the returned token instead.
+  pub fn keep_evaluated_value(&self, value: EvaluateResultValue<'a>) -> Rc<KeptValue> {
+    self.evaluation_heap.borrow_mut().kept.keep(value)
+  }
+
+  /// The value `token` names, if this state's heap kept it.
+  pub fn kept_evaluated_value(&self, token: &KeptValue) -> Option<EvaluateResultValue<'a>> {
+    self.evaluation_heap.borrow().kept.get(token)
   }
 }
 
