@@ -42,9 +42,9 @@ pub(crate) struct Lowerer<'s> {
   /// The lexer's tokens in source order. Used to find punctuation that the
   /// oxc AST does not keep (brackets, `...`, semicolons in class bodies).
   pub(crate) tokens: &'s [Token],
-  /// End offsets of identifiers in JSX tags (SWC lexes them as JSX names,
-  /// which matters for comment placement).
-  pub(crate) jsx_name_ends: std::cell::RefCell<rustc_hash::FxHashSet<u32>>,
+  /// End offsets of JSX attribute strings. A comment after one never trails
+  /// it in SWC.
+  pub(crate) jsx_string_ends: std::cell::RefCell<rustc_hash::FxHashSet<u32>>,
 }
 
 impl<'s> Lowerer<'s> {
@@ -56,7 +56,7 @@ impl<'s> Lowerer<'s> {
       base,
       dialect,
       tokens,
-      jsx_name_ends: std::cell::RefCell::default(),
+      jsx_string_ends: std::cell::RefCell::default(),
     }
   }
 

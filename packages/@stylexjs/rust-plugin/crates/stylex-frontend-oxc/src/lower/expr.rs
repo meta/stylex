@@ -276,6 +276,11 @@ impl Lowerer<'_> {
     open_from: u32,
     close_end: u32,
   ) -> LResult<ir::ComputedPropName> {
+    // Skip the `?.` of `a?.[b]`.
+    let open_from = match self.token_after(open_from) {
+      Some(token) if self.token_text(token) == "?." => token.end(),
+      _ => open_from,
+    };
     let open = self.expect_token_after(open_from, "[", expr.span())?;
     Ok(ir::ComputedPropName {
       span: self.span_of(open.start, close_end),
@@ -587,7 +592,19 @@ impl Lowerer<'_> {
         ir::AssignTargetPat::Object(self.lower_object_target(object)?),
       ),
       _ => {
-        ir::AssignTarget::Simple(self.lower_simple_target(target.to_simple_assignment_target())?)
+        let simple = target.to_simple_assignment_target();
+        let layers = self.target_parens(simple.span());
+        if layers.is_empty() {
+          ir::AssignTarget::Simple(self.lower_simple_target(simple)?)
+        } else {
+          let inner = self.lower_simple_target_expr_bare(simple)?;
+          match self.wrap_parens(inner, &layers) {
+            ir::Expr::Paren(paren) => {
+              ir::AssignTarget::Simple(ir::SimpleAssignTarget::Paren(paren))
+            },
+            _ => return Err(self.unsupported("assignment target", simple.span())),
+          }
+        }
       },
     })
   }
@@ -629,11 +646,21 @@ impl Lowerer<'_> {
     })
   }
 
-  /// A simple assignment target as an expression (update operands).
+  /// A simple assignment target as an expression (update operands), with
+  /// its parentheses.
   fn lower_simple_target_expr(
     &mut self,
     target: &ast::SimpleAssignmentTarget<'_>,
     _context: oxc_span::Span,
+  ) -> LResult<ir::Expr> {
+    let layers = self.target_parens(target.span());
+    let expr = self.lower_simple_target_expr_bare(target)?;
+    Ok(self.wrap_parens(expr, &layers))
+  }
+
+  fn lower_simple_target_expr_bare(
+    &mut self,
+    target: &ast::SimpleAssignmentTarget<'_>,
   ) -> LResult<ir::Expr> {
     Ok(match self.lower_simple_target(target)? {
       ir::SimpleAssignTarget::Ident(id) => ir::Expr::Ident(id.id),
@@ -659,10 +686,14 @@ impl Lowerer<'_> {
       ast::AssignmentTarget::ObjectAssignmentTarget(object) => {
         ir::Pat::Object(self.lower_object_target(object)?)
       },
-      ast::AssignmentTarget::AssignmentTargetIdentifier(id) => ir::Pat::Ident(ir::BindingIdent {
-        id: self.ident_ref(id),
-        type_ann: None,
-      }),
+      ast::AssignmentTarget::AssignmentTargetIdentifier(id)
+        if self.target_parens(id.span).is_empty() =>
+      {
+        ir::Pat::Ident(ir::BindingIdent {
+          id: self.ident_ref(id),
+          type_ann: None,
+        })
+      },
       _ => {
         let expr =
           self.lower_simple_target_expr(target.to_simple_assignment_target(), target.span())?;
@@ -696,6 +727,36 @@ impl Lowerer<'_> {
     })
   }
 
+  /// The spans of parentheses around an assignment target, innermost
+  /// first. oxc drops them; SWC keeps them as `Paren` nodes.
+  fn target_parens(&self, span: oxc_span::Span) -> Vec<oxc_span::Span> {
+    let mut layers = Vec::new();
+    let mut current = span;
+    loop {
+      let before = self.token_before(current.start);
+      let after = self.token_after(current.end);
+      match (before, after) {
+        (Some(open), Some(close))
+          if self.token_text(open) == "(" && self.token_text(close) == ")" =>
+        {
+          current = oxc_span::Span::new(open.start(), close.end());
+          layers.push(current);
+        },
+        _ => return layers,
+      }
+    }
+  }
+
+  fn wrap_parens(&self, mut expr: ir::Expr, layers: &[oxc_span::Span]) -> ir::Expr {
+    for layer in layers {
+      expr = ir::Expr::Paren(ir::ParenExpr {
+        span: self.span(*layer),
+        expr: Box::new(expr),
+      });
+    }
+    expr
+  }
+
   fn lower_array_target(
     &mut self,
     array: &ast::ArrayAssignmentTarget<'_>,
@@ -708,7 +769,10 @@ impl Lowerer<'_> {
       });
     }
     if let Some(rest) = &array.rest {
-      elems.push(Some(ir::Pat::Rest(self.lower_target_rest(rest)?)));
+      // SWC spans a rest element of an array assignment like its target.
+      let mut pat = self.lower_target_rest(rest)?;
+      pat.span = self.span(rest.target.span());
+      elems.push(Some(ir::Pat::Rest(pat)));
     }
     Ok(ir::ArrayPat {
       span: self.span(array.span),

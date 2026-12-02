@@ -59,18 +59,14 @@ impl Lowerer<'_> {
         let type_only = export.export_kind == ast::ImportOrExportKind::Type;
         match &export.exported {
           Some(exported) => {
-            let star = self.expect_token_after(
-              export.span.start + "export".len() as u32,
-              "*",
-              export.span,
-            )?;
-            let star = if type_only {
-              self
-                .find_token(export.span.start, exported.span().start, "*")
-                .unwrap_or(star)
-            } else {
-              star
-            };
+            // SWC starts the specifier at `*`, or at `type` in `export type *`.
+            let star = self
+              .find_token(
+                export.span.start,
+                exported.span().start,
+                if type_only { "type" } else { "*" },
+              )
+              .ok_or_else(|| self.unsupported("expected `*`", export.span))?;
             ir::ModuleDecl::ExportNamed(ir::NamedExport {
               span: self.span(export.span),
               specifiers: vec![ir::ExportSpecifier::Namespace(

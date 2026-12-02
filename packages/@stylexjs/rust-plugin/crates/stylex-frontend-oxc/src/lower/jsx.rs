@@ -72,7 +72,6 @@ pub(crate) fn decode_jsx(text: &str) -> Wtf8Atom {
 
 impl Lowerer<'_> {
   fn jsx_ident(&self, id: &ast::JSXIdentifier<'_>) -> ir::IdentName {
-    self.jsx_name_ends.borrow_mut().insert(id.span.end);
     ir::IdentName {
       span: self.span(id.span),
       sym: Atom::from(id.name.as_str()),
@@ -90,7 +89,6 @@ impl Lowerer<'_> {
   fn jsx_member(&self, member: &ast::JSXMemberExpression<'_>) -> ir::JSXMemberExpr {
     let obj = match &member.object {
       ast::JSXMemberExpressionObject::IdentifierReference(id) => {
-        self.jsx_name_ends.borrow_mut().insert(id.span.end);
         ir::JSXObject::Ident(self.ident_ref(id))
       },
       ast::JSXMemberExpressionObject::MemberExpression(inner) => {
@@ -110,13 +108,9 @@ impl Lowerer<'_> {
   fn jsx_element_name(&self, name: &ast::JSXElementName<'_>) -> ir::JSXElementName {
     match name {
       ast::JSXElementName::Identifier(id) => {
-        self.jsx_name_ends.borrow_mut().insert(id.span.end);
         ir::JSXElementName::Ident(self.ident_plain(id.span, id.name.as_str()))
       },
-      ast::JSXElementName::IdentifierReference(id) => {
-        self.jsx_name_ends.borrow_mut().insert(id.span.end);
-        ir::JSXElementName::Ident(self.ident_ref(id))
-      },
+      ast::JSXElementName::IdentifierReference(id) => ir::JSXElementName::Ident(self.ident_ref(id)),
       ast::JSXElementName::NamespacedName(name) => {
         ir::JSXElementName::JSXNamespacedName(self.jsx_namespaced(name))
       },
@@ -188,6 +182,7 @@ impl Lowerer<'_> {
   ) -> LResult<ir::JSXAttrValue> {
     Ok(match value {
       ast::JSXAttributeValue::StringLiteral(lit) => {
+        self.jsx_string_ends.borrow_mut().insert(lit.span.end);
         let raw = self.text(lit.span);
         let inner = &raw[1..raw.len().saturating_sub(1).max(1)];
         ir::JSXAttrValue::Str(ir::Str {

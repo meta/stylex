@@ -85,9 +85,14 @@ impl Lowerer<'_> {
   ) -> LResult<Vec<ir::Decorator>> {
     let mut out = Vec::with_capacity(decorators.len());
     for decorator in decorators {
+      // SWC drops the parentheses of `@(expr)`.
+      let expr = match &decorator.expression {
+        ast::Expression::ParenthesizedExpression(paren) => &paren.expression,
+        expr => expr,
+      };
       out.push(ir::Decorator {
         span: self.span(decorator.span),
-        expr: self.lower_box_expr(&decorator.expression)?,
+        expr: self.lower_box_expr(expr)?,
       });
     }
     Ok(out)
@@ -193,14 +198,19 @@ impl Lowerer<'_> {
     arrow: &ast::ArrowFunctionExpression<'_>,
   ) -> LResult<ir::ArrowExpr> {
     let type_params = self.lower_type_params_opt(arrow.type_parameters.as_deref())?;
+    // SWC reads `async <T>(...)` parameters with the function parameter
+    // rules, other arrow parameters as converted parenthesized expressions.
+    let ctx = if arrow.r#async && arrow.type_parameters.is_some() {
+      PatCtx::Param
+    } else {
+      PatCtx::Arrow
+    };
     let mut params = Vec::with_capacity(arrow.params.items.len() + 1);
     for param in &arrow.params.items {
-      params.push(self.lower_param_pat(param, PatCtx::Arrow)?);
+      params.push(self.lower_param_pat(param, ctx)?);
     }
     if let Some(rest) = &arrow.params.rest {
-      params.push(ir::Pat::Rest(
-        self.lower_rest_param_pat(rest, PatCtx::Arrow)?,
-      ));
+      params.push(ir::Pat::Rest(self.lower_rest_param_pat(rest, ctx)?));
     }
     let return_type = self.lower_type_ann_opt(arrow.return_type.as_deref())?;
     let body = match &arrow.body {

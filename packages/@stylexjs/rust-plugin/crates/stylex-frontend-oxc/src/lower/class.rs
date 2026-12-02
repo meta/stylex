@@ -28,7 +28,7 @@ impl Lowerer<'_> {
     }
     let body = self.lower_class_body(&class.body)?;
     Ok(ir::Class {
-      span: self.span(class.span),
+      span: self.span(self.class_span(class)),
       ctxt: self.ctxt(),
       decorators,
       body,
@@ -38,6 +38,24 @@ impl Lowerer<'_> {
       super_type_params,
       implements,
     })
+  }
+
+  /// SWC starts a class at its first decorator, except when the decorators
+  /// follow `export` or `export default`: then it starts after them.
+  fn class_span(&self, class: &ast::Class<'_>) -> oxc_span::Span {
+    let (Some(first), Some(last)) = (class.decorators.first(), class.decorators.last()) else {
+      return class.span;
+    };
+    let after_export = self
+      .token_before(first.span.start)
+      .is_some_and(|t| matches!(self.token_text(t), "export" | "default"));
+    if !after_export {
+      return class.span;
+    }
+    let start = self
+      .token_after(last.span.end)
+      .map_or(class.span.start, oxc_parser::Token::start);
+    oxc_span::Span::new(start, class.span.end)
   }
 
   fn lower_class_body(&mut self, body: &ast::ClassBody<'_>) -> LResult<Vec<ir::ClassMember>> {
@@ -122,9 +140,8 @@ impl Lowerer<'_> {
   ) -> LResult<ir::ClassMember> {
     let span = self.span(method.span);
     let decorators = self.lower_decorators(&method.decorators)?;
-    // SWC starts the function after the decorators.
-    let start = self.member_start_after_decorators(method.span, &method.decorators);
-    let func_span = oxc_span::Span::new(start, method.value.span.end);
+    // SWC spans a method's function like the member, decorators included.
+    let func_span = oxc_span::Span::new(method.span.start, method.value.span.end);
     if method.kind == ast::MethodDefinitionKind::Constructor {
       let key = self.lower_prop_key(&method.key, method.computed)?;
       let params = self.lower_constructor_params(&method.value.params)?;
@@ -178,20 +195,6 @@ impl Lowerer<'_> {
       is_optional: method.optional,
       is_override: method.r#override,
     }))
-  }
-
-  /// The start of a class member after its decorators.
-  fn member_start_after_decorators(
-    &self,
-    span: oxc_span::Span,
-    decorators: &[ast::Decorator<'_>],
-  ) -> u32 {
-    match decorators.last() {
-      Some(last) => self
-        .token_after(last.span.end)
-        .map_or(span.start, oxc_parser::Token::start),
-      None => span.start,
-    }
   }
 
   fn lower_property_definition(

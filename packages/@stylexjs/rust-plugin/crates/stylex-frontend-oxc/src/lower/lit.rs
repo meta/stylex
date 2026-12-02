@@ -64,7 +64,7 @@ impl Lowerer<'_> {
       span: self.span(element.span),
       tail: element.tail,
       cooked: element.value.cooked.as_ref().map(wtf8_atom),
-      raw: Atom::from(element.value.raw.as_str()),
+      raw: Atom::from(self.text(element.span)),
     }
   }
 

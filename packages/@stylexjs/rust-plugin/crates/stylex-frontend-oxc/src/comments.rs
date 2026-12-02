@@ -5,7 +5,8 @@
 //!
 //! - a block comment trails when no line break separates it from the previous
 //!   token and that token "can have a trailing comment" (a semicolon, `{`,
-//!   `}`, a literal, an identifier or a contextual keyword, JSX text), or when
+//!   `}`, a literal other than a JSX attribute string, an identifier or a
+//!   contextual keyword, JSX text), or when
 //!   it is followed directly by `;`;
 //! - a line comment trails unless a line break comes first or the previous
 //!   token is a binary operator.
@@ -86,27 +87,26 @@ pub(crate) struct Input<'a> {
   pub base: u32,
   pub comments: &'a [Comment],
   pub tokens: &'a [Token],
-  /// End offsets of identifiers lexed as JSX names.
-  pub jsx_name_ends: &'a FxHashSet<u32>,
+  /// End offsets of JSX attribute strings.
+  pub jsx_string_ends: &'a FxHashSet<u32>,
   /// End of the shebang line, if any.
   pub shebang_end: Option<u32>,
   /// The offset where the input starts (0 for a module).
   pub start: u32,
 }
 
-fn classify(source: &str, token: &Token, jsx_name_ends: &FxHashSet<u32>) -> Prev {
+fn classify(source: &str, token: &Token, jsx_string_ends: &FxHashSet<u32>) -> Prev {
   let text = &source[token.start() as usize..token.end() as usize];
   let kind = token.kind();
   let can_have_trailing = match kind {
-    Kind::JSXText | Kind::Str | Kind::RegExp | Kind::PrivateIdentifier => true,
+    Kind::Str => !jsx_string_ends.contains(&token.end()),
+    Kind::JSXText | Kind::RegExp | Kind::PrivateIdentifier => true,
     Kind::NoSubstitutionTemplate
     | Kind::TemplateHead
     | Kind::TemplateMiddle
     | Kind::TemplateTail => false,
     _ if kind.is_number() => true,
-    _ if kind == Kind::Ident || kind.is_any_keyword() => {
-      !jsx_name_ends.contains(&token.end()) && !SWC_KEYWORDS.contains(&text)
-    },
+    _ if kind == Kind::Ident || kind.is_any_keyword() => !SWC_KEYWORDS.contains(&text),
     _ => matches!(text, ";" | "{" | "}"),
   };
   let is_bin_op = !matches!(kind, Kind::Str | Kind::JSXText | Kind::RegExp)
@@ -133,7 +133,7 @@ pub(crate) fn attach(input: &Input<'_>, out: &SingleThreadedComments) {
     // The token before the comment, or the shebang, or nothing.
     let index = input.tokens.partition_point(|t| t.end() <= start);
     let prev = match index.checked_sub(1).map(|i| &input.tokens[i]) {
-      Some(token) => Some(classify(input.source, token, input.jsx_name_ends)),
+      Some(token) => Some(classify(input.source, token, input.jsx_string_ends)),
       None => input.shebang_end.filter(|e| *e <= start).map(|e| Prev {
         end: e,
         can_have_trailing: false,

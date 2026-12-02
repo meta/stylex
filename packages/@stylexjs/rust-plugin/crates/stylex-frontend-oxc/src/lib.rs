@@ -104,14 +104,14 @@ pub fn parse_module(
   };
   let mut lowerer = lower::Lowerer::new(source, file.start_pos.0, dialect, &ret.tokens);
   let module = lowerer.lower_program(&ret.program)?;
-  let jsx_name_ends = lowerer.jsx_name_ends.take();
+  let jsx_string_ends = lowerer.jsx_string_ends.take();
   comments::attach(
     &comments::Input {
       source,
       base: file.start_pos.0,
       comments: &ret.program.comments,
       tokens: &ret.tokens,
-      jsx_name_ends: &jsx_name_ends,
+      jsx_string_ends: &jsx_string_ends,
       shebang_end: ret.program.hashbang.as_ref().map(|h| h.span.end),
       start: 0,
     },
@@ -171,14 +171,14 @@ pub fn parse_expr(
   let base = file.start_pos.0 - 1;
   let mut lowerer = lower::Lowerer::new(&wrapped, base, dialect, tokens);
   let lowered = lowerer.lower_expr(&paren.expression).map_err(shift)?;
-  let jsx_name_ends = lowerer.jsx_name_ends.take();
+  let jsx_string_ends = lowerer.jsx_string_ends.take();
   comments::attach(
     &comments::Input {
       source: &wrapped,
       base,
       comments: &ret.program.comments,
       tokens,
-      jsx_name_ends: &jsx_name_ends,
+      jsx_string_ends: &jsx_string_ends,
       shebang_end: None,
       start: 1,
     },

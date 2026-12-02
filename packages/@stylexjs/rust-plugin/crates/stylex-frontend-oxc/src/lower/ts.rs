@@ -246,10 +246,15 @@ impl Lowerer<'_> {
           index_type: self.lower_ts_type(&access.index_type)?,
         }))
       },
-      T::TSInferType(infer) => Box::new(ir::TsType::TsInferType(ir::TsInferType {
-        span: self.span(infer.span),
-        type_param: self.lower_type_param(&infer.type_parameter)?,
-      })),
+      T::TSInferType(infer) => {
+        // SWC spans an inferred type parameter like its name.
+        let mut type_param = self.lower_type_param(&infer.type_parameter)?;
+        type_param.span = type_param.name.span;
+        Box::new(ir::TsType::TsInferType(ir::TsInferType {
+          span: self.span(infer.span),
+          type_param,
+        }))
+      },
       T::TSIntersectionType(types) => {
         let mut out = Vec::with_capacity(types.types.len());
         for ty in &types.types {
@@ -416,14 +421,14 @@ impl Lowerer<'_> {
         })
       },
       ast::TSLiteral::UnaryExpression(unary) => {
-        let span = self.span(unary.span);
         let raw = Atom::from(self.text(unary.span));
         match (&unary.operator, &unary.argument) {
           (
             oxc_syntax::operator::UnaryOperator::UnaryNegation,
             ast::Expression::NumericLiteral(n),
           ) => ir::TsLit::Number(ir::Number {
-            span,
+            // SWC spans the number without its sign.
+            span: self.span(n.span),
             value: -n.value,
             raw: Some(raw),
           }),
@@ -433,7 +438,7 @@ impl Lowerer<'_> {
           ) => {
             let value = self.lower_bigint(n)?;
             ir::TsLit::BigInt(ir::BigInt {
-              span,
+              span: self.span(n.span),
               value: Box::new(-*value.value),
               raw: Some(raw),
             })
@@ -643,10 +648,10 @@ impl Lowerer<'_> {
     &mut self,
     sig: &ast::TSIndexSignature<'_>,
   ) -> LResult<ir::TsIndexSignature> {
+    // SWC spans the parameter name over its annotation.
     let name = &sig.parameter;
-    let name_span = oxc_span::Span::new(name.span.start, name.span.start + name.name.len() as u32);
     let param = ir::TsFnParam::Ident(ir::BindingIdent {
-      id: self.ident_plain(name_span, name.name.as_str()),
+      id: self.ident_plain(name.span, name.name.as_str()),
       type_ann: Some(Box::new(self.lower_type_ann(&name.type_annotation)?)),
     });
     Ok(ir::TsIndexSignature {
@@ -812,9 +817,7 @@ impl Lowerer<'_> {
           ir::TsEnumMemberId::Ident(self.ident_plain(id.span, id.name.as_str()))
         },
         ast::TSEnumMemberName::String(lit) => ir::TsEnumMemberId::Str(self.lower_str(lit)),
-        ast::TSEnumMemberName::ComputedString(lit) => {
-          return Err(self.unsupported("computed enum member", lit.span));
-        },
+        ast::TSEnumMemberName::ComputedString(lit) => ir::TsEnumMemberId::Str(self.lower_str(lit)),
         ast::TSEnumMemberName::ComputedTemplateString(tpl) => {
           return Err(self.unsupported("computed enum member", tpl.span));
         },

@@ -233,7 +233,13 @@ impl Lowerer<'_> {
     Ok(match left {
       ast::ForStatementLeft::VariableDeclaration(decl) => match self.lower_var_decl(decl)? {
         ir::Decl::Var(var) => ir::ForHead::VarDecl(var),
-        ir::Decl::Using(using) => ir::ForHead::UsingDecl(using),
+        ir::Decl::Using(mut using) => {
+          // SWC starts the declarator of `for (using x of y)` at `using`.
+          if let Some(first) = using.decls.first_mut() {
+            first.span = first.span.with_lo(using.span.lo);
+          }
+          ir::ForHead::UsingDecl(using)
+        },
         _ => return Err(self.unsupported("for head", decl.span)),
       },
       _ => ir::ForHead::Pat(Box::new(
