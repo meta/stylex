@@ -134,8 +134,11 @@ Contract details:
   are not part of parity; ranges are.
 - Source type: requested and resolved mode both kept (`Unambiguous` resolves).
 - Limits: the oxc path runs under the same stack and nesting bounds as the SWC
-  path. Parse, lowering, printing and drop recurse; adversarial depth tests
-  (parens, types, member chains, patterns) run in a subprocess.
+  path, plus its own stack bounds (see Limits and early errors). Parse,
+  lowering, printing and drop recurse; adversarial depth tests run in a
+  subprocess on both front ends.
+- Early errors: the oxc front end rejects what SWC's parser rejects and oxc's
+  parser leaves to its semantic pass (see Limits and early errors).
 - Input source maps compose once, in the shared emitter.
 
 Front-end neutral and unchanged: the core, the source-preserving emitter
@@ -220,6 +223,41 @@ Flow fallback. A build without the SWC front end has no Flow parser: such a
 file fails with oxc's parse error and a note that the SWC Flow parser is not
 part of the build. A Flow-to-JS pre-step for comb is a separate pipeline with its
 own source map, not part of front-end parity.
+
+## Limits and early errors
+
+oxc's parser has no recursion guard like SWC's `BoundedLexer`, and the binder
+and the lowering recurse over the AST before the IR nesting check runs. Two
+bounds in `crates/stylex-frontend-oxc/src/limits.rs` keep that work within the
+stack:
+
+- Before parsing, input long enough to exhaust the stack (each level of
+  recursion takes at least one byte) is scanned: brackets, braces, template
+  substitutions, JSX elements and the tokens the parser recurses on without a
+  delimiter, lexed with the usual heuristics.
+- Before binding and lowering, a walk over the AST counts statements and
+  expressions on each path and stops descending past about twice the IR
+  nesting budgets.
+
+Input past either bound gets a resource-limit error. The default build hands
+it to the SWC parser, which gives SWC's own answer; an oxc-only build reports
+SWC's message for input past its parser stack. Below the bounds the IR nesting
+check stays the exact gate, so accept and reject match SWC. The bounds shrink
+when the caller leaves less than the 256 MiB stack the root crate parses on.
+
+The same walk applies the early errors SWC's parser reports and oxc's parser
+leaves to `oxc_semantic`, which the front end does not run
+(`src/early_errors.rs`): `break`, `continue` and labels; strict-mode rules
+(`with`, labeled functions, legacy octals, `eval` and `arguments`, reserved
+words); `await` in modules; `let` declarations; function declarations as
+statement bodies; for-in/of initializers; duplicate constructors and private
+names; `"use strict"` with non-simple parameters; `yield` and `await` in
+parameters; `super` outside methods; abstract members outside abstract classes.
+It follows SWC where SWC departs from the specification (for example, `break`
+in any labeled statement, and no checks on duplicate parameters, lexical
+redeclarations or duplicate `__proto__`). A few TypeScript checks oxc's parser
+makes and SWC does not are ignored, as they leave the tree unchanged.
+`tests/front_end_early_errors.rs` compares both front ends on over 600 cases.
 
 ## Parity gates
 

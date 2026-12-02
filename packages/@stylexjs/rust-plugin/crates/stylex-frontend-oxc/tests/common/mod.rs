@@ -262,7 +262,15 @@ pub fn modules(
 
 /// Whether the oxc front end lowers `src` (no dump).
 pub fn oxc_module_ok(src: &str, dialect: Dialect) -> bool {
+  oxc_module_check(src, dialect).is_ok()
+}
+
+/// Parses with the oxc front end without dumping the IR.
+pub fn oxc_module_check(
+  src: &str,
+  dialect: Dialect,
+) -> Result<(), stylex_frontend_oxc::ParseError> {
   let (_cm, file) = file(src);
   let comments = SingleThreadedComments::default();
-  stylex_frontend_oxc::parse_module(&file, &comments, dialect, SourceType::Module, None).is_ok()
+  stylex_frontend_oxc::parse_module(&file, &comments, dialect, SourceType::Module, None).map(|_| ())
 }

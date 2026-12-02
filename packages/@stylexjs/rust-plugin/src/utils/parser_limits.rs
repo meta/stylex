@@ -73,6 +73,11 @@ const PARSER_STACK_BUDGET: usize = if cfg!(debug_assertions) {
 #[cfg(feature = "frontend-swc")]
 const PARSER_STACK_RESERVE: usize = 16 * 1024 * 1024;
 
+/// SWC's message for input that runs its parser out of stack.
+pub(crate) fn stack_limit_message() -> String {
+    nesting_message("syntax nesting/complexity", "the parser stack")
+}
+
 /// The message of a nesting error (SWC's `SyntaxError::Unexpected` text).
 fn nesting_message(budget: &str, limit: &str) -> String {
     format!("Unexpected token `compiler {budget} exceeds {limit}`. Expected {NESTING_EXPECTED}")

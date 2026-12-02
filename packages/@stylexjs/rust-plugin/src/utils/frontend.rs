@@ -104,6 +104,9 @@ pub(crate) struct ParseFailure {
     pub message: String,
     pub start: usize,
     pub end: usize,
+    /// The input nests past the oxc front end's stack bounds. With the SWC
+    /// parser built, it takes the file and reports SWC's own diagnostic.
+    pub resource_limit: bool,
 }
 
 /// Flow input that oxc rejected and the SWC Flow parser handled instead
@@ -126,13 +129,15 @@ pub(crate) fn falls_back(syntax: Syntax) -> bool {
 }
 
 /// Whether this failed oxc parse falls back to SWC: Flow input oxc rejects,
-/// and, in any grammar, a raw `>` or `}` in JSX text. Babel 7 accepts those
-/// (SWC reports them as recovered errors the root ignores); oxc stops there.
-pub(crate) fn falls_back_for(syntax: Syntax, message: &str) -> bool {
+/// input past the oxc front end's stack bounds, and, in any grammar, a raw
+/// `>` or `}` in JSX text. Babel 7 accepts those (SWC reports them as
+/// recovered errors the root ignores); oxc stops there.
+pub(crate) fn falls_back_for(syntax: Syntax, failure: &ParseFailure) -> bool {
     falls_back(syntax)
         || (cfg!(feature = "frontend-swc")
-            && (message.contains("Did you mean `{'>'}`")
-                || message.contains("Did you mean `{'}'}`")))
+            && (failure.resource_limit
+                || failure.message.contains("Did you mean `{'>'}`")
+                || failure.message.contains("Did you mean `{'}'}`")))
 }
 
 /// The message for Flow input oxc rejected in a build without the SWC Flow
@@ -185,17 +190,21 @@ pub(crate) fn parse_module_oxc(
     _syntax: Syntax,
     _mode: SourceType,
     _bind: Option<(Mark, Mark)>,
+    _printed: bool,
 ) -> Result<OxcModule, ParseFailure> {
     Err(ParseFailure {
         message: FrontEnd::Oxc.not_built(),
         start: 0,
         end: 0,
+        resource_limit: false,
     })
 }
 
 /// Parses `file` with the oxc front end, under the same stack and nesting
 /// bounds as the SWC parser. With `bind` the front end binds identifiers when
-/// it can (see `stylex_frontend_oxc::parse_module`).
+/// it can (see `stylex_frontend_oxc::parse_module`). `printed` says the
+/// source is the compiler's own output, which skips the oxc front end's
+/// input checks (see `stylex_frontend_oxc::parse_printed_module`).
 #[cfg(feature = "frontend-oxc")]
 pub(crate) fn parse_module_oxc(
     file: &SourceFile,
@@ -203,20 +212,38 @@ pub(crate) fn parse_module_oxc(
     syntax: Syntax,
     mode: SourceType,
     bind: Option<(Mark, Mark)>,
+    printed: bool,
 ) -> Result<OxcModule, ParseFailure> {
     stacker::maybe_grow(
         parser_limits::PARSER_STACK_RED_ZONE,
         parser_limits::PARSER_STACK_SIZE,
         || {
-            let (module, actual, bound) = stylex_frontend_oxc::parse_module(
-                file,
-                comments,
-                dialect(syntax),
-                source_type(mode),
-                bind,
-            )
-            .map_err(|error| ParseFailure {
-                message: error.message,
+            let parsed = if printed {
+                stylex_frontend_oxc::parse_printed_module(
+                    file,
+                    comments,
+                    dialect(syntax),
+                    source_type(mode),
+                )
+                .map(|(module, actual)| (module, actual, false))
+            } else {
+                stylex_frontend_oxc::parse_module(
+                    file,
+                    comments,
+                    dialect(syntax),
+                    source_type(mode),
+                    bind,
+                )
+            };
+            let (module, actual, bound) = parsed.map_err(|error| ParseFailure {
+                resource_limit: error.is_resource_limit(),
+                // SWC's text for input past its parser stack, which an
+                // oxc-only build reports as its own.
+                message: if error.is_resource_limit() {
+                    parser_limits::stack_limit_message()
+                } else {
+                    error.message
+                },
                 start: error.start,
                 end: error.end,
             })?;
@@ -229,6 +256,7 @@ pub(crate) fn parse_module_oxc(
                     message: error.message(),
                     start,
                     end,
+                    resource_limit: false,
                 });
             }
             let actual = match actual {

@@ -164,11 +164,13 @@ pub(crate) fn parse_module_bound(
                 syntax,
                 source_type,
                 bind,
+                false,
             ) {
                 Ok(parsed) => (parsed.module, parsed.source_type, parsed.bound),
-                // Flow syntax oxc cannot read: the SWC Flow parser takes the file.
+                // Flow syntax oxc cannot read, or input past the oxc front end's
+                // stack bounds: the SWC parser takes the file.
                 Err(failure)
-                    if crate::utils::frontend::falls_back_for(syntax, &failure.message) =>
+                    if crate::utils::frontend::falls_back_for(syntax, &failure) =>
                 {
                     crate::utils::frontend::record_flow_fallback();
                     let comments_for_swc = SingleThreadedComments::default();

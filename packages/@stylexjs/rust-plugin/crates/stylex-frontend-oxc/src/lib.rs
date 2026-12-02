@@ -19,6 +19,8 @@ use swc_core::ecma::ast as ir;
 
 pub mod bind;
 mod comments;
+mod early_errors;
+mod limits;
 mod lower;
 pub mod print;
 
@@ -59,6 +61,55 @@ impl std::fmt::Display for ParseError {
 }
 
 impl std::error::Error for ParseError {}
+
+impl ParseError {
+  fn resource_limit(start: usize, end: usize) -> Self {
+    ParseError {
+      message: limits::MESSAGE.into(),
+      start,
+      end,
+    }
+  }
+
+  /// Whether the input nests too deeply for the oxc front end to parse it
+  /// within its stack bounds (see `limits`). A caller with another parser can
+  /// hand such input to it.
+  pub fn is_resource_limit(&self) -> bool {
+    self.message == limits::MESSAGE
+  }
+}
+
+/// oxc parser checks the SWC parser does not make. They do not change the
+/// tree, so the parse goes on as SWC's would.
+fn swc_accepts(error: &oxc_diagnostics::OxcDiagnostic) -> bool {
+  matches!(
+    &*error.message,
+    "Initializers are not allowed in ambient contexts."
+      | "Declarations with initializers cannot also have definite assignment assertions."
+      | "A required parameter cannot follow an optional parameter."
+      | "An export assignment cannot be used in a namespace."
+      | "Import declarations in a namespace cannot reference a module."
+      | "Export declarations are not permitted in a namespace."
+      | "A default export can only be used in an ECMAScript-style module."
+      | "Only ambient modules can use quoted names."
+      | "An 'accessor' property cannot be declared optional."
+      | "Type parameter list cannot be empty."
+      | "An instantiation expression cannot be followed by a property access."
+      | "A 'set' accessor cannot have a return type annotation."
+      | "'readonly' type modifier is only permitted on array and tuple literal types."
+      | "'constructor' cannot be used as a parameter property name."
+      | "Generators are not allowed in an ambient context."
+      | "An overload signature cannot be declared as a generator."
+      | "'extends' list cannot be empty."
+      | "A 'set' accessor cannot have an initializer."
+      | "A 'set' accessor cannot have an optional parameter."
+      | "A decorator can only decorate a method implementation, not an overload."
+  )
+}
+
+fn has_jsx(dialect: Dialect) -> bool {
+  !matches!(dialect, Dialect::TypeScript)
+}
 
 pub(crate) fn oxc_source_type(dialect: Dialect, source_type: SourceType) -> oxc_span::SourceType {
   let base = match dialect {
@@ -122,6 +173,32 @@ pub fn parse_module_timed(
   dialect: Dialect,
   source_type: SourceType,
   bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
+  phases: Option<&mut Phases>,
+) -> Result<(ir::Module, SourceType, bool), ParseError> {
+  parse(file, comments, dialect, source_type, bind, true, phases)
+}
+
+/// `parse_module` without binding for code the compiler printed from IR that
+/// passed its checks, as when it reparses its output: that code nests no
+/// deeper than the checked input and has no early errors, so the stack bounds
+/// and the early-error walk are skipped.
+pub fn parse_printed_module(
+  file: &SourceFile,
+  comments: &SingleThreadedComments,
+  dialect: Dialect,
+  source_type: SourceType,
+) -> Result<(ir::Module, SourceType), ParseError> {
+  parse(file, comments, dialect, source_type, None, false, None)
+    .map(|(module, source_type, _)| (module, source_type))
+}
+
+fn parse(
+  file: &SourceFile,
+  comments: &SingleThreadedComments,
+  dialect: Dialect,
+  source_type: SourceType,
+  bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
+  checks: bool,
   mut phases: Option<&mut Phases>,
 ) -> Result<(ir::Module, SourceType, bool), ParseError> {
   let mut clock = phases.as_ref().map(|_| std::time::Instant::now());
@@ -135,17 +212,39 @@ pub fn parse_module_timed(
   };
   let allocator = Allocator::default();
   let source: &str = &file.src;
+  if checks {
+    limits::scan(source, has_jsx(dialect)).map_err(|at| ParseError::resource_limit(at, at))?;
+  }
   let ret = oxc_parser::Parser::new(&allocator, source, oxc_source_type(dialect, source_type))
     .with_options(parse_options(bind.is_some()))
     .with_config(oxc_parser::config::TokensParserConfig)
     .parse();
-  if let Some(error) = ret.diagnostics.first() {
+  if let Some(error) = ret.diagnostics.iter().find(|error| !swc_accepts(error)) {
     return Err(lower::parse_error(error, source.len()));
   }
   if dialect == Dialect::Flow {
     if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
       return Err(ParseError {
         message: "Flow type arguments read as comparisons in JavaScript".into(),
+        start: span.start as usize,
+        end: span.end as usize,
+      });
+    }
+  }
+  if checks {
+    use oxc_ast_visit::Visit;
+    let mut early =
+      early_errors::EarlyErrors::new(source, dialect, ret.program.source_type.is_module());
+    early.visit_program(&ret.program);
+    if let Some(span) = early.depth.exceeded {
+      return Err(ParseError::resource_limit(
+        span.start as usize,
+        span.end as usize,
+      ));
+    }
+    if let Some((message, span)) = early.error {
+      return Err(ParseError {
+        message,
         start: span.start as usize,
         end: span.end as usize,
       });
@@ -212,6 +311,8 @@ pub fn parse_expr(
     end: error.end.saturating_sub(1).min(source.len()),
     ..error
   };
+  limits::scan(&wrapped, has_jsx(dialect))
+    .map_err(|at| shift(ParseError::resource_limit(at, at)))?;
   let ret = oxc_parser::Parser::new(
     &allocator,
     &wrapped,
@@ -222,6 +323,19 @@ pub fn parse_expr(
   .parse();
   if let Some(error) = ret.diagnostics.first() {
     return Err(shift(lower::parse_error(error, wrapped.len())));
+  }
+  {
+    use oxc_ast_visit::Visit;
+    // Only the depth bound counts here: an expression gets no module or
+    // statement early errors.
+    let mut early = early_errors::EarlyErrors::new(&wrapped, dialect, false);
+    early.visit_program(&ret.program);
+    if let Some(span) = early.depth.exceeded {
+      return Err(shift(ParseError::resource_limit(
+        span.start as usize,
+        span.end as usize,
+      )));
+    }
   }
   let not_one_expr = || ParseError {
     message: "Expected one expression".into(),

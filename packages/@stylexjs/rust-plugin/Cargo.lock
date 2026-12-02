@@ -2869,6 +2869,7 @@ dependencies = [
  "pretty_assertions",
  "rustc-hash",
  "serde_json",
+ "stacker",
  "stylex_swc_core",
  "swc_ecma_parser",
  "swc_malloc",

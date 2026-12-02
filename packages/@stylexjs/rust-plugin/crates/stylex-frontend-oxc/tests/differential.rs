@@ -750,15 +750,23 @@ fn deep_nesting() {
 }
 
 #[test]
-fn very_deep_nesting_lowers() {
+fn very_deep_nesting_lowers_or_stops_at_the_limit() {
   with_big_stack(|| {
-    let depth = 5000;
-    for src in [
-      format!("x = {}1{};", "(".repeat(depth), ")".repeat(depth)),
-      format!("x = a{};", "?.b".repeat(depth)),
-      format!("let x: {}T{};", "Array<".repeat(depth), ">".repeat(depth)),
-    ] {
-      assert!(common::oxc_module_ok(&src, Dialect::TypeScript));
+    // Far past SWC's budgets, still within the front end's depth limits.
+    for (depth, ok) in [(3000, true), (20_000, false)] {
+      for src in [
+        format!("x = {}1{};", "(".repeat(depth), ")".repeat(depth)),
+        format!("x = a{};", "?.b".repeat(depth)),
+        format!("let x: {}T{};", "Array<".repeat(depth), ">".repeat(depth)),
+      ] {
+        match common::oxc_module_check(&src, Dialect::TypeScript) {
+          Ok(()) => assert!(ok, "{depth}: {}", &src[..20]),
+          Err(error) => {
+            assert!(!ok, "{depth}: {}: {error}", &src[..20]);
+            assert!(error.is_resource_limit(), "{error}");
+          },
+        }
+      }
     }
   });
 }
