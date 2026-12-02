@@ -300,7 +300,6 @@ pub(super) fn emit_with(
     ranges.dedup();
     let mut planner = TypedPlanner {
         file,
-        source_module: original,
         source_prefix: std::cell::OnceCell::new(),
         grammar: grammar.syntax,
         comments: &ranges,
@@ -330,7 +329,6 @@ mod guided;
 
 struct TypedPlanner<'a> {
     file: &'a SourceFile,
-    source_module: &'a Module,
     source_prefix: std::cell::OnceCell<String>,
     grammar: Syntax,
     comments: &'a [Range<usize>],
@@ -501,8 +499,12 @@ impl TypedPlanner<'_> {
         }
         Ok(start..end)
     }
+    /// New attributes printed for insertion; the authored nodes they reuse
+    /// (an `sx` value moved into `stylex.props(…)`) come from `before`, the
+    /// opening element they replace attributes of.
     fn insert_jsx_attributes(
         &self,
+        before: &JSXOpeningElement,
         position: usize,
         attributes: &[&JSXAttrOrSpread],
     ) -> Result<TextEdit> {
@@ -512,7 +514,7 @@ impl TypedPlanner<'_> {
                 &emit_region_from_source_cached(
                     self.source_prefix(),
                     self.file,
-                    self.source_module,
+                    before,
                     *attribute,
                 )?
                 .code,
@@ -586,6 +588,7 @@ impl TypedPlanner<'_> {
             if !pending.is_empty() {
                 edits.push(
                     self.insert_jsx_attributes(
+                        before,
                         self.jsx_attribute_range(before, &before.attrs[index])?
                             .start,
                         &pending,
@@ -663,7 +666,7 @@ impl TypedPlanner<'_> {
             }
         }
         if !pending.is_empty() {
-            edits.push(self.insert_jsx_attributes(end, &pending)?);
+            edits.push(self.insert_jsx_attributes(before, end, &pending)?);
         }
         Ok(edits)
     }
