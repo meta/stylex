@@ -53,7 +53,7 @@ struct Totals {
   nodes: usize,
   mismatched_items: usize,
   unmatched_items: usize,
-  needs_swc: usize,
+  namespace_lookups: usize,
   semantic_files: usize,
   roles: [usize; 4],
   semantic_items: usize,
@@ -106,8 +106,8 @@ fn run(lists: &[String], opts: Options, show: usize) {
             *total += n;
           }
           t.unmatched_items += c.unmatched.len();
-          if c.needs_swc_resolver {
-            t.needs_swc += 1;
+          if c.namespace_lookup {
+            t.namespace_lookups += 1;
           }
           if let Some(n) = c.semantic_mismatches
             && n > 0
@@ -170,8 +170,8 @@ fn report(
     t.roles[0], t.roles[1], t.roles[2], t.roles[3]
   );
   println!(
-    "SWC items with no oxc node {}  files needing the SWC resolver {}",
-    t.unmatched_items, t.needs_swc
+    "SWC items with no oxc node {}  files with a namespace lookup {}",
+    t.unmatched_items, t.namespace_lookups
   );
   for (key, n) in unmatched.iter().take(20) {
     println!("  unmatched {key}: {n}");

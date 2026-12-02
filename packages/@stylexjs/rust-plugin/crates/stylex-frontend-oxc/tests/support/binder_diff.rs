@@ -3,7 +3,9 @@
 //!
 //! Both front ends parse the same text. SWC's side runs the resolver the way
 //! the root does; the oxc side builds a `Binder` and reads it the way the
-//! lowering does (one call per oxc node). Items are matched by source offset:
+//! lowering does (one call per oxc node), after lowering and completing its
+//! namespace lookup when it needs one (`lower_bound`, as `parse_module`
+//! does). Items are matched by source offset:
 //! every SWC `Ident` (by its start) and every node that carries a scope
 //! context (`BlockStmt` by its `{`, `Function`/`Constructor` by their body,
 //! `ArrowExpr` and `SwitchStmt` by their start). The two context partitions
@@ -18,6 +20,7 @@ use std::time::{Duration, Instant};
 use oxc_allocator::Allocator;
 use oxc_ast::ast as oxc;
 use oxc_ast_visit::{Visit as OxcVisit, walk};
+use stylex_frontend_oxc::Dialect;
 use stylex_frontend_oxc::bind::Binder;
 use swc_core::common::{
   FileName, GLOBALS, Globals, Mark, SourceMap, Spanned, SyntaxContext, sync::Lrc,
@@ -123,7 +126,8 @@ pub struct Compared {
   pub mismatches: Vec<Mismatch>,
   /// SWC items with no oxc node at that offset.
   pub unmatched: Vec<Item>,
-  pub needs_swc_resolver: bool,
+  /// The binder ran SWC's TypeScript namespace pass.
+  pub namespace_lookup: bool,
   pub timings: Timings,
   /// Binding-level (name, context) classes that differ when the oxc side is
   /// `oxc_semantic` symbols instead of the binder (`None` unless asked).
@@ -148,6 +152,8 @@ pub struct Options {
   /// Build the binder with this `typescript` flag instead of SWC's (to check
   /// that the comparison catches a wrong binder).
   pub binder_typescript: Option<bool>,
+  /// Leave out the binder's namespace pass (to check that a case needs it).
+  pub skip_namespace_lookup: bool,
 }
 
 // ----- SWC side -----
@@ -407,7 +413,15 @@ pub fn compare(path: &str, src: &str, syntax: Syntax, opts: Options) -> Outcome 
       preserve_parens: true,
       ..Default::default()
     })
+    .with_config(oxc_parser::config::TokensParserConfig)
     .parse();
+  let dialect = if !typescript {
+    Dialect::JavaScript
+  } else if source_type.is_jsx() {
+    Dialect::Tsx
+  } else {
+    Dialect::TypeScript
+  };
   if let Some(e) = ret.diagnostics.first() {
     return Outcome::OxcError(e.message.to_string());
   }
@@ -460,7 +474,7 @@ pub fn compare(path: &str, src: &str, syntax: Syntax, opts: Options) -> Outcome 
     // oxc.
     let o_unresolved = Mark::new();
     let o_top_level = Mark::new();
-    let (binder, binder_time) = time(opts.repeat, || {
+    let (mut binder, binder_time) = time(opts.repeat, || {
       Binder::new(
         &program,
         o_unresolved,
@@ -468,6 +482,15 @@ pub fn compare(path: &str, src: &str, syntax: Syntax, opts: Options) -> Outcome 
         opts.binder_typescript.unwrap_or(typescript),
       )
     });
+    let namespace_lookup = binder.needs_namespace_lookup();
+    if namespace_lookup && !opts.skip_namespace_lookup {
+      // Any nonzero base: `BytePos(0)` is the dummy position.
+      if let Err(e) =
+        stylex_frontend_oxc::lower_bound(&program, &ret.tokens, 1, dialect, &mut binder)
+      {
+        return Outcome::OxcError(e.message);
+      }
+    }
     if opts.repeat > 0 {
       timings.oxc_binder = binder_time;
       let (_, semantic_time) = time(opts.repeat, || {
@@ -592,7 +615,7 @@ pub fn compare(path: &str, src: &str, syntax: Syntax, opts: Options) -> Outcome 
       nodes,
       mismatches,
       unmatched,
-      needs_swc_resolver: binder.needs_swc_resolver(),
+      namespace_lookup,
       timings,
       semantic_mismatches,
       roles,

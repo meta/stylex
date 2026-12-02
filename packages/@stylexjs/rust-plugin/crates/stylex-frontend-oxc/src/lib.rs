@@ -142,9 +142,8 @@ fn parse_options(ident_hashes: bool) -> oxc_parser::ParseOptions {
 ///
 /// With `bind` (`unresolved_mark`, `top_level_mark`, created in the caller's
 /// `GLOBALS`, which must be set) identifiers get the contexts SWC's
-/// `resolver` would give them (see `bind`), unless the file needs SWC's
-/// TypeScript namespace pass: then, as without `bind`, contexts are empty and
-/// the third value is `false`, and the caller binds the IR itself.
+/// `resolver` would give them (see `bind`), and the third value is `true`.
+/// Without `bind`, contexts are empty and it is `false`.
 pub fn parse_module(
   file: &SourceFile,
   comments: &SingleThreadedComments,
@@ -257,11 +256,9 @@ fn parse(
     SourceType::Script
   };
   let typescript = matches!(dialect, Dialect::TypeScript | Dialect::Tsx);
-  let binder = bind
-    .map(|(unresolved, top_level)| {
-      bind::Binder::new(&ret.program, unresolved, top_level, typescript)
-    })
-    .filter(|binder| !binder.needs_swc_resolver());
+  let mut binder = bind.map(|(unresolved, top_level)| {
+    bind::Binder::new(&ret.program, unresolved, top_level, typescript)
+  });
   lap(|p| &mut p.bind, &mut phases);
   let mut lowerer = match &binder {
     Some(binder) => {
@@ -274,9 +271,13 @@ fn parse(
   // refuses that shape for Flow input, so the file goes to the SWC Flow
   // parser, which reads it as Babel's Flow parser does.
   lowerer.flow_guard = dialect == Dialect::Flow;
-  let module = lowerer.lower_program(&ret.program)?;
+  let mut module = lowerer.lower_program(&ret.program)?;
   let jsx_string_ends = lowerer.jsx_string_ends.take();
   lap(|p| &mut p.lower, &mut phases);
+  if let Some(binder) = &mut binder {
+    binder.complete_namespaces(&mut module, file.start_pos.0);
+    lap(|p| &mut p.bind, &mut phases);
+  }
   comments::attach(
     &comments::Input {
       source,
@@ -291,6 +292,23 @@ fn parse(
   );
   lap(|p| &mut p.comments, &mut phases);
   Ok((module, resolved, binder.is_some()))
+}
+
+/// Lowers `program` (parsed with tokens, from text at `base`) with `binder`
+/// and completes the binder's namespace lookup, as `parse_module` does. Not
+/// part of the API (the binder tests, `tests/support/binder_diff.rs`).
+#[doc(hidden)]
+pub fn lower_bound(
+  program: &oxc_ast::ast::Program<'_>,
+  tokens: &[oxc_parser::Token],
+  base: u32,
+  dialect: Dialect,
+  binder: &mut bind::Binder,
+) -> Result<ir::Module, ParseError> {
+  let mut module = lower::Lowerer::with_binder(program.source_text, base, dialect, tokens, binder)
+    .lower_program(program)?;
+  binder.complete_namespaces(&mut module, base);
+  Ok(module)
 }
 
 /// Parses `file` as one expression (the whole input) and lowers it.

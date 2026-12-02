@@ -12,15 +12,18 @@
 //!   `Mark::fresh` for every scope);
 //! - `strict_mode` is not tracked: the root resolves a `Module`, which sets it
 //!   for the whole program;
-//! - namespace facts are collected only to decide whether SWC's TypeScript
-//!   namespace pass would change anything (`needs_namespace_lookup`).
+//! - the facts SWC's TypeScript namespace pass needs (`NamespaceLookupState`
+//!   there) are collected here with the same rules; the pass itself runs on
+//!   the lowered IR (`super::namespace`).
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::GetSpan;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashMap;
-use swc_core::common::{Mark, SyntaxContext};
+use swc_core::common::{DUMMY_SP, Mark, SyntaxContext};
+use swc_core::ecma::ast::Id;
+use swc_core::ecma::utils::ts_bindings::{TsLexicalNamespaceId, TsLexicalScopes};
 
 use super::ScopeNode;
 use super::hoister::Hoister;
@@ -97,19 +100,52 @@ pub(super) struct Scope<'a> {
 pub(super) struct Output {
   pub(super) idents: FxHashMap<u32, SyntaxContext>,
   pub(super) scopes: FxHashMap<(ScopeNode, u32), SyntaxContext>,
-  pub(super) needs_namespace_lookup: bool,
+  /// What SWC's namespace pass takes, when SWC would run it.
+  pub(super) namespace_lookup: Option<NamespaceLookupFacts>,
 }
 
-/// What SWC's `NamespaceLookupState` records, reduced to the decision whether
-/// its namespace pass can change a context.
+/// SWC's `NamespaceLookupFacts`: what its TypeScript namespace pass takes
+/// from the lexical walk.
+pub(crate) struct NamespaceLookupFacts {
+  pub(crate) scopes: TsLexicalScopes,
+  pub(crate) collect_type_scopes: bool,
+  pub(crate) alias_fallbacks: FxHashMap<Id, SyntaxContext>,
+}
+
+/// SWC's `NamespaceLookupState` (`resolver/typescript/state.rs`).
 #[derive(Default)]
-struct NamespaceFacts {
-  /// `(name, ctxt)` of every identifier-named module declaration.
-  namespaces: Vec<(String, SyntaxContext)>,
+struct NamespaceLookupState {
+  scopes: TsLexicalScopes,
+  collect_type_scopes: bool,
   required: bool,
   has_aliases: bool,
-  /// A namespace body the pass would walk (identifier-named, not `global`).
-  has_bodies: bool,
+  alias_fallbacks: FxHashMap<Id, SyntaxContext>,
+}
+
+impl NamespaceLookupState {
+  /// `NamespaceLookupState::namespace`: interns `(sym, ctxt)`; a second
+  /// declaration of the same binding is a merge and needs the lookup.
+  fn namespace(&mut self, sym: &str, ctxt: SyntaxContext) -> TsLexicalNamespaceId {
+    let ident = swc_core::ecma::ast::Ident::new(sym.into(), DUMMY_SP, ctxt);
+    let (owner, inserted) = self.scopes.namespace(&ident);
+    if !inserted {
+      self.required = true;
+    }
+    owner
+  }
+
+  /// `NamespaceLookupState::needs_lookup`.
+  fn needs_lookup(&self) -> bool {
+    self.required || (self.scopes.has_namespaces() && self.has_aliases)
+  }
+
+  fn take_facts(self) -> NamespaceLookupFacts {
+    NamespaceLookupFacts {
+      scopes: self.scopes,
+      collect_type_scopes: self.collect_type_scopes,
+      alias_fallbacks: self.alias_fallbacks,
+    }
+  }
 }
 
 pub(super) struct Resolver<'a> {
@@ -125,11 +161,18 @@ pub(super) struct Resolver<'a> {
   pub(super) ident_type: IdentType,
   pub(super) in_type: bool,
   in_ts_module: bool,
+  /// Inside erased type syntax (SWC's `in_erased_type`).
+  in_erased_type: bool,
+  /// The nearest enclosing identifier-named namespace (SWC's
+  /// `namespace_owner`).
+  namespace_owner: Option<TsLexicalNamespaceId>,
+  /// The next `function` is an object getter or setter.
+  accessor: bool,
   pub(super) decl_kind: DeclKind,
 
   idents: FxHashMap<u32, SyntaxContext>,
   nodes: FxHashMap<(ScopeNode, u32), SyntaxContext>,
-  ns: NamespaceFacts,
+  ns: NamespaceLookupState,
 }
 
 pub(super) fn resolve(
@@ -149,18 +192,24 @@ pub(super) fn resolve(
     ident_type: IdentType::Ref,
     in_type: false,
     in_ts_module: false,
+    in_erased_type: false,
+    namespace_owner: None,
+    accessor: false,
     decl_kind: DeclKind::Lexical,
     idents: FxHashMap::with_capacity_and_hasher(program.source_text.len() / 16, Default::default()),
     nodes: FxHashMap::default(),
-    ns: NamespaceFacts::default(),
+    ns: NamespaceLookupState::default(),
   };
   resolver.push(ScopeKind::Fn, Some(top_level_mark));
   resolver.visit_program(program);
-  let needs_namespace_lookup = resolver.needs_namespace_lookup();
+  let namespace_lookup = resolver
+    .ns
+    .needs_lookup()
+    .then(|| std::mem::take(&mut resolver.ns).take_facts());
   Output {
     idents: resolver.idents,
     scopes: resolver.nodes,
-    needs_namespace_lookup,
+    namespace_lookup,
   }
 }
 
@@ -170,6 +219,8 @@ struct Flags {
   ident_type: IdentType,
   in_type: bool,
   in_ts_module: bool,
+  in_erased_type: bool,
+  namespace_owner: Option<TsLexicalNamespaceId>,
   decl_kind: DeclKind,
 }
 
@@ -221,16 +272,43 @@ impl<'a> Resolver<'a> {
       ident_type: self.ident_type,
       in_type: self.in_type,
       in_ts_module: self.in_ts_module,
+      in_erased_type: self.in_erased_type,
+      namespace_owner: self.namespace_owner,
       decl_kind: self.decl_kind,
     };
     self.push(kind, None);
     self.ident_type = IdentType::Ref;
     op(self);
+    // A scope inside a namespace body records its namespace, so the
+    // namespace pass can tell which body a declaration belongs to.
+    if let Some(owner) = self.namespace_owner
+      && self.namespace_owner == flags.namespace_owner
+    {
+      let unresolved_mark = self.unresolved_mark;
+      let scope = self.current();
+      // Enum members deliberately share the unresolved context.
+      if scope.fixed != Some(unresolved_mark)
+        && (!scope.symbols.is_empty() || !scope.types.is_empty())
+      {
+        let ctxt = self.current_ctxt();
+        self.ns.scopes.scope(ctxt, owner);
+      }
+    }
     self.pop();
     self.ident_type = flags.ident_type;
     self.in_type = flags.in_type;
     self.in_ts_module = flags.in_ts_module;
+    self.in_erased_type = flags.in_erased_type;
+    self.namespace_owner = flags.namespace_owner;
     self.decl_kind = flags.decl_kind;
+  }
+
+  /// `NamespaceLookupState::require_type_scopes` for a function, arrow or
+  /// class expression in erased type syntax.
+  fn require_type_scopes_if_erased(&mut self) {
+    if self.in_erased_type {
+      self.ns.collect_type_scopes = true;
+    }
   }
 
   /// `Resolver::mark_block`: a node keeps the first context it gets.
@@ -454,6 +532,9 @@ impl<'a> Resolver<'a> {
   /// `visit_mut_function`, run in the function's scope. `decorators` are the
   /// method's (SWC keeps them on the `Function`).
   fn function(&mut self, f: &Function<'a>, decorators: &[Decorator<'a>]) {
+    if !std::mem::take(&mut self.accessor) {
+      self.require_type_scopes_if_erased();
+    }
     self.mark_node(ScopeNode::Function, f.span.start);
     if let Some(type_params) = &f.type_parameters {
       self.visit_ts_type_parameter_declaration(type_params);
@@ -507,6 +588,7 @@ impl<'a> Resolver<'a> {
 
   /// `visit_mut_arrow_expr`.
   fn arrow(&mut self, e: &ArrowFunctionExpression<'a>) {
+    self.require_type_scopes_if_erased();
     self.with_child(ScopeKind::Fn, |child| {
       child.mark_node(ScopeNode::Arrow, e.span.start);
       if let Some(type_params) = &e.type_parameters {
@@ -553,6 +635,7 @@ impl<'a> Resolver<'a> {
 
   /// `visit_mut_class_expr`.
   fn class_expr(&mut self, c: &Class<'a>) {
+    self.require_type_scopes_if_erased();
     if let Some(heritage) = &c.heritage {
       self.visit_expression(&heritage.expression);
     }
@@ -726,6 +809,7 @@ impl<'a> Resolver<'a> {
     }
     let old = self.in_type;
     self.in_type = true;
+    let in_erased_type = std::mem::replace(&mut self.in_erased_type, true);
     let ident_type = self.ident_type;
     self.ident_type = IdentType::Ref;
     self.type_name_leftmost(name);
@@ -733,6 +817,7 @@ impl<'a> Resolver<'a> {
     if let Some(type_args) = type_args {
       self.visit_ts_type_parameter_instantiation(type_args);
     }
+    self.in_erased_type = in_erased_type;
     self.in_type = old;
   }
 
@@ -896,10 +981,10 @@ impl<'a> Resolver<'a> {
   /// `visit_mut_ts_module_decl` / `visit_mut_ts_namespace_decl`.
   fn ts_namespace(&mut self, decl: &TSNamespaceDeclaration<'a>) {
     self.modify(decl.id.name, decl.id.span.start, DeclKind::Lexical);
-    self.register_namespace(decl.id.name.as_str(), decl.id.span.start);
-    self.ns.has_bodies = true;
+    let owner = self.register_namespace(decl.id.name.as_str(), decl.id.span.start);
     self.with_child(ScopeKind::Block, |child| {
       child.in_ts_module = true;
+      child.namespace_owner = Some(owner);
       match &decl.body {
         TSNamespaceDeclarationBody::TSModuleBlock(block) => child.module_items(&block.body),
         TSNamespaceDeclarationBody::TSNamespaceDeclaration(nested) => child.ts_namespace(nested),
@@ -907,24 +992,10 @@ impl<'a> Resolver<'a> {
     });
   }
 
-  fn register_namespace(&mut self, sym: &str, start: u32) {
+  /// `NamespaceLookupState::namespace` for the module name just bound.
+  fn register_namespace(&mut self, sym: &str, start: u32) -> TsLexicalNamespaceId {
     let ctxt = self.idents.get(&start).copied().unwrap_or_default();
-    if self
-      .ns
-      .namespaces
-      .iter()
-      .any(|(name, c)| name == sym && *c == ctxt)
-    {
-      self.ns.required = true;
-    } else {
-      self.ns.namespaces.push((sym.to_owned(), ctxt));
-    }
-  }
-
-  fn needs_namespace_lookup(&self) -> bool {
-    let ns = &self.ns;
-    let needs_lookup = ns.required || (!ns.namespaces.is_empty() && ns.has_aliases);
-    needs_lookup && (ns.has_aliases || ns.has_bodies)
+    self.ns.namespace(sym, ctxt)
   }
 }
 
@@ -1004,7 +1075,11 @@ impl<'a> Visit<'a> for Resolver<'a> {
   /// scope, as anonymous function expressions are.
   fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
     self.prop_key(&it.key, it.computed);
+    // SWC's getters and setters have no `Function`, so they never ask for
+    // erased type scopes (`visit_mut_function` does).
+    self.accessor = it.kind != PropertyKind::Init;
     self.visit_expression(&it.value);
+    self.accessor = false;
   }
 
   /// `visit_mut_assign_pat` / `visit_mut_key_value_pat_prop`.
@@ -1310,6 +1385,7 @@ impl<'a> Visit<'a> for Resolver<'a> {
     if self.handle_types {
       self.with_child(ScopeKind::Fn, |child| {
         child.in_type = true;
+        child.in_erased_type = true;
         if let Some(type_params) = &it.type_parameters {
           child.visit_ts_type_parameter_declaration(type_params);
         }
@@ -1373,6 +1449,7 @@ impl<'a> Visit<'a> for Resolver<'a> {
   fn visit_ts_global_declaration(&mut self, it: &TSGlobalDeclaration<'a>) {
     let start = it.global_span.start;
     self.modify(Ident::from("global"), start, DeclKind::Lexical);
+    // Interned like any identifier-named module, but not an owner.
     self.register_namespace("global", start);
     self.with_child(ScopeKind::Block, |child| {
       child.in_ts_module = true;
@@ -1388,6 +1465,24 @@ impl<'a> Visit<'a> for Resolver<'a> {
   fn visit_ts_import_equals_declaration(&mut self, it: &TSImportEqualsDeclaration<'a>) {
     self.modify(it.id.name, it.id.span.start, DeclKind::Lexical);
     self.ns.has_aliases = true;
+    // The nearest enclosing scope (not the alias's own) that declares the
+    // name as a value: where a value use falls back to when the alias has no
+    // value meaning. Unresolved is implicit.
+    let parent = (0..self.scopes.len().saturating_sub(1))
+      .rev()
+      .find(|&index| self.scopes[index].symbols.contains_key(&it.id.name));
+    if let Some(index) = parent {
+      let fallback = self.scope_ctxt(index);
+      let ctxt = self
+        .idents
+        .get(&it.id.span.start)
+        .copied()
+        .unwrap_or_default();
+      self
+        .ns
+        .alias_fallbacks
+        .insert((it.id.name.as_str().into(), ctxt), fallback);
+    }
     match &it.module_reference {
       TSModuleReference::ExternalModuleReference(_) => {},
       TSModuleReference::IdentifierReference(id) => self.ident(id.name, id.span.start),
@@ -1421,11 +1516,13 @@ impl<'a> Visit<'a> for Resolver<'a> {
     }
     let in_type = std::mem::replace(&mut self.in_type, true);
     let ident_type = std::mem::replace(&mut self.ident_type, IdentType::Ref);
+    let in_erased_type = std::mem::replace(&mut self.in_erased_type, true);
     match it {
       // `TsTupleElement` skips its label.
       TSType::TSNamedTupleMember(member) => self.visit_ts_tuple_element(&member.element_type),
       _ => walk::walk_ts_type(self, it),
     }
+    self.in_erased_type = in_erased_type;
     self.ident_type = ident_type;
     self.in_type = in_type;
   }
@@ -1650,6 +1747,9 @@ impl<'a> Visit<'a> for Resolver<'a> {
     if !self.handle_types {
       return;
     }
+    // `infer` names have no scope of their own: the namespace pass collects
+    // erased owners itself.
+    self.ns.collect_type_scopes = true;
     let in_type = std::mem::replace(&mut self.in_type, true);
     let ident_type = self.ident_type;
     self.type_param(&it.type_parameter);

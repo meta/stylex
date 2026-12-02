@@ -319,20 +319,14 @@ fn typescript_import_equals_and_namespaces() {
 }
 
 #[test]
-fn typescript_merged_namespaces_need_swc() {
-  // SWC's namespace pass resolves `a` to the other body's export. The binder
-  // does not implement that pass and says so.
-  let src = "namespace N { export const a = 1; }\nnamespace N { export const b = a; }";
-  match compare("case.ts", src, swc_syntax("case.ts"), Options::default()) {
-    Outcome::Compared(c) => {
-      assert!(c.needs_swc_resolver);
-      assert!(!c.mismatches.is_empty());
-    },
-    other => panic!("not compared: {other:?}"),
-  }
+fn typescript_merged_namespaces() {
+  // SWC's namespace pass resolves `a` to the other body's export. So does the
+  // binder's.
+  let c = ts("namespace N { export const a = 1; }\nnamespace N { export const b = a; }");
+  assert!(c.namespace_lookup);
   // A single namespace body needs no namespace pass.
   let c = ts("namespace N { export const a = 1; const b = a; }");
-  assert!(!c.needs_swc_resolver);
+  assert!(!c.namespace_lookup);
 }
 
 #[test]

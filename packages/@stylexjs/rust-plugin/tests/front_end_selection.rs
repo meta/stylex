@@ -128,3 +128,29 @@ fn flow_type_arguments_compile_like_swc() {
         assert!(!swc.metadata_stylex.is_empty(), "{source}");
     }
 }
+
+/// TypeScript namespaces that merge, alias or name a module need SWC's
+/// namespace lookup. The oxc front end binds them itself, so the oxc-only
+/// build compiles them too, as SWC does.
+#[cfg(feature = "frontend-oxc")]
+#[test]
+fn typescript_namespace_shapes_compile_with_oxc() {
+    let style = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: {color: 'red'}});\n";
+    for shape in [
+        "namespace N { export const a = 1; }\nnamespace N { export const b = a; }",
+        "namespace N { export const a = 1; }\nimport x = N.a;\nexport const y = x;",
+        "declare module 'm' { export const v: number; }\nnamespace M { const w = 1; export { w }; }",
+        "namespace E { export const v = 1; }\nenum E { A }\nfunction F() {}\nnamespace F { export const g = F; }",
+    ] {
+        let source = format!("{style}{shape}");
+        let oxc = transform_source(&source, "a.ts", &options(Some("oxc")))
+            .unwrap_or_else(|error| panic!("{shape}: {error:#}"));
+        assert!(!oxc.metadata_stylex.is_empty(), "{shape}");
+        #[cfg(feature = "frontend-swc")]
+        {
+            let swc = transform_source(&source, "a.ts", &options(Some("swc"))).unwrap();
+            assert_eq!(oxc.code, swc.code, "{shape}");
+            assert_eq!(oxc.metadata_stylex, swc.metadata_stylex, "{shape}");
+        }
+    }
+}

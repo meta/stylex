@@ -29,6 +29,12 @@
 //! - enum members resolve to the unresolved context;
 //! - `import x = ...` binds only when reached, not hoisted.
 //!
+//! SWC's resolver ends with a TypeScript namespace pass when its lexical walk
+//! found merged namespaces, string-named modules, exports by specifier inside
+//! a namespace, or `import x = ...` aliases next to namespaces. The binder
+//! collects the same facts and runs the same pass (`namespace`) on the
+//! lowered module: see `Binder::complete_namespaces`.
+//!
 //! # Hooks for the lowering
 //!
 //! Build the binder from the parsed `Program` (no `oxc_semantic` pass is
@@ -52,6 +58,10 @@
 //! | `ArrowExpr.ctxt` | `ArrowFunctionExpression` | `arrow` |
 //! | `SwitchStmt.body_ctxt` | `SwitchStatement` | `switch_body` |
 //!
+//! When `needs_namespace_lookup` is true, call `complete_namespaces` on the
+//! lowered module: it changes the contexts of some identifiers in the module
+//! and in the binder.
+//!
 //! Everything else stays `SyntaxContext::empty()`, as SWC leaves it: labels,
 //! enum member names, `imported` names, non-computed signature keys, import
 //! type qualifiers, tuple labels, a `Function`'s own `TsThisParam`, and the
@@ -67,8 +77,10 @@ use oxc_ast::ast::{
 };
 use rustc_hash::FxHashMap;
 use swc_core::common::{Mark, SyntaxContext};
+use swc_core::ecma::ast as ir;
 
 mod hoister;
+mod namespace;
 mod resolver;
 
 /// A node whose IR form carries a scope context.
@@ -94,7 +106,8 @@ pub struct Binder {
   scopes: FxHashMap<(ScopeNode, u32), SyntaxContext>,
   unresolved: SyntaxContext,
   top_level: SyntaxContext,
-  needs_swc_resolver: bool,
+  /// Facts for SWC's namespace pass, while it has not run.
+  namespace_lookup: Option<resolver::NamespaceLookupFacts>,
 }
 
 impl Binder {
@@ -112,7 +125,7 @@ impl Binder {
       scopes: out.scopes,
       unresolved: SyntaxContext::empty().apply_mark(unresolved_mark),
       top_level: SyntaxContext::empty().apply_mark(top_level_mark),
-      needs_swc_resolver: out.needs_namespace_lookup,
+      namespace_lookup: out.namespace_lookup,
     }
   }
 
@@ -196,14 +209,27 @@ impl Binder {
     self.top_level
   }
 
-  /// True when SWC's resolver would run its TypeScript namespace pass and
-  /// that pass can change contexts (identifier-named namespaces or
-  /// `import x = ...` aliases, with merged namespaces, string-named modules
-  /// or exports inside a namespace). The binder does not implement that pass:
-  /// bind such a file by running SWC's resolver on the IR instead.
+  /// True when SWC's resolver would run its TypeScript namespace pass
+  /// (merged namespaces, string-named modules, exports by specifier inside a
+  /// namespace, or `import x = ...` next to a namespace) and it has not run
+  /// yet. Then the contexts are final only after `complete_namespaces`.
   #[inline]
-  pub fn needs_swc_resolver(&self) -> bool {
-    self.needs_swc_resolver
+  pub fn needs_namespace_lookup(&self) -> bool {
+    self.namespace_lookup.is_some()
+  }
+
+  /// Runs SWC's TypeScript namespace pass on `module`, the IR lowered with
+  /// this binder (`base` is its file's `start_pos`), when
+  /// `needs_namespace_lookup` is true; else does nothing. The contexts it
+  /// changes are changed in the binder too. Call inside the binder's
+  /// `GLOBALS`.
+  pub fn complete_namespaces(&mut self, module: &mut ir::Module, base: u32) {
+    let Some(facts) = self.namespace_lookup.take() else {
+      return;
+    };
+    for (lo, ctxt) in namespace::resolve(module, self.unresolved, facts) {
+      self.idents.insert(lo - base, ctxt);
+    }
   }
 
   #[inline]

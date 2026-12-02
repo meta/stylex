@@ -946,3 +946,22 @@ fn intrinsic_keyword_type() {
     same_ts(src);
   }
 }
+
+/// The namespace files the binder tests use (`tests/namespaces`): the
+/// binder's namespace pass runs on this IR, as SWC's runs on its own.
+#[test]
+fn namespace_corpus() {
+  let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/namespaces");
+  let mut count = 0;
+  for entry in std::fs::read_dir(dir).expect("tests/namespaces") {
+    let path = entry.expect("entry").path();
+    let src = std::fs::read_to_string(&path).expect("read");
+    if path.extension().is_some_and(|e| e == "tsx") {
+      same_tsx(&src);
+    } else {
+      same_ts(&src);
+    }
+    count += 1;
+  }
+  assert!(count >= 25, "{count} files");
+}
