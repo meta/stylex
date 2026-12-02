@@ -670,16 +670,6 @@ impl Blanker<'_> {
   }
 
   /// Input the SWC Flow parser rejects with `message` (at `range`).
-  fn invalid(&mut self, message: &'static str, range: Range<u32>) {
-    if self.error.is_none() {
-      self.error = Some(FlowError::Invalid {
-        message,
-        start: range.start,
-        end: range.end,
-      });
-    }
-  }
-
   fn unsupported(&mut self, what: &'static str, loc: &Loc) {
     if self.error.is_none() {
       self.error = Some(FlowError::Unsupported {
@@ -1136,22 +1126,6 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
 
   fn normalize_type(type_: &'ast Loc) -> &'ast Loc {
     type_
-  }
-
-  fn for_in_left_declaration(
-    &mut self,
-    left: &'ast (Loc, ast::statement::VariableDeclaration<Loc, Loc>),
-  ) -> R {
-    self.annotated_loop_head(&left.1);
-    ast_visitor::for_in_left_declaration_default(self, left)
-  }
-
-  fn for_of_left_declaration(
-    &mut self,
-    left: &'ast (Loc, ast::statement::VariableDeclaration<Loc, Loc>),
-  ) -> R {
-    self.annotated_loop_head(&left.1);
-    ast_visitor::for_of_left_declaration_default(self, left)
   }
 
   fn toplevel_statement_list(&mut self, stmts: &'ast [ast::statement::Statement<Loc, Loc>]) -> R {
@@ -1978,28 +1952,6 @@ impl MatchBody for ast::statement::Statement<Loc, Loc> {
 }
 
 impl Blanker<'_> {
-  /// `for (const x: T of y)`: Flow's parser accepts an annotation on a loop
-  /// head's binding, the SWC Flow parser (like Babel) rejects it, with the
-  /// `for...of` message for `for...in` too.
-  fn annotated_loop_head(&mut self, decl: &ast::statement::VariableDeclaration<Loc, Loc>) {
-    for declarator in decl.declarations.iter() {
-      let annot = match &declarator.id {
-        ast::pattern::Pattern::Object { inner, .. } => &inner.annot,
-        ast::pattern::Pattern::Array { inner, .. } => &inner.annot,
-        ast::pattern::Pattern::Identifier { inner, .. } => &inner.annot,
-        ast::pattern::Pattern::Expression { .. } => continue,
-      };
-      if let ast::types::AnnotationOrHint::Available(annot) = annot {
-        let start = self.start(declarator.id.loc());
-        let end = self.end(&annot.loc);
-        self.invalid(
-          "The left-hand side of a 'for...of' statement cannot use a type annotation",
-          start..end,
-        );
-      }
-    }
-  }
-
   /// Rewrites a Flow `match` as an array of the argument and one arrow per
   /// case, with the case's bindings as the arrow's parameters, so every
   /// reference and binding keeps its scope:

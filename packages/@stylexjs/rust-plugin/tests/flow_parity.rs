@@ -185,3 +185,17 @@ fn match_alternatives_without_bindings_compile() {
     assert!(code.contains("[1, _] | [2, _] => {"), "{code}");
     assert!(!code.contains("stylex.props"), "{code}");
 }
+
+/// Flow's parser (and Babel through it) reads an annotation on a loop head's
+/// binding; the SWC Flow parser did not.
+#[test]
+fn annotated_loop_heads_compile() {
+    let source = format!(
+        "{DOCBLOCK}{STYLES}export function f(y: Array<number>, o: {{[string]: number}}): number {{\n  let s = 0;\n  for (const x: number of y) {{ s += x; }}\n  for (const k: string in o) {{ s += o[k]; }}\n  for (const [a, b]: [number, number] of []) {{ s += a + b; }}\n  return s;\n}}\nexport const p = stylex.props(styles.root);\n"
+    );
+    let code = compile(&source, "/app/f.js", serde_json::json!({}));
+    for kept in ["for (const x: number of y)", "for (const k: string in o)", "for (const [a, b]: [number, number] of [])"] {
+        assert!(code.contains(kept), "{code}");
+    }
+    assert!(code.contains("className: \"x1e2nbdu\""), "{code}");
+}

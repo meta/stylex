@@ -69,15 +69,6 @@ fn flow_compiles_like_swc() {
             "{source}"
         );
     }
-    let message = format!(
-        "{:#}",
-        transform_source("for (const x: T of y) {}", "/app/a.js", &options()).unwrap_err()
-    );
-    assert!(
-        message
-            .contains("The left-hand side of a 'for...of' statement cannot use a type annotation"),
-        "{message}"
-    );
 }
 
 /// Flow `match`, which neither the SWC Flow parser nor Babel's flow plugin
