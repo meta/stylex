@@ -116,7 +116,25 @@ fn vars_config_handles_literal_value_kinds_via_conditional_object() {
   ]);
   let outer = obj(vec![("a", Expr::Object(inner))]);
   let m = object_to_nested_vars_config(&object(&outer));
-  assert!(matches!(m.get("a"), Some(NestedVarsValue::Conditional(_))));
+  let Some(NestedVarsValue::Conditional(map)) = m.get("a") else {
+    panic!("expected a conditional value");
+  };
+  let spelled: Vec<_> = map
+    .iter()
+    .map(|(key, value)| match value {
+      NestedVarsValue::Str(text) => (key.as_str(), text.as_str()),
+      other => panic!("expected a string, got {other:?}"),
+    })
+    .collect();
+  assert_eq!(
+    spelled,
+    [
+      ("default", "d"),
+      ("@media a", "3"),
+      ("@media b", "true"),
+      ("@media c", "")
+    ]
+  );
 }
 
 #[test]
@@ -131,7 +149,13 @@ fn vars_config_handles_unsupported_value_via_conditional_nested_value() {
   ]);
   let outer = obj(vec![("a", Expr::Object(inner))]);
   let m = object_to_nested_vars_config(&object(&outer));
-  assert!(matches!(m.get("a"), Some(NestedVarsValue::Conditional(_))));
+  let Some(NestedVarsValue::Conditional(map)) = m.get("a") else {
+    panic!("expected a conditional value");
+  };
+  assert_eq!(
+    map.get("@media x"),
+    Some(&NestedVarsValue::Str(String::new()))
+  );
 }
 
 // ---------- small literal helpers ----------
