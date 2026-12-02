@@ -271,8 +271,9 @@ as Flow does:
   expressions. An expression case is an arrow (Flow allows no `await` or
   `yield` there), and the IR makes the whole expression a call the core
   cannot evaluate. A statement case is a block, so `var`, `return`, `break`,
-  `continue` and `await` keep their meaning. The emitter prints a `match`
-  only from the original text: a dynamic style that copies one is refused.
+  `continue` and `await` keep their meaning; its argument statement is a
+  `%match` call too. The emitter prints a `match` only from the original
+  text: a dynamic style that copies one is refused.
   Neither the SWC Flow parser nor Babel's flow plugin reads `match`.
   Bindings inside `|` alternatives and `as` or instance patterns nested in
   another pattern are unsupported.
@@ -282,7 +283,7 @@ as Flow does:
   `(`, `[` or a template on the next line. The lowering ends the previous
   node where SWC ends it. A blanked statement before a string statement in
   a program or function body leaves a `;` too, so the string does not
-  become a directive; the lowering drops it. Under `sourceType:
+  become a directive; it stays in the IR as an empty statement. Under `sourceType:
   'unambiguous'`, a file whose only module syntax is `export type` stays a
   module.
 - Line breaks blanked in an arrow's type parameters or return type become
@@ -298,6 +299,9 @@ as Flow does:
   annotation's span, so the IR needs the types SWC keeps. Where SWC keeps a
   type, the lowering puts a type reference named by the original text, over
   its span. It prints as the original text; the core only skips types.
+  Blanked statements (`type`, `interface`, `declare`) have no IR node, so a
+  function body the core copies (an IIFE in a dynamic style) prints without
+  them, where SWC keeps them.
 - Flow's parser and SWC disagree on a few inputs. An annotation on a
   `for`-`in`/`of` head gets SWC's error. Flow's reading is kept for
   `q?: T` class properties, `import type * as`, `??T` and `declare` before
