@@ -52,8 +52,9 @@ transformSync(source, { filename, parser: 'oxc' });
   goes to SWC's Flow parser when the build includes SWC. A build with oxc only
   reports such files as errors that name the missing SWC Flow parser.
 - The oxc front end also hands SWC the rare inputs it cannot take exactly as
-  Babel does: raw `>` or `}` in JSX text, nesting past its stack bounds, and
-  TypeScript namespace shapes its binder leaves to SWC's resolver.
+  Babel does: raw `>` or `}` in JSX text, and nesting past its stack bounds
+  (including very many unclosed brackets in one element's JSX text). A build
+  with oxc only reports those as errors.
 
 Builds choose which parsers to compile in, with Cargo features `frontend-swc`
 and `frontend-oxc` (both on by default), or for the Node addon

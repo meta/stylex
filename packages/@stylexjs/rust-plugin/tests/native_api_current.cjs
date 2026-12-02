@@ -1665,3 +1665,31 @@ test('STYLEX_PARSER picks the parser when the option is absent, and is checked',
   // The option wins over the environment.
   assert.equal(run({ STYLEX_PARSER: 'babel' }, { parser: parsers()[0] }), 'ok');
 });
+
+test('the default output check policy emits what the forced check accepts', () => {
+  // Guided splices, a removed declaration, generated imports and hoists: the
+  // default policy skips the reparse check for these, so it must emit exactly
+  // the code the forced check verifies.
+  const sources = [
+    `import * as stylex from '@stylexjs/stylex';
+const s = stylex.create({ root: { color: 'red' }, dyn: (c) => ({ color: c }) });
+export function A({ c }) {
+  const x = foo()
+  ;(bar)()
+  return <div {...stylex.props(s.root, s.dyn(c))} />;
+}`,
+    `import * as stylex from '@stylexjs/stylex';
+const primary = 'green';
+const unused = stylex.create({ x: { color: 'blue' } });
+export const s = stylex.create({ root: { color: primary } });
+if (a) b
+[s.root].map(f);`,
+  ];
+  for (const name of parsers()) {
+    for (const code of sources) {
+      const run = (__verifyOutput) =>
+        transformSync(code, { filename: '/app/a.js', parser: name, __verifyOutput }).code;
+      assert.equal(run(false), run(true), `${name}: ${code.slice(0, 60)}`);
+    }
+  }
+});

@@ -166,8 +166,6 @@ pub(super) struct Resolver<'a> {
   /// The nearest enclosing identifier-named namespace (SWC's
   /// `namespace_owner`).
   namespace_owner: Option<TsLexicalNamespaceId>,
-  /// The next `function` is an object getter or setter.
-  accessor: bool,
   pub(super) decl_kind: DeclKind,
 
   idents: FxHashMap<u32, SyntaxContext>,
@@ -194,7 +192,6 @@ pub(super) fn resolve(
     in_ts_module: false,
     in_erased_type: false,
     namespace_owner: None,
-    accessor: false,
     decl_kind: DeclKind::Lexical,
     idents: FxHashMap::with_capacity_and_hasher(program.source_text.len() / 16, Default::default()),
     nodes: FxHashMap::default(),
@@ -532,9 +529,7 @@ impl<'a> Resolver<'a> {
   /// `visit_mut_function`, run in the function's scope. `decorators` are the
   /// method's (SWC keeps them on the `Function`).
   fn function(&mut self, f: &Function<'a>, decorators: &[Decorator<'a>]) {
-    if !std::mem::take(&mut self.accessor) {
-      self.require_type_scopes_if_erased();
-    }
+    self.require_type_scopes_if_erased();
     self.mark_node(ScopeNode::Function, f.span.start);
     if let Some(type_params) = &f.type_parameters {
       self.visit_ts_type_parameter_declaration(type_params);
@@ -1075,11 +1070,9 @@ impl<'a> Visit<'a> for Resolver<'a> {
   /// scope, as anonymous function expressions are.
   fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
     self.prop_key(&it.key, it.computed);
-    // SWC's getters and setters have no `Function`, so they never ask for
-    // erased type scopes (`visit_mut_function` does).
-    self.accessor = it.kind != PropertyKind::Init;
+    // Getters and setters have a `Function` in SWC too, so they ask for
+    // erased type scopes like every function (`visit_mut_function`).
     self.visit_expression(&it.value);
-    self.accessor = false;
   }
 
   /// `visit_mut_assign_pat` / `visit_mut_key_value_pat_prop`.
