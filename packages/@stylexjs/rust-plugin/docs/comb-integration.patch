@@ -38,7 +38,7 @@ index 958cfd3..924cef2 100644
  tokio = { version = "1", features = ["fs"] }
 +# The StyleX Rust compiler (facebook/stylex `packages/@stylexjs/rust-plugin`), for the
 +# `stylex-rust` feature. LOCAL ONLY: a path on this machine until it is published.
-+stylex_rust_compiler = { path = "/tmp/work/stylex/packages/@stylexjs/rust-plugin", optional = true, default-features = false, features = ["frontend-oxc"] }
++stylex_rust_compiler = { path = "../../../../stylex/packages/@stylexjs/rust-plugin", optional = true, default-features = false, features = ["frontend-oxc"] }
 +
 +[features]
 +# Compile modules with the StyleX Rust compiler on its oxc front end instead of `oj_stylex`

@@ -44,8 +44,8 @@ This needs `transform_source_with_resolver` and the exported `ImportResolver` (c
 
 ## Building
 
-The patch depends on this package by path (`/tmp/work/stylex/...` in the patch: change it to
-your checkout). comb's git dependencies must be reachable, or redirected with `[patch]`.
+The patch depends on this package by a relative path that assumes the stylex checkout sits next
+to the cometjs checkout; change it to your layout. comb's git dependencies must be reachable, or redirected with `[patch]`.
 
 ```sh
 cargo build --release -p comb_cli                            # oj_stylex
