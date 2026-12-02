@@ -633,3 +633,131 @@ fn more_comments() {
     same_ts(&src.replace("\\n", "\n"));
   }
 }
+
+#[test]
+fn script_and_unambiguous_modes() {
+  use stylex_frontend_oxc::SourceType;
+  for (src, source_type) in [
+    ("var a = 1; with (a) { b; }", SourceType::Script),
+    (
+      "function f() { return arguments; } f();",
+      SourceType::Script,
+    ),
+    ("var x = 010;", SourceType::Script),
+    ("const a = 1;", SourceType::Unambiguous),
+    ("import a from 'a'; a();", SourceType::Unambiguous),
+    ("export const b = 2;", SourceType::Unambiguous),
+    ("x = import.meta;", SourceType::Unambiguous),
+  ] {
+    let swc = common::swc_program(src, Dialect::JavaScript, source_type).expect("SWC parses");
+    let oxc = common::oxc_program(src, Dialect::JavaScript, source_type).expect("oxc parses");
+    assert_eq!(swc.1, oxc.1, "resolved source type for {src:?}");
+    pretty_assertions::assert_eq!(swc.0, oxc.0, "IR for {src:?}");
+  }
+}
+
+#[test]
+fn constructors_and_class_signatures() {
+  for src in [
+    "class A { constructor(a: string); constructor(a: any) {} }",
+    "declare class A { private constructor(); m(): void; static s: number; }",
+    "abstract class A { protected constructor() { } }",
+    "class A { a?; static b: number; }",
+  ] {
+    same_ts(src);
+  }
+}
+
+#[test]
+fn unsupported_input_is_an_error() {
+  // oxc parses JSDoc types in TypeScript; the IR has no node for them.
+  for src in ["let x: ?string;", "let y: string?;"] {
+    assert!(
+      common::oxc_module(src, Dialect::TypeScript).is_err(),
+      "{src:?}"
+    );
+  }
+  for src in ["let x = ;", "a b", "class { }", "<div>", "`${"] {
+    assert!(common::oxc_module(src, Dialect::Tsx).is_err(), "{src:?}");
+  }
+  assert!(common::oxc_expr("a; b", Dialect::JavaScript).is_err());
+  assert!(common::oxc_expr("", Dialect::JavaScript).is_err());
+}
+
+/// Runs `f` on a thread with a large stack, as the caller of the front end
+/// does with `stacker`.
+fn with_big_stack(f: impl FnOnce() + Send + 'static) {
+  std::thread::Builder::new()
+    .stack_size(512 * 1024 * 1024)
+    .spawn(f)
+    .unwrap()
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn deep_nesting() {
+  with_big_stack(|| {
+    let depth = 200;
+    let cases = [
+      (
+        Dialect::JavaScript,
+        format!("x = {}1{};", "(".repeat(depth), ")".repeat(depth)),
+      ),
+      (
+        Dialect::TypeScript,
+        format!("x = {}1{};", "[".repeat(depth), "]".repeat(depth)),
+      ),
+      (
+        Dialect::TypeScript,
+        format!("x = a{};", ".b".repeat(depth * 4)),
+      ),
+      (
+        Dialect::TypeScript,
+        format!("x = {}0;", "a => ".repeat(depth)),
+      ),
+      (
+        Dialect::TypeScript,
+        format!("x = {}{{}}{};", "{a: ".repeat(depth), "}".repeat(depth)),
+      ),
+      (
+        Dialect::TypeScript,
+        format!("x = 1{};", " + 1".repeat(depth * 4)),
+      ),
+      (
+        Dialect::TypeScript,
+        format!("let x: {}T{};", "Array<".repeat(depth), ">".repeat(depth)),
+      ),
+      (
+        Dialect::TypeScript,
+        format!("{}{}", "if (a) { ".repeat(depth), "}".repeat(depth)),
+      ),
+      (
+        Dialect::TypeScript,
+        format!("const {}a{} = b;", "[".repeat(depth), "]".repeat(depth)),
+      ),
+      (
+        Dialect::Tsx,
+        format!("x = {}{};", "<a>".repeat(depth), "</a>".repeat(depth)),
+      ),
+    ];
+    for (dialect, src) in &cases {
+      let (swc, oxc) = common::modules(src, *dialect);
+      assert!(swc == oxc, "IR differs for a nested input: {}", &src[..40]);
+    }
+  });
+}
+
+#[test]
+fn very_deep_nesting_lowers() {
+  with_big_stack(|| {
+    let depth = 5000;
+    for src in [
+      format!("x = {}1{};", "(".repeat(depth), ")".repeat(depth)),
+      format!("x = a{};", "?.b".repeat(depth)),
+      format!("let x: {}T{};", "Array<".repeat(depth), ">".repeat(depth)),
+    ] {
+      assert!(common::oxc_module_ok(&src, Dialect::TypeScript));
+    }
+  });
+}

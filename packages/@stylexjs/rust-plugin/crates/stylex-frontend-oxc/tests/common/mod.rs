@@ -77,12 +77,66 @@ pub fn swc_module(src: &str, dialect: Dialect) -> Result<String, String> {
 }
 
 pub fn oxc_module(src: &str, dialect: Dialect) -> Result<String, String> {
+  oxc_program(src, dialect, SourceType::Module).map(|(dump, _)| dump)
+}
+
+/// Parses with the oxc front end in `source_type` mode. Returns the dump and
+/// the resolved source type.
+pub fn oxc_program(
+  src: &str,
+  dialect: Dialect,
+  source_type: SourceType,
+) -> Result<(String, SourceType), String> {
   let (_cm, file) = file(src);
   let comments = SingleThreadedComments::default();
-  let (module, _) =
-    stylex_frontend_oxc::parse_module(&file, &comments, dialect, SourceType::Module)
+  let (module, resolved) =
+    stylex_frontend_oxc::parse_module(&file, &comments, dialect, source_type)
       .map_err(|e| e.message)?;
-  Ok(format!("{module:#?}\n{}", dump_comments(&comments)))
+  Ok((
+    format!("{module:#?}\n{}", dump_comments(&comments)),
+    resolved,
+  ))
+}
+
+/// Parses with SWC as a module, a script or either (unambiguous), as the
+/// root parser does, and returns the dump of the equivalent module.
+pub fn swc_program(
+  src: &str,
+  dialect: Dialect,
+  source_type: SourceType,
+) -> Result<(String, SourceType), String> {
+  use swc_core::ecma::ast::{Module, ModuleItem, Program};
+  let (_cm, file) = file(src);
+  let comments = SingleThreadedComments::default();
+  let mut parser = Parser::new(
+    syntax(dialect),
+    StringInput::from(&*file),
+    Some(&comments as &dyn Comments),
+  );
+  let program = match source_type {
+    SourceType::Module => parser.parse_module().map(Program::Module),
+    SourceType::Script => parser.parse_script().map(Program::Script),
+    SourceType::Unambiguous => parser.parse_program(),
+  }
+  .map_err(|e| format!("{:?}", e.kind()))?;
+  if let Some(error) = parser.take_errors().first() {
+    return Err(format!("{:?}", error.kind()));
+  }
+  let (module, resolved) = match program {
+    Program::Module(module) => (module, SourceType::Module),
+    Program::Script(script) => (
+      Module {
+        span: script.span,
+        body: script.body.into_iter().map(ModuleItem::Stmt).collect(),
+        shebang: script.shebang,
+      },
+      SourceType::Script,
+    ),
+  };
+  Ok((
+    format!("{module:#?}\n{}", dump_comments(&comments)),
+    resolved,
+  ))
 }
 
 pub fn swc_expr(src: &str, dialect: Dialect) -> Result<String, String> {
@@ -183,4 +237,32 @@ pub fn same_expr(dialect: Dialect, src: &str) {
       first_difference(&swc, &oxc)
     ));
   }
+}
+
+/// Both IR modules for `src`, for structural comparison without a dump
+/// (dumps of deep trees are quadratic in size).
+pub fn modules(
+  src: &str,
+  dialect: Dialect,
+) -> (swc_core::ecma::ast::Module, swc_core::ecma::ast::Module) {
+  let (_cm, file) = file(src);
+  let comments = SingleThreadedComments::default();
+  let mut parser = Parser::new(
+    syntax(dialect),
+    StringInput::from(&*file),
+    Some(&comments as &dyn Comments),
+  );
+  let swc = parser.parse_module().expect("SWC parses");
+  let oxc_comments = SingleThreadedComments::default();
+  let (oxc, _) =
+    stylex_frontend_oxc::parse_module(&file, &oxc_comments, dialect, SourceType::Module)
+      .expect("oxc parses");
+  (swc, oxc)
+}
+
+/// Whether the oxc front end lowers `src` (no dump).
+pub fn oxc_module_ok(src: &str, dialect: Dialect) -> bool {
+  let (_cm, file) = file(src);
+  let comments = SingleThreadedComments::default();
+  stylex_frontend_oxc::parse_module(&file, &comments, dialect, SourceType::Module).is_ok()
 }
