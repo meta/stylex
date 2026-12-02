@@ -3,32 +3,30 @@
 use crate::base_css_type::{BaseCSSType, css_value_of};
 use stylex_ast::ast::factories::create_object_lit;
 use stylex_enums::value_with_default::ValueWithDefault;
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyKey},
+  testing::test_allocator,
+};
 use stylex_values as sv;
-use swc_core::ecma::ast::{Expr, KeyValueProp, Prop, PropName, PropOrSpread};
 
 // ---------- helpers ----------
 
-fn unwrap_props(expr: Expr) -> Vec<KeyValueProp> {
-  match expr {
-    Expr::Object(o) => o
-      .props
-      .into_iter()
-      .map(|p| match p {
-        PropOrSpread::Prop(prop) => match *prop {
-          Prop::KeyValue(kv) => kv,
-          _ => panic!("expected key-value prop"),
-        },
-        _ => panic!("expected non-spread prop"),
-      })
-      .collect(),
-    _ => panic!("expected object expression"),
-  }
+fn unwrap_props<'a>(object: ObjectExpression<'a>) -> Vec<ObjectProperty<'a>> {
+  object
+    .properties
+    .into_iter()
+    .map(|p| match p {
+      ObjectPropertyKind::ObjectProperty(prop) => prop.unbox(),
+      _ => panic!("expected non-spread prop"),
+    })
+    .collect()
 }
 
-fn key_of(kv: &KeyValueProp) -> String {
+fn key_of(kv: &ObjectProperty<'_>) -> String {
   match &kv.key {
-    PropName::Str(s) => s.value.as_str().unwrap_or("").to_string(),
-    PropName::Ident(i) => i.sym.to_string(),
+    PropertyKey::StringLiteral(s) => s.value.as_str().unwrap_or("").to_string(),
+    PropertyKey::StaticIdentifier(i) => i.name.to_string(),
     _ => panic!("unexpected key kind"),
   }
 }
@@ -37,10 +35,10 @@ fn key_of(kv: &KeyValueProp) -> String {
 
 #[test]
 fn value_to_props_number_custom_key() {
-  let props = BaseCSSType::value_to_props(ValueWithDefault::Number(7.0), Some("custom".into()));
-  let kv = unwrap_props(Expr::Object(create_object_lit(props)))
-    .pop()
-    .unwrap();
+  let b = AstBuilder::new(test_allocator());
+  let props =
+    BaseCSSType::value_to_props(&b, ValueWithDefault::Number(7.0), Some("custom".into()));
+  let kv = unwrap_props(create_object_lit(&b, props)).pop().unwrap();
   assert_eq!(key_of(&kv), "custom");
 }
 
