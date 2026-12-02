@@ -623,20 +623,8 @@ fn apply_annotation_changes(
     return Ok(());
   }
   let first = apply_text_edits(source, "", edits.clone(), false)?;
-  let allocator = Allocator::default();
-  let ret = oxc_parser::Parser::new(&allocator, &first.code, program.source_type).parse();
-  if let Some(error) = ret.diagnostics.first() {
-    bail!(
-      "annotation preservation produced invalid syntax: {}",
-      error.message
-    );
-  }
-  let mut emitted: Vec<Range<usize>> = ret
-    .program
-    .comments
-    .iter()
-    .map(|c| c.span.start as usize..c.span.end as usize)
-    .collect();
+  let mut emitted: Vec<Range<usize>> = crate::emitted_comments(&first.code, program.source_type)
+    .map_err(|message| anyhow!("annotation preservation produced invalid syntax: {message}"))?;
   emitted.sort_by_key(|range| (range.start, range.end));
   emitted.dedup();
   let mut cursor = 0;

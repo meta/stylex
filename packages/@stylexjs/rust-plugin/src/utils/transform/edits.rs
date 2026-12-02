@@ -190,6 +190,7 @@ fn substituted<'a>(
     by_tag: &FxHashMap<u32, &Expression<'a>>,
     by_span: &FxHashMap<Key, &Expression<'a>>,
     opening_by_span: &FxHashMap<Key, &JSXOpeningElement<'a>>,
+    removed: &FxHashSet<Key>,
 ) -> Statement<'a> {
     struct Swap<'m, 'a> {
         allocator: &'a Allocator,
@@ -197,8 +198,16 @@ fn substituted<'a>(
         by_tag: &'m FxHashMap<u32, &'m Expression<'a>>,
         by_span: &'m FxHashMap<Key, &'m Expression<'a>>,
         opening_by_span: &'m FxHashMap<Key, &'m JSXOpeningElement<'a>>,
+        removed: &'m FxHashSet<Key>,
     }
     impl<'a> VisitMut<'a> for Swap<'_, 'a> {
+        fn visit_statements(&mut self, it: &mut stylex_oxc_ast::allocator::Vec<'a, Statement<'a>>) {
+            if !self.removed.is_empty() {
+                it.retain(|statement| !self.removed.contains(&key(statement.span())));
+            }
+            walk_mut::walk_statements(self, it);
+        }
+
         fn visit_expression(&mut self, expr: &mut Expression<'a>) {
             let span = expr.span();
             if !is_dummy(span) {
@@ -231,6 +240,7 @@ fn substituted<'a>(
         by_tag,
         by_span,
         opening_by_span,
+        removed,
     }
     .visit_statement(&mut copy);
     copy
@@ -245,6 +255,7 @@ fn general_root<'p, 'a>(
     allocator: &'a Allocator,
     old: &'p Statement<'a>,
     new: &Statement<'a>,
+    removed: &FxHashSet<Key>,
     edits: &mut Vec<Edit<'p, 'a>>,
 ) -> Option<()> {
     if old.content_eq(new) {
@@ -289,17 +300,21 @@ fn general_root<'p, 'a>(
             }
         }
         (Statement::BlockStatement(old), Statement::BlockStatement(new)) => {
-            general_list(allocator, &old.body, &new.body, edits)
+            general_list(allocator, &old.body, &new.body, removed, edits)
         }
-        (Statement::ExportDeclaration(old), Statement::ExportDeclaration(new)) => {
-            general_decl(allocator, &old.declaration, &new.declaration, edits)
-        }
+        (Statement::ExportDeclaration(old), Statement::ExportDeclaration(new)) => general_decl(
+            allocator,
+            &old.declaration,
+            &new.declaration,
+            removed,
+            edits,
+        ),
         (Statement::VariableDeclaration(_), Statement::VariableDeclaration(_))
         | (Statement::FunctionDeclaration(_), Statement::FunctionDeclaration(_)) => {
             let (Some(old), Some(new)) = (old.as_declaration(), new.as_declaration()) else {
                 return None;
             };
-            general_decl(allocator, old, new, edits)
+            general_decl(allocator, old, new, removed, edits)
         }
         _ => None,
     }
@@ -309,6 +324,7 @@ fn general_decl<'p, 'a>(
     allocator: &'a Allocator,
     old: &'p stylex_oxc_ast::ast::Declaration<'a>,
     new: &stylex_oxc_ast::ast::Declaration<'a>,
+    removed: &FxHashSet<Key>,
     edits: &mut Vec<Edit<'p, 'a>>,
 ) -> Option<()> {
     use stylex_oxc_ast::ast::Declaration;
@@ -326,7 +342,7 @@ fn general_decl<'p, 'a>(
             }
             match (&old.body, &new.body) {
                 (Some(old), Some(new)) if old.span == new.span => {
-                    general_list(allocator, &old.statements, &new.statements, edits)
+                    general_list(allocator, &old.statements, &new.statements, removed, edits)
                 }
                 (None, None) => Some(()),
                 _ => None,
@@ -364,25 +380,62 @@ fn general_decl<'p, 'a>(
     }
 }
 
-/// `list` for a nested statement list whose statements kept their places.
+/// `list` for a nested statement list whose statements kept their places, but for the ones
+/// the core removed (`removed`), which are removed from the text.
 fn general_list<'p, 'a>(
     allocator: &'a Allocator,
     old: &'p [Statement<'a>],
     new: &[Statement<'a>],
+    removed: &FxHashSet<Key>,
     edits: &mut Vec<Edit<'p, 'a>>,
 ) -> Option<()> {
-    if old.len() != new.len()
-        || old
+    let kept: Vec<&'p Statement<'a>> = old
+        .iter()
+        .filter(|statement| !removed.contains(&key(statement.span())))
+        .collect();
+    if kept.len() != new.len()
+        || kept
             .iter()
             .zip(new)
             .any(|(old, new)| old.span() != new.span())
     {
         return None;
     }
-    for (old, new) in old.iter().zip(new) {
-        general_root(allocator, old, new, edits)?;
+    for statement in old {
+        if removed.contains(&key(statement.span())) {
+            edits.push(Edit::RemoveItem {
+                span: statement.span(),
+            });
+        }
+    }
+    for (old, new) in kept.into_iter().zip(new) {
+        general_root(allocator, old, new, removed, edits)?;
     }
     Some(())
+}
+
+/// Refuses to reprint the authored statement at `span` of Flow input when the reprint would
+/// lose Flow syntax the AST does not carry (see `FlowSource::unrestorable`).
+fn check_flow_reprint(
+    flow_unrestorable: Option<Option<&[std::ops::Range<u32>]>>,
+    span: Span,
+) -> Result<()> {
+    let lost = match flow_unrestorable {
+        None => false,
+        Some(None) => true,
+        Some(Some(ranges)) => ranges
+            .iter()
+            .any(|range| range.start < span.end && span.start < range.end),
+    };
+    if lost {
+        return Err(anyhow!(
+            "the compiler would have to reprint a statement with Flow syntax it cannot \
+             reproduce (at {}..{}); the file is left uncompiled rather than changed",
+            span.start,
+            span.end
+        ));
+    }
+    Ok(())
 }
 
 /// Whether a logged or touched span lies inside `span`.
@@ -405,6 +458,7 @@ pub(super) fn build<'p, 'a>(
     top_level_spans: &[Span],
     log: &EmitLog,
     alias_rewrites: &[(Span, String)],
+    flow_unrestorable: Option<Option<&[std::ops::Range<u32>]>>,
 ) -> Result<Planned<'p, 'a>> {
     let mut replaced: FxHashMap<Key, u32> = FxHashMap::default();
     for (span, tag) in &log.replaced_exprs {
@@ -431,6 +485,13 @@ pub(super) fn build<'p, 'a>(
     touched.sort_unstable();
     let mut unlogged: Vec<Key> = log.unlogged.iter().map(|span| key(*span)).collect();
     unlogged.sort_unstable();
+    let mut removed: Vec<Key> = log
+        .removed_statements
+        .iter()
+        .map(|span| key(*span))
+        .collect();
+    removed.sort_unstable();
+    let removed_set: FxHashSet<Key> = removed.iter().copied().collect();
 
     let mut collector = Collect {
         tags: &tags,
@@ -541,7 +602,7 @@ pub(super) fn build<'p, 'a>(
         };
         if uncovered(&unlogged) {
             let mut general_edits: Vec<Edit<'p, 'a>> = Vec::new();
-            match general_root(allocator, old, statement, &mut general_edits) {
+            match general_root(allocator, old, statement, &removed_set, &mut general_edits) {
                 Some(()) => {
                     if !pending.is_empty() {
                         edits.push(Edit::InsertItems {
@@ -553,6 +614,7 @@ pub(super) fn build<'p, 'a>(
                     edits.extend(general_edits);
                 }
                 None => {
+                    check_flow_reprint(flow_unrestorable, span)?;
                     unguided = true;
                     edits.push(Edit::RemoveItem { span });
                     pending.push(clone_keep(statement, allocator));
@@ -565,7 +627,23 @@ pub(super) fn build<'p, 'a>(
         // statement with the logged nodes swapped in equals the compiled one, as today's
         // guided emission checked. Otherwise the statement is printed whole in its place
         // (removed, and inserted before the next statement that stays).
-        if !reprint && uncovered(&touched) {
+        // Statements the core removed from a list nested in this one, outside every node a
+        // logged rewrite replaces: removed from the text when the rest is explained.
+        let nested_removed: Vec<Span> = {
+            let start = removed.partition_point(|removed| removed.0 < span.start);
+            removed[start..]
+                .iter()
+                .take_while(|removed| removed.0 <= span.end)
+                .filter(|removed| removed.1 <= span.end && **removed != key(span))
+                .filter(|removed| {
+                    !covered
+                        .iter()
+                        .any(|cover| cover.0 <= removed.0 && removed.1 <= cover.1)
+                })
+                .map(|removed| Span::new(removed.0, removed.1))
+                .collect()
+        };
+        if !reprint && (uncovered(&touched) || !nested_removed.is_empty()) {
             let copy = substituted(
                 allocator,
                 old,
@@ -573,8 +651,16 @@ pub(super) fn build<'p, 'a>(
                 &by_tag,
                 &by_span,
                 &opening_by_span,
+                &removed_set,
             );
             reprint = !copy.content_eq(statement);
+            if !reprint {
+                item_edits.extend(
+                    nested_removed
+                        .iter()
+                        .map(|span| Edit::RemoveItem { span: *span }),
+                );
+            }
             if reprint && std::env::var_os("STYLEX_DEBUG_EDITS").is_some() {
                 eprintln!("unexplained: copy {copy:#?}\ncompiled {statement:#?}");
             }
@@ -583,6 +669,7 @@ pub(super) fn build<'p, 'a>(
             eprintln!("reprint statement at {:?}", span);
         }
         if reprint {
+            check_flow_reprint(flow_unrestorable, span)?;
             unguided = true;
             edits.push(Edit::RemoveItem { span });
             pending.push(clone_keep(statement, allocator));

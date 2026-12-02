@@ -6,10 +6,10 @@ use stylex_enums::core::TransformationCycle;
 impl<'a> StyleXTransform<'a> {
   pub(crate) fn visit_mut_stmts_impl(&mut self, stmts: &mut ArenaVec<'a, Statement<'a>>) {
     if self.state.cycle == TransformationCycle::Finalize {
-      // The emitter must see the statements that lose an empty statement.
+      // The emitter removes them from the authored text.
       for stmt in stmts.iter() {
         if let Statement::EmptyStatement(empty) = stmt {
-          self.emit_log.touch(empty.span);
+          self.emit_log.removed_statement(empty.span);
         }
       }
       stmts.retain(|stmt| !matches!(stmt, Statement::EmptyStatement(..)));

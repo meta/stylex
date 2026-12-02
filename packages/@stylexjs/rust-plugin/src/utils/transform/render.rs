@@ -56,6 +56,9 @@ pub(super) struct Authored<'s, 'a> {
     pub source_type: SourceType,
     pub bindings: &'s Bindings,
     program: OnceCell<Program<'a>>,
+    /// Flow input read through Flow's parser: the original ranges a reprint
+    /// would lose (`FlowSource::unrestorable`); `Some(None)` when offsets moved.
+    flow_unrestorable: OnceCell<Option<Option<Vec<std::ops::Range<u32>>>>>,
 }
 
 impl<'s, 'a> Authored<'s, 'a> {
@@ -73,6 +76,7 @@ impl<'s, 'a> Authored<'s, 'a> {
             source_type,
             bindings,
             program: OnceCell::new(),
+            flow_unrestorable: OnceCell::new(),
         }
     }
 
@@ -87,7 +91,22 @@ impl<'s, 'a> Authored<'s, 'a> {
         if let Some(flow) = &parsed.flow {
             stylex_frontend_oxc::flow_ast::apply(&mut program, self.allocator, self.text, flow);
         }
+        let _ = self.flow_unrestorable.set(
+            parsed
+                .flow
+                .as_ref()
+                .map(|flow| flow.unrestorable(self.text)),
+        );
         Ok(self.program.get_or_init(|| program))
+    }
+
+    /// For Flow input read through Flow's parser, the original ranges a reprint of an
+    /// authored statement would lose (`None` inside: any reprint would). `None` otherwise.
+    pub fn flow_unrestorable(&self) -> Option<Option<&[std::ops::Range<u32>]>> {
+        self.flow_unrestorable
+            .get()
+            .and_then(|flow| flow.as_ref())
+            .map(|ranges| ranges.as_deref())
     }
 }
 
@@ -131,6 +150,7 @@ fn changed(
     !log.is_empty()
         || !log.touched.is_empty()
         || !log.unlogged.is_empty()
+        || !log.removed_statements.is_empty()
         || !alias_rewrites.is_empty()
         || program.body.len() != top_level_spans.len()
         || program
@@ -165,6 +185,7 @@ pub(super) fn emit_program<'a>(
         top_level_spans,
         log,
         alias_rewrites,
+        authored.flow_unrestorable(),
     )?;
     let output = stylex_frontend_oxc::emit::emit(
         allocator,

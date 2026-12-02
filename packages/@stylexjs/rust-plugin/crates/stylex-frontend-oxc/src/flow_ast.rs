@@ -462,3 +462,33 @@ impl<'a> VisitMut<'a> for Types<'a, '_> {
     }
   }
 }
+
+#[cfg(test)]
+mod unrestorable_tests {
+  use crate::flow;
+
+  fn ranges(source: &str) -> Vec<String> {
+    let rewritten = flow::to_javascript(source).unwrap();
+    rewritten
+      .unrestorable(source)
+      .unwrap()
+      .into_iter()
+      .map(|range| source[range.start as usize..range.end as usize].to_owned())
+      .collect()
+  }
+
+  #[test]
+  fn types_the_ast_carries_are_restorable() {
+    assert!(
+      ranges("const x: ?number = 1; function f<T>(a?: T): T { return (a: any); }").is_empty()
+    );
+    assert!(ranges("import type {A} from 'a'; import {type B} from 'b';").is_empty());
+  }
+
+  #[test]
+  fn types_the_ast_drops_are_not() {
+    assert!(!ranges("type T = number; const x = 1;").is_empty());
+    assert!(!ranges("function g(this: Window) {}").is_empty());
+    assert!(!ranges("class K extends B<T> implements I {}").is_empty());
+  }
+}

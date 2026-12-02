@@ -97,3 +97,106 @@ fn flow_match_compiles() {
     );
     assert_eq!(output.metadata_stylex.len(), 2);
 }
+
+fn verified(source: &str, filename: &str) -> String {
+    let options: StyleXTransformOptions = serde_json::from_value(serde_json::json!({
+        "__verifyOutput": true,
+    }))
+    .unwrap();
+    transform_source(source, filename, &options)
+        .unwrap_or_else(|error| panic!("{source}\n{error:#}"))
+        .code
+}
+
+/// The core drops empty statements in function bodies; the emitter removes
+/// them from the authored text and leaves the rest of the function, Flow
+/// syntax included, as written.
+#[test]
+fn removing_a_nested_empty_statement_keeps_flow_syntax() {
+    for (body, kept) in [
+        (
+            "export function f() {\n  type T = number;\n  const x: T = 1;\n  ;\n  return x;\n}\n",
+            &["type T = number;", "const x: T = 1;"][..],
+        ),
+        (
+            "export function f() {\n  enum E of symbol { A, B }\n  ;\n  return E.A;\n}\n",
+            &["enum E of symbol { A, B }"][..],
+        ),
+        (
+            "export component C(a: number) { ; return a; }\nexport const end = 1;\n",
+            &["export component C(a: number) {", "return a; }"][..],
+        ),
+        (
+            "export function g(this: Window, x: number) { ; return x; }\n",
+            &["export function g(this: Window, x: number) {"][..],
+        ),
+        (
+            "export class K<T> extends B<T> implements I { m() { ; return 1; } }\n",
+            &["export class K<T> extends B<T> implements I { m() {"][..],
+        ),
+    ] {
+        let source =
+            format!("{STYLES}export const s = stylex.create({{a: {{color: 'red'}}}});\n{body}");
+        let code = verified(&source, "/app/a.js");
+        let tail = &code[code.find("});").unwrap()..];
+        assert!(
+            !tail.contains(" ;") && !tail.contains("{;"),
+            "{source}\n---\n{code}"
+        );
+        for fragment in kept {
+            assert!(code.contains(fragment), "{fragment}\n{source}\n---\n{code}");
+        }
+    }
+}
+
+/// Flow constructor type arguments without parentheses are read by Flow's
+/// parser: the type name is not a value reference.
+#[test]
+fn constructor_type_arguments_are_types() {
+    let source = format!(
+        "{STYLES}const number = stylex.create({{a: {{color: 'red'}}}});\nexport function f(C, x) {{ return new C<number> + x; }}\n"
+    );
+    let code = verified(&source, "/app/a.js");
+    assert!(!code.contains("const number"), "{code}");
+}
+
+/// A hook declaration (rewritten with a different length) last in the file:
+/// statements inserted or reprinted at the end land at the original end.
+#[test]
+fn a_hook_last_in_the_file_emits() {
+    let source = format!(
+        "{STYLES}export const s = stylex.create({{a: {{color: 'red'}}}});\nexport hook useV() {{ ; return 1; }}\n"
+    );
+    let code = verified(&source, "/app/a.js");
+    assert!(code.contains("hook useV()"), "{code}");
+}
+
+/// A `/*#__PURE__*/` annotation next to Flow syntax, and next to tolerated
+/// TypeScript diagnostics.
+#[test]
+fn optimizer_annotations_next_to_flow_and_tolerated_typescript() {
+    let source = format!(
+        "{STYLES}export const s: T =\n  /*#__PURE__*/stylex.create({{a: {{color: 'red'}}}});\n"
+    );
+    let code = verified(&source, "/app/a.js");
+    assert!(code.contains("export const s: T ="), "{code}");
+    let source = format!(
+        "declare const x: number = 1;\n{STYLES}export const s = /*#__PURE__*/stylex.create({{a: {{color: 'red'}}}});\n"
+    );
+    let code = verified(&source, "/app/a.ts");
+    assert!(code.contains("declare const x: number = 1;"), "{code}");
+}
+
+/// An empty statement removed from a TypeScript module block is emitted.
+#[test]
+fn removing_an_empty_statement_in_a_namespace_emits() {
+    let source = format!(
+        "{STYLES}export const s = stylex.create({{a: {{color: 'red'}}}});\nnamespace N {{ ; export const x = 1; }}\n"
+    );
+    let code = verified(&source, "/app/a.ts");
+    assert!(
+        code.contains("namespace N {  export const x = 1; }")
+            || code.contains("namespace N { export const x = 1; }"),
+        "{code}"
+    );
+}

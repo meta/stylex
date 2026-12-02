@@ -97,10 +97,18 @@ impl<'a> StyleXTransform<'a> {
         }
 
         // Remove empty statements to avoid stray `;` in output.
-        module_items.retain(|module_item| {
-          !matches!(module_item, Statement::EmptyStatement(..))
-            && !matches!(module_item, Statement::ExportDeclaration(export) if matches!(&export.declaration, stylex_oxc_ast::ast::Declaration::VariableDeclaration(var) if var.declarations.is_empty()))
-        });
+        let removed = |module_item: &Statement<'_>| {
+          matches!(module_item, Statement::EmptyStatement(..))
+            || matches!(module_item, Statement::ExportDeclaration(export) if matches!(&export.declaration, stylex_oxc_ast::ast::Declaration::VariableDeclaration(var) if var.declarations.is_empty()))
+        };
+        // The emitter removes them from the authored text (a namespace's body
+        // is such a list too).
+        for module_item in module_items.iter() {
+          if removed(module_item) {
+            self.emit_log.removed_statement(module_item.span());
+          }
+        }
+        module_items.retain(|module_item| !removed(module_item));
       },
     }
   }

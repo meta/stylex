@@ -160,6 +160,31 @@ pub mod testing {
 /// false positive refuses valid input; Flow input is stripped first).
 fn flow_type_argument_tokens(tokens: &[oxc_parser::Token]) -> Option<oxc_span::Span> {
   use oxc_parser::Kind;
+  // `new C<T>` (Flow allows constructor type arguments without parentheses):
+  // `new`, a name or a dotted name, then `<`.
+  for (index, token) in tokens.iter().enumerate() {
+    if token.kind() != Kind::New {
+      continue;
+    }
+    let mut at = index + 1;
+    if !tokens
+      .get(at)
+      .is_some_and(|t| t.kind().is_identifier_name())
+    {
+      continue;
+    }
+    at += 1;
+    while tokens.get(at).is_some_and(|t| t.kind() == Kind::Dot)
+      && tokens
+        .get(at + 1)
+        .is_some_and(|t| t.kind().is_identifier_name())
+    {
+      at += 2;
+    }
+    if let Some(open) = tokens.get(at).filter(|t| t.kind() == Kind::LAngle) {
+      return Some(oxc_span::Span::new(token.start(), open.end()));
+    }
+  }
   let mut seen_open = false;
   for pair in tokens.windows(2) {
     let (a, b) = (pair[0], pair[1]);
@@ -217,42 +242,58 @@ pub(crate) fn parse_source<'a>(
   source_type: oxc_span::SourceType,
   options: oxc_parser::ParseOptions,
 ) -> oxc_parser::ParserReturn<'a> {
-  let mut text = source;
-  let mut masked: Option<String> = None;
-  loop {
-    let ret = oxc_parser::Parser::new(allocator, text, source_type)
+  let parse = |allocator: &'a Allocator, text: &'a str| {
+    oxc_parser::Parser::new(allocator, text, source_type)
       .with_options(options)
       .with_config(oxc_parser::config::TokensParserConfig)
-      .parse();
-    // Each raw character found masks one byte of `source` and the parse runs
-    // again, so the loop ends (it costs one parse per such character).
-    if source_type.is_jsx()
-      && let Some(at) = ret
-        .diagnostics
-        .iter()
-        .find_map(|error| raw_jsx_text_char(error, text))
-    {
-      let buffer = masked.get_or_insert_with(|| source.to_owned());
-      buffer.replace_range(at..at + 1, "x");
-      text = allocator.alloc_str(buffer);
-      continue;
-    }
-    let mut ret = ret;
-    if masked.is_some() {
-      use oxc_ast_visit::VisitMut;
-      struct Restore<'a>(&'a str);
-      impl<'a> VisitMut<'a> for Restore<'a> {
-        fn visit_jsx_text(&mut self, it: &mut oxc_ast::ast::JSXText<'a>) {
-          let authored = &self.0[it.span.start as usize..it.span.end as usize];
-          it.value = authored.into();
-          it.raw = Some(authored.into());
-        }
-      }
-      Restore(source).visit_program(&mut ret.program);
-      ret.program.source_text = source;
-    }
+      .parse()
+  };
+  let ret = parse(allocator, source);
+  if !source_type.is_jsx() {
     return ret;
   }
+  let Some(first) = ret
+    .diagnostics
+    .iter()
+    .find_map(|error| raw_jsx_text_char(error, source))
+  else {
+    return ret;
+  };
+  // Each raw character found masks one byte and the parse runs again (one
+  // parse per such character), in a scratch arena reset between attempts, so
+  // memory stays that of one parse; the masked text is then parsed for real.
+  let mut masked = source.to_owned();
+  masked.replace_range(first..first + 1, "x");
+  let mut scratch = Allocator::default();
+  loop {
+    scratch.reset();
+    let attempt = oxc_parser::Parser::new(&scratch, &masked, source_type)
+      .with_options(options)
+      .parse();
+    let Some(at) = attempt
+      .diagnostics
+      .iter()
+      .find_map(|error| raw_jsx_text_char(error, &masked))
+    else {
+      break;
+    };
+    drop(attempt);
+    masked.replace_range(at..at + 1, "x");
+  }
+  let text: &'a str = allocator.alloc_str(&masked);
+  let mut ret = parse(allocator, text);
+  use oxc_ast_visit::VisitMut;
+  struct Restore<'a>(&'a str);
+  impl<'a> VisitMut<'a> for Restore<'a> {
+    fn visit_jsx_text(&mut self, it: &mut oxc_ast::ast::JSXText<'a>) {
+      let authored = &self.0[it.span.start as usize..it.span.end as usize];
+      it.value = authored.into();
+      it.raw = Some(authored.into());
+    }
+  }
+  Restore(source).visit_program(&mut ret.program);
+  ret.program.source_text = source;
+  ret
 }
 
 /// Parses `source` into `allocator` with the compiler's checks: resource
@@ -293,7 +334,11 @@ pub fn parse_program<'a>(
       })
     },
     // Input Flow's parser rejects may still be JavaScript it does not know
-    // (newer syntax); oxc's error on the original is the file's error.
+    // (newer syntax); oxc's error on the original is the file's error. When
+    // only the type-argument guard refused it, the JavaScript reading stands.
+    Err(flow::FlowError::Parse { .. }) if fast_error.message == FLOW_TYPE_ARGUMENTS => {
+      parse_checked_with(allocator, source, dialect, source_type, None, false)
+    },
     Err(flow::FlowError::Parse { .. }) => Err(fast_error),
     Err(flow::FlowError::TooDeep) => Err(ParseError::resource_limit(0, 0)),
     Err(error) => {
@@ -316,6 +361,21 @@ fn parse_checked<'a>(
   dialect: Dialect,
   source_type: SourceType,
   flow: Option<flow::FlowSource>,
+) -> Result<ParsedProgram<'a>, ParseError> {
+  parse_checked_with(allocator, source, dialect, source_type, flow, true)
+}
+
+/// The message of the Flow type-argument guard's refusal.
+const FLOW_TYPE_ARGUMENTS: &str = "Flow type arguments read as comparisons in JavaScript";
+
+/// `parse_checked`, with the Flow type-argument guard on or off.
+fn parse_checked_with<'a>(
+  allocator: &'a Allocator,
+  source: &'a str,
+  dialect: Dialect,
+  source_type: SourceType,
+  flow: Option<flow::FlowSource>,
+  guard: bool,
 ) -> Result<ParsedProgram<'a>, ParseError> {
   // Input past the bounds the compiler walks is still parsed when the parser
   // alone can read it, so the caller can report which nesting budget it
@@ -348,10 +408,11 @@ fn parse_checked<'a>(
   }
   if dialect == Dialect::Flow
     && flow.is_none()
+    && guard
     && let Some(span) = flow_type_argument_tokens(&ret.tokens)
   {
     return Err(ParseError {
-      message: "Flow type arguments read as comparisons in JavaScript".into(),
+      message: FLOW_TYPE_ARGUMENTS.into(),
       start: span.start as usize,
       end: span.end as usize,
     });
@@ -423,6 +484,51 @@ pub fn parse_printed_program<'a>(
     past_bounds: false,
     flow: None,
   })
+}
+
+/// The comment ranges of code the emitter produced from a program of
+/// `source_type`, read as the compiler reads input: tolerated diagnostics
+/// pass, and JavaScript with Flow syntax goes through Flow's parser.
+pub(crate) fn emitted_comments(
+  code: &str,
+  source_type: oxc_span::SourceType,
+) -> Result<Vec<std::ops::Range<usize>>, String> {
+  let comments = |program: &oxc_ast::ast::Program<'_>, map: Option<&flow::OffsetMap>| {
+    program
+      .comments
+      .iter()
+      .map(|c| {
+        let (start, end) = match map {
+          Some(map) => (map.original(c.span.start), map.original(c.span.end)),
+          None => (c.span.start, c.span.end),
+        };
+        start as usize..end as usize
+      })
+      .collect::<Vec<_>>()
+  };
+  let allocator = Allocator::default();
+  let ret = parse_source(&allocator, code, source_type, parse_options(false));
+  let first_error = match ret.diagnostics.iter().find(|error| !tolerated(error)) {
+    None => return Ok(comments(&ret.program, None)),
+    Some(error) => error.message.to_string(),
+  };
+  if source_type.is_typescript() {
+    return Err(first_error);
+  }
+  let Ok(rewritten) = flow::to_javascript(code) else {
+    return Err(first_error);
+  };
+  let allocator = Allocator::default();
+  let ret = parse_source(
+    &allocator,
+    &rewritten.text,
+    source_type,
+    parse_options(false),
+  );
+  match ret.diagnostics.iter().find(|error| !tolerated(error)) {
+    None => Ok(comments(&ret.program, rewritten.map.as_ref())),
+    Some(_) => Err(first_error),
+  }
 }
 
 /// A parse diagnostic as a [`ParseError`] (its first label's range, clamped to the text).

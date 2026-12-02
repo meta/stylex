@@ -171,6 +171,72 @@ pub struct Suffix {
   pub extended: u32,
 }
 
+impl FlowSource {
+  /// Byte ranges of the original text that the rewrite blanked and that no
+  /// fact puts back into the oxc AST (`flow_ast`): type declarations, enum
+  /// representation types, component syntax, `this` parameters, class
+  /// heritage types and the like. A printer that reprints an authored node
+  /// from the AST loses them, so a caller must not reprint a node over one.
+  /// `None` when offsets moved (`map`): every reprint is unsafe then.
+  pub fn unrestorable(&self, original: &str) -> Option<Vec<Range<u32>>> {
+    if self.map.is_some() {
+      return None;
+    }
+    let facts = &self.facts;
+    let mut restorable: Vec<Range<u32>> = Vec::new();
+    for fact in &facts.annotations {
+      let end = fact
+        .annotation
+        .as_ref()
+        .map_or(fact.end + 1, |range| range.end);
+      restorable.push(fact.end..end);
+    }
+    restorable.extend(facts.returns.iter().map(|(start, range)| *start..range.end));
+    restorable.extend(facts.type_params.iter().map(|(_, range)| range.clone()));
+    restorable.extend(facts.type_args.iter().cloned());
+    restorable.extend(facts.casts.iter().map(|cast| cast.start..cast.cast_end));
+    restorable.extend(
+      facts
+        .property_annotations
+        .iter()
+        .map(|(_, range)| range.clone()),
+    );
+    restorable.extend(
+      facts
+        .type_only_specifiers
+        .iter()
+        .map(|s| s.keyword..s.start),
+    );
+    for start in &facts.type_only_imports {
+      // `import type` / `import typeof`: the keyword after `import`.
+      restorable.push(*start..*start + "import typeof ".len() as u32);
+    }
+    restorable.sort_by_key(|range| (range.start, range.end));
+    let blanked = |at: usize| original.as_bytes()[at] != self.text.as_bytes()[at];
+    let mut out: Vec<Range<u32>> = Vec::new();
+    let mut at = 0;
+    let len = original.len().min(self.text.len());
+    while at < len {
+      if !blanked(at) {
+        at += 1;
+        continue;
+      }
+      let start = at;
+      while at < len && blanked(at) {
+        at += 1;
+      }
+      let run = start as u32..at as u32;
+      let covered = restorable
+        .iter()
+        .any(|range| range.start <= run.start && run.end <= range.end);
+      if !covered {
+        out.push(run);
+      }
+    }
+    Some(out)
+  }
+}
+
 impl FlowFacts {
   /// The end SWC gives the name spanning `start..end`.
   pub fn name_end(&self, start: u32, end: u32) -> u32 {

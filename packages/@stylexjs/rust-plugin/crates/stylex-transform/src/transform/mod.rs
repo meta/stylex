@@ -79,6 +79,9 @@ pub struct EmitLog {
   /// so its emitter planned the statements holding them from the top (the general planner);
   /// the emitter does the same for them.
   pub unlogged: Vec<Span>,
+  /// Authored statements the core removed from a nested statement list (a
+  /// function body, a block, a namespace body), which the emitter removes too.
+  pub removed_statements: Vec<Span>,
   /// Tags given out so far.
   tags: u32,
 }
@@ -99,6 +102,12 @@ impl EmitLog {
   pub(crate) fn unlogged(&mut self, span: Span) {
     if !is_dummy(span) {
       self.unlogged.push(span);
+    }
+  }
+
+  pub(crate) fn removed_statement(&mut self, span: Span) {
+    if !is_dummy(span) {
+      self.removed_statements.push(span);
     }
   }
 
