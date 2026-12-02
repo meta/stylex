@@ -16,7 +16,7 @@ pub use stylesheet::{
     RuleEntry, RuleFields, UseLayers,
 };
 #[doc(hidden)]
-pub use utils::debug_parse;
+pub use utils::{debug_parse, phase_timing};
 pub use utils::diagnostics::{from_error as diagnostic_from_error, Diagnostic, DiagnosticRange};
 #[doc(hidden)]
 pub use utils::transform_source_without_fast_path;

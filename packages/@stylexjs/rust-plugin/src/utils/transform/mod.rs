@@ -174,6 +174,31 @@ fn rewrite_alias_imports(
     Ok(())
 }
 
+/// Per-phase wall time of the transforms on this thread, for benchmarks.
+#[doc(hidden)]
+pub mod phase_timing {
+    use std::cell::Cell;
+    pub const PARSE: usize = 0;
+    pub const BIND: usize = 1;
+    pub const CORE: usize = 2;
+    pub const EMIT: usize = 3;
+    thread_local! {
+        static TOTALS: Cell<[u64; 4]> = const { Cell::new([0; 4]) };
+    }
+    pub(crate) fn add(phase: usize, started: std::time::Instant) {
+        let elapsed = started.elapsed().as_nanos() as u64;
+        TOTALS.with(|totals| {
+            let mut value = totals.get();
+            value[phase] += elapsed;
+            totals.set(value);
+        });
+    }
+    /// Nanoseconds per phase (parse, bind, core, emit) since the last call.
+    pub fn take() -> [u64; 4] {
+        TOTALS.with(|totals| totals.replace([0; 4]))
+    }
+}
+
 /// What an embedding host contributes to a transform.
 #[derive(Default)]
 struct Host {
@@ -451,7 +476,9 @@ fn transform_on_stack(
     params.import_resolver = host.resolver;
     params.debug_file_namer = host.debug_file_namer;
 
+    let started = std::time::Instant::now();
     let mut parsed = parse_module_with_options(source, filename, syntax, source_type)?;
+    phase_timing::add(phase_timing::PARSE, started);
     // Parsing (including grammar errors/resource bounds) and option validation
     // are never skipped. Only a conservative no-change proof bypasses the core
     // and structural emitter; matching/unused/type-only imports stay slow.
@@ -476,11 +503,13 @@ fn transform_on_stack(
         let unresolved_mark = Mark::new();
         let top_level_mark = Mark::new();
         let is_typescript = matches!(syntax, swc_ecma_parser::Syntax::Typescript(_));
+        let started = std::time::Instant::now();
         parsed.module.visit_mut_with(&mut resolver(
             unresolved_mark,
             top_level_mark,
             is_typescript,
         ));
+        phase_timing::add(phase_timing::BIND, started);
         // The emitter compares the compiled module with the authored one; both
         // carry the same resolution marks.
         let original_module = parsed.module.clone();
@@ -504,6 +533,7 @@ fn transform_on_stack(
         let _ = stylex_macros::stylex_error::take_panic_plain();
         let _ = stylex_macros::stylex_error::take_panic_message();
         let _ = stylex_macros::stylex_error::take_panic_declaration();
+        let started = std::time::Instant::now();
         let (compiled, core_warnings) = warnings::collect(|| {
             let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -518,6 +548,7 @@ fn transform_on_stack(
                     .collect::<Vec<_>>()
             }))
         });
+        phase_timing::add(phase_timing::CORE, started);
         let metadata_stylex = match compiled {
             Ok(metadata) => metadata,
             Err(panic) => return Err(core_error(&panic, &original_module)),
@@ -527,7 +558,9 @@ fn transform_on_stack(
             rewrite_alias_imports(&mut parsed.module, filename, rewriter)?;
         }
 
+        let started = std::time::Instant::now();
         let emitted = emit_module_with_origins(&parsed, &original_module)?;
+        phase_timing::add(phase_timing::EMIT, started);
         // A map from an earlier transform of this file composes with ours, so
         // the result maps to the original source.
         let emitted = render::compose_input_source_map(

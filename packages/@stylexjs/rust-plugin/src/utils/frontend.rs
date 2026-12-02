@@ -13,8 +13,8 @@ use swc_core::common::{comments::SingleThreadedComments, SourceFile, Spanned};
 use swc_core::ecma::ast::Module;
 use swc_ecma_parser::Syntax;
 
-use super::parser::parser_limits::{self, Parsed};
-use super::parser::parser_modes::SourceType;
+use crate::utils::parser::parser_limits::{self, Parsed};
+use crate::utils::parser::parser_modes::SourceType;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FrontEnd {

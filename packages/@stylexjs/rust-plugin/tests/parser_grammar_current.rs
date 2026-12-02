@@ -3,8 +3,10 @@
 pub(crate) mod diagnostics;
 #[path = "../src/utils/parser.rs"]
 pub(crate) mod parser;
+#[path = "../src/utils/frontend.rs"]
+pub(crate) mod frontend;
 mod utils {
-    pub(crate) use crate::diagnostics;
+    pub(crate) use crate::{diagnostics, frontend, parser};
 }
 
 use parser::parser_modes::ParseOptions;

@@ -90,6 +90,36 @@ function babelTransformError(e, label) {
 const MAX_NESTED_TRANSFORMS = 64;
 let depth = 0;
 
+// Parity runs: STYLEX_CAPTURE_CALLS=<file> appends every call and its result,
+// so runs through different front ends can be compared byte for byte.
+let captureSeq = 0;
+function capture(source, filename, output, error) {
+  const file = process.env.STYLEX_CAPTURE_CALLS;
+  if (!file) return;
+  let result = null;
+  if (output != null) {
+    result = {};
+    for (const key of Object.keys(output)) {
+      const value = output[key];
+      result[key] = typeof value === 'function' ? '[function]' : value;
+    }
+  }
+  let line;
+  try {
+    line = JSON.stringify({
+      seq: captureSeq++,
+      test: globalThis.expect?.getState?.().currentTestName ?? null,
+      filename,
+      source,
+      result,
+      error: error == null ? null : String(error && error.message),
+    });
+  } catch (e) {
+    line = JSON.stringify({ seq: captureSeq - 1, filename, unserializable: String(e) });
+  }
+  require('node:fs').appendFileSync(file, line + '\n');
+}
+
 function transformSync(source, options = {}) {
   if (typeof source !== 'string') {
     throw new TypeError('StyleX transformSync expects JavaScript source text');
@@ -147,7 +177,9 @@ function transformSync(source, options = {}) {
       host.options,
       host.invoke,
     );
+    capture(source, filename, output, null);
   } catch (cause) {
+    capture(source, filename, null, cause);
     // A user callback threw: propagate its exception, as Babel does.
     if (host.state.hasThrown) throw userThrow(host);
     if (require('./host').stackOverflow(cause)) {
