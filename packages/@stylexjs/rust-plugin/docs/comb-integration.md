@@ -5,13 +5,16 @@
 `c605c112`). With it, comb compiles StyleX modules with this compiler
 (`stylex_swc_plugin::transform_source_with_resolver`) on the oxc front end instead of
 `oj_stylex`. `oj_stylex` stays the default, and its `assemble` still writes the stylesheet.
+A second feature, `stylex-rust-oxc`, does the same with this compiler's oxc-only build
+(`default-features = false, features = ["frontend-oxc"]`), which links no SWC parser,
+resolver, codegen or transforms.
 
 ## What maps
 
 - Options. The plugin's babel-plugin options (with `@stylexjs/unplugin`'s defaults, paths
   joined to the app root, `dev` from the build) go to this compiler as they are, plus
   `sourceMaps` and `__frontEnd`. `__frontEnd` is `oxc` unless the plugin's compiler options set
-  it (`"swc"` while the oxc lowering is incomplete). The plugin takes it out of the options
+  it to `"swc"` (refused in the oxc-only build). The plugin takes it out of the options
   `oj_stylex` sees, since `oj_stylex` refuses unknown options.
 - Module resolution. comb compiles in a virtual namespace (`/r0/…/r31/<module id>`) and reads
   files through an `FsProvider`. The feature implements `ImportResolver` with `oj_stylex`'s
@@ -33,6 +36,8 @@ What does not map:
   them on this path.
 - The compile is not cached per module beyond what comb caches.
 - `oj_stylex` stays linked: the stylesheet, resolution and the default compiler use it.
+- In the oxc-only build, files the oxc front end hands to the SWC parser (Flow syntax, raw
+  brackets in JSX text) fail to compile.
 
 This needs `transform_source_with_resolver` and the exported `ImportResolver` (commit
 "take an import resolver without a host environment").
@@ -43,14 +48,21 @@ The patch depends on this package by path (`/tmp/work/stylex/...` in the patch: 
 your checkout). comb's git dependencies must be reachable, or redirected with `[patch]`.
 
 ```sh
-cargo build --release -p comb_cli                        # oj_stylex
-cargo build --release -p comb_cli --features stylex-rust # this compiler
+cargo build --release -p comb_cli                            # oj_stylex
+cargo build --release -p comb_cli --features stylex-rust     # this compiler, both front ends
+cargo build --release -p comb_cli --features stylex-rust-oxc # this compiler, oxc only
 ```
 
-On Linux x86_64 (Rust 1.99.1, comb's release profile) the `comb` binary grows from
-57.5 MB to 78.3 MB stripped (77.2 MB to 105.2 MB unstripped), +36%, with the oxc front end as
-the default. The new crates are
-SWC's AST, parser, codegen and transforms, this compiler's core and ICU collation.
+On Linux x86_64 (Rust 1.99.1, comb's release profile), stripped:
+
+| Build | `comb` |
+|---|---|
+| `oj_stylex` only | 57.5 MB |
+| `stylex-rust` (both front ends) | 77.8 MB (+35%) |
+| `stylex-rust-oxc` (oxc only) | 72.7 MB (+26%) |
+
+The oxc-only build saves 5.1 MB in comb. What it still adds is this compiler's core, the SWC
+AST, visitors and utilities it uses as its IR, and ICU collation.
 
 ## Parity
 
@@ -60,7 +72,9 @@ the plugin's `Compiler::compile` with `oj_stylex` and with this compiler on each
 `assemble` writes from each compiler's rules. It also reprints both outputs with
 `oxc_codegen` (no comments, no redundant parentheses) to separate layout from content. With
 `--time <passes>` it times each compiler single-threaded and breaks this compiler's time down
-by `phase_timing` (parse and lowering, binding, core, emit).
+by `phase_timing` (parse and lowering, binding, core, emit). Built with `stylex-rust-oxc`,
+it skips the `swc` compiler; `<out>/oxc-outputs.jsonl` holds the oxc front end's outputs, so
+the two builds can be compared file for file.
 
 ```sh
 cargo run --release -p comb_plugin_stylex --features stylex-rust --example stylex_parity -- \
@@ -73,4 +87,6 @@ the rules and the stylesheet matched for every module both compilers compiled; m
 differences are layout (this compiler keeps authored text, `oj_stylex` reprints the module);
 this compiler wraps replaced arrows in parentheses; and the source-preserving emitter refuses
 a few edits (comments between JSX attributes next to a rewritten `sx` prop). The two front
-ends of this compiler gave byte-identical code, rules and source maps.
+ends of this compiler gave byte-identical code, rules and source maps, and the oxc front end
+gave byte-identical outputs in the default and the oxc-only build. Single-threaded compile
+time is the same on both front ends and in both builds within measurement noise.

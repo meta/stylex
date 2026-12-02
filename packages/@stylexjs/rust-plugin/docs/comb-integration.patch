@@ -1,49 +1,57 @@
 diff --git a/packages/comb/crates/comb_cli/Cargo.toml b/packages/comb/crates/comb_cli/Cargo.toml
-index a296907..8ca8e9a 100644
+index a296907..7d76966 100644
 --- a/packages/comb/crates/comb_cli/Cargo.toml
 +++ b/packages/comb/crates/comb_cli/Cargo.toml
-@@ -27,6 +27,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
+@@ -27,6 +27,10 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
  [features]
  # jemalloc as the global allocator (Linux only; a no-op elsewhere).
  jemalloc = ["dep:tikv-jemallocator"]
 +# StyleX compiled by the StyleX Rust compiler (comb_distribution `stylex-rust`).
 +stylex-rust = ["comb_distribution/stylex-rust"]
++# The same with the compiler's oxc-only build (comb_distribution `stylex-rust-oxc`).
++stylex-rust-oxc = ["comb_distribution/stylex-rust-oxc"]
  
  [target.'cfg(unix)'.dependencies]
  libc = "0.2"
 diff --git a/packages/comb/crates/comb_distribution/Cargo.toml b/packages/comb/crates/comb_distribution/Cargo.toml
-index 2e1f75b..f5083f0 100644
+index 2e1f75b..6954e06 100644
 --- a/packages/comb/crates/comb_distribution/Cargo.toml
 +++ b/packages/comb/crates/comb_distribution/Cargo.toml
-@@ -31,6 +31,8 @@ rsc-esm = ["dep:comb_rsc_esm"]
+@@ -31,6 +31,10 @@ rsc-esm = ["dep:comb_rsc_esm"]
  rsc-vite = ["dep:comb_plugin_rsc_vite"]
  # StyleX: `@stylexjs/babel-plugin`'s compiler and stylesheet.
  stylex = ["dep:comb_plugin_stylex"]
 +# StyleX compiled by the StyleX Rust compiler instead of oj_stylex (comb_plugin_stylex `stylex-rust`).
 +stylex-rust = ["stylex", "comb_plugin_stylex/stylex-rust"]
++# The same with the compiler's oxc-only build (comb_plugin_stylex `stylex-rust-oxc`).
++stylex-rust-oxc = ["stylex", "comb_plugin_stylex/stylex-rust-oxc"]
  
  [dev-dependencies]
  comb_plan = { path = "../comb_plan" }
 diff --git a/packages/comb/crates/comb_plugin_stylex/Cargo.toml b/packages/comb/crates/comb_plugin_stylex/Cargo.toml
-index 958cfd3..25a4cfd 100644
+index 958cfd3..924cef2 100644
 --- a/packages/comb/crates/comb_plugin_stylex/Cargo.toml
 +++ b/packages/comb/crates/comb_plugin_stylex/Cargo.toml
-@@ -25,6 +25,14 @@ regex = "1"
+@@ -25,6 +25,18 @@ regex = "1"
  serde = { version = "1", features = ["derive"] }
  serde_json = "1"
  tokio = { version = "1", features = ["fs"] }
 +# The StyleX Rust compiler (facebook/stylex `packages/@stylexjs/rust-plugin`), for the
 +# `stylex-rust` feature. LOCAL ONLY: a path on this machine until it is published.
-+stylex_rust_compiler = { path = "/tmp/work/stylex/packages/@stylexjs/rust-plugin", optional = true }
++stylex_rust_compiler = { path = "/tmp/work/stylex/packages/@stylexjs/rust-plugin", optional = true, default-features = false, features = ["frontend-oxc"] }
 +
 +[features]
 +# Compile modules with the StyleX Rust compiler on its oxc front end instead of `oj_stylex`
-+# (`src/rust.rs`). The stylesheet is still `oj_stylex`'s.
-+stylex-rust = ["dep:stylex_rust_compiler"]
++# (`src/rust.rs`). The stylesheet is still `oj_stylex`'s. Its default build: both front ends, so
++# `__frontEnd: "swc"` works and Flow and raw-JSX-text files fall back to the SWC parser.
++stylex-rust = ["stylex-rust-oxc", "stylex_rust_compiler/frontend-swc"]
++# The same with the compiler's oxc-only build: it links no SWC parser, resolver, codegen or
++# transforms. Files the oxc front end hands to SWC (Flow, raw brackets in JSX text) fail.
++stylex-rust-oxc = ["dep:stylex_rust_compiler"]
  
  # `../clippy.toml` lists ambient access; it is denied only in cached code (`comb_plan/tests/purity.rs`).
  [lints.clippy]
-@@ -35,5 +43,9 @@ disallowed_methods = "allow"
+@@ -35,5 +47,9 @@ disallowed_methods = "allow"
  comb_dev = { path = "../comb_dev" }
  comb_substrate = { path = "../comb_substrate" }
  http-body-util = "0.1"
@@ -53,13 +61,13 @@ index 958cfd3..25a4cfd 100644
 +
 +[[example]]
 +name = "stylex_parity"
-+required-features = ["stylex-rust"]
++required-features = ["stylex-rust-oxc"]
 diff --git a/packages/comb/crates/comb_plugin_stylex/examples/stylex_parity.rs b/packages/comb/crates/comb_plugin_stylex/examples/stylex_parity.rs
 new file mode 100644
-index 0000000..9c0f716
+index 0000000..e65152f
 --- /dev/null
 +++ b/packages/comb/crates/comb_plugin_stylex/examples/stylex_parity.rs
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,439 @@
 +//! Compares the plugin's compilers (the `stylex-rust` feature): compiles every listed module of
 +//! an app with `oj_stylex`, with the StyleX Rust compiler on its SWC front end and on its oxc
 +//! front end, through [`Compiler::compile`] as the module transform calls it, and compares the
@@ -75,7 +83,8 @@ index 0000000..9c0f716
 +//!
 +//! Writes, per pair compared (`oj-swc`, `oj-oxc`, `swc-oxc`), `<out>/<pair>.jsonl` (the files
 +//! whose outputs still differ once both are reprinted by `oxc_codegen` without comments or
-+//! redundant parentheses), `<out>/errors.jsonl`, and a sheet per compiler
++//! redundant parentheses), `<out>/errors.jsonl`, `<out>/oxc-outputs.jsonl` (the oxc front
++//! end's code, map, rules or error per file, to compare builds), and a sheet per compiler
 +//! (`<out>/<compiler>.css`). With `--time`, it then compiles every module single-threaded,
 +//! `passes` times per compiler after one warm-up pass, and breaks the Rust compiler's time down
 +//! by `stylex_swc_plugin::phase_timing`.
@@ -116,6 +125,9 @@ index 0000000..9c0f716
 +fn fs() -> &'static dyn FsProvider {
 +    FS.get_or_init(|| Box::new(StdFs)).as_ref()
 +}
++
++/// Whether the compiler's SWC front end is built (`stylex-rust`, not only `stylex-rust-oxc`).
++const HAS_SWC: bool = cfg!(feature = "stylex-rust");
 +
 +fn run(compiler: &Compiler, file: &Path, root: &str, code: &str) -> Outcome {
 +    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -254,7 +266,8 @@ index 0000000..9c0f716
 +    oj.use_rust_compiler(false);
 +    let with_front_end = |front_end: &str| -> anyhow::Result<Compiler> {
 +        let mut options = options.clone();
-+        options["__frontEnd"] = front_end.into();
++        // Without the SWC front end, the swc slot runs oxc too, and its results are ignored.
++        options["__frontEnd"] = if HAS_SWC { front_end } else { "oxc" }.into();
 +        let mut compiler = Compiler::new(&options)?;
 +        compiler.use_rust_compiler(true);
 +        Ok(compiler)
@@ -271,13 +284,15 @@ index 0000000..9c0f716
 +        .collect();
 +
 +    // `--time-only <compiler>`: no comparison, only that compiler's timing (for profiling).
++    let timed: Vec<usize> = if HAS_SWC { vec![0, 1, 2] } else { vec![0, 2] };
 +    if let Some(name) = arg(&args, "--time-only") {
 +        let i = NAMES
 +            .iter()
 +            .position(|n| *n == name)
 +            .expect("oj, swc or oxc");
 +        time(
-+            &compilers[i..=i],
++            &[&compilers[i]],
++            &[NAMES[i]],
 +            &files,
 +            &sources,
 +            &root,
@@ -302,7 +317,11 @@ index 0000000..9c0f716
 +                        let path = Path::new(&root).join(rel);
 +                        let results: Vec<Outcome> = compilers
 +                            .iter()
-+                            .map(|c| run(c, &path, &root, &sources[i]))
++                            .enumerate()
++                            .map(|(k, c)| match k == 1 && !HAS_SWC {
++                                true => Err("the SWC front end is not built".to_owned()),
++                                false => run(c, &path, &root, &sources[i]),
++                            })
 +                            .collect();
 +                        outcomes.lock().unwrap().push((rel.clone(), results));
 +                    }
@@ -354,6 +373,23 @@ index 0000000..9c0f716
 +        }
 +    }
 +    std::fs::write(out.join("errors.jsonl"), error_lines)?;
++    // The oxc front end's outputs, to compare builds (the default and the oxc-only build).
++    let mut oxc_lines = String::new();
++    for (file, results) in &outcomes {
++        let line = match &results[2] {
++            Ok(Some(c)) => json!({
++                "file": file,
++                "code": c.code,
++                "map": c.map,
++                "rules": c.rules.iter().map(StylexRule::to_metadata_tuple).collect::<Vec<_>>(),
++            }),
++            Ok(None) => json!({"file": file, "unchanged": true}),
++            Err(e) => json!({"file": file, "error": e}),
++        };
++        oxc_lines.push_str(&line.to_string());
++        oxc_lines.push('\n');
++    }
++    std::fs::write(out.join("oxc-outputs.jsonl"), oxc_lines)?;
 +    let config = AssembleConfig::from_json(&json!({ "useLayers": layers }))
 +        .map_err(|e| anyhow::anyhow!("useCSSLayers: {e}"))?;
 +    let mut sheets = Vec::new();
@@ -366,6 +402,9 @@ index 0000000..9c0f716
 +    }
 +
 +    println!("files {}", outcomes.len());
++    if !HAS_SWC {
++        println!("oxc-only build: the swc rows are empty");
++    }
 +    for i in 0..3 {
 +        println!(
 +            "{}: errors {}, failed in it alone {}, rules {}, sheet {} bytes",
@@ -397,13 +436,22 @@ index 0000000..9c0f716
 +    }
 +
 +    if let Some(passes) = passes {
-+        time(&compilers, &files, &sources, &root, passes);
++        let chosen: Vec<&Compiler> = timed.iter().map(|i| &compilers[*i]).collect();
++        let names: Vec<&str> = timed.iter().map(|i| NAMES[*i]).collect();
++        time(&chosen, &names, &files, &sources, &root, passes);
 +    }
 +    Ok(())
 +}
 +
 +/// Single-threaded compile time per compiler: one warm-up pass, then `passes` timed passes.
-+fn time(compilers: &[Compiler], files: &[String], sources: &[String], root: &str, passes: usize) {
++fn time(
++    compilers: &[&Compiler],
++    names: &[&str],
++    files: &[String],
++    sources: &[String],
++    root: &str,
++    passes: usize,
++) {
 +    std::thread::Builder::new()
 +        .stack_size(256 * 1024 * 1024)
 +        .spawn_scoped_free(|| {
@@ -423,7 +471,7 @@ index 0000000..9c0f716
 +                let wall = start.elapsed().as_secs_f64() / passes as f64;
 +                let phases = stylex_swc_plugin::phase_timing::take();
 +                let ms = |ns: u64| ns as f64 / 1e6 / passes as f64;
-+                let name = if compilers.len() == 1 { "" } else { NAMES[i] };
++                let name = names[i];
 +                if total_is_zero(&phases) {
 +                    println!("time {name}: {:.0} ms per pass", wall * 1000.0);
 +                } else {
@@ -460,10 +508,10 @@ index 0000000..9c0f716
 +    }
 +}
 diff --git a/packages/comb/crates/comb_plugin_stylex/src/compile.rs b/packages/comb/crates/comb_plugin_stylex/src/compile.rs
-index 563c100..a0de339 100644
+index 563c100..31cd0ca 100644
 --- a/packages/comb/crates/comb_plugin_stylex/src/compile.rs
 +++ b/packages/comb/crates/comb_plugin_stylex/src/compile.rs
-@@ -37,10 +37,25 @@ pub struct Compiler {
+@@ -37,10 +37,32 @@ pub struct Compiler {
      /// `unstable_moduleResolution.themeFileExtension`, `.stylex` by default.
      theme_extension: String,
      gates: Vec<Regex>,
@@ -471,16 +519,23 @@ index 563c100..a0de339 100644
 -    resolved: Mutex<BTreeMap<(String, bool), Arc<ResolvedOptions>>>,
 +    /// Resolved options by app root and `dev`, with the JSON they were read from.
 +    resolved: Mutex<BTreeMap<(String, bool), Resolved>>,
-+    /// Compile with the StyleX Rust compiler (the `stylex-rust` feature) rather than
++    /// Compile with the StyleX Rust compiler (the `stylex-rust` or `stylex-rust-oxc` feature) rather than
 +    /// `oj_stylex`: on whenever the feature is built.
-+    #[cfg_attr(not(feature = "stylex-rust"), allow(dead_code))]
++    #[cfg_attr(not(feature = "stylex-rust-oxc"), allow(dead_code))]
 +    rust: bool,
 +    /// The Rust compiler's front end: the options' `__frontEnd`, else `oxc`. Taken out of the
 +    /// options, which `oj_stylex` refuses with it.
-+    #[cfg_attr(not(feature = "stylex-rust"), allow(dead_code))]
++    #[cfg_attr(not(feature = "stylex-rust-oxc"), allow(dead_code))]
 +    front_end: String,
  }
  
++/// Built with the StyleX Rust compiler's oxc-only build (`stylex-rust-oxc` without
++/// `stylex-rust`): only the oxc front end exists.
++const ONLY_OXC: bool = cfg!(all(
++    feature = "stylex-rust-oxc",
++    not(feature = "stylex-rust")
++));
++
 +/// An app's options: as `oj_stylex` reads them, and as the JSON they came from (paths
 +/// joined to the app root, `dev` set), which the `stylex-rust` compiler reads.
 +type Resolved = (
@@ -491,23 +546,32 @@ index 563c100..a0de339 100644
  /// The option keys that hold paths: relative to the app root, as a portable config writes
  /// them.
  const PATH_OPTIONS: &str = "`unstable_moduleResolution.rootDir` and `aliases`";
-@@ -66,6 +81,11 @@ impl Compiler {
+@@ -66,6 +88,20 @@ impl Compiler {
          for key in IGNORED_OPTIONS {
              options.remove(key);
          }
 +        let front_end = match options.remove("__frontEnd") {
 +            None => "oxc".to_owned(),
-+            Some(serde_json::Value::String(name)) if name == "oxc" || name == "swc" => name,
++            Some(serde_json::Value::String(name))
++                if name == "oxc" || (name == "swc" && !ONLY_OXC) =>
++            {
++                name
++            }
++            Some(other) if ONLY_OXC => {
++                anyhow::bail!(
++                    "__frontEnd must be \"oxc\" in this build (stylex-rust-oxc), not {other}"
++                )
++            }
 +            Some(other) => anyhow::bail!("__frontEnd must be \"oxc\" or \"swc\", not {other}"),
 +        };
          let defaults = [
              ("importSources", serde_json::json!(BUILT_IN_IMPORT_SOURCES)),
              ("treeshakeCompensation", serde_json::json!(true)),
-@@ -111,12 +131,21 @@ impl Compiler {
+@@ -111,12 +147,21 @@ impl Compiler {
              theme_extension,
              gates,
              resolved: Mutex::default(),
-+            rust: cfg!(feature = "stylex-rust"),
++            rust: cfg!(feature = "stylex-rust-oxc"),
 +            front_end,
          };
          // Bad options fail when the plugin is built, not at the first module.
@@ -515,9 +579,9 @@ index 563c100..a0de339 100644
          Ok(compiler)
      }
  
-+    /// With the `stylex-rust` feature, choose the compiler: the StyleX Rust compiler (the
++    /// With the `stylex-rust` or `stylex-rust-oxc` feature, choose the compiler: the StyleX Rust compiler (the
 +    /// feature's default) or `oj_stylex`, for comparing the two.
-+    #[cfg(feature = "stylex-rust")]
++    #[cfg(feature = "stylex-rust-oxc")]
 +    pub fn use_rust_compiler(&mut self, rust: bool) {
 +        self.rust = rust;
 +    }
@@ -525,7 +589,7 @@ index 563c100..a0de339 100644
      /// The import sources a module must import to be compiled: the built-in ones, then the
      /// configured ones.
      pub fn import_sources(&self) -> &[String] {
-@@ -139,15 +168,15 @@ impl Compiler {
+@@ -139,15 +184,15 @@ impl Compiler {
  
      /// The options for an app at `root` (a directory in the compiler's namespace): paths
      /// resolved against it.
@@ -544,7 +608,7 @@ index 563c100..a0de339 100644
          }
          let mut options = self.options.clone();
          options.entry("dev".to_owned()).or_insert(dev.into());
-@@ -183,14 +212,18 @@ impl Compiler {
+@@ -183,14 +228,18 @@ impl Compiler {
                  }
              }
          }
@@ -566,13 +630,13 @@ index 563c100..a0de339 100644
          Ok(resolved)
      }
  
-@@ -206,7 +239,12 @@ impl Compiler {
+@@ -206,7 +255,12 @@ impl Compiler {
          map: bool,
          fs: &dyn FsProvider,
      ) -> anyhow::Result<Option<Compiled>> {
 -        let options = self.resolve(root, dev)?;
 +        let (options, json) = self.resolve(root, dev)?;
-+        #[cfg(feature = "stylex-rust")]
++        #[cfg(feature = "stylex-rust-oxc")]
 +        if self.rust {
 +            return crate::rust::compile(file, &json, &options, code, map, fs, &self.front_end);
 +        }
@@ -581,40 +645,44 @@ index 563c100..a0de339 100644
              filename: file,
              source_text: code,
 diff --git a/packages/comb/crates/comb_plugin_stylex/src/lib.rs b/packages/comb/crates/comb_plugin_stylex/src/lib.rs
-index 2d95937..17758c7 100644
+index 2d95937..e41e202 100644
 --- a/packages/comb/crates/comb_plugin_stylex/src/lib.rs
 +++ b/packages/comb/crates/comb_plugin_stylex/src/lib.rs
-@@ -22,6 +22,9 @@
+@@ -22,6 +22,10 @@
  //! - `keepClasses`: classes whose rules that prune always keeps, such as a name the code
  //!   assembles at runtime, which no output spells.
  //!
 +//! With the `stylex-rust` cargo feature, modules compile with the StyleX Rust compiler
 +//! (facebook/stylex `packages/@stylexjs/rust-plugin`) on its oxc front end instead; see `rust`.
++//! `stylex-rust-oxc` does the same with the compiler's oxc-only build.
 +//!
  //! See `packages/comb/docs/stylex.md`.
  
  #![deny(clippy::disallowed_methods)]
-@@ -43,6 +46,8 @@ mod elide;
+@@ -43,6 +47,8 @@ mod elide;
  mod fs;
  pub mod markers;
  mod prune;
-+#[cfg(feature = "stylex-rust")]
++#[cfg(feature = "stylex-rust-oxc")]
 +mod rust;
  mod sheet;
  mod transform;
  
 diff --git a/packages/comb/crates/comb_plugin_stylex/src/rust.rs b/packages/comb/crates/comb_plugin_stylex/src/rust.rs
 new file mode 100644
-index 0000000..4ed9020
+index 0000000..34ff790
 --- /dev/null
 +++ b/packages/comb/crates/comb_plugin_stylex/src/rust.rs
-@@ -0,0 +1,182 @@
-+//! The `stylex-rust` feature: modules compile with the StyleX Rust compiler (facebook/stylex
+@@ -0,0 +1,185 @@
++//! The `stylex-rust` and `stylex-rust-oxc` features: modules compile with the StyleX Rust compiler (facebook/stylex
 +//! `packages/@stylexjs/rust-plugin`, `stylex_swc_plugin`) on its oxc front end, instead of
 +//! `oj_stylex`. Everything around the compile stays the same: the gate, the options and their
 +//! defaults, the virtual file system, the rules' shape and the stylesheet (`oj_stylex`'s
 +//! `assemble`).
 +//!
++//! - Builds: `stylex-rust` links the compiler's default build (both front ends);
++//!   `stylex-rust-oxc` its oxc-only build, where files the oxc front end hands to SWC (Flow,
++//!   raw brackets in JSX text) fail and `__frontEnd: "swc"` is refused.
 +//! - Options: the babel-plugin options the plugin built for `oj_stylex` (defaults added, paths
 +//!   joined to the app root, `dev` from the build), plus `sourceMaps` and `__frontEnd`: `"oxc"`
 +//!   unless the compiler options set it (`"swc"` while the oxc lowering is incomplete). Both
