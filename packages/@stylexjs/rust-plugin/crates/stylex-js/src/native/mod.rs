@@ -326,6 +326,18 @@ pub fn refuse_resource<T>() -> Option<T> {
 pub fn charge_work(n: usize) -> Option<()> {
   ACTIVE.with(|s| s.borrow().as_ref().map_or(Some(()), |b| b.spend(n)))
 }
+/// The work the current budget has left, `None` outside an evaluation. Reads only.
+pub fn work_remaining() -> Option<usize> {
+  ACTIVE.with(|s| s.borrow().as_ref().map(|b| b.fuel.get()))
+}
+/// Whether [`charge_work`] of `n` would succeed now. Reads the budget and changes nothing.
+pub fn can_charge_work(n: usize) -> bool {
+  ACTIVE.with(|s| {
+    s.borrow()
+      .as_ref()
+      .is_none_or(|b| !b.exhausted.get() && b.fuel.get() >= n)
+  })
+}
 pub fn charge_output(n: usize) -> Option<()> {
   ACTIVE.with(|s| s.borrow().as_ref().map_or(Some(()), |b| b.allocate(n)))
 }

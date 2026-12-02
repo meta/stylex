@@ -100,7 +100,9 @@ pub(in super::super) fn evaluate<'a>(
   let b = state.builder();
   let refusal_path = path;
   let mut props = Vec::with_capacity(obj_path.properties.len());
-  let mut typed_entries = IndexMap::default();
+  // Every entry in order; read back only when the object turns out typed, a later write of a
+  // key winning as it does in a map.
+  let mut typed_entries: Vec<(String, EvaluateResultValue<'a>)> = Vec::new();
   let mut typed = false;
   let mut null_prototype = false;
   let mut custom_prototype = false;
@@ -135,7 +137,7 @@ pub(in super::super) fn evaluate<'a>(
             }
             let mut added = Vec::with_capacity(entries.len());
             for (key, value) in entries {
-              typed_entries.insert(key.clone(), value);
+              typed_entries.push((key.clone(), value));
               added.push(create_ident_key_value_prop(&b, &key, undefined_expr(&b)));
             }
             props = assign_props(props, added);
@@ -170,7 +172,7 @@ pub(in super::super) fn evaluate<'a>(
           Prop::KeyValue(_) | Prop::Shorthand(_) => {
             let path_key_value: &ObjectProperty<'a> = prop;
             let key = match prop_name(path_key_value) {
-              PropName::Ident(ident) => ident.name.to_string(),
+              PropName::Ident(ident) => ident.name.as_str().to_owned(),
 
               PropName::Str(strng) => match strng.value.as_str() {
                 Some(text) => text.to_string(),
@@ -261,7 +263,7 @@ pub(in super::super) fn evaluate<'a>(
               typed = true;
               continue;
             }
-            typed_entries.insert(key.clone(), value.clone());
+            typed_entries.push((key.clone(), value.clone()));
             if matches!(
               value,
               EvaluateResultValue::Callback(_)
@@ -323,6 +325,8 @@ pub(in super::super) fn evaluate<'a>(
 
   let props = order_own_keys(remove_duplicates(props));
   if typed {
+    let mut typed_entries: IndexMap<String, EvaluateResultValue<'a>> =
+      typed_entries.into_iter().collect();
     let mut entries = IndexMap::default();
     for prop in &props {
       if let Some(kv) = as_key_value(prop) {
