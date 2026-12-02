@@ -224,3 +224,33 @@ fn long_binary_chains() {
     .join()
     .unwrap();
 }
+
+#[test]
+fn member_names_with_lone_surrogate_markers() {
+  // Names SWC's lexer read from `\uD800` escapes carry a `\` + NUL marker;
+  // the printer writes the escape back, in raised and emitted code alike.
+  let object = || parse_expr("a");
+  let member = |prop: MemberProp| {
+    Expr::Member(MemberExpr {
+      span: DUMMY_SP,
+      obj: object(),
+      prop,
+    })
+  };
+  let name = "x\\\0ud800";
+  let holes = [
+    member(MemberProp::Ident(IdentName::new(
+      Atom::from(name),
+      DUMMY_SP,
+    ))),
+    member(MemberProp::PrivateName(PrivateName {
+      span: DUMMY_SP,
+      name: Atom::from(name),
+    })),
+  ];
+  for hole in holes {
+    for template in TEMPLATES {
+      check(template, vec![hole.clone()]);
+    }
+  }
+}

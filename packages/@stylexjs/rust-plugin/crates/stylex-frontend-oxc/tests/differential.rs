@@ -809,3 +809,140 @@ fn odds_and_ends() {
     same_ts(src);
   }
 }
+
+#[test]
+fn comments_after_words() {
+  // SWC's lexer makes the reserved words keyword tokens, which take no
+  // trailing block comment, also as property names, as private names and
+  // when spelled with escapes after the first letter. Every other word,
+  // `module` and the contextual keywords included, is an identifier token.
+  let words = [
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "import",
+    "in",
+    "instanceof",
+    "let",
+    "new",
+    "null",
+    "return",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
+    "module",
+    "async",
+    "of",
+    "get",
+    "set",
+    "static",
+    "type",
+    "as",
+    "from",
+    "declare",
+    "abstract",
+    "namespace",
+    "intrinsic",
+    "target",
+    "meta",
+    "constructor",
+    "accessor",
+    "satisfies",
+    "global",
+    "require",
+    "abc",
+    "aw\\u0061it",
+    "\\u0061wait",
+    "modul\\u0065",
+  ];
+  let templates = [
+    ("obj.W /* c */ + 1;", Dialect::JavaScript),
+    ("obj.W // c\n+ 1;", Dialect::JavaScript),
+    ("obj.W /* c */;", Dialect::JavaScript),
+    ("x = a?.W /* c */ + 1;", Dialect::JavaScript),
+    ("x = { W /* c */ : 1 };", Dialect::JavaScript),
+    ("class A { W /* c */ () {} }", Dialect::JavaScript),
+    (
+      "class A { #W /* c */ = 1; m() { return #W /* d */ in this; } }",
+      Dialect::JavaScript,
+    ),
+    ("x = <div W /* c */ ='1' />;", Dialect::JavaScript),
+    ("x = <a.W /* c */ />;", Dialect::JavaScript),
+    ("import { W /* c */ as b } from 'x';", Dialect::JavaScript),
+    ("export { a as W /* c */ };", Dialect::JavaScript),
+    ("W /* c */ + 1;", Dialect::JavaScript),
+    ("x = W /* c */;", Dialect::JavaScript),
+    ("type T = { W /* c */ : 1 };", Dialect::TypeScript),
+    ("let a: W /* c */ = 1;", Dialect::TypeScript),
+  ];
+  for (template, dialect) in templates {
+    for word in words {
+      // Escaped words only as property and private names: JSX names take
+      // no escapes, and oxc rejects an escaped keyword as an identifier.
+      let name_position =
+        template.contains('.') || template.contains('{') || template.contains('#');
+      if word.contains('\\') && (template.contains('<') || !name_position) {
+        continue;
+      }
+      let src = template.replace('W', word);
+      if common::swc_module(&src, dialect).is_ok() {
+        same(dialect, &src);
+      }
+    }
+  }
+}
+
+#[test]
+fn jsx_attribute_line_breaks() {
+  // SWC's `read_jsx_str` keeps a CRLF in an attribute string and then reads
+  // its `\n` a second time.
+  for src in [
+    "x = <a b=\"1\r\n2\" />;",
+    "x = <a b='x\r\ny\r\n' c=\"\r\n\" />;",
+    "x = <a b=\"1\n2\r3\u{2028}4\" />;",
+    "x = <a b=\"&amp;\r\n&lt;\" />;",
+    "x = <a>\r\n  text\r\n</a>;",
+  ] {
+    same_js(src);
+  }
+}
+
+#[test]
+fn intrinsic_keyword_type() {
+  // SWC reads `intrinsic` as the keyword type wherever a type starts, unless
+  // a `.` follows.
+  for src in [
+    "let a: intrinsic = 1;",
+    "type T = intrinsic;",
+    "type U<S extends string> = intrinsic;",
+    "let b: intrinsic.X;",
+    "let c: Array<intrinsic>;",
+  ] {
+    same_ts(src);
+  }
+}

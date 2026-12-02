@@ -158,7 +158,8 @@ impl<'a> Raise<'_, 'a> {
         let object = self.expr(&m.obj, Precedence::Postfix, forbid_call)?;
         match &m.prop {
           MemberProp::Ident(i) => {
-            let name = oxc::IdentifierName::new(SPAN, self.alloc.alloc_str(&i.sym), ast);
+            // `handle_invalid_unicodes`, as `Emitter::ident_like` does.
+            let name = oxc::IdentifierName::new(SPAN, self.alloc.alloc_str(&unmark(&i.sym)), ast);
             oxc::Expression::new_static_member_expression(SPAN, object, name, false, ast)
           },
           MemberProp::Computed(c) => {
@@ -166,7 +167,8 @@ impl<'a> Raise<'_, 'a> {
             oxc::Expression::new_computed_member_expression(SPAN, object, property, false, ast)
           },
           MemberProp::PrivateName(p) => {
-            let field = oxc::PrivateIdentifier::new(SPAN, self.alloc.alloc_str(&p.name), ast);
+            let field =
+              oxc::PrivateIdentifier::new(SPAN, self.alloc.alloc_str(&unmark(&p.name)), ast);
             oxc::Expression::new_private_field_expression(SPAN, object, field, false, ast)
           },
           #[allow(unreachable_patterns)]
@@ -474,5 +476,15 @@ fn assign_operator(op: AssignOp) -> AssignmentOperator {
     AssignOp::NullishAssign => AssignmentOperator::LogicalNullish,
     #[allow(unreachable_patterns)]
     _ => AssignmentOperator::Assign,
+  }
+}
+
+/// A name with the lone-surrogate marker (`\\\0`) the writer cannot take
+/// replaced by `\\`, as `Emitter::ident_like` prints it.
+fn unmark(sym: &str) -> std::borrow::Cow<'_, str> {
+  if sym.contains("\\\0") {
+    std::borrow::Cow::Owned(sym.replace("\\\0", "\\"))
+  } else {
+    std::borrow::Cow::Borrowed(sym)
   }
 }

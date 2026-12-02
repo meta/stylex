@@ -185,9 +185,16 @@ impl Lowerer<'_> {
         self.jsx_string_ends.borrow_mut().insert(lit.span.end);
         let raw = self.text(lit.span);
         let inner = &raw[1..raw.len().saturating_sub(1).max(1)];
+        // SWC's `read_jsx_str` appends `\r\n` for a CRLF and then reads the
+        // `\n` again, so its value holds `\r\n\n`.
+        let inner: std::borrow::Cow<'_, str> = if inner.contains("\r\n") {
+          inner.replace("\r\n", "\r\n\n").into()
+        } else {
+          inner.into()
+        };
         ir::JSXAttrValue::Str(ir::Str {
           span: self.span(lit.span),
-          value: decode_jsx(&self.atoms, inner),
+          value: decode_jsx(&self.atoms, &inner),
           raw: Some(self.atom(raw)),
         })
       },

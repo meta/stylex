@@ -24,8 +24,10 @@ use swc_core::common::{
 };
 use swc_core::ecma::atoms::AtomStoreCell;
 
-/// SWC's reserved-word tokens (`Await` through `Module`). Comments after them
-/// never trail.
+/// The words SWC's lexer reads as reserved-word tokens (`Await` through
+/// `Yield`; it never produces its `Module` token). Comments after them never
+/// trail, also when the word is a property name, a private name (`#if`), or
+/// spelled with escapes.
 const SWC_KEYWORDS: &[&str] = &[
   "await",
   "break",
@@ -65,7 +67,6 @@ const SWC_KEYWORDS: &[&str] = &[
   "while",
   "with",
   "yield",
-  "module",
 ];
 
 const BINARY_OPERATORS: &[&str] = &[
@@ -100,13 +101,15 @@ fn classify(source: &str, token: &Token, jsx_string_ends: &FxHashSet<u32>) -> Pr
   let kind = token.kind();
   let can_have_trailing = match kind {
     Kind::Str => !jsx_string_ends.contains(&token.end()),
-    Kind::JSXText | Kind::RegExp | Kind::PrivateIdentifier => true,
+    Kind::JSXText | Kind::RegExp => true,
+    // SWC lexes `#` and then the name as a word.
+    Kind::PrivateIdentifier => !is_swc_keyword(&text[1..]),
     Kind::NoSubstitutionTemplate
     | Kind::TemplateHead
     | Kind::TemplateMiddle
     | Kind::TemplateTail => false,
     _ if kind.is_number() => true,
-    _ if kind == Kind::Ident || kind.is_any_keyword() => !SWC_KEYWORDS.contains(&text),
+    _ if kind == Kind::Ident || kind.is_any_keyword() => !is_swc_keyword(text),
     _ => matches!(text, ";" | "{" | "}"),
   };
   let is_bin_op = !matches!(kind, Kind::Str | Kind::JSXText | Kind::RegExp)
@@ -117,6 +120,42 @@ fn classify(source: &str, token: &Token, jsx_string_ends: &FxHashSet<u32>) -> Pr
     can_have_trailing,
     is_bin_op,
   }
+}
+
+/// Whether SWC's lexer reads the word `text` (as written, escapes included)
+/// as a reserved-word token. A word that starts with a letter goes through
+/// its keyword table after `\u` escapes are decoded; one that starts with an
+/// escape is always an identifier.
+fn is_swc_keyword(text: &str) -> bool {
+  if !text.contains('\\') {
+    return SWC_KEYWORDS.contains(&text);
+  }
+  if text.starts_with('\\') {
+    return false;
+  }
+  let mut word = String::with_capacity(text.len());
+  let mut rest = text;
+  while let Some(index) = rest.find("\\u") {
+    word.push_str(&rest[..index]);
+    rest = &rest[index + 2..];
+    let (digits, len) = match rest.strip_prefix('{') {
+      Some(braced) => match braced.find('}') {
+        Some(end) => (&braced[..end], end + 2),
+        None => return false,
+      },
+      None => (rest.get(..4).unwrap_or(""), 4),
+    };
+    match u32::from_str_radix(digits, 16)
+      .ok()
+      .and_then(char::from_u32)
+    {
+      Some(c) => word.push(c),
+      None => return false,
+    }
+    rest = &rest[len.min(rest.len())..];
+  }
+  word.push_str(rest);
+  SWC_KEYWORDS.contains(&word.as_str())
 }
 
 fn has_line_break(text: &str) -> bool {

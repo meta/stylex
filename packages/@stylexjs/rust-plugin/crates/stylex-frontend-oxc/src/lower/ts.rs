@@ -356,6 +356,17 @@ impl Lowerer<'_> {
         },
         type_args: self.lower_type_args_opt(query.type_arguments.as_deref())?,
       })),
+      // SWC reads `intrinsic` not followed by `.` as the keyword type anywhere;
+      // oxc only after `type X =`.
+      T::TSTypeReference(reference)
+        if reference.type_arguments.is_none()
+          && matches!(&reference.type_name, ast::TSTypeName::IdentifierReference(id) if id.name == "intrinsic") =>
+      {
+        Box::new(ir::TsType::TsKeywordType(ir::TsKeywordType {
+          span: self.span(reference.span),
+          kind: ir::TsKeywordTypeKind::TsIntrinsicKeyword,
+        }))
+      },
       T::TSTypeReference(reference) => Box::new(ir::TsType::TsTypeRef(ir::TsTypeRef {
         span: self.span(reference.span),
         type_name: self.lower_entity_name(&reference.type_name)?,
