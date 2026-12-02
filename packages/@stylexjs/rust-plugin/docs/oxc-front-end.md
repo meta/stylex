@@ -239,8 +239,9 @@ contract (#2008 keeps type annotations in its output). `Dialect::Flow` input
 
 1. Fast path: oxc parses the original text as JavaScript with JSX. Flow
    syntax fails to parse as JavaScript, except call type arguments
-   (`f<T>(x)` reads as comparisons), which a token guard sends on. A file
-   oxc accepts has no Flow syntax and is done.
+   (`f<T>(x)` reads as comparisons) and `component` or `declare` before a
+   line break (`declare\nvar x`), which a token guard sends on. A file oxc
+   accepts has no Flow syntax and is done.
 2. Otherwise Flow's own parser (`crates/flow-parser`, vendored from
    facebook/flow) reads the file, and its Flow-only syntax is replaced with
    spaces: the result has the same byte length and every other byte,
@@ -257,23 +258,36 @@ as Flow does:
 | `enum E of string {A = 'a', B}` | `let  E=[         'a',  ]` | `TsEnumDecl`, from facts |
 | `component C(a: T, 'b' as b = 1, ...r: R) renders X {}` | `function  C(a   ,          b = 1, ...r   )           {}` | one object pattern of the props, from facts |
 | `hook useX(a) {}` | `function useX(a) {}` (4 bytes longer: offset map) | `FnDecl`, as SWC |
-| `match (x) { P => e, ... }` | `[(x), (bindings) => (e), ...]` (longer: offset map) | none in SWC |
+| `match (x) { P => e, ... }` | `[(x), (bindings) => (e), ...]` (longer: offset map) | a call of the unbound `%match` |
+| `match (x) { P => {...} }` (statement) | `{(x); {let [bindings]=0; {...}}}` (longer: offset map) | blocks |
 | `import type A`, `import {typeof B}` | keyword blanked | `type_only` set, from facts |
 | `(x: T)`, `x as T`, `x as const`, `x satisfies T` | annotation blanked | `TsAs`, `TsConstAssertion`, `TsSatisfies` |
 | annotations, `?`, type parameters and arguments, return types, `%checks`, `implements`, variance, `this` parameters | blanked | opaque types where SWC keeps one (below) |
 | `type`, `opaque type`, `interface`, `declare ...`, `export type`, `declare` fields | statement blanked | none |
 
-- A `match` case becomes an arrow whose parameters are the case's bindings
+- A `match` case's pattern becomes a destructuring pattern of its bindings
   (`{k: const v}` becomes `{k: v}`); a constant pattern becomes the default
   of an empty object pattern (`{}=Foo.A`), so its references stay
-  expressions; a guard goes into the arrow's body. Neither the SWC Flow
-  parser nor Babel's flow plugin reads `match`. Bindings inside `|`
-  alternatives and `as` or instance patterns nested in another pattern are
-  unsupported.
+  expressions. An expression case is an arrow (Flow allows no `await` or
+  `yield` there), and the IR makes the whole expression a call the core
+  cannot evaluate. A statement case is a block, so `var`, `return`, `break`,
+  `continue` and `await` keep their meaning. The emitter prints a `match`
+  only from the original text: a dynamic style that copies one is refused.
+  Neither the SWC Flow parser nor Babel's flow plugin reads `match`.
+  Bindings inside `|` alternatives and `as` or instance patterns nested in
+  another pattern are unsupported.
 - A blanked statement leaves a `;` when the next statement could otherwise
-  continue the previous one; the lowering ends the previous statement where
-  SWC ends it. Line breaks blanked in an arrow's type parameters or return
-  type become spaces (JavaScript allows none before `=>`).
+  continue the previous one (Unicode whitespace included), and so does a
+  blanked class member after a field initializer and a cast type before
+  `(`, `[` or a template on the next line. The lowering ends the previous
+  node where SWC ends it. A blanked statement before a string statement in
+  a program or function body leaves a `;` too, so the string does not
+  become a directive; the lowering drops it. Under `sourceType:
+  'unambiguous'`, a file whose only module syntax is `export type` stays a
+  module.
+- Line breaks blanked in an arrow's type parameters or return type become
+  spaces (JavaScript allows none before `=>`). A comment that needs its line
+  break there is blanked too and added back to the file's comments.
 - Facts (`FlowFacts`) carry what the JavaScript text cannot: type-only
   imports, enum members, component props, the spans SWC gives over type
   syntax (a parameter over its annotation, a declarator over a cast, an
@@ -284,20 +298,28 @@ as Flow does:
   annotation's span, so the IR needs the types SWC keeps. Where SWC keeps a
   type, the lowering puts a type reference named by the original text, over
   its span. It prints as the original text; the core only skips types.
-- Flow's parser accepts a few things SWC rejects. An annotation on a
-  `for`-`in`/`of` head gets SWC's error. `q?: T` class properties and
-  `import type * as` are accepted (Flow's own parser reads them).
+- Flow's parser and SWC disagree on a few inputs. An annotation on a
+  `for`-`in`/`of` head gets SWC's error. Flow's reading is kept for
+  `q?: T` class properties, `import type * as`, `??T` and `declare` before
+  a line break (SWC rejects them), and `hook` before a line break (SWC reads
+  a hook; Flow an identifier, or an error, which falls back to SWC). Flow
+  rejects class indexers outside `declare class`, which SWC accepts: those
+  files fall back to SWC.
 - Fallbacks: the default build hands SWC a Flow file the oxc front end
   rejects or does not support, and counts it only when SWC reads it
-  (`flow_fallbacks()`). An oxc-only build reports the error; for an
-  unsupported construct the message names the missing SWC Flow parser.
+  (`flow_fallbacks()`). Such a file is emitted and checked as with SWC. An
+  oxc-only build reports the error; for an unsupported construct the
+  message names the missing SWC Flow parser.
+- Nesting: `to_javascript` runs the pre-parse scan, runs on a stack sized
+  for its input (Flow's AST is freed recursively), and the vendored parser
+  and the rewrite stop with `TooDeep` when less than 1 MiB of stack is left.
 
 ### Flow results (measured)
 
 | Corpus | Files | IR identical (types stripped) | Binding same | Whole transform same | SWC fallbacks |
 | --- | --- | --- | --- | --- | --- |
 | react-native sample | 935 | 932 (169 with comments keyed elsewhere) | 932 | 2,796 of 2,805 (3 option sets) | 0 |
-| Babel-suite sources | 706 | 706 | 706 | 912 of 912 calls | 0 |
+| Babel-suite sources | 706 | 706 | 706 | 2,118 of 2,118, and 912 of 912 calls | 0 |
 | Flow + StyleX files synthesized from Babel-suite sources | 700 | 698 | 698 | 2,100 of 2,100 | 0 |
 
 - react-native: Flow's parser accepts all 935 files and oxc accepts all 935
@@ -365,8 +387,10 @@ accepts it. The default build hands such a file to SWC.
 Flow input runs the pre-parse scan before Flow's parser too, and the blanked
 text runs both bounds again before oxc. Deep generic, parenthesized, object
 and function types (200,000 levels) get the resource-limit error, as with
-SWC; deep `?` and `|` chains, which Flow's parser does not recurse on,
-compile.
+SWC. The scan does not count some Flow types (`??` lexes as one operator,
+`renders` is a plain word); for those, Flow's parser stops with less than
+1 MiB of stack left (`crates/flow-parser/src/depth.rs`), which gives the
+same error (4,000,000 levels checked).
 
 The same walk applies the early errors SWC's parser reports and oxc's parser
 leaves to `oxc_semantic`, which the front end does not run
