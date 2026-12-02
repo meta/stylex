@@ -45,6 +45,11 @@ The oxc front end's printer
 reproduces `swc_ecma_codegen` 33.0.0's output byte for byte, so its layout rules
 follow that crate's emitter.
 
+The oxc binder's TypeScript namespace pass
+([`crates/stylex-frontend-oxc/src/bind/namespace.rs`](./stylex-frontend-oxc/src/bind/namespace.rs))
+is a port of `swc_ecma_transforms_base` 51.0.1's `resolver/typescript.rs`, so
+the oxc front end binds namespaces as SWC's resolver does.
+
 ## Everything else
 
 Registry dependencies carry their own licence files; `Cargo.lock` records their
