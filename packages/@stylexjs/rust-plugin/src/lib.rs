@@ -15,14 +15,17 @@ pub use stylesheet::{
     process_stylex_rules, process_stylex_rules_checked, LayersConfig, ProcessStylexRulesConfig,
     RuleEntry, RuleFields, UseLayers,
 };
-#[doc(hidden)]
-pub use utils::{debug_parse, phase_timing};
+/// How an embedder answers theme imports and canonical file names
+/// (`transform_source_with_resolver`).
+pub use stylex_structures::import_resolver::ImportResolver;
 pub use utils::diagnostics::{from_error as diagnostic_from_error, Diagnostic, DiagnosticRange};
 #[doc(hidden)]
 pub use utils::transform_source_without_fast_path;
 #[cfg(feature = "node")]
 pub(crate) use utils::transform_with_host;
+#[doc(hidden)]
+pub use utils::{debug_parse, phase_timing};
 pub use utils::{
     normalize_js, process_metadata_to_css, transform_file, transform_source,
-    transform_source_with_host,
+    transform_source_with_host, transform_source_with_resolver,
 };
