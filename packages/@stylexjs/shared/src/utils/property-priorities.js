@@ -549,7 +549,7 @@ longHandLogical.add('text-transform');
 shorthandsOfLonghands.add('text-wrap');
 longHandLogical.add('text-wrap-mode');
 longHandLogical.add('text-wrap-style');
-longHandLogical.add('white-space');
+shorthandsOfLonghands.add('white-space');
 longHandLogical.add('white-space-collapse');
 // longHandLogical.add('white-space-trim');
 longHandLogical.add('word-break');
