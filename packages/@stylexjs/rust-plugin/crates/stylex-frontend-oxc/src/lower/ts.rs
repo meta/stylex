@@ -3,7 +3,6 @@
 use oxc_ast::ast::{self, TSType as T};
 use oxc_span::GetSpan;
 use swc_core::ecma::ast as ir;
-use swc_core::ecma::atoms::Atom;
 
 use super::pat::PatCtx;
 use super::{LResult, Lowerer};
@@ -435,7 +434,7 @@ impl Lowerer<'_> {
         })
       },
       ast::TSLiteral::UnaryExpression(unary) => {
-        let raw = Atom::from(self.text(unary.span));
+        let raw = self.atom(self.text(unary.span));
         match (&unary.operator, &unary.argument) {
           (
             oxc_syntax::operator::UnaryOperator::UnaryNegation,

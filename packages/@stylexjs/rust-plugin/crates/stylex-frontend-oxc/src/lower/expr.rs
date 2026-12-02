@@ -8,6 +8,7 @@ use oxc_syntax::operator::{
 use swc_core::ecma::ast as ir;
 
 use super::{LResult, Lowerer};
+use crate::ParseError;
 
 pub(crate) fn binary_op(op: BinaryOperator) -> ir::BinaryOp {
   use BinaryOperator as B;
@@ -134,6 +135,18 @@ impl Lowerer<'_> {
         span: self.span(await_expr.span),
         arg: self.lower_box_expr(&await_expr.argument)?,
       }),
+      E::BinaryExpression(bin)
+        if self.flow_guard
+          && bin.operator == BinaryOperator::GreaterThan
+          && matches!(bin.right, E::ParenthesizedExpression(_))
+          && matches!(&bin.left, E::BinaryExpression(left) if left.operator == BinaryOperator::LessThan) =>
+      {
+        return Err(ParseError {
+          message: "Flow type arguments read as comparisons in JavaScript".into(),
+          start: bin.span.start as usize,
+          end: bin.span.end as usize,
+        });
+      },
       E::BinaryExpression(bin) => ir::Expr::Bin(ir::BinExpr {
         span: self.span(bin.span),
         op: binary_op(bin.operator),

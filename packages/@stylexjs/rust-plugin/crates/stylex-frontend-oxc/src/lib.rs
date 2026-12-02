@@ -73,10 +73,14 @@ pub(crate) fn oxc_source_type(dialect: Dialect, source_type: SourceType) -> oxc_
   }
 }
 
-fn parse_options() -> oxc_parser::ParseOptions {
+/// `ident_hashes`: whether identifiers get precomputed hashes. Only the
+/// binder uses them (its scope maps hash identifiers by them); the lowering
+/// reads names as text, so a parse without binding skips the hashing.
+fn parse_options(ident_hashes: bool) -> oxc_parser::ParseOptions {
   oxc_parser::ParseOptions {
     // The SWC AST keeps `Paren` nodes; so does the IR.
     preserve_parens: true,
+    enable_ident_hashes: ident_hashes,
     ..oxc_parser::ParseOptions::default()
   }
 }
@@ -97,24 +101,48 @@ pub fn parse_module(
   source_type: SourceType,
   bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
 ) -> Result<(ir::Module, SourceType, bool), ParseError> {
+  parse_module_timed(file, comments, dialect, source_type, bind, None)
+}
+
+/// Time spent in each phase of `parse_module`, for benchmarks.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Phases {
+  pub parse: std::time::Duration,
+  pub bind: std::time::Duration,
+  pub lower: std::time::Duration,
+  pub comments: std::time::Duration,
+}
+
+/// `parse_module`, adding the time of each phase to `phases`.
+#[doc(hidden)]
+pub fn parse_module_timed(
+  file: &SourceFile,
+  comments: &SingleThreadedComments,
+  dialect: Dialect,
+  source_type: SourceType,
+  bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
+  mut phases: Option<&mut Phases>,
+) -> Result<(ir::Module, SourceType, bool), ParseError> {
+  let mut clock = phases.as_ref().map(|_| std::time::Instant::now());
+  let mut lap = |slot: fn(&mut Phases) -> &mut std::time::Duration,
+                 phases: &mut Option<&mut Phases>| {
+    if let (Some(start), Some(phases)) = (clock.as_mut(), phases.as_deref_mut()) {
+      let now = std::time::Instant::now();
+      *slot(phases) += now - *start;
+      *start = now;
+    }
+  };
   let allocator = Allocator::default();
   let source: &str = &file.src;
   let ret = oxc_parser::Parser::new(&allocator, source, oxc_source_type(dialect, source_type))
-    .with_options(parse_options())
+    .with_options(parse_options(bind.is_some()))
     .with_config(oxc_parser::config::TokensParserConfig)
     .parse();
   if let Some(error) = ret.diagnostics.first() {
     return Err(lower::parse_error(error, source.len()));
   }
-  if dialect == Dialect::Flow {
-    if let Some(span) = flow_ambiguity(&ret.program) {
-      return Err(ParseError {
-        message: "Flow type arguments read as comparisons in JavaScript".into(),
-        start: span.start as usize,
-        end: span.end as usize,
-      });
-    }
-  }
+  lap(|p| &mut p.parse, &mut phases);
   let resolved = if ret.program.source_type.is_module() {
     SourceType::Module
   } else {
@@ -126,14 +154,21 @@ pub fn parse_module(
       bind::Binder::new(&ret.program, unresolved, top_level, typescript)
     })
     .filter(|binder| !binder.needs_swc_resolver());
+  lap(|p| &mut p.bind, &mut phases);
   let mut lowerer = match &binder {
     Some(binder) => {
       lower::Lowerer::with_binder(source, file.start_pos.0, dialect, &ret.tokens, binder)
     },
     None => lower::Lowerer::new(source, file.start_pos.0, dialect, &ret.tokens),
   };
+  // Flow call type arguments (`f<T>(x)`) are valid JavaScript with another
+  // meaning (`(f < T) > (x)`), so oxc accepts them silently. The lowering
+  // refuses that shape for Flow input, so the file goes to the SWC Flow
+  // parser, which reads it as Babel's Flow parser does.
+  lowerer.flow_guard = dialect == Dialect::Flow;
   let module = lowerer.lower_program(&ret.program)?;
   let jsx_string_ends = lowerer.jsx_string_ends.take();
+  lap(|p| &mut p.lower, &mut phases);
   comments::attach(
     &comments::Input {
       source,
@@ -146,6 +181,7 @@ pub fn parse_module(
     },
     comments,
   );
+  lap(|p| &mut p.comments, &mut phases);
   Ok((module, resolved, binder.is_some()))
 }
 
@@ -172,7 +208,7 @@ pub fn parse_expr(
     &wrapped,
     oxc_source_type(dialect, SourceType::Module),
   )
-  .with_options(parse_options())
+  .with_options(parse_options(false))
   .with_config(oxc_parser::config::TokensParserConfig)
   .parse();
   if let Some(error) = ret.diagnostics.first() {
@@ -214,35 +250,6 @@ pub fn parse_expr(
     comments,
   );
   Ok(Box::new(lowered))
-}
-
-/// Flow call type arguments (`f<T>(x)`) are valid JavaScript with another
-/// meaning (`(f < T) > (x)`), so oxc accepts them silently. For Flow input,
-/// that shape is refused here so the file goes to the SWC Flow parser, which
-/// reads it as Babel's Flow parser does.
-fn flow_ambiguity(program: &oxc_ast::ast::Program<'_>) -> Option<oxc_span::Span> {
-  use oxc_ast::ast::{BinaryExpression, Expression};
-  use oxc_ast_visit::Visit;
-  use oxc_syntax::operator::BinaryOperator;
-
-  #[derive(Default)]
-  struct Finder(Option<oxc_span::Span>);
-  impl<'a> Visit<'a> for Finder {
-    fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
-      if self.0.is_none()
-        && it.operator == BinaryOperator::GreaterThan
-        && matches!(it.right, Expression::ParenthesizedExpression(_))
-        && matches!(&it.left, Expression::BinaryExpression(left) if left.operator == BinaryOperator::LessThan)
-      {
-        self.0 = Some(it.span);
-        return;
-      }
-      oxc_ast_visit::walk::walk_binary_expression(self, it);
-    }
-  }
-  let mut finder = Finder::default();
-  finder.visit_program(program);
-  finder.0
 }
 
 #[cfg(test)]

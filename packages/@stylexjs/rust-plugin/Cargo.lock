@@ -2871,6 +2871,7 @@ dependencies = [
  "serde_json",
  "stylex_swc_core",
  "swc_ecma_parser",
+ "swc_malloc",
 ]
 
 [[package]]

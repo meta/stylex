@@ -22,6 +22,11 @@ oxc_diagnostics = "=0.158.0"
 dragonbox_ecma = "0.1.12"
 rustc-hash = { workspace = true }
 swc_core = { workspace = true, features = ["common", "ecma_ast"] }
+swc_malloc = { workspace = true, optional = true }
+
+[features]
+# Run the examples with the addon's allocator (mimalloc), for benchmarks.
+bench-mimalloc = ["dep:swc_malloc"]
 
 [dev-dependencies]
 swc_core = { workspace = true, features = ["common", "ecma_ast", "ecma_ast_serde", "ecma_codegen", "ecma_visit", "ecma_transforms"] }

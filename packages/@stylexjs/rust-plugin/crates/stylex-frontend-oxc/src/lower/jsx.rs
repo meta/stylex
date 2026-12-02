@@ -3,8 +3,8 @@
 use oxc_ast::ast;
 use swc_core::ecma::ast as ir;
 use swc_core::ecma::atoms::{
-  Atom, Wtf8Atom,
-  wtf8::{CodePoint, Wtf8Buf},
+  AtomStoreCell, Wtf8Atom,
+  wtf8::{CodePoint, Wtf8, Wtf8Buf},
 };
 
 use super::{LResult, Lowerer};
@@ -46,9 +46,9 @@ fn decode_entity(input: &str) -> Option<(CodePoint, usize)> {
 }
 
 /// JSX text or attribute value with character references decoded.
-pub(crate) fn decode_jsx(text: &str) -> Wtf8Atom {
+pub(crate) fn decode_jsx(atoms: &AtomStoreCell, text: &str) -> Wtf8Atom {
   if !text.contains('&') {
-    return Wtf8Atom::from(text);
+    return atoms.wtf8_atom(Wtf8::from_str(text));
   }
   let mut out = Wtf8Buf::new();
   let mut rest = text;
@@ -67,14 +67,14 @@ pub(crate) fn decode_jsx(text: &str) -> Wtf8Atom {
     }
   }
   out.push_str(rest);
-  Wtf8Atom::from(out)
+  atoms.wtf8_atom(&*out)
 }
 
 impl Lowerer<'_> {
   fn jsx_ident(&self, id: &ast::JSXIdentifier<'_>) -> ir::IdentName {
     ir::IdentName {
       span: self.span(id.span),
-      sym: Atom::from(id.name.as_str()),
+      sym: self.atom(id.name.as_str()),
     }
   }
 
@@ -187,8 +187,8 @@ impl Lowerer<'_> {
         let inner = &raw[1..raw.len().saturating_sub(1).max(1)];
         ir::JSXAttrValue::Str(ir::Str {
           span: self.span(lit.span),
-          value: decode_jsx(inner),
-          raw: Some(Atom::from(raw)),
+          value: decode_jsx(&self.atoms, inner),
+          raw: Some(self.atom(raw)),
         })
       },
       ast::JSXAttributeValue::ExpressionContainer(container) => {
@@ -230,8 +230,8 @@ impl Lowerer<'_> {
           let raw = self.text(text.span);
           ir::JSXElementChild::JSXText(ir::JSXText {
             span: self.span(text.span),
-            value: decode_jsx(raw),
-            raw: Atom::from(raw),
+            value: decode_jsx(&self.atoms, raw),
+            raw: self.atom(raw),
           })
         },
         ast::JSXChild::Element(element) => {

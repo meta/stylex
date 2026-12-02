@@ -22,7 +22,7 @@ use swc_core::common::{
   BytePos, Span,
   comments::{self, Comments, SingleThreadedComments},
 };
-use swc_core::ecma::atoms::Atom;
+use swc_core::ecma::atoms::AtomStoreCell;
 
 /// SWC's reserved-word tokens (`Await` through `Module`). Comments after them
 /// never trail.
@@ -127,6 +127,9 @@ fn has_line_break(text: &str) -> bool {
 
 pub(crate) fn attach(input: &Input<'_>, out: &SingleThreadedComments) {
   let pos = |offset: u32| BytePos(input.base + offset);
+  // A local store, as SWC's lexer uses: comment text does not stay in the
+  // thread's global atom store.
+  let atoms = AtomStoreCell::default();
   for comment in input.comments {
     let start = comment.span.start;
     let end = comment.span.end;
@@ -166,7 +169,7 @@ pub(crate) fn attach(input: &Input<'_>, out: &SingleThreadedComments) {
     let swc_comment = comments::Comment {
       kind,
       span: Span::new(pos(start), pos(end)),
-      text: Atom::from(text),
+      text: atoms.atom(text),
     };
     if !is_for_next {
       out.add_trailing(pos(prev_hi), swc_comment);
