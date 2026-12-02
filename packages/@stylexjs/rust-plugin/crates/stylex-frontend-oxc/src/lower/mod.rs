@@ -61,14 +61,17 @@ impl<'s> Lowerer<'s> {
   }
 
   /// A lowerer that reads binding identity from `binder` (stage A2).
+  #[allow(dead_code)]
   pub(crate) fn with_binder(
-    file: &'s SourceFile,
+    source: &'s str,
+    base: u32,
     dialect: Dialect,
+    tokens: &'s [Token],
     binder: &'s crate::bind::Binder,
   ) -> Self {
     Self {
       binder: Some(binder),
-      ..Self::new(file, dialect)
+      ..Self::new(source, base, dialect, tokens)
     }
   }
 
