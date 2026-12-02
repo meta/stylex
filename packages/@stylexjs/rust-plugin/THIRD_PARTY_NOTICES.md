@@ -12,6 +12,10 @@ text came from.
   the MIT license: see `crates/LICENSE` (license text and copyright),
   `crates/NOTICE.md` (attribution) and `crates/PROVENANCE.md`
   (exact source and every local change).
+- Flow's Rust parser in `crates/flow-parser` and
+  `crates/flow-data-structure-wrapper` is vendored from
+  [facebook/flow](https://github.com/facebook/flow) under the MIT license: see
+  each crate's `LICENSE`, `crates/NOTICE.md` and `crates/PROVENANCE.md`.
 - On Windows, macOS and 64-bit Linux (GNU) the addon uses mimalloc as its memory
   allocator through `swc_malloc`; `libmimalloc-sys` compiles Microsoft's mimalloc
   C sources (MIT). On 32-bit ARM Linux (GNU), `swc_malloc` selects jemalloc
@@ -75,6 +79,8 @@ licenses.
 | dragonbox_ecma | 0.1.12 | Apache-2.0 WITH LLVM-exception OR BSL-1.0 | crates.io |
 | dtoa | 1.0.10 | MIT OR Apache-2.0 | crates.io |
 | dtoa-short | 0.3.5 | MPL-2.0 | crates.io |
+| dupe | 0.9.1 | MIT OR Apache-2.0 | crates.io |
+| dupe_derive | 0.9.1 | MIT OR Apache-2.0 | crates.io |
 | either | 1.19.0 | MIT OR Apache-2.0 | crates.io |
 | endian-type | 0.2.0 | MIT | crates.io |
 | env_logger | 0.10.2 | MIT OR Apache-2.0 | crates.io |
@@ -85,6 +91,8 @@ licenses.
 | fixedbitset | 0.5.7 | MIT OR Apache-2.0 | crates.io |
 | flate2 | 1.1.5 | MIT OR Apache-2.0 | crates.io |
 | float-cmp | 0.10.0 | MIT | crates.io |
+| flow_data_structure_wrapper | 0.0.0 | MIT | vendored (crates/, facebook/flow) |
+| flow_parser | 0.0.0 | MIT | vendored (crates/, facebook/flow) |
 | fnv | 1.0.7 | Apache-2.0 / MIT | crates.io |
 | foldhash | 0.2.0 | Zlib | crates.io |
 | form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | crates.io |
@@ -138,6 +146,9 @@ licenses.
 | litemap | 0.8.3 | Unicode-3.0 | crates.io |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | crates.io |
 | log | 0.4.34 | MIT OR Apache-2.0 | crates.io |
+| logos | 0.16.1 | MIT OR Apache-2.0 | crates.io |
+| logos-codegen | 0.16.1 | MIT OR Apache-2.0 | crates.io |
+| logos-derive | 0.16.1 | MIT OR Apache-2.0 | crates.io |
 | matchers | 0.2.0 | MIT | crates.io |
 | memchr | 2.8.3 | Unlicense OR MIT | crates.io |
 | miette | 7.6.0 | Apache-2.0 | crates.io |
@@ -214,6 +225,7 @@ licenses.
 | siphasher | 1.0.4 | MIT OR Apache-2.0 | crates.io |
 | slab | 0.4.12 | MIT | crates.io |
 | smallvec | 1.16.4 | MIT OR Apache-2.0 | crates.io |
+| smol_str | 0.3.7 | MIT OR Apache-2.0 | crates.io |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | crates.io |
 | stacker | 0.1.25 | MIT OR Apache-2.0 | crates.io |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | crates.io |

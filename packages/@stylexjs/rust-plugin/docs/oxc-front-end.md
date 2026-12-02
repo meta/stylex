@@ -8,13 +8,17 @@ with changes; changes folded in below). Branch `oxc-front-end-port` of
 
 Parity:
 
-| Suite | SWC | oxc (default build) | oxc-only build |
-| --- | --- | --- | --- |
-| Babel plugin suite on the addon | 1010 pass, 64 skip | 1010 pass, 64 skip | 1008 pass, 2 fail (Flow) |
-| Node suites | 237 / 237 | 237 / 237 | 232 / 237 (Flow, raw JSX text, SWC error wording) |
-| `cargo test --workspace` | 3251 pass, 1 fail | 3251 pass, 1 fail | 3049 pass, 3 fail (1 as SWC, 2 Flow) |
-| Babel-suite transform calls, byte-identical code, map, metadata, errors | reference | 912 / 912 | 910 / 912 (Flow) |
+| Suite | oxc (default build) | oxc-only build |
+| --- | --- | --- |
+| Babel plugin suite on the addon | 1010 pass, 64 skip, 891 / 891 snapshots | 1010 pass, 64 skip, 891 / 891 snapshots |
+| Node suites | 240 / 240 | 237 / 240 (raw JSX text, SWC error wording, SWC stack-limit wording) |
+| `cargo test --workspace` | 3378 pass, 1 fail | 3169 pass, 1 fail |
+| Babel-suite transform calls against the SWC front end, byte-identical code, map, metadata, errors | 912 / 912 | 912 / 912 |
 
+- Measured with Flow read by Flow's parser (see Flow). Before that, the
+  oxc-only build failed the 2 Flow tests of the Babel suite and their 2
+  calls, 3 more Node tests (Hermes ASTs, `as` casts, parser overrides) and 2
+  more `cargo test` tests.
 - The one `cargo test` failure (`width_order_is_total_and_context_aware`)
   also fails on #2008's head.
 - IR differential (`examples/frontend_diff.rs`), IR dump with spans, raw text
@@ -29,8 +33,8 @@ Parity:
 - Printer: every printed node captured from the test suites (1,435) and every
   node of 2,524 parsed files byte-identical to SWC codegen.
 
-Coverage: the default build hands some input to SWC (Flow syntax oxc rejects
-or misreads, raw `>`/`}` in JSX text, input past the nesting bounds). The
+Coverage: the default build hands some input to SWC (Flow the oxc front end
+does not support, raw `>`/`}` in JSX text, input past the nesting bounds). The
 oxc-only build has no such fallback, so its column is the pure oxc result.
 TypeScript namespaces of every shape bind in the oxc front end (see Binder).
 
@@ -50,8 +54,10 @@ again (0.9x to 1.6x oxc's parse, by corpus), so parse plus lowering plus
 binding is about 20% cheaper than SWC's parse plus resolver. These are
 single-thread warm numbers on the measured corpora, not build throughput.
 
-Addon size (release cdylib, `--features node`): #2008 head 17,891,896 bytes;
-both front ends 19,182,904; oxc only 15,521,080 (13% smaller than #2008).
+Addon size (release cdylib, `--features node`, stripped): SWC only
+17,939,256 bytes; both front ends 21,102,392; oxc only 17,525,880. Flow's
+parser adds about 1.6 MB to each build with oxc (before it: 19,472,440 and
+15,863,288).
 
 ## What #2008 is today
 
@@ -226,14 +232,110 @@ follow seam A, which provides the harness to measure it.
 ## Flow
 
 oxc does not parse Flow, and stripping Flow would break the preservation
-contract (#2008 keeps type annotations in its output). So `Dialect::Flow`
-input (every `.js` file, as Babel's `flow` plugin is on for them) is first
-parsed by oxc as JavaScript with JSX. Plain JavaScript gives the same IR. If
-oxc rejects it, the file falls back to the SWC Flow parser and is counted as a
-Flow fallback. A build without the SWC front end has no Flow parser: such a
-file fails with oxc's parse error and a note that the SWC Flow parser is not
-part of the build. A Flow-to-JS pre-step for comb is a separate pipeline with its
-own source map, not part of front-end parity.
+contract (#2008 keeps type annotations in its output). `Dialect::Flow` input
+(every non-TypeScript file: the compiler turns on Babel's `flow` grammar with
+`all`, enums and components for them, as before) goes through
+`crates/stylex-frontend-oxc/src/flow.rs`:
+
+1. Fast path: oxc parses the original text as JavaScript with JSX. Flow
+   syntax fails to parse as JavaScript, except call type arguments
+   (`f<T>(x)` reads as comparisons), which a token guard sends on. A file
+   oxc accepts has no Flow syntax and is done.
+2. Otherwise Flow's own parser (`crates/flow-parser`, vendored from
+   facebook/flow) reads the file, and its Flow-only syntax is replaced with
+   spaces: the result has the same byte length and every other byte,
+   comments and line breaks included, at the same offset.
+3. oxc parses that text. Its spans index the original text, which the
+   `SourceFile` holds, so the emitter splices edits into the original and
+   the output keeps every type, with exact spans and source maps.
+
+Constructs that are not just types are rewritten in place, so oxc binds them
+as Flow does:
+
+| Flow | JavaScript oxc reads | IR |
+| --- | --- | --- |
+| `enum E of string {A = 'a', B}` | `let  E=[         'a',  ]` | `TsEnumDecl`, from facts |
+| `component C(a: T, 'b' as b = 1, ...r: R) renders X {}` | `function  C(a   ,          b = 1, ...r   )           {}` | one object pattern of the props, from facts |
+| `hook useX(a) {}` | `function useX(a) {}` (4 bytes longer: offset map) | `FnDecl`, as SWC |
+| `match (x) { P => e, ... }` | `[(x), (bindings) => (e), ...]` (longer: offset map) | none in SWC |
+| `import type A`, `import {typeof B}` | keyword blanked | `type_only` set, from facts |
+| `(x: T)`, `x as T`, `x as const`, `x satisfies T` | annotation blanked | `TsAs`, `TsConstAssertion`, `TsSatisfies` |
+| annotations, `?`, type parameters and arguments, return types, `%checks`, `implements`, variance, `this` parameters | blanked | opaque types where SWC keeps one (below) |
+| `type`, `opaque type`, `interface`, `declare ...`, `export type`, `declare` fields | statement blanked | none |
+
+- A `match` case becomes an arrow whose parameters are the case's bindings
+  (`{k: const v}` becomes `{k: v}`); a constant pattern becomes the default
+  of an empty object pattern (`{}=Foo.A`), so its references stay
+  expressions; a guard goes into the arrow's body. Neither the SWC Flow
+  parser nor Babel's flow plugin reads `match`. Bindings inside `|`
+  alternatives and `as` or instance patterns nested in another pattern are
+  unsupported.
+- A blanked statement leaves a `;` when the next statement could otherwise
+  continue the previous one; the lowering ends the previous statement where
+  SWC ends it. Line breaks blanked in an arrow's type parameters or return
+  type become spaces (JavaScript allows none before `=>`).
+- Facts (`FlowFacts`) carry what the JavaScript text cannot: type-only
+  imports, enum members, component props, the spans SWC gives over type
+  syntax (a parameter over its annotation, a declarator over a cast, an
+  arrow over its type parameters, with SWC's arrow-parameter quirks), and the
+  ranges of every type the IR keeps.
+- Opaque types: the emitter reprints some authored nodes (a dynamic style's
+  arrow) and keeps their annotations by reusing the source text over the
+  annotation's span, so the IR needs the types SWC keeps. Where SWC keeps a
+  type, the lowering puts a type reference named by the original text, over
+  its span. It prints as the original text; the core only skips types.
+- Flow's parser accepts a few things SWC rejects. An annotation on a
+  `for`-`in`/`of` head gets SWC's error. `q?: T` class properties and
+  `import type * as` are accepted (Flow's own parser reads them).
+- Fallbacks: the default build hands SWC a Flow file the oxc front end
+  rejects or does not support, and counts it only when SWC reads it
+  (`flow_fallbacks()`). An oxc-only build reports the error; for an
+  unsupported construct the message names the missing SWC Flow parser.
+
+### Flow results (measured)
+
+| Corpus | Files | IR identical (types stripped) | Binding same | Whole transform same | SWC fallbacks |
+| --- | --- | --- | --- | --- | --- |
+| react-native sample | 935 | 932 (169 with comments keyed elsewhere) | 932 | 2,796 of 2,805 (3 option sets) | 0 |
+| Babel-suite sources | 706 | 706 | 706 | 912 of 912 calls | 0 |
+| Flow + StyleX files synthesized from Babel-suite sources | 700 | 698 | 698 | 2,100 of 2,100 | 0 |
+
+- react-native: Flow's parser accepts all 935 files and oxc accepts all 935
+  rewrites. The 3 files where the IR is not compared are 2 with `match` and 1
+  with a Flow `interface` type SWC cannot read; SWC rejects all 3, the oxc
+  front end compiles them. Comments keyed elsewhere: comments inside blanked
+  types attach to the next JavaScript token instead of a type token. The
+  emitter reads only comment ranges, which are identical.
+- Synthesized: every source with StyleX code gets annotations, casts, type
+  arguments on StyleX calls, type-only imports and exports, type
+  declarations, enums, a component and a hook (`synth-flow.cjs` in the
+  results note). The 2 files not compared have annotated `for`-`of` heads,
+  which both front ends reject with SWC's message.
+Speed (`crates/stylex-frontend-oxc/examples/flow_bench.rs --features
+bench-mimalloc`, median of 10 per file, one thread pinned, warm; parse to the
+IR, no binding; files both parse):
+
+| Corpus | Files | SWC Flow parser | oxc front end | through Flow's parser always | Flow's parser alone |
+| --- | --- | --- | --- | --- | --- |
+| react-native sample (7.0 KiB mean) | 932 | 0.0865 ms | 0.357 ms | 0.439 ms | 0.271 ms |
+| Babel-suite sources (0.3 KiB mean) | 706 | 0.0028 ms | 0.0032 ms | 0.0138 ms | 0.0097 ms |
+| Synthesized Flow + StyleX (1.0 KiB mean) | 698 | 0.0202 ms | 0.0948 ms | 0.0947 ms | 0.0584 ms |
+
+- The fast path (oxc on the text as it is) took 186 react-native files and
+  704 Babel-suite files; none had Flow syntax. On files with Flow syntax its
+  failed attempt costs little, as oxc stops at the first error.
+- Flow's parser is about 3x slower than the SWC Flow parser on these files;
+  it dominates the Flow path. Blanking adds about 0.02 ms per react-native
+  file.
+- Whole compile (`examples/bench_frontends.rs`, same settings): synthesized
+  Flow + StyleX files 0.339 ms against 0.243 ms with SWC (1.40x); react-native
+  files, which have no StyleX and only parse, 0.418 ms against 0.174 ms
+  (2.41x); Babel-suite sources 0.101 ms against 0.102 ms (0.99x).
+
+- `examples/flow_diff.rs` (IR, comment ranges, `--bind`),
+  `examples/flow_transform_diff.rs` (code, map, metadata, errors, warnings)
+  and `crates/stylex-frontend-oxc/examples/flow_check.rs` (Flow parse and
+  oxc acceptance) reproduce these.
 
 ## Limits and early errors
 
@@ -259,6 +361,12 @@ The pre-parse scan is conservative: in an oxc-only build, a large file whose
 brackets nest deeply only in appearance (for example, thousands of literal `(`
 in JSX text or strings the scan cannot classify) is rejected, where SWC
 accepts it. The default build hands such a file to SWC.
+
+Flow input runs the pre-parse scan before Flow's parser too, and the blanked
+text runs both bounds again before oxc. Deep generic, parenthesized, object
+and function types (200,000 levels) get the resource-limit error, as with
+SWC; deep `?` and `|` chains, which Flow's parser does not recurse on,
+compile.
 
 The same walk applies the early errors SWC's parser reports and oxc's parser
 leaves to `oxc_semantic`, which the front end does not run
@@ -401,6 +509,9 @@ How:
   default build keeps SWC's codegen for `normalize_js`, code frames and
   serialization, and prints generated nodes with the oxc printer only when
   oxc is the selected front end.
+- Flow: the oxc-only build reads Flow with Flow's parser (`crates/flow-parser`
+  and `crates/flow-data-structure-wrapper`, vendored from facebook/flow; see
+  `crates/PROVENANCE.md`), which both builds link.
 - Binding check through the real lowering: `examples/frontend_diff.rs
   --bind` binds each file as a transform does with each front end and
   compares the context partitions of every identifier and scoped node.

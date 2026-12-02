@@ -36,8 +36,9 @@ What does not map:
   them on this path.
 - The compile is not cached per module beyond what comb caches.
 - `oj_stylex` stays linked: the stylesheet, resolution and the default compiler use it.
-- In the oxc-only build, files the oxc front end hands to the SWC parser (Flow syntax, raw
-  brackets in JSX text) fail to compile.
+- In the oxc-only build, files the oxc front end hands to the SWC parser (raw brackets in JSX
+  text, a few Flow `match` patterns) fail to compile. Flow itself compiles through Flow's
+  parser.
 
 This needs `transform_source_with_resolver` and the exported `ImportResolver` (commit
 "take an import resolver without a host environment").

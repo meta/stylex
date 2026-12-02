@@ -47,10 +47,13 @@ transformSync(source, { filename, parser: 'oxc' });
   variable decides, else the default (SWC when the build includes it, else
   oxc). An unknown name, or a parser the build does not include, is an error.
 - `parsers()` returns the parsers the build includes, default first.
-- Flow: oxc does not parse Flow. With `parser: 'oxc'`, a `.js` file is read as
-  JavaScript with JSX; Flow syntax oxc rejects (or misreads, like `f<T>(x)`)
-  goes to SWC's Flow parser when the build includes SWC. A build with oxc only
-  reports such files as errors that name the missing SWC Flow parser.
+- Flow: oxc does not parse Flow. With `parser: 'oxc'`, a `.js` file without
+  Flow syntax is read by oxc as it is; any other file is read by Flow's own
+  parser, its Flow-only syntax is replaced with spaces, and oxc reads the
+  rest. Spans stay those of the original text, so the output keeps every type.
+  Flow the oxc front end does not support (a few `match` patterns) goes to
+  SWC's Flow parser when the build includes SWC; a build with oxc only
+  reports it as an error.
 - The oxc front end also hands SWC the rare inputs it cannot take exactly as
   Babel does: raw `>` or `}` in JSX text, and nesting past its stack bounds
   (including very many unclosed brackets in one element's JSX text). A build
@@ -67,8 +70,8 @@ cargo build --release --no-default-features --features node,frontend-oxc        
 ```
 
 An oxc-only build links no SWC parser, codegen or transforms (it keeps the
-SWC AST crates the compiler core works on) and is smaller; it cannot read Flow
-syntax oxc rejects. Design and measurements: `docs/oxc-front-end.md`.
+SWC AST crates the compiler core works on) and is smaller; it reads Flow with
+Flow's parser. Design and measurements: `docs/oxc-front-end.md`.
 
 ## Differences from the Babel plugin
 
