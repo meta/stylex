@@ -22,14 +22,17 @@ Parity:
   768 / 768 (14 files both parsers reject).
 - Binding (`frontend_diff --bind`): oxc lowering plus binder against SWC
   parser plus resolver, same partitions for every identifier and scoped node
-  on the same files.
+  on the same files, on the 41 namespace files in
+  `crates/stylex-frontend-oxc/tests/namespaces` (1,047 items), and on 1,048
+  TypeScript files with namespaces, modules or `import x =` aliases from
+  `node_modules` (293,718 items).
 - Printer: every printed node captured from the test suites (1,435) and every
   node of 2,524 parsed files byte-identical to SWC codegen.
 
 Coverage: the default build hands some input to SWC (Flow syntax oxc rejects
-or misreads, raw `>`/`}` in JSX text, input past the nesting bounds, the rare
-TypeScript namespace shapes the binder leaves to SWC's resolver). The oxc-only
-build has no such fallback, so its column is the pure oxc result.
+or misreads, raw `>`/`}` in JSX text, input past the nesting bounds). The
+oxc-only build has no such fallback, so its column is the pure oxc result.
+TypeScript namespaces of every shape bind in the oxc front end (see Binder).
 
 Speed (`examples/bench_frontends.rs --features bench-mimalloc`, the addon's
 allocator, median of 10 per file, single thread, warm, front-end order
@@ -271,6 +274,36 @@ redeclarations or duplicate `__proto__`). A few TypeScript checks oxc's parser
 makes and SWC does not are ignored, as they leave the tree unchanged.
 `tests/front_end_early_errors.rs` compares both front ends on over 600 cases.
 
+## Binder
+
+`crates/stylex-frontend-oxc/src/bind` gives every IR identifier and scoped
+node the context SWC's `resolver` (`swc_ecma_transforms_base` 51.0.1) would
+give it. `resolver.rs` and `hoister.rs` replay SWC's lexical walk over the oxc
+AST, and the lowering reads the result per node.
+
+SWC's resolver ends with a TypeScript namespace pass when the walk found a
+merged namespace, a string-named module, an export by specifier inside a
+namespace, or an `import x = ...` next to a namespace. The pass finds members
+exported from another body of a merged namespace, exported names seen from
+nested bodies, and the value an alias with no value meaning falls back to.
+The binder collects the facts SWC collects for it (`NamespaceLookupState`:
+merges, each scope's enclosing namespace, alias fallbacks, and whether erased
+type syntax holds `infer` or a function), and `namespace.rs`, a port of SWC's
+`resolver/typescript.rs`, runs the same pass on the lowered IR
+(`Binder::complete_namespaces`). It runs on the IR because SWC builds its
+declaration graph there (`swc_ecma_utils::ts_bindings`, linked by every
+build). The pass compares contexts only for equality and treats only the
+empty and unresolved contexts specially, so the binder's contexts give SWC's
+partition. The default build no longer hands such modules to SWC's resolver,
+and the oxc-only build no longer refuses them.
+
+Checked by `tests/namespaces.rs` (41 files: nested and merged namespaces,
+exported members, `import x = N.y` and `export import`, `declare module "x"`,
+`declare global`, merges with enums, classes and functions, type-only uses,
+shadowing by parameters, type parameters and `infer` names, JSX) and
+`frontend_diff --bind` through the transform. Without the pass, 36 of the 41
+files bind differently from SWC.
+
 ## Emission
 
 The emitter edits the authored text; it never reprints untouched code.
@@ -357,9 +390,8 @@ How:
 - The root: SWC parsing, the Flow fallback, the resolver, codegen and the
   emitter's SWC reparse are behind `frontend-swc`. Parsing happens inside the
   transform's `GLOBALS` with its marks, so the oxc front end binds as it
-  lowers (`stylex_frontend_oxc::parse_module(.., bind)`); a module it leaves
-  unbound (`Binder::needs_swc_resolver`) goes to SWC's resolver, or is an
-  error without it.
+  lowers (`stylex_frontend_oxc::parse_module(.., bind)`), TypeScript
+  namespaces included (see Binder), so no module goes to SWC's resolver.
 - Addon sizes: see Results.
 - Printing in the oxc-only build goes through the oxc printer
   (`stylex_frontend_oxc::print`): the emitter's generated nodes (a node it
