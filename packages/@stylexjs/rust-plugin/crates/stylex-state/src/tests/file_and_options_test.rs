@@ -273,7 +273,6 @@ fn the_module_base_is_recorded_once() {
   );
 }
 
-#[cfg(feature = "diagnostics")]
 #[test]
 fn the_parsed_module_is_kept_for_a_diagnostic_to_quote() {
   use stylex_diagnostics::state::DiagnosticState;

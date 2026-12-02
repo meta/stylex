@@ -1817,7 +1817,6 @@ mod state_manager {
     }
   }
 
-  #[cfg(feature = "diagnostics")]
   mod keeping_the_module_source {
     use super::StateManager;
     use stylex_diagnostics::state::DiagnosticState;

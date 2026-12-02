@@ -56,7 +56,6 @@ use stylex_constants::constants::{
   },
   common::{CONSTS_FILE_EXTENSION, DEFAULT_INJECT_PATH},
 };
-#[cfg(feature = "diagnostics")]
 use stylex_diagnostics::{memo::DiagnosticMemo, state::DiagnosticState};
 use stylex_enums::{
   core::TransformationCycle, declaration_type::DeclarationType,
@@ -821,7 +820,6 @@ pub struct StateManager<'a> {
   pub speculating: bool,
   pub(crate) cache: CacheState<'a>,
   /// What the diagnostics remembered about this file: the spans they already resolved and the bindings their refusals are about.
-  #[cfg(feature = "diagnostics")]
   diagnostic_memo: DiagnosticMemo,
   /// Maps a JSX spread expression to the JSX attributes that replace it.
   pub(crate) jsx_spread_attr_exprs_map:
@@ -911,7 +909,6 @@ impl<'a> StateManager<'a> {
       depth_refused: false,
       speculating: false,
       cache: CacheState::default(),
-      #[cfg(feature = "diagnostics")]
       diagnostic_memo: DiagnosticMemo::default(),
       module_source: ModuleSourceState::default(),
 
@@ -3180,7 +3177,6 @@ impl StateManager<'_> {
 
 /// What a diagnostic asks of the traversal state.
 /// What the diagnostics remember -- the resolved spans and the bindings their refusals are about -- is a [`DiagnosticMemo`], which this manager stores as a field and never reads.
-#[cfg(feature = "diagnostics")]
 impl<'a> DiagnosticState<'a> for StateManager<'a> {
   fn allocator(&self) -> &'a Allocator {
     self.allocator()

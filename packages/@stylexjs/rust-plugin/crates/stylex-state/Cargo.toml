@@ -25,7 +25,7 @@ unicode-id-start = "1.5.0"
 
 stylex_ast = { path = "../stylex-ast" }
 stylex_constants = { path = "../stylex-constants" }
-stylex_diagnostics = { path = "../stylex-diagnostics", optional = true }
+stylex_diagnostics = { path = "../stylex-diagnostics" }
 stylex_enums = { path = "../stylex-enums" }
 stylex_js = { path = "../stylex-js" }
 stylex_macros = { path = "../stylex-macros" }
@@ -45,11 +45,6 @@ pretty_env_logger.workspace = true
 stacker.workspace = true
 
 
-
-[features]
-# Temporary while stylex-diagnostics is ported on its own branch.
-default = ["diagnostics"]
-diagnostics = ["dep:stylex_diagnostics"]
 
 [lints]
 workspace = true
