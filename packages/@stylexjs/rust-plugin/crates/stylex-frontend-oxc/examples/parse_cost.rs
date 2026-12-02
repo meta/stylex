@@ -1,10 +1,18 @@
-//! Parse cost split: oxc parse alone, oxc parse + lowering, SWC parse.
+//! Parse cost split: oxc parse alone (with and without the token list), the
+//! oxc front end (parse + lowering + comments, and with `--bind` also
+//! binding) and SWC (parse + comments, and with `--bind` also `resolver`).
 //!
-//! cargo run --release -p stylex_frontend_oxc --example parse_cost -- <list-file> [iters]
+//! cargo run --release -p stylex_frontend_oxc --example parse_cost -- <list-file> [iters] [--bind] [--oxc-only]
 
 use std::time::Instant;
 
-use swc_core::common::{FileName, SourceMap, comments::SingleThreadedComments, sync::Lrc};
+// With `--features bench-mimalloc`, measure with the addon's allocator.
+#[cfg(feature = "bench-mimalloc")]
+use swc_malloc as _;
+
+use swc_core::common::{
+  FileName, GLOBALS, Globals, Mark, SourceMap, comments::SingleThreadedComments, sync::Lrc,
+};
 
 fn dialect_for(path: &str) -> stylex_frontend_oxc::Dialect {
   if path.ends_with(".tsx") {
@@ -19,11 +27,22 @@ fn dialect_for(path: &str) -> stylex_frontend_oxc::Dialect {
 fn swc_syntax(path: &str) -> swc_ecma_parser::Syntax {
   use swc_ecma_parser::{EsSyntax, Syntax, TsSyntax};
   if path.ends_with(".tsx") {
-    Syntax::Typescript(TsSyntax { tsx: true, decorators: true, ..Default::default() })
+    Syntax::Typescript(TsSyntax {
+      tsx: true,
+      decorators: true,
+      ..Default::default()
+    })
   } else if path.ends_with(".ts") {
-    Syntax::Typescript(TsSyntax { decorators: true, ..Default::default() })
+    Syntax::Typescript(TsSyntax {
+      decorators: true,
+      ..Default::default()
+    })
   } else {
-    Syntax::Es(EsSyntax { jsx: true, decorators: true, ..Default::default() })
+    Syntax::Es(EsSyntax {
+      jsx: true,
+      decorators: true,
+      ..Default::default()
+    })
   }
 }
 
@@ -37,55 +56,183 @@ fn best<F: FnMut()>(iters: usize, mut f: F) -> u128 {
   b
 }
 
+fn oxc_parse(src: &str, dialect: stylex_frontend_oxc::Dialect, tokens: bool) {
+  let alloc = oxc_allocator::Allocator::default();
+  let st = match dialect {
+    stylex_frontend_oxc::Dialect::Tsx => oxc_span::SourceType::tsx(),
+    stylex_frontend_oxc::Dialect::TypeScript => oxc_span::SourceType::ts(),
+    _ => oxc_span::SourceType::jsx(),
+  }
+  .with_module(true);
+  let options = oxc_parser::ParseOptions {
+    preserve_parens: true,
+    ..Default::default()
+  };
+  if tokens {
+    let ret = oxc_parser::Parser::new(&alloc, src, st)
+      .with_options(options)
+      .with_config(oxc_parser::config::TokensParserConfig)
+      .parse();
+    std::hint::black_box(&ret.program);
+  } else {
+    let ret = oxc_parser::Parser::new(&alloc, src, st)
+      .with_options(options)
+      .parse();
+    std::hint::black_box(&ret.program);
+  }
+}
+
+fn ms(ns: u128) -> f64 {
+  ns as f64 / 1e6
+}
+
 fn main() {
   let args: Vec<String> = std::env::args().skip(1).collect();
   let list = std::fs::read_to_string(&args[0]).expect("list");
-  let iters: usize = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(5);
-  let (mut t_parse, mut t_lower, mut t_swc, mut n, mut bytes) = (0u128, 0u128, 0u128, 0usize, 0usize);
-  for path in list.lines().filter(|l| !l.is_empty()) {
-    let Ok(src) = std::fs::read_to_string(path) else { continue };
-    let cm: Lrc<SourceMap> = Default::default();
-    let file = cm.new_source_file(FileName::Real(path.into()).into(), src.clone());
-    let dialect = dialect_for(path);
-    // Skip files either side rejects.
-    if stylex_frontend_oxc::parse_module(&file, &SingleThreadedComments::default(), dialect, stylex_frontend_oxc::SourceType::Module).is_err() {
-      continue;
-    }
-    let syntax = swc_syntax(path);
-    let swc_ok = swc_ecma_parser::parse_file_as_module(&file, syntax, Default::default(), Some(&SingleThreadedComments::default()), &mut vec![]).is_ok();
-    if !swc_ok {
-      continue;
-    }
-    n += 1;
-    bytes += src.len();
-    t_parse += best(iters, || {
-      let alloc = oxc_allocator::Allocator::default();
-      let st = match dialect {
-        stylex_frontend_oxc::Dialect::Tsx => oxc_span::SourceType::tsx(),
-        stylex_frontend_oxc::Dialect::TypeScript => oxc_span::SourceType::ts(),
-        _ => oxc_span::SourceType::jsx(),
+  let bind = args.iter().any(|a| a == "--bind");
+  // `--oxc-only`: run only the oxc front end, once per file (for profilers).
+  let oxc_only = args.iter().any(|a| a == "--oxc-only");
+  let iters: usize = args
+    .iter()
+    .skip(1)
+    .find_map(|v| v.parse().ok())
+    .unwrap_or(5);
+  let globals = Globals::new();
+  GLOBALS.set(&globals, || {
+    let marks = bind.then(|| (Mark::new(), Mark::new()));
+    let (mut t_parse, mut t_tokens, mut t_lower, mut t_swc) = (0u128, 0u128, 0u128, 0u128);
+    let (mut t_drop, mut t_binder) = (0u128, 0u128);
+    let (mut n, mut bytes, mut swc_bound) = (0usize, 0usize, 0usize);
+    for path in list.lines().filter(|l| !l.is_empty()) {
+      let Ok(src) = std::fs::read_to_string(path) else {
+        continue;
+      };
+      let cm: Lrc<SourceMap> = Default::default();
+      let file = cm.new_source_file(FileName::Real(path.into()).into(), src.clone());
+      let dialect = dialect_for(path);
+      if oxc_only {
+        let r = stylex_frontend_oxc::parse_module(
+          &file,
+          &SingleThreadedComments::default(),
+          dialect,
+          stylex_frontend_oxc::SourceType::Module,
+          marks,
+        );
+        std::hint::black_box(&r.is_ok());
+        continue;
       }
-      .with_module(true);
-      let ret = oxc_parser::Parser::new(&alloc, &src, st)
-        .with_options(oxc_parser::ParseOptions { preserve_parens: true, ..Default::default() })
-        .parse();
-      std::hint::black_box(&ret.program);
-    });
-    t_lower += best(iters, || {
-      let c = SingleThreadedComments::default();
-      let r = stylex_frontend_oxc::parse_module(&file, &c, dialect, stylex_frontend_oxc::SourceType::Module);
-      std::hint::black_box(&r.is_ok());
-    });
-    t_swc += best(iters, || {
-      let c = SingleThreadedComments::default();
-      let r = swc_ecma_parser::parse_file_as_module(&file, syntax, Default::default(), Some(&c), &mut vec![]);
-      std::hint::black_box(&r.is_ok());
-    });
-  }
-  println!(
-    "files {n} bytes {bytes} | oxc parse {:.1} ms | oxc parse+lower+comments {:.1} ms | swc parse+comments {:.1} ms",
-    t_parse as f64 / 1e6,
-    t_lower as f64 / 1e6,
-    t_swc as f64 / 1e6
-  );
+      // Skip files either side rejects.
+      let Ok((_, _, bound)) = stylex_frontend_oxc::parse_module(
+        &file,
+        &SingleThreadedComments::default(),
+        dialect,
+        stylex_frontend_oxc::SourceType::Module,
+        marks,
+      ) else {
+        continue;
+      };
+      if bind && !bound {
+        swc_bound += 1;
+      }
+      let syntax = swc_syntax(path);
+      let swc_ok = swc_ecma_parser::parse_file_as_module(
+        &file,
+        syntax,
+        Default::default(),
+        Some(&SingleThreadedComments::default()),
+        &mut vec![],
+      )
+      .is_ok();
+      if !swc_ok {
+        continue;
+      }
+      n += 1;
+      bytes += src.len();
+      t_parse += best(iters, || oxc_parse(&src, dialect, false));
+      t_tokens += best(iters, || oxc_parse(&src, dialect, true));
+      t_lower += best(iters, || {
+        let c = SingleThreadedComments::default();
+        let r = stylex_frontend_oxc::parse_module(
+          &file,
+          &c,
+          dialect,
+          stylex_frontend_oxc::SourceType::Module,
+          marks,
+        );
+        std::hint::black_box(&r.is_ok());
+      });
+      if let Some((unresolved, top_level)) = marks {
+        // The binder's own walk (parse excluded).
+        let alloc = oxc_allocator::Allocator::default();
+        let st = match dialect {
+          stylex_frontend_oxc::Dialect::Tsx => oxc_span::SourceType::tsx(),
+          stylex_frontend_oxc::Dialect::TypeScript => oxc_span::SourceType::ts(),
+          _ => oxc_span::SourceType::jsx(),
+        }
+        .with_module(true);
+        let ret = oxc_parser::Parser::new(&alloc, &src, st)
+          .with_options(oxc_parser::ParseOptions {
+            preserve_parens: true,
+            ..Default::default()
+          })
+          .parse();
+        let typescript = !matches!(dialect, stylex_frontend_oxc::Dialect::JavaScript);
+        t_binder += best(iters, || {
+          let binder =
+            stylex_frontend_oxc::bind::Binder::new(&ret.program, unresolved, top_level, typescript);
+          std::hint::black_box(&binder);
+        });
+      }
+      // Dropping the IR is part of every measurement above; time it alone.
+      let mut drop_best = u128::MAX;
+      for _ in 0..iters {
+        let c = SingleThreadedComments::default();
+        let r = stylex_frontend_oxc::parse_module(
+          &file,
+          &c,
+          dialect,
+          stylex_frontend_oxc::SourceType::Module,
+          marks,
+        );
+        let t = Instant::now();
+        drop(r);
+        drop_best = drop_best.min(t.elapsed().as_nanos());
+      }
+      t_drop += drop_best;
+      t_swc += best(iters, || {
+        let c = SingleThreadedComments::default();
+        let r = swc_ecma_parser::parse_file_as_module(
+          &file,
+          syntax,
+          Default::default(),
+          Some(&c),
+          &mut vec![],
+        );
+        if let (Some((unresolved, top_level)), Ok(module)) = (marks, r) {
+          use swc_core::ecma::visit::VisitMutWith;
+          let mut module = module;
+          module.visit_mut_with(&mut swc_core::ecma::transforms::base::resolver(
+            unresolved,
+            top_level,
+            syntax.typescript(),
+          ));
+          std::hint::black_box(&module);
+        }
+      });
+    }
+    let what = if bind { "+bind" } else { "" };
+    println!(
+      "files {n} bytes {bytes} | oxc parse {:.1} ms | oxc parse with tokens {:.1} ms | oxc parse+lower+comments{what} {:.1} ms | swc parse+comments{} {:.1} ms",
+      ms(t_parse),
+      ms(t_tokens),
+      ms(t_lower),
+      if bind { "+resolver" } else { "" },
+      ms(t_swc),
+    );
+    println!("of which dropping the oxc IR {:.1} ms", ms(t_drop));
+    if bind {
+      println!("of which the binder's walk {:.1} ms", ms(t_binder));
+      println!("files the binder left to SWC's resolver: {swc_bound}");
+    }
+  });
 }
