@@ -33,6 +33,9 @@ use parser_limits::BoundedLexer;
 
 #[path = "parser_modes.rs"]
 pub(crate) mod parser_modes;
+
+#[path = "flow_strip.rs"]
+mod flow_strip;
 pub(crate) use parser_modes::SourceType;
 
 pub(crate) fn syntax_for_file(filename: &str) -> Syntax {
@@ -167,15 +170,18 @@ pub(crate) fn parse_module_bound(
                 false,
             ) {
                 Ok(parsed) => (parsed.module, parsed.source_type, parsed.bound),
-                // Flow syntax oxc cannot read, or input past the oxc front end's
-                // stack bounds: the SWC parser takes the file.
+                // Flow the oxc front end does not support (`match`, records),
+                // input past its stack bounds, or input it rejects: the SWC
+                // parser takes the file (and reports SWC's own diagnostic).
                 Err(failure)
                     if crate::utils::frontend::falls_back_for(syntax, &failure) =>
                 {
-                    crate::utils::frontend::record_flow_fallback();
                     let comments_for_swc = SingleThreadedComments::default();
                     let (module, source_type) =
                         parse_swc(&file, &comments_for_swc, syntax, source_type)?;
+                    // Counted only when SWC reads the file: input both parsers
+                    // reject goes to SWC for its diagnostic, not as a fallback.
+                    crate::utils::frontend::record_flow_fallback();
                     let (leading, trailing) = comments_for_swc.take_all();
                     let (mut l, mut t) = comments.borrow_all_mut();
                     *l = leading.take();
@@ -434,6 +440,39 @@ pub fn debug_parse(source: &str, filename: &str, front_end: &str) -> Result<Stri
         }
     }
     Ok(out)
+}
+
+/// [`debug_parse`] for Flow differential tests: the IR with the type syntax
+/// the SWC Flow parser keeps stripped (see `flow_strip.rs`), and the comment
+/// table, separately. Not part of the API (`examples/flow_diff.rs`).
+#[doc(hidden)]
+pub fn debug_parse_flow(source: &str, filename: &str, front_end: &str) -> Result<(String, String)> {
+    use std::fmt::Write;
+    use swc_core::ecma::visit::VisitMutWith;
+    let front_end = crate::utils::frontend::FrontEnd::parse(front_end)
+        .ok_or_else(|| anyhow!("unknown front end {front_end}"))?;
+    let mut parsed =
+        crate::utils::frontend::with_front_end(front_end, || parse_module(source, filename))?;
+    parsed
+        .module
+        .visit_mut_with(&mut flow_strip::StripFlowTypes);
+    let ir = format!("{:#?}\n", parsed.module);
+    let mut comments = String::new();
+    let (leading, trailing) = parsed.comments.borrow_all();
+    for (name, table) in [("leading", &*leading), ("trailing", &*trailing)] {
+        let mut keys: Vec<_> = table.keys().copied().collect();
+        keys.sort();
+        for key in keys {
+            for comment in &table[&key] {
+                let _ = writeln!(
+                    comments,
+                    "{name} @{} {:?} {:?} {:?}",
+                    key.0, comment.kind, comment.span, comment.text
+                );
+            }
+        }
+    }
+    Ok((ir, comments))
 }
 
 /// Without SWC's codegen the module prints through the oxc printer, which

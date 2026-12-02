@@ -8,7 +8,7 @@ mod parser;
 pub(crate) mod syntax;
 mod transform;
 
-pub use parser::{debug_bind, debug_parse, normalize_js};
+pub use parser::{debug_bind, debug_parse, debug_parse_flow, normalize_js};
 #[doc(hidden)]
 pub use transform::phase_timing;
 #[cfg(feature = "node")]

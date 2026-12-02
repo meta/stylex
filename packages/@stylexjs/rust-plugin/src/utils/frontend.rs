@@ -154,8 +154,9 @@ pub(crate) struct ParseFailure {
     pub resource_limit: bool,
 }
 
-/// Flow input that oxc rejected and the SWC Flow parser handled instead
-/// (process-wide count, for parity reports).
+/// Flow input the oxc front end did not read and the SWC Flow parser read
+/// instead (process-wide count, for parity reports). Input both reject is
+/// not counted.
 static FLOW_FALLBACKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub(crate) fn record_flow_fallback() {
@@ -173,7 +174,8 @@ pub(crate) fn falls_back(syntax: Syntax) -> bool {
     cfg!(feature = "frontend-swc") && matches!(syntax, Syntax::Flow(_))
 }
 
-/// Whether this failed oxc parse falls back to SWC: Flow input oxc rejects,
+/// Whether this failed oxc parse falls back to SWC: Flow input the oxc front
+/// end rejects or does not support (SWC's parser then gives its own answer),
 /// input past the oxc front end's stack bounds, and, in any grammar, a raw
 /// `>` or `}` in JSX text. Babel 7 accepts those (SWC reports them as
 /// recovered errors the root ignores); oxc stops there.
@@ -185,19 +187,18 @@ pub(crate) fn falls_back_for(syntax: Syntax, failure: &ParseFailure) -> bool {
                 || failure.message.contains("Did you mean `{'}'}`")))
 }
 
-/// The message for Flow input oxc rejected in a build without the SWC Flow
-/// parser.
+/// The message for Flow input the oxc front end does not support, in a build
+/// without the SWC Flow parser.
 pub(crate) fn flow_needs_swc(syntax: Syntax, message: String) -> String {
-    // The lowering's own refusals are not parse errors.
     if cfg!(feature = "frontend-swc")
         || !matches!(syntax, Syntax::Flow(_))
-        || message.starts_with("Unsupported syntax")
+        || !message.ends_with("is not supported by the oxc front end")
     {
         return message;
     }
     format!(
-        "{message} (Flow syntax that the oxc parser cannot read needs the SWC Flow parser, which \
-         is not part of this build: it was built without cargo feature `frontend-swc`)"
+        "{message} (the SWC Flow parser is not part of this build: it was built without cargo \
+         feature `frontend-swc`)"
     )
 }
 
