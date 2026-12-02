@@ -2,8 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
-use swc_core::common::{DUMMY_SP, FileName, SourceMap, Span, SyntaxContext, sync::Lrc};
-use swc_core::ecma::ast::Module;
+use stylex_oxc_ast::{
+  Ctxt, FileName,
+  span::Span,
+  testing::{es_jsx, parse_program, test_allocator},
+};
 
 use stylex_enums::import_path_resolution::ImportPathResolution;
 use stylex_state_index::key_span_index::ModuleBase;
@@ -17,8 +20,9 @@ use crate::tests::capturing_logger::logged_at;
 use crate::tests::prelude::fixture_path as fixture;
 use log::Level;
 
-fn state_for(filename: FileName, resolution: CheckModuleResolution) -> StateManager {
+fn state_for(filename: FileName, resolution: CheckModuleResolution) -> StateManager<'static> {
   let mut state = StateManager::for_test(
+    test_allocator(),
     None,
     StyleXStateOptions::default().with_unstable_module_resolution(resolution),
   );
@@ -51,13 +55,14 @@ fn haste(theme_file_extension: Option<&str>) -> CheckModuleResolution {
 
 #[test]
 fn the_build_flags_are_read_off_the_project() {
-  let plain = StateManager::for_test(None, StyleXStateOptions::default());
+  let plain = StateManager::for_test(test_allocator(), None, StyleXStateOptions::default());
 
   assert!(!plain.is_test());
   assert!(!plain.is_dev());
   assert!(!plain.is_debug());
 
   let configured = StateManager::for_test(
+    test_allocator(),
     None,
     StyleXStateOptions::default()
       .with_test(true)
@@ -76,21 +81,22 @@ fn the_inlined_conditional_merge_setting_is_read_off_the_project() {
   let default_setting = options.enable_inlined_conditional_merge;
 
   assert_eq!(
-    StateManager::for_test(None, options.clone()).enable_inlined_conditional_merge(),
+    StateManager::for_test(test_allocator(), None, options.clone())
+      .enable_inlined_conditional_merge(),
     default_setting
   );
 
   options.enable_inlined_conditional_merge = !default_setting;
 
   assert_eq!(
-    StateManager::for_test(None, options).enable_inlined_conditional_merge(),
+    StateManager::for_test(test_allocator(), None, options).enable_inlined_conditional_merge(),
     !default_setting
   );
 }
 
 #[test]
 fn a_refusal_is_the_subtree_s_own_unless_something_else_raised_it() {
-  let mut state = StateManager::for_test(None, StyleXStateOptions::default());
+  let mut state = StateManager::for_test(test_allocator(), None, StyleXStateOptions::default());
 
   assert!(state.owns_its_refusals());
 
@@ -252,18 +258,12 @@ fn an_import_that_is_not_on_disk_is_left_unresolved() {
 
 #[test]
 fn the_module_base_is_recorded_once() {
-  let mut state = StateManager::for_test(None, StyleXStateOptions::default());
+  let mut state = StateManager::for_test(test_allocator(), None, StyleXStateOptions::default());
 
   assert!(state.input_module_base().is_none());
 
-  let module = Module {
-    span: Span::new(
-      swc_core::common::BytePos(100),
-      swc_core::common::BytePos(400),
-    ),
-    body: vec![],
-    shebang: None,
-  };
+  let mut module = parse_program("", es_jsx());
+  module.span = Span::new(100, 400);
 
   state.set_input_module_base(ModuleBase::of(&module));
 
@@ -273,25 +273,21 @@ fn the_module_base_is_recorded_once() {
   );
 }
 
+#[cfg(feature = "diagnostics")]
 #[test]
 fn the_parsed_module_is_kept_for_a_diagnostic_to_quote() {
   use stylex_diagnostics::state::DiagnosticState;
+  use stylex_oxc_ast::SourceFile;
 
-  let mut state = StateManager::for_test(None, StyleXStateOptions::default());
+  let mut state = StateManager::for_test(test_allocator(), None, StyleXStateOptions::default());
 
   assert!(state.get_seen_module_source_code().is_none());
 
-  let module = Module {
-    span: DUMMY_SP,
-    body: vec![],
-    shebang: None,
-  };
+  let module = test_allocator().alloc(parse_program("", es_jsx()));
 
-  let source_map: Lrc<SourceMap> = Default::default();
-  let source_file: Arc<_> =
-    source_map.new_source_file(FileName::Anon.into(), "const a = 1;".to_string());
+  let source_file = SourceFile::new(FileName::Anon, "const a = 1;");
 
-  StateManager::set_seen_module_source_code(&mut state, &module, Some(source_file));
+  DiagnosticState::set_seen_module_source_code(&mut state, module, Some(source_file));
 
   let Some((seen, source)) = state.get_seen_module_source_code() else {
     panic!("the parsed module was not kept");
@@ -306,11 +302,10 @@ fn the_env_option_reaches_the_function_map_both_ways() {
   use std::rc::Rc;
 
   use indexmap::IndexMap;
-  use swc_core::atoms::Atom;
-  use swc_core::ecma::ast::{Expr, Lit, Str};
+  use stylex_oxc_ast::Atom;
 
   use stylex_structures::named_import_source::ImportSources;
-  use stylex_structures::stylex_env::EnvEntry;
+  use stylex_structures::stylex_env::{EnvEntry, EnvExpr};
 
   use crate::functions::FunctionMap;
   use crate::state_manager::ImportKind;
@@ -319,14 +314,11 @@ fn the_env_option_reaches_the_function_map_both_ways() {
 
   env.insert(
     "breakpoint".to_string(),
-    EnvEntry::Expr(Expr::Lit(Lit::Str(Str {
-      span: DUMMY_SP,
-      value: "sm".into(),
-      raw: None,
-    }))),
+    EnvEntry::Expr(EnvExpr::string("sm")),
   );
 
   let mut state = StateManager::for_test(
+    test_allocator(),
     None,
     StyleXStateOptions {
       core: CoreStyleXOptions {
@@ -350,14 +342,14 @@ fn the_env_option_reaches_the_function_map_both_ways() {
 
 #[test]
 fn a_project_with_no_env_adds_nothing_to_the_function_map() {
-  use swc_core::atoms::Atom;
+  use stylex_oxc_ast::Atom;
 
   use stylex_structures::named_import_source::ImportSources;
 
   use crate::functions::FunctionMap;
   use crate::state_manager::ImportKind;
 
-  let mut state = StateManager::for_test(None, StyleXStateOptions::default());
+  let mut state = StateManager::for_test(test_allocator(), None, StyleXStateOptions::default());
 
   state.insert_stylex_import(ImportSources::Regular("stylex".to_string()));
   state.insert_stylex_api_import(ImportKind::Env, Atom::from("env"));
@@ -372,49 +364,50 @@ fn a_project_with_no_env_adds_nothing_to_the_function_map() {
 
 #[test]
 fn the_host_s_source_file_is_taken_as_handed_in() {
-  use std::sync::Arc;
+  use stylex_oxc_ast::SourceFile;
 
-  use swc_core::common::{BytePos, SourceFile};
+  let mut state = StateManager::for_test(test_allocator(), None, StyleXStateOptions::default());
+  let handed_in = SourceFile::new(real("/repo/src/app.js"), "const a = 1;");
 
-  let mut state = StateManager::for_test(None, StyleXStateOptions::default());
-
-  state.set_input_source_file(Arc::new(SourceFile::new(
-    Arc::new(real("/repo/src/app.js")),
-    false,
-    Arc::new(real("/repo/src/app.js")),
-    "const a = 1;".into(),
-    BytePos(1),
-  )));
+  state.set_input_source_file(Arc::clone(&handed_in));
   let Some(source_file) = state.input_source_file.as_ref() else {
     panic!("the source file the host handed in was not kept");
   };
 
-  assert_eq!(source_file.src.as_str(), "const a = 1;");
-  assert_eq!(source_file.start_pos, BytePos(1));
+  assert_eq!(&*source_file.src, "const a = 1;");
+  assert_eq!(source_file.name, real("/repo/src/app.js"));
+  assert!(Arc::ptr_eq(source_file, &handed_in));
 }
 
 #[test]
 fn an_import_of_a_module_is_written_as_a_bare_path() {
-  use swc_core::ecma::ast::{ModuleDecl, ModuleItem};
+  use stylex_oxc_ast::{
+    AstBuilder,
+    ast::{ImportOrExportKind, Statement},
+  };
 
   use crate::state_manager::add_import_expression;
 
-  let ModuleItem::ModuleDecl(ModuleDecl::Import(import)) =
-    add_import_expression("./vars.stylex.js")
-  else {
+  let b = AstBuilder::new(test_allocator());
+  let Statement::ImportDeclaration(import) = add_import_expression(&b, "./vars.stylex.js") else {
     panic!("the import was not written as an import");
   };
 
-  assert_eq!(import.src.value.as_str(), Some("./vars.stylex.js"));
-  assert!(import.specifiers.is_empty());
-  assert!(!import.type_only);
+  assert_eq!(import.source.value.as_str(), Some("./vars.stylex.js"));
+  assert!(
+    import
+      .specifiers
+      .as_ref()
+      .is_none_or(|specifiers| specifiers.is_empty())
+  );
+  assert_eq!(import.import_kind, ImportOrExportKind::Value);
 }
 
 #[test]
 fn a_file_name_does_not_depend_on_a_scope() {
   let state = state_for(real("/repo/src/app.js"), common_js(Some("/repo"), None));
 
-  for ctxt in [SyntaxContext::empty(), SyntaxContext::from_u32(2)] {
+  for ctxt in [Ctxt::EMPTY, Ctxt::TOP_LEVEL] {
     assert_eq!(
       state.get_filename(),
       "/repo/src/app.js",
@@ -554,10 +547,9 @@ fn a_namespace_import_carries_env_without_a_direct_import() {
   use std::rc::Rc;
 
   use indexmap::IndexMap;
-  use swc_core::ecma::ast::{Expr, Lit, Str};
 
   use stylex_structures::named_import_source::ImportSources;
-  use stylex_structures::stylex_env::EnvEntry;
+  use stylex_structures::stylex_env::{EnvEntry, EnvExpr};
 
   use crate::functions::FunctionMap;
 
@@ -565,14 +557,11 @@ fn a_namespace_import_carries_env_without_a_direct_import() {
 
   env.insert(
     "breakpoint".to_string(),
-    EnvEntry::Expr(Expr::Lit(Lit::Str(Str {
-      span: DUMMY_SP,
-      value: "sm".into(),
-      raw: None,
-    }))),
+    EnvEntry::Expr(EnvExpr::string("sm")),
   );
 
   let mut state = StateManager::for_test(
+    test_allocator(),
     None,
     StyleXStateOptions {
       core: CoreStyleXOptions {
@@ -647,7 +636,7 @@ fn an_import_beside_a_file_outside_every_package_resolves() {
 
 #[test]
 fn answers_the_working_directory_the_pass_states() {
-  let mut state = StateManager::default();
+  let mut state = StateManager::leaked_default();
 
   state.set_plugin_pass(PluginPass::default().with_cwd("/project/app"));
 
@@ -662,7 +651,7 @@ fn answers_the_process_directory_where_the_pass_states_none() {
   };
 
   assert_eq!(
-    StateManager::default().cwd().as_deref(),
+    StateManager::leaked_default().cwd().as_deref(),
     Some(here.as_path())
   );
 }
