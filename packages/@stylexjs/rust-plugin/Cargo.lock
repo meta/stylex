@@ -889,6 +889,7 @@ dependencies = [
  "logos",
  "regex",
  "serde",
+ "stacker",
 ]
 
 [[package]]

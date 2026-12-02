@@ -65,6 +65,10 @@ fn source(case: &str, n: usize) -> (String, &'static str) {
         "ts-casts" => ts(format!("x=a{};", " as T".repeat(n))),
         "ts-qualified-names" => ts(format!("let x: A{};", ".B".repeat(n))),
         "tsx-generics" => tsx(format!("type T={}1{};", "Array<".repeat(n), ">".repeat(n))),
+        // Flow types Flow's parser recurses on and the pre-parse scan does
+        // not count (`??` lexes as one operator).
+        "flow-maybe" => js(format!("const x: {}T = 1;", "?".repeat(n))),
+        "flow-renders" => js(format!("type T = {}x;", "renders ".repeat(n))),
         _ => panic!("unknown case {case}"),
     }
 }
@@ -191,4 +195,20 @@ fn statements_and_operators_stay_within_the_stack() {
 #[test]
 fn jsx_and_types_stay_within_the_stack() {
     check(&CASES[23..]);
+}
+
+/// Flow's parser has its own stack guard (crates/flow-parser/src/depth.rs):
+/// past it, a Flow file gets the resource-limit error (and, in the default
+/// build, SWC's answer) instead of overflowing the stack.
+#[test]
+fn flow_types_stay_within_the_stack() {
+    for case in ["flow-maybe", "flow-renders"] {
+        let oxc = outcome("oxc", case, 4_000_000);
+        if !cfg!(feature = "frontend-swc") {
+            assert!(
+                oxc.starts_with("error ") && oxc.contains("Expected bounded syntax"),
+                "{case}: {oxc}"
+            );
+        }
+    }
 }

@@ -341,6 +341,8 @@ pub enum FlowError {
     start: u32,
     end: u32,
   },
+  /// The input nests too deeply for Flow's parser's stack.
+  TooDeep,
 }
 
 impl FlowError {
@@ -351,6 +353,7 @@ impl FlowError {
         format!("Flow {what} is not supported by the oxc front end")
       },
       FlowError::Invalid { message, .. } => (*message).to_owned(),
+      FlowError::TooDeep => "syntax nests too deeply for Flow's parser".to_owned(),
     }
   }
 
@@ -359,6 +362,7 @@ impl FlowError {
       FlowError::Parse { start, end, .. }
       | FlowError::Unsupported { start, end, .. }
       | FlowError::Invalid { start, end, .. } => (*start, *end),
+      FlowError::TooDeep => (0, 0),
     }
   }
 }
@@ -436,6 +440,9 @@ pub fn to_javascript(source: &str) -> Result<FlowSource, FlowError> {
   });
   let (program, errors) = match parsed {
     Ok(result) => result,
+    Err(payload) if payload.is::<flow_parser::depth::DepthExceeded>() => {
+      return Err(FlowError::TooDeep);
+    },
     Err(_) => {
       return Err(FlowError::Parse {
         message: "Flow's parser failed".into(),

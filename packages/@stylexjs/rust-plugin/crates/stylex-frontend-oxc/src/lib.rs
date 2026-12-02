@@ -309,6 +309,7 @@ fn parse_flow(
         phases,
       ),
     },
+    Err(flow::FlowError::TooDeep) => Err(ParseError::resource_limit(0, 0)),
     Err(error @ (flow::FlowError::Unsupported { .. } | flow::FlowError::Invalid { .. })) => {
       let (start, end) = error.range();
       Err(ParseError {

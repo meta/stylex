@@ -53,7 +53,8 @@ fn main() {
       },
       Err(
         error @ (stylex_frontend_oxc::flow::FlowError::Unsupported { .. }
-        | stylex_frontend_oxc::flow::FlowError::Invalid { .. }),
+        | stylex_frontend_oxc::flow::FlowError::Invalid { .. }
+        | stylex_frontend_oxc::flow::FlowError::TooDeep),
       ) => {
         *outcomes.entry(error.message()).or_default() += 1;
       },

@@ -262,6 +262,7 @@ where
     F: FnOnce(&mut ParserEnv) -> Result<T, Rollback>,
 {
     let start_loc = start_loc.unwrap_or_else(|| peek::loc(env).dupe());
+    crate::depth::check();
     let result = f(env)?;
     let loc = match env.last_loc() {
         Some(end_loc) => Loc::between(&start_loc, end_loc),

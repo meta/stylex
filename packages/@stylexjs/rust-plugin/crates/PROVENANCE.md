@@ -171,5 +171,11 @@ Changes:
   `ast_visitor.rs` and `comment_attachment.rs`, so the crates build on stable
   Rust.
 - Two imports only `parse_to_json` used are removed from `main_parser.rs`.
-- The manifests are written for this workspace (`serde` from the workspace).
-  Code is otherwise unchanged.
+- A stack guard: `src/depth.rs` (new) and one call to it in `with_loc`
+  (`parser_common.rs`). The parser recurses without a bound, so input such as
+  4,000,000 `?` in a type overflowed the stack and aborted the process. Now,
+  with less than 1 MiB of stack left, parsing unwinds with a `DepthExceeded`
+  payload (`resume_unwind`, so no panic message), and the oxc front end
+  reports the resource-limit error. This adds a `stacker` dependency.
+- The manifests are written for this workspace (`serde` and `stacker` from
+  the workspace). Code is otherwise unchanged.
