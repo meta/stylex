@@ -2,58 +2,82 @@ use anyhow::Error;
 use log::{debug, warn};
 use smallvec::SmallVec;
 use std::{
-  cell::Cell,
+  cell::{Cell, RefCell},
   fs,
+  io::Write,
   panic::{self, AssertUnwindSafe, UnwindSafe},
+  path::Path,
   sync::{Arc, Once, OnceLock},
 };
 use stylex_ast::ast::convertors::{convert_concat_to_tpl_expr, convert_simple_tpl_to_str_expr};
-use stylex_macros::{panic_macros::__stylex_panic, stylex_error::StyleXError, stylex_panic};
-#[cfg(feature = "swc")]
-use swc_compiler_base::{PrintArgs, SourceMapsConfig, TransformOutput, parse_js, print};
-#[cfg(feature = "swc")]
-use swc_config::is_module::IsModule;
-use swc_core::{
-  atoms::Atom,
-  common::{
-    DUMMY_SP, EqIgnoreSpan, FileName, SourceFile, SourceMap, Span, Spanned, SyntaxContext,
-    errors::{Handler, *},
-    util::take::Take,
-  },
-  ecma::{ast::*, visit::*},
-};
-#[cfg(feature = "swc")]
-use swc_core::{
-  common::Mark,
-  ecma::{codegen::Config, transforms::typescript::strip, utils::DropSpan},
+use stylex_macros::{panic_macros::__stylex_panic, stylex_error::StyleXError};
+use stylex_oxc_ast::{
+  AstBuilder, Atom, CloneKeep, DUMMY_SP, FileName, SourceFile,
+  allocator::{Allocator, GetAllocator, TakeIn, Vec as ArenaVec},
+  ast::*,
+  ctxt::is_dummy,
+  parser::Parser,
+  span::{ContentEq, GetSpan, SourceType, Span},
+  visit::{Visit, VisitMut, walk, walk_mut},
 };
 
-use crate::{declaration_span::find_declaration_span, state::DiagnosticState};
-#[cfg(feature = "swc")]
-use std::path::Path;
+use crate::{
+  declaration_span::find_declaration_span, state::DiagnosticState, strip_types::StripTypes,
+};
 use stylex_regex::regex::URL_REGEX;
 use stylex_state_index::key_span_index::{CallLookup, NamespaceKeyQuery};
 pub use stylex_utils::front_end::PrintStyle;
-#[cfg(feature = "swc")]
-use stylex_utils::swc::syntax_for_file;
-use stylex_utils::{front_end, hash::stable_hash_wide};
+use stylex_utils::{
+  front_end,
+  hash::{stable_hash_spanned, stable_hash_wide},
+  node_kind::source_type_for_file,
+};
 
-/// One diagnostic's view of a file: the source map that the frame quotes from,
-/// and the handler that draws the caret.
+/// One diagnostic's view of a file: the source text the frame quotes, with its lines.
 ///
-/// Every frame shares one process-wide source map, which is why a source goes
-/// in through `register_source_once` and not through
-/// `new_source_file`. Read that method for the cost of a second registration.
+/// Spans are oxc offsets into that text. Line numbers come from its line index, so a frame
+/// answers the same line SWC's source map did for the same text and span.
 pub struct CodeFrame {
-  source_map: Arc<SourceMap>,
-  handler: Handler,
+  source_file: Arc<SourceFile>,
 }
 
-static SOURCE_MAP: OnceLock<Arc<SourceMap>> = OnceLock::new();
+/// What a code frame reports, handed to the renderer a host installs with
+/// [`install_code_frame_renderer`].
+///
+/// The fields are the parts SWC's terminal emitter drew: the error at a span of the source, a
+/// warning line, and a note repeating the message's links.
+#[derive(Clone, Debug)]
+pub struct CodeFrameReport {
+  /// The text the span indexes.
+  pub source_file: Arc<SourceFile>,
+  /// Where the error is, or a dummy span when the position is unknown.
+  pub span: Span,
+  /// The error message, prefixed with `[StyleX] `.
+  pub message: String,
+  /// The warning that the line number may only be a placeholder.
+  pub warning: &'static str,
+  /// A newline, then every link in the message, one per line.
+  pub note: String,
+}
+
+/// The warning every frame carries.
+const PLACEHOLDER_LINE_WARNING: &str = "Line number isn't real, it's just a placeholder, Please check the actual line number in your editor.";
+
+static RENDERER: OnceLock<fn(&CodeFrameReport)> = OnceLock::new();
 static DIAGNOSTIC_PANIC_HOOK: Once = Once::new();
 
 thread_local! {
   static SUPPRESS_DIAGNOSTIC_PANIC_HOOK: Cell<bool> = const { Cell::new(false) };
+  /// The source file this thread last quoted. A cached answer is quoted from the state's
+  /// memoized text, and the debug path asks once per style, so the file and its line index are
+  /// built once per text rather than once per lookup.
+  static LAST_SOURCE_FILE: RefCell<Option<Arc<SourceFile>>> = const { RefCell::new(None) };
+}
+
+/// Installs the process's code frame renderer. The first installation wins; returns whether
+/// this one did. Without a renderer, frames are printed plainly to stderr.
+pub fn install_code_frame_renderer(render: fn(&CodeFrameReport)) -> bool {
+  RENDERER.set(render).is_ok()
 }
 
 fn install_diagnostic_panic_hook() {
@@ -81,124 +105,46 @@ where
   result
 }
 
-/// The process-global map every span in this compiler is resolved against.
-///
-/// Reached on its own so printing can have it without a [`CodeFrame`]: building
-/// one constructs a diagnostic handler with a boxed emitter and probes the
-/// terminal for colour support, none of which printing uses.
-fn shared_source_map() -> Arc<SourceMap> {
-  SOURCE_MAP
-    .get_or_init(|| Arc::new(SourceMap::default()))
-    .clone()
-}
-
 impl CodeFrame {
-  pub(crate) fn new() -> Self {
-    let source_map = shared_source_map();
-
-    let handler =
-      Handler::with_tty_emitter(ColorConfig::Auto, true, false, Some(source_map.clone()));
-
-    Self {
-      source_map,
-      handler,
-    }
+  pub(crate) fn new(source_file: Arc<SourceFile>) -> Self {
+    Self { source_file }
   }
 
-  pub(crate) fn create_error<'a>(&'a self, span: Span, message: &str) -> DiagnosticBuilder<'a> {
-    let prefixed_message = format!("[StyleX] {}", message);
-    let mut diagnostic = self.handler.struct_span_err(span, &prefixed_message);
+  /// The text this frame quotes.
+  pub fn source_file(&self) -> &Arc<SourceFile> {
+    &self.source_file
+  }
 
+  /// The report for an error at `span`, as SWC's handler built the diagnostic.
+  pub(crate) fn create_report(&self, span: Span, message: &str) -> CodeFrameReport {
     let urls = URL_REGEX
       .find_iter(message)
       .filter_map(|m| m.ok().map(|m| m.as_str()))
       .collect::<Vec<_>>();
 
-    let note = format!("\n{}", urls.join("\n"));
-
-    diagnostic.warn("Line number isn't real, it's just a placeholder, Please check the actual line number in your editor.");
-
-    diagnostic.note(note.as_str());
-
-    diagnostic
-  }
-
-  /// Registers `source` for `file_name` unless the shared source map already
-  /// holds it. Returns `Err` only when producing the source itself failed.
-  ///
-  /// The closure is only called on a miss, so a caller whose source is expensive
-  /// to produce -- a clone of the module's text, or a read of the file -- pays
-  /// for it once per module rather than once per lookup.
-  ///
-  /// The guard is a linear scan of the source map's file list. That list grows by
-  /// one entry per distinct *content* a process registers, which for a file that
-  /// is not being edited is one -- see `memoize_module`, which is the
-  /// registration this guard has to agree with. That is the trade this makes: a
-  /// string compare per registered module, against the copy of the module's text
-  /// it replaces. A long-lived process transforming five thousand modules pays
-  /// fifty thousand name comparisons where it used to accumulate fifty thousand
-  /// source files.
-  /// The file already registered for `file_name` whose text is `source`, if the
-  /// shared map holds one.
-  ///
-  /// `get_source_file` answers with the first file registered under the name,
-  /// which after a candidate failed to parse is a text nothing quotes. Asking
-  /// for the content as well is what keeps a watch-mode process from appending
-  /// one copy of such a file per save. The scan is the same one
-  /// `get_source_file` makes, with a content compare on the names that match.
-  fn registered_source_file(&self, file_name: &FileName, source: &str) -> Option<Arc<SourceFile>> {
-    self
-      .source_map
-      .files()
-      .iter()
-      .find(|file| *file.name == *file_name && file.src.as_str() == source)
-      .cloned()
-  }
-
-  fn register_source_once(&self, file_name: &FileName, source: &str) {
-    if self.source_map.get_source_file(file_name).is_some() {
-      return;
+    CodeFrameReport {
+      source_file: self.source_file.clone(),
+      span,
+      message: format!("[StyleX] {}", message),
+      warning: PLACEHOLDER_LINE_WARNING,
+      note: format!("\n{}", urls.join("\n")),
     }
-
-    self
-      .source_map
-      .new_source_file(file_name.clone().into(), source.to_owned());
-  }
-
-  /// Same as [`Self::register_source_once`], for a source that has to be made
-  /// first and can fail in the making. Returns `Err` only when the making
-  /// failed.
-  ///
-  /// The guard here is the only guard. It registers the file itself rather
-  /// than calling `register_source_once`, which would scan the same list a
-  /// second time on the path that has already paid for one scan.
-  fn register_produced_source_once(
-    &self,
-    file_name: &FileName,
-    source: impl FnOnce() -> Result<String, Error>,
-  ) -> Result<(), Error> {
-    if self.source_map.get_source_file(file_name).is_some() {
-      return Ok(());
-    }
-
-    self
-      .source_map
-      .new_source_file(file_name.clone().into(), source()?);
-
-    Ok(())
   }
 
   pub(crate) fn get_span_line_number(&self, span: Span) -> usize {
-    self.source_map.lookup_char_pos(span.lo).line
+    self.source_file.line_of(span.start)
   }
 
-  /// Emits the diagnostic behind a panic boundary: the code frame is a
-  /// best-effort aid, so a source-map lookup panic (e.g. a span whose byte
-  /// offsets fall inside a multi-byte character) must never replace the error
+  /// Renders the diagnostic behind a panic boundary: the code frame is a
+  /// best-effort aid, so a renderer that panics must never replace the error
   /// being reported.
   pub(crate) fn emit_error(&self, span: Span, message: &str) {
     let emitted = catch_diagnostic_unwind(AssertUnwindSafe(|| {
-      self.create_error(span, message).emit();
+      let report = self.create_report(span, message);
+      match RENDERER.get() {
+        Some(render) => render(&report),
+        None => render_plain(&report),
+      }
     }));
 
     if emitted.is_err() {
@@ -207,9 +153,10 @@ impl CodeFrame {
   }
 
   /// Like `get_span_line_number`, but behind the same panic boundary as
-  /// `emit_error` and `None` for dummy spans ("location unknown").
+  /// `emit_error`, and `None` for dummy spans ("location unknown") and spans
+  /// past the end of the text.
   pub fn try_get_span_line_number(&self, span: Span) -> Option<usize> {
-    if span.is_dummy() {
+    if is_dummy(span) || span.start as usize > self.source_file.src.len() {
       return None;
     }
 
@@ -217,63 +164,128 @@ impl CodeFrame {
   }
 }
 
+/// Writes `report` to stderr in the layout of SWC's emitter, without colors.
+fn render_plain(report: &CodeFrameReport) {
+  let mut out = format!("error: {}\n", report.message);
+
+  if let Some((line, column, text, width)) = located_line(report) {
+    let gutter = " ".repeat(line.to_string().len());
+    out.push_str(&format!(
+      "{gutter}--> {}:{line}:{column}\n",
+      report.source_file.name
+    ));
+    out.push_str(&format!("{gutter} |\n"));
+    out.push_str(&format!("{line} | {text}\n"));
+    out.push_str(&format!(
+      "{gutter} | {}{}\n",
+      " ".repeat(column - 1),
+      "^".repeat(width)
+    ));
+    out.push_str(&format!("{gutter} |\n"));
+    out.push_str(&format!("{gutter} = warning: {}\n", report.warning));
+    out.push_str(&format!("{gutter} = note: {}\n", report.note));
+  } else {
+    out.push_str(&format!("  = warning: {}\n", report.warning));
+    out.push_str(&format!("  = note: {}\n", report.note));
+  }
+
+  let _ = std::io::stderr().write_all(out.as_bytes());
+}
+
+/// The 1-based line, 1-based character column, line text and underline width of the report's
+/// span, when it lies on character boundaries of the text.
+fn located_line(report: &CodeFrameReport) -> Option<(usize, usize, &str, usize)> {
+  if is_dummy(report.span) {
+    return None;
+  }
+
+  let file = &report.source_file;
+  let line = file.line_of(report.span.start);
+  let line_start = file.lines.line_start(line)? as usize;
+  let rest = file.src.get(line_start..)?;
+  let text = rest.split(['\n', '\r']).next().unwrap_or("");
+  let before = file.src.get(line_start..report.span.start as usize)?;
+  let end = (report.span.end as usize).min(line_start + text.len());
+  let covered = file
+    .src
+    .get(report.span.start as usize..end.max(report.span.start as usize))?;
+
+  Some((
+    line,
+    before.chars().count() + 1,
+    text,
+    covered.chars().count().max(1),
+  ))
+}
+
 fn read_source_file(file_name: &FileName) -> Result<String, std::io::Error> {
   match file_name {
     FileName::Real(path) => fs::read_to_string(path),
     FileName::Custom(path) => fs::read_to_string(path),
-    // The path a `file:` URL names, as this platform spells it: percent-escapes
-    // decoded, and on Windows the drive letter without the leading slash and
-    // with backslashes. The URL's raw `path()` is none of these
-    // (`/D:/a%20b/c.tsx`), so it is not a path to open. A URL that names no
-    // local file -- another scheme, or a remote host -- is an error rather than
-    // a guess.
-    FileName::Url(url) => {
-      if url.scheme() != "file" {
-        return Err(std::io::Error::other("Not a file URL"));
-      }
-      let path = url
-        .to_file_path()
-        .map_err(|()| std::io::Error::other("The file URL names no local path"))?;
-      fs::read_to_string(path)
-    },
-    _ => Err(std::io::Error::other("Unsupported file name type")),
+    FileName::Anon => Err(std::io::Error::other("Unsupported file name type")),
   }
+}
+
+/// The source file for `text`, reusing the one this thread last quoted when `text` is that
+/// file's own text.
+///
+/// The comparison is by address. The cache holds the file, so its text cannot be freed and its
+/// address reused while it is cached, and the state hands back the text of the file it was
+/// given, not a copy.
+fn source_file_for_text(file_name: &FileName, text: &str) -> Arc<SourceFile> {
+  LAST_SOURCE_FILE.with(|last| {
+    let mut last = last.borrow_mut();
+
+    if let Some(file) = last.as_ref()
+      && file.name == *file_name
+      && std::ptr::eq(file.src.as_ptr(), text.as_ptr())
+      && file.src.len() == text.len()
+    {
+      return file.clone();
+    }
+
+    let file = SourceFile::new(file_name.clone(), text);
+    *last = Some(file.clone());
+    file
+  })
+}
+
+/// Makes `file` the one [`source_file_for_text`] reuses.
+fn remember_source_file(file: &Arc<SourceFile>) {
+  LAST_SOURCE_FILE.with(|last| *last.borrow_mut() = Some(file.clone()));
 }
 
 /// Diagnostic-only sentinel for Babel's absent array-element path. An empty
 /// sequence cannot be an authored expression and never becomes an evaluated value.
-pub fn unlocated_hole_fault() -> Expr {
-  Expr::Seq(SeqExpr {
-    span: DUMMY_SP,
-    exprs: Vec::new(),
-  })
+pub fn unlocated_hole_fault<'a>(b: &AstBuilder<'a>) -> Expression<'a> {
+  Expression::new_sequence_expression(DUMMY_SP, ArenaVec::new_in(b), b)
 }
 
 /// Records where the error about to be raised is reported, for a host that
-/// renders its own code frame: the fault's span in the compiler's source map,
-/// and the binding whose declaration the refusal framed (see
+/// renders its own code frame: the fault's span (oxc offsets into the
+/// compiled file), and the binding whose declaration the refusal framed (see
 /// [`frame_declaration_of`]).
-fn record_fault(fault_expression: &Expr, state: &impl DiagnosticState) {
-  use swc_core::common::Spanned;
-  if matches!(fault_expression, Expr::Seq(seq) if seq.span.is_dummy() && seq.exprs.is_empty()) {
+fn record_fault<'a>(fault_expression: &Expression<'a>, state: &impl DiagnosticState<'a>) {
+  if matches!(fault_expression, Expression::SequenceExpression(seq) if is_dummy(seq.span) && seq.expressions.is_empty())
+  {
     stylex_macros::stylex_error::report_panic_at(0, 0);
     return;
   }
   let span = fault_expression.span();
-  if !span.is_dummy() {
-    stylex_macros::stylex_error::record_panic_span(span.lo.0, span.hi.0);
+  if !is_dummy(span) {
+    stylex_macros::stylex_error::record_panic_span(span.start, span.end);
   }
   if let Some(name) = framed_declaration_of(fault_expression, state) {
     stylex_macros::stylex_error::record_panic_declaration(name.as_str());
   }
 }
 
-pub fn build_code_frame_error<'a>(
-  wrapped_expression: &'a Expr,
-  fault_expression: &'a Expr,
-  error_message: &'a str,
-  state: &mut impl DiagnosticState,
-) -> &'a str {
+pub fn build_code_frame_error<'a, 'm>(
+  wrapped_expression: &Expression<'a>,
+  fault_expression: &Expression<'a>,
+  error_message: &'m str,
+  state: &mut impl DiagnosticState<'a>,
+) -> &'m str {
   record_fault(fault_expression, state);
   // A host that catches the error renders its own code frame from the
   // recorded span; nothing is printed to stderr then.
@@ -294,7 +306,7 @@ pub fn build_code_frame_error<'a>(
 ///
 /// The full expression is only worth printing to somebody who turned debug
 /// logging on; everyone else gets the file and a pointer to that switch.
-fn warn_no_code_frame(error: &Error, filename: &str, fault_expression: &Expr) {
+fn warn_no_code_frame(error: &Error, filename: &str, fault_expression: &Expression<'_>) {
   if log::log_enabled!(log::Level::Debug) {
     debug!(
       "Failed to generate code frame error: {:?}. File: {}. Expression: {:?}.",
@@ -318,12 +330,12 @@ fn warn_no_code_frame(error: &Error, filename: &str, fault_expression: &Expr) {
 /// * `state` - Mutable reference to the state manager (for caching)
 ///
 /// # Returns
-/// A tuple of (CodeFrame, Span) where CodeFrame contains the source map for
-/// error display
-pub fn get_span_from_source_code(
-  wrapped_expression: &Expr,
-  target_expression: &Expr,
-  state: &mut impl DiagnosticState,
+/// A tuple of (CodeFrame, Span) where the CodeFrame holds the text the span
+/// indexes.
+pub fn get_span_from_source_code<'a>(
+  wrapped_expression: &Expression<'a>,
+  target_expression: &Expression<'a>,
+  state: &mut impl DiagnosticState<'a>,
 ) -> Result<(CodeFrame, Span), Error> {
   // Panic boundary: locating a span re-reads, re-prints, and re-parses the
   // module purely to improve diagnostics; a panic anywhere in there must
@@ -350,21 +362,21 @@ fn locate_span_with_panic_boundary(
   })
 }
 
-fn get_span_from_source_code_impl(
-  wrapped_expression: &Expr,
-  target_expression: &Expr,
-  state: &mut impl DiagnosticState,
+fn get_span_from_source_code_impl<'a>(
+  wrapped_expression: &Expression<'a>,
+  target_expression: &Expression<'a>,
+  state: &mut impl DiagnosticState<'a>,
 ) -> Result<(CodeFrame, Span), Error> {
-  // A refusal about a binding is reported against that binding's declaration --
-  // see `frame_declaration_of` -- and the two answers for one expression are
+  // A refusal about a binding is reported against that binding's declaration
+  // (see `frame_declaration_of`), and the two answers for one expression are
   // different positions, so they are cached under different keys.
   //
   // Hashed once rather than once per branch. The expression's key is the input
   // to both the framed-declaration lookup and to whichever cache key comes out
-  // of it, and hashing it twice is a whole-subtree walk -- paid on every
-  // annotation in the module as soon as one refusal has been recorded, which a
-  // non-fatal deopt does routinely. A build that recorded none never hashes here
-  // at all, which is what `has_framed_declarations` was for.
+  // of it, and hashing it twice is a whole-subtree walk. That walk would be
+  // paid on every annotation in the module as soon as one refusal has been
+  // recorded, which a non-fatal deopt does routinely. A build that recorded none
+  // never hashes here at all, which is what `has_framed_declarations` is for.
   let memo = state.diagnostic_memo();
   let expression_key = memo
     .has_framed_declarations()
@@ -379,30 +391,31 @@ fn get_span_from_source_code_impl(
   let cached_span = memo.cached_span(cache_key);
   let file_name = FileName::Custom(state.get_filename().to_owned());
 
-  // Check what a previous lookup remembered first -- it saves the AST work below.
+  // Check what a previous lookup remembered first. It saves the AST work below.
   if let Some(cached_span) = cached_span {
     let code_frame = load_code_frame_from_cache_for_state(&file_name, state)?;
     return Ok((code_frame, cached_span));
   }
 
-  let code_frame = CodeFrame::new();
+  let allocator = state.allocator();
 
-  let span = with_memoized_module(
+  let (source_file, span) = with_memoized_module(
     wrapped_expression,
     target_expression,
     state,
     &file_name,
-    &code_frame,
     |module| match framed_declaration.as_ref() {
       // A name the module does not declare after all falls back to the
-      // expression: the declaration search reads the *re-parsed* module, whose
+      // expression. The declaration search reads the *re-parsed* module, whose
       // text can be the compiled module printed back out rather than the file
       // the reference was resolved against.
       Some(name) => match find_declaration_span(module, name) {
-        declaration if declaration.is_dummy() => find_expression_span(module, target_expression),
+        declaration if is_dummy(declaration) => {
+          find_expression_span(allocator, module, target_expression)
+        },
         declaration => declaration,
       },
-      None => find_expression_span(module, target_expression),
+      None => find_expression_span(allocator, module, target_expression),
     },
   )?;
 
@@ -411,31 +424,31 @@ fn get_span_from_source_code_impl(
     .diagnostic_memo_mut()
     .insert_cached_span(cache_key, span);
 
-  Ok((code_frame, span))
+  Ok((CodeFrame::new(source_file), span))
 }
 
 /// Records that the refusal raised on `fault_expression` is about the binding
 /// `name`, so [`get_span_from_source_code`] frames that binding's declaration.
 ///
 /// The declaration's own span cannot be handed over instead. It indexes the
-/// compiler's source map, and the frame's positions are in its own -- see
+/// compiler's source, and the frame's positions are in the reparsed one. See
 /// `declaration_span`, which is where the name is turned back into a position.
 ///
 /// Recorded against the expression rather than as a single "current refusal",
-/// because a refusal is not always the end of a build: a dynamic style's value
+/// because a refusal is not always the end of a build. A dynamic style's value
 /// falls through to an inline style, and a later diagnostic about something else
 /// must not be pointed at this binding.
 ///
 /// The key is [`compute_cache_key`], which hashes the expression *including its
-/// span* -- so what reaches the frame has to be the node the refusal was raised
+/// spans*. So what reaches the frame has to be the node the refusal was raised
 /// on, and not a copy of it. It is: a refusal stores the expression on the
 /// evaluation state and every caller hands that same value to the frame. A
 /// mismatch is not silent corruption but a silent no-op, and the diagnostic
 /// falls back to naming the read, which is what it named before any of this.
-pub fn frame_declaration_of(
+pub fn frame_declaration_of<'a>(
   name: &Atom,
-  fault_expression: &Expr,
-  state: &mut impl DiagnosticState,
+  fault_expression: &Expression<'a>,
+  state: &mut impl DiagnosticState<'a>,
 ) {
   state
     .diagnostic_memo_mut()
@@ -444,22 +457,15 @@ pub fn frame_declaration_of(
 
 /// The binding a refusal on `fault_expression` was recorded against, if one was.
 ///
-/// The read side of [`frame_declaration_of`]: hashing the expression is what the
+/// The read side of [`frame_declaration_of`]. Hashing the expression is what the
 /// two have to agree on, so neither spells the key. A build that refused nothing
 /// answers without hashing at all.
 ///
-/// Public because the pair is: a crate that lets a caller record a fact and not
-/// read it back has half an interface, and the write side already has a
-/// production caller in the evaluator. What reads this one is that same
-/// evaluator's tests, which assert which binding a refusal framed.
-///
-/// No production caller of its own. `get_span_from_source_code_impl` inlines the
-/// same two steps, because it needs the expression's key for the cache key as
-/// well, and hashing a whole subtree twice to answer one question was the cost
-/// `has_framed_declarations` had been added to avoid.
-pub fn framed_declaration_of(
-  fault_expression: &Expr,
-  state: &impl DiagnosticState,
+/// `get_span_from_source_code_impl` inlines the same two steps, because it needs
+/// the expression's key for the cache key as well.
+pub fn framed_declaration_of<'a>(
+  fault_expression: &Expression<'a>,
+  state: &impl DiagnosticState<'a>,
 ) -> Option<Atom> {
   let memo = state.diagnostic_memo();
 
@@ -472,15 +478,15 @@ pub fn framed_declaration_of(
     .cloned()
 }
 
-/// Computes a cache key for an expression based on its type and structure.
+/// Computes a cache key for an expression from its structure, spans and
+/// contexts included.
 ///
 /// 128 bits, because the read side acts on a hit alone: `cached_span` returns a
-/// span and the caller turns it straight into a `file:line`. Unlike the
-/// evaluator's memo, a collision here is *directly observable* -- a style
-/// annotated with another style's line number -- so the width is the only thing
-/// standing behind it.
-fn compute_cache_key(expr: &Expr) -> u128 {
-  stable_hash_wide(&(std::mem::discriminant(expr), expr))
+/// span and the caller turns it straight into a `file:line`. A collision here is
+/// directly observable (a style annotated with another style's line number), so
+/// the width is the only thing standing behind it.
+fn compute_cache_key(expr: &Expression<'_>) -> u128 {
+  stable_hash_spanned(expr)
 }
 
 /// The key for the *declaration* answer about an expression, mixed from the
@@ -499,18 +505,18 @@ fn compute_declaration_cache_key(expression_key: u128, name: &Atom) -> u128 {
 /// Object keys are static strings that survive value-level code transforms
 /// (e.g. compile-time macro expansion done by an earlier loader), so this
 /// locates the original source position even when the compiled AST's values
-/// no longer textually match the file on disk — the case where
+/// no longer textually match the file on disk. That is the case where
 /// `find_expression_span` has nothing to match against.
 ///
-/// The `call_expr`'s own argument keys are used to disambiguate between
-/// multiple objects containing an identically named property: the candidate
-/// object sharing the most sibling keys with the compiled call wins.
+/// The call's own argument keys are used to disambiguate between multiple
+/// objects containing an identically named property: the candidate object
+/// sharing the most sibling keys with the compiled call wins.
 ///
 /// Returns a dummy span when the key cannot be located.
-pub fn get_key_span_from_source_code(
-  lookup: &CallLookup,
+pub fn get_key_span_from_source_code<'a>(
+  lookup: &CallLookup<'_, 'a>,
   namespace_key: &str,
-  state: &mut impl DiagnosticState,
+  state: &mut impl DiagnosticState<'a>,
 ) -> Result<(CodeFrame, Span), Error> {
   // Same panic boundary as `get_span_from_source_code`: locating a span is
   // best-effort and must never abort the compilation.
@@ -519,10 +525,10 @@ pub fn get_key_span_from_source_code(
   })
 }
 
-fn get_key_span_from_source_code_impl(
-  lookup: &CallLookup,
+fn get_key_span_from_source_code_impl<'a>(
+  lookup: &CallLookup<'_, 'a>,
   namespace_key: &str,
-  state: &mut impl DiagnosticState,
+  state: &mut impl DiagnosticState<'a>,
 ) -> Result<(CodeFrame, Span), Error> {
   let query = lookup.query(namespace_key);
   let cache_key = compute_key_span_cache_key(lookup.digest(), &query);
@@ -533,14 +539,12 @@ fn get_key_span_from_source_code_impl(
     return Ok((code_frame, cached_span));
   }
 
-  let code_frame = CodeFrame::new();
-
   // The lookup's wrapper, cloned on the first namespace that gets this far and
-  // shared by the rest -- this ran once per namespace before, and a call whose
-  // namespaces all hit the cache above never builds one at all.
-  let wrapped_call = lookup.wrapped();
+  // shared by the rest. A call whose namespaces all hit the cache above never
+  // builds one at all.
+  let wrapped_call = lookup.wrapped(&AstBuilder::new(state.allocator()));
 
-  memoize_module(wrapped_call, wrapped_call, state, &file_name, &code_frame)?;
+  let source_file = memoize_module(wrapped_call, wrapped_call, state, &file_name)?;
 
   // One index over the whole module, not one walk per namespace key: the debug
   // path asks this question once per style, and the walk it replaces made a
@@ -554,7 +558,7 @@ fn get_key_span_from_source_code_impl(
     .diagnostic_memo_mut()
     .insert_cached_span(cache_key, span);
 
-  Ok((code_frame, span))
+  Ok((CodeFrame::new(source_file), span))
 }
 
 /// The per-namespace half of a key-span cache key, mixed with the call digest
@@ -569,9 +573,8 @@ fn compute_key_span_cache_key(siblings_digest: u128, query: &NamespaceKeyQuery) 
     "stylex-key-span:v5",
     siblings_digest,
     query.namespace_key,
-    // The version above still reads v5 because the byte stream did not move:
-    // `SmallVec` hashes as a slice, exactly as the `Vec` it replaced did, over
-    // the same names in the same order.
+    // `SmallVec` hashes as a slice, exactly as a `Vec` would, over the same
+    // names in the same order.
     sorted_value_keys(query.namespace_value_keys.iter()),
     query.target_offset,
   ))
@@ -588,12 +591,12 @@ const INLINE_VALUE_KEYS: usize = 16;
 /// `keys` in the one order the cache key may hash them in.
 ///
 /// Sorted, because the keys arrive from a hash set whose iteration order is not
-/// part of the identity being keyed -- two namespaces spelling the same
+/// part of the identity being keyed. Two namespaces spelling the same
 /// properties are the same namespace. Two things keep the ordering off the
-/// heap, and both are load-bearing: the buffer is inline up to
+/// heap, and both are load-bearing. The buffer is inline up to
 /// [`INLINE_VALUE_KEYS`], and the sort is the unstable one, because the stable
 /// sort allocates scratch space of its own. Equal elements cannot be told apart
-/// here anyway -- they come from a set, so there are none.
+/// here anyway. They come from a set, so there are none.
 fn sorted_value_keys<'keys>(
   keys: impl Iterator<Item = &'keys Atom>,
 ) -> SmallVec<[&'keys Atom; INLINE_VALUE_KEYS]> {
@@ -603,86 +606,66 @@ fn sorted_value_keys<'keys>(
   sorted
 }
 
-/// Loads a CodeFrame with the source file for error display.
-fn load_code_frame_from_cache_for_state(
+/// Loads a CodeFrame for a cached answer: the state's memoized text when it has
+/// one, else the file on disk.
+fn load_code_frame_from_cache_for_state<'a>(
   file_name: &FileName,
-  state: &impl DiagnosticState,
+  state: &impl DiagnosticState<'a>,
 ) -> Result<CodeFrame, Error> {
-  let code_frame = CodeFrame::new();
+  let source_file = match state.get_seen_module_source_code() {
+    // The memoized file is reused, not rebuilt: the debug-data path calls this
+    // once per style.
+    Some((_, Some(source_code))) => source_file_for_text(file_name, source_code),
+    _ => SourceFile::new(
+      file_name.clone(),
+      read_source_file(file_name)
+        .map_err(|error| anyhow::anyhow!("Failed to read source file: {}", error))?,
+    ),
+  };
 
-  // Registered at most once. The source map behind every `CodeFrame` is a
-  // process-global `OnceLock`, so re-registering here would append another copy
-  // of the module to it on every call -- and the debug-data path calls this once
-  // per style. On a 200 KB module with 1 257 styles that was a quarter of a
-  // gigabyte of duplicated source and the largest single cost in a `dev` build.
-  code_frame.register_produced_source_once(file_name, || {
-    state
-      .get_seen_module_source_code()
-      .and_then(|(_, source_code)| source_code.map(str::to_owned))
-      .map(Ok)
-      .unwrap_or_else(|| {
-        read_source_file(file_name)
-          .map_err(|error| anyhow::anyhow!("Failed to read source file: {}", error))
-      })
-  })?;
-
-  Ok(code_frame)
+  Ok(CodeFrame::new(source_file))
 }
 
 /// Finds the span of a target expression within a program AST
-fn find_expression_span(module: &Module, target_expression: &Expr) -> Span {
-  let mut finder = ExpressionFinder::new(target_expression);
-  module.visit_with(&mut finder);
+fn find_expression_span<'a>(
+  allocator: &'a Allocator,
+  module: &Program<'a>,
+  target_expression: &Expression<'a>,
+) -> Span {
+  let mut finder = ExpressionFinder::new(allocator, target_expression);
+  finder.visit_program(module);
 
   if let Some(span) = finder.get_span() {
     return span;
   }
 
   // Fallback: try finding after template literal conversion
-  let mut converted_target = target_expression.clone();
-  converted_target.visit_mut_with(&mut TplConverter {});
-  let mut fallback_finder = ExpressionFinder::new(&converted_target);
-  module.visit_with(&mut fallback_finder);
+  let mut converted_target = target_expression.clone_keep(allocator);
+  TplConverter::new(allocator).visit_expression(&mut converted_target);
+  let mut fallback_finder = ExpressionFinder::new(allocator, &converted_target);
+  fallback_finder.visit_program(module);
 
-  // The target expression's own span belongs to the caller's source map, not
-  // the code-frame one, so its byte offsets are meaningless here and can even
-  // land inside a multi-byte character, panicking on source-map lookups. A
-  // dummy span signals "location unknown" instead.
+  // The target expression's own span belongs to the compiled file, not the
+  // text the frame quotes, so its offsets are meaningless here and can even
+  // land inside a multi-byte character. A dummy span signals "location
+  // unknown" instead.
   fallback_finder.get_span().unwrap_or(DUMMY_SP)
 }
 
-/// Gets or parses the source code as a Program AST, with memoization.
-/// Returns a cleaned and normalized Program that can be used for expression
-/// finding.
 /// Runs `visit` against the module's parsed, normalized source, parsing and
-/// memoizing it first if that has not happened yet.
-///
-/// Shaped as a closure rather than as "return me the program" for two reasons.
-/// The program lives in the state, which is borrowed mutably here, so it cannot
-/// be handed back and still leave the caller free to write the resolved span
-/// back afterwards -- the closure's borrow ends when this returns. And the
-/// previous shape *did* hand it back, as `Program::Module(module.clone())`: a
-/// deep clone of the whole module, once per style in a `dev` build, which made
-/// the annotation cost grow about quadratically with file size. A bigger module
-/// was both more clones and a bigger clone.
-fn with_memoized_module<T>(
-  wrapped_expression: &Expr,
-  target_expression: &Expr,
-  state: &mut impl DiagnosticState,
+/// memoizing it first if that has not happened yet. Returns the source file the
+/// module was parsed from with what `visit` answered.
+fn with_memoized_module<'a, T>(
+  wrapped_expression: &Expression<'a>,
+  target_expression: &Expression<'a>,
+  state: &mut impl DiagnosticState<'a>,
   file_name: &FileName,
-  code_frame: &CodeFrame,
-  visit: impl FnOnce(&Module) -> T,
-) -> Result<T, Error> {
-  memoize_module(
-    wrapped_expression,
-    target_expression,
-    state,
-    file_name,
-    code_frame,
-  )?;
+  visit: impl FnOnce(&'a Program<'a>) -> T,
+) -> Result<(Arc<SourceFile>, T), Error> {
+  let source_file = memoize_module(wrapped_expression, target_expression, state, file_name)?;
 
   match state.get_seen_module_source_code() {
-    Some((module, _)) => Ok(visit(module)),
+    Some((module, _)) => Ok((source_file, visit(module))),
     None => Err(no_module_to_quote(state)),
   }
 }
@@ -692,48 +675,46 @@ fn with_memoized_module<T>(
 ///
 /// Raised where no candidate text parsed, and again where a memoized module is
 /// asked for after [`memoize_module`] returned `Ok`. That second case is not
-/// reachable in practice -- the call either found a memoized module or stored
-/// one -- but it stays an error rather than a panic, because the getters' types
+/// reachable in practice, since the call either found a memoized module or
+/// stored one. It stays an error rather than a panic, because the getters' types
 /// cannot say so and a diagnostic aid must never be the reason a build stops.
-fn no_module_to_quote(state: &impl DiagnosticState) -> Error {
+fn no_module_to_quote<'a>(state: &impl DiagnosticState<'a>) -> Error {
   anyhow::anyhow!("Failed to parse source file: {}", state.get_filename())
 }
 
-/// Parses and memoizes the module's own source on the state, and registers that
-/// source with `code_frame`, unless a previous lookup already did.
+/// Parses and memoizes the module's own source on the state, unless a previous
+/// lookup already did. Returns the source file the memoized module was parsed
+/// from, which is the text a frame quotes.
 ///
 /// Separate from [`with_memoized_module`] because the namespace-key lookup does
 /// not want the module itself: it wants the key span index built from it, which
 /// the state hands out and which cannot be borrowed out of a closure holding the
 /// module.
-fn memoize_module(
-  wrapped_expression: &Expr,
-  target_expression: &Expr,
-  state: &mut impl DiagnosticState,
+fn memoize_module<'a>(
+  wrapped_expression: &Expression<'a>,
+  target_expression: &Expression<'a>,
+  state: &mut impl DiagnosticState<'a>,
   file_name: &FileName,
-  code_frame: &CodeFrame,
-) -> Result<(), Error> {
+) -> Result<Arc<SourceFile>, Error> {
   if let Some((_, Some(source_code))) = state.get_seen_module_source_code() {
-    // Registered once, not once per lookup -- see `register_source_once`.
-    code_frame.register_source_once(file_name, source_code);
-
-    return Ok(());
+    return Ok(source_file_for_text(file_name, source_code));
   }
 
   let mut authored_text_found = false;
 
   for candidate in source_code_candidates(state) {
     // Made here rather than in the list, so a text that a better candidate
-    // makes unnecessary is never built. Printing the memoized module is a deep
-    // clone of it, which a file read before it usually makes unnecessary.
+    // makes unnecessary is never built. Printing the memoized module walks all
+    // of it, which a file read before it usually makes unnecessary.
     let Some(source_code) = candidate.source_code(state, file_name) else {
       continue;
     };
 
     authored_text_found = true;
 
-    if try_memoize_source(source_code, target_expression, state, file_name, code_frame) {
-      return Ok(());
+    if let Some(source_file) = try_memoize_source(source_code, target_expression, state, file_name)
+    {
+      return Ok(source_file);
     }
   }
 
@@ -745,69 +726,51 @@ fn memoize_module(
   // expression alone. Such a module always parses, which is what keeps an
   // answer available. The outcome is not examined for that reason: a state that
   // kept nothing is reported by the caller that asks for the module back.
-  let synthesized = print_module(create_module(wrapped_expression), PrintStyle::Default);
+  let b = AstBuilder::new(state.allocator());
+  let synthesized = print_module(&create_module(&b, wrapped_expression), PrintStyle::Default);
+  let source_file = SourceFile::new(file_name.clone(), synthesized);
 
-  let _ = try_memoize_source(synthesized, target_expression, state, file_name, code_frame);
+  let _ = try_memoize_file(&source_file, target_expression, state);
 
-  Ok(())
+  Ok(source_file)
 }
 
-/// Registers `source_code` with `code_frame`, parses it and memoizes the module
-/// on `state`. `false` when the text does not parse, so the caller can go on to
-/// the next candidate.
-fn try_memoize_source(
+/// Parses `source_code` and memoizes the module on `state` with its source
+/// file. `None` when the text does not parse, so the caller can go on to the
+/// next candidate.
+fn try_memoize_source<'a>(
   source_code: String,
-  target_expression: &Expr,
-  state: &mut impl DiagnosticState,
+  target_expression: &Expression<'a>,
+  state: &mut impl DiagnosticState<'a>,
   file_name: &FileName,
-  code_frame: &CodeFrame,
-) -> bool {
-  // Through the same reuse `register_source_once` applies, rather than around
-  // it. `new_source_file` never deduplicates -- it appends -- and this map is
-  // a process-global `OnceLock` that is never cleared, so registering here on
-  // every compile is how a watch-mode process accumulated one full copy of
-  // each module per save. Comparing the content is the load-bearing part: an
-  // edited file still gets a fresh registration, and only an unchanged one is
-  // reused.
-  let source_file = match code_frame.registered_source_file(file_name, &source_code) {
-    Some(existing) => existing,
-    None => code_frame
-      .source_map
-      .new_source_file(Arc::new(file_name.clone()), source_code),
-  };
+) -> Option<Arc<SourceFile>> {
+  let source_file = SourceFile::new(file_name.clone(), source_code);
 
-  let program = parse_and_normalize_program(
-    &source_file,
-    code_frame,
+  try_memoize_file(&source_file, target_expression, state).then_some(source_file)
+}
+
+/// [`try_memoize_source`] for a source file already made.
+fn try_memoize_file<'a>(
+  source_file: &Arc<SourceFile>,
+  target_expression: &Expression<'a>,
+  state: &mut impl DiagnosticState<'a>,
+) -> bool {
+  let allocator = state.allocator();
+  let Some(program) = parse_and_normalize_program(
+    allocator,
+    source_file,
     state.get_filename(),
     target_expression,
-  );
-
-  // A candidate that does not parse stays in the map, and the next one is
-  // registered beside it. A span is resolved by position, so the file that did
-  // parse is still the one a frame is quoted from.
-  let Some(program) = program else {
+  ) else {
     return false;
   };
 
-  // The state keeps the file the frame registered, so the text it hands back
-  // later is that same allocation and not a copy of it.
-  state.set_seen_module_source_code(expect_module(&program), Some(source_file));
+  // The state keeps the file the frame quotes, so the text it hands back later
+  // is that same allocation and not a copy of it.
+  state.set_seen_module_source_code(allocator.alloc(program), Some(source_file.clone()));
+  remember_source_file(source_file);
 
   true
-}
-
-/// The module of a program [`parse_and_normalize_program`] returned.
-///
-/// It parses with `IsModule::Bool(true)`, so a successful parse is always a
-/// module. This stays a panic rather than being dropped because it guards an
-/// invariant of that call rather than an input, and the day the call learns a
-/// second mode this is where it should stop.
-fn expect_module(program: &Program) -> &Module {
-  match program.as_module() {
-    Some(module) => module,
-    None => stylex_panic!("Expected a module program for source code caching."),
-  }
 }
 
 /// Where the text of the module the frame quotes may come from.
@@ -821,16 +784,20 @@ enum SourceCandidate {
 }
 
 impl SourceCandidate {
-  /// The text, or `None` where this source cannot supply one -- a file that is
+  /// The text, or `None` where this source cannot supply one: a file that is
   /// not there, or a name no file can be read from.
-  fn source_code(&self, state: &impl DiagnosticState, file_name: &FileName) -> Option<String> {
+  fn source_code<'a>(
+    &self,
+    state: &impl DiagnosticState<'a>,
+    file_name: &FileName,
+  ) -> Option<String> {
     match self {
       Self::Disk => read_source_file(file_name).ok(),
       Self::Given => state.input_source_text().map(str::to_owned),
       Self::PrintedModule => {
         let (module, _) = state.get_seen_module_source_code()?;
 
-        Some(print_module(module.clone(), PrintStyle::Readable))
+        Some(print_module(module, PrintStyle::Readable))
       },
     }
   }
@@ -845,17 +812,17 @@ impl SourceCandidate {
 /// memoized without its text is printed back out, as the option documents.
 ///
 /// A list rather than one source because `filename` can name a host file whose
-/// content is not the JavaScript the compiler was fed -- a single-file
-/// component, an `.mdx`, a `?query`-suffixed name that still resolves on disk,
-/// or a file edited since the read. [`memoize_module`] takes the first
-/// candidate that parses, so such a file degrades to the text the compiler
-/// holds instead of leaving the diagnostic with no frame. Where no candidate
-/// supplies a text at all, that caller synthesizes a module from the expression
-/// itself, which is how an answer stays available.
+/// content is not the JavaScript the compiler was fed: a single-file component,
+/// an `.mdx`, a `?query`-suffixed name that still resolves on disk, or a file
+/// edited since the read. [`memoize_module`] takes the first candidate that
+/// parses, so such a file degrades to the text the compiler holds instead of
+/// leaving the diagnostic with no frame. Where no candidate supplies a text at
+/// all, that caller synthesizes a module from the expression itself, which is
+/// how an answer stays available.
 ///
 /// The memoized *text* is not a candidate here: the only caller reaches this
 /// after finding there is none.
-fn source_code_candidates(state: &impl DiagnosticState) -> SmallVec<[SourceCandidate; 3]> {
+fn source_code_candidates<'a>(state: &impl DiagnosticState<'a>) -> SmallVec<[SourceCandidate; 3]> {
   let mut candidates = SmallVec::new();
 
   if state.reads_source_from_disk() {
@@ -870,86 +837,40 @@ fn source_code_candidates(state: &impl DiagnosticState) -> SmallVec<[SourceCandi
   candidates
 }
 
-/// Parses source code into a Program AST and normalizes it: types stripped,
-/// template literals converted. Through the installed front end when there is
-/// one, else through SWC.
-fn parse_and_normalize_program(
-  source_file: &Arc<swc_core::common::SourceFile>,
-  code_frame: &CodeFrame,
+/// Parses `source_file` with oxc into `allocator` and normalizes it: types
+/// stripped, template literals converted. The grammar is the one the compiler
+/// reads `filename` with, so a module that parsed there parses here: a `.ts`
+/// module holding a generic arrow is read as TypeScript without JSX by both,
+/// and its refusal keeps its frame.
+fn parse_and_normalize_program<'a>(
+  allocator: &'a Allocator,
+  source_file: &SourceFile,
   filename: &str,
-  target_expression: &Expr,
-) -> Option<Program> {
-  if let Some(hooks) = front_end::hooks() {
-    return match (hooks.parse_module)(source_file, filename) {
-      Ok(mut module) => {
-        module.visit_mut_with(&mut crate::strip_types::StripTypes::default());
-        module.visit_mut_with(&mut TplConverter {});
-        Some(Program::Module(module))
-      },
-      Err(message) => {
-        warn_unparseable(&anyhow::anyhow!(message), filename, target_expression);
-        None
-      },
+  target_expression: &Expression<'_>,
+) -> Option<Program<'a>> {
+  let text = allocator.alloc_str(&source_file.src);
+  let source_type: SourceType = source_type_for_file(Path::new(filename));
+  let parsed = Parser::new(allocator, text, source_type).parse();
+
+  if parsed.fatal_error || parsed.diagnostics.has_errors() {
+    let error = match parsed.diagnostics.errors().next() {
+      Some(diagnostic) => anyhow::anyhow!("{}", diagnostic),
+      None => anyhow::anyhow!("Syntax Error"),
     };
+    warn_unparseable(&error, filename, target_expression);
+    return None;
   }
-  parse_and_normalize_program_swc(source_file, code_frame, filename, target_expression)
-}
 
-#[cfg(not(feature = "swc"))]
-fn parse_and_normalize_program_swc(
-  _source_file: &Arc<swc_core::common::SourceFile>,
-  _code_frame: &CodeFrame,
-  filename: &str,
-  target_expression: &Expr,
-) -> Option<Program> {
-  warn_unparseable(
-    &anyhow::anyhow!("no front end can parse the module for a code frame"),
-    filename,
-    target_expression,
-  );
-  None
-}
+  let mut program = parsed.program;
+  StripTypes::new(allocator).visit_program(&mut program);
+  TplConverter::new(allocator).visit_program(&mut program);
 
-#[cfg(feature = "swc")]
-fn parse_and_normalize_program_swc(
-  source_file: &Arc<swc_core::common::SourceFile>,
-  code_frame: &CodeFrame,
-  filename: &str,
-  target_expression: &Expr,
-) -> Option<Program> {
-  // The syntax the compiler parsed the module with, so a module that parsed
-  // there parses here: a `.ts` module holding a generic arrow is read as
-  // TypeScript without JSX by both, and its refusal keeps its frame.
-  let parse_result = parse_js(
-    code_frame.source_map.clone(),
-    source_file.clone(),
-    &code_frame.handler,
-    EsVersion::EsNext,
-    syntax_for_file(Path::new(filename)),
-    IsModule::Bool(true),
-    None,
-  );
-
-  match parse_result {
-    Ok(program) => {
-      let unresolved_mark = Mark::new();
-      let top_level_mark = Mark::new();
-
-      // Clean and normalize: remove syntax contexts, convert template literals
-      let mut normalized = program.apply(strip(unresolved_mark, top_level_mark));
-      normalized.visit_mut_with(&mut TplConverter {});
-      Some(normalized)
-    },
-    Err(error) => {
-      warn_unparseable(&error, filename, target_expression);
-      None
-    },
-  }
+  Some(program)
 }
 
 /// Reports that the module's own source could not be parsed, so nothing can be
 /// searched for a position. Same split as [`warn_no_code_frame`].
-fn warn_unparseable(error: &Error, filename: &str, target: &Expr) {
+fn warn_unparseable(error: &Error, filename: &str, target: &Expression<'_>) {
   if log::log_enabled!(log::Level::Debug) {
     debug!(
       "Failed to parse program: {:?}. File: {}. Expression: {:?}",
@@ -961,127 +882,96 @@ fn warn_unparseable(error: &Error, filename: &str, target: &Expr) {
 }
 
 /// Prints `module` through the installed front end when there is one, else
-/// through SWC's codegen. Empty when nothing can print it: the callers print
-/// only to quote or serialize.
-pub fn print_module(module: Module, style: PrintStyle) -> String {
-  if let Some(hooks) = front_end::hooks() {
-    return (hooks.print_module)(&module, style).unwrap_or_else(|message| {
-      warn!("Failed to print a module: {}", message);
-      String::new()
-    });
-  }
-  print_module_swc(module, style)
+/// with `oxc_codegen`. Empty when nothing can print it: the callers print only
+/// to quote or serialize.
+pub fn print_module(module: &Program<'_>, style: PrintStyle) -> String {
+  printed_or_empty(front_end::print_program(module, style))
 }
 
-#[cfg(not(feature = "swc"))]
-fn print_module_swc(_module: Module, _style: PrintStyle) -> String {
-  warn!("Failed to print a module: no front end can print");
-  String::new()
+/// What a print leaves behind: its code, or no code when it failed. The caller
+/// is printing only to *quote* a module back, so an empty quote is the graceful
+/// answer.
+fn printed_or_empty(printed: Result<String, String>) -> String {
+  printed.unwrap_or_else(|message| {
+    warn!("Failed to print a module: {}", message);
+    String::new()
+  })
 }
 
-#[cfg(feature = "swc")]
-fn print_module_swc(module: Module, style: PrintStyle) -> String {
-  let config = match style {
-    PrintStyle::Default => None,
-    PrintStyle::Readable => Some(
-      Config::default()
-        .with_minify(false)
-        .with_omit_last_semi(false)
-        .with_reduce_escaped_newline(false)
-        .with_inline_script(false),
-    ),
-    PrintStyle::Minified => Some(
-      Config::default()
-        .with_minify(true)
-        .with_omit_last_semi(true)
-        .with_reduce_escaped_newline(true),
-    ),
-  };
-  print_program(Program::Module(module), config)
-}
+/// A module of one expression statement holding a clone of `wrapped_expression`,
+/// contexts kept.
+pub fn create_module<'a>(b: &AstBuilder<'a>, wrapped_expression: &Expression<'a>) -> Program<'a> {
+  let mut body = ArenaVec::with_capacity_in(1, b);
+  body.push(Statement::new_expression_statement(
+    DUMMY_SP,
+    wrapped_expression.clone_keep(b.allocator()),
+    b,
+  ));
 
-#[cfg(feature = "swc")]
-pub(crate) fn print_program(mut program: Program, codegen_config: Option<Config>) -> String {
-  // The printed AST carries spans from the compiler's own source map, which
-  // are meaningless in the shared code-frame map. The codegen resolves
-  // non-dummy spans against its source map (e.g. `span_to_snippet` for
-  // trailing-comma detection), so foreign offsets would read unrelated files
-  // and can panic mid-character on multi-byte sources.
-  program.visit_mut_with(&mut DropSpan {});
-
-  let printed_source_code = print(
-    shared_source_map(),
-    &program,
-    PrintArgs {
-      source_map: SourceMapsConfig::Bool(false),
-      codegen_config: codegen_config.unwrap_or_default(),
-      ..Default::default()
-    },
+  Program::new(
+    DUMMY_SP,
+    SourceType::tsx(),
+    "",
+    ArenaVec::new_in(b),
+    None,
+    ArenaVec::new_in(b),
+    body,
+    b,
   )
-  .unwrap_or_else(nothing_printed);
-
-  printed_source_code.code
-}
-
-/// What a print that failed leaves behind: no code, and nothing said about why.
-/// The caller is already printing only to *quote* a module back, so an empty
-/// quote is the graceful answer.
-#[cfg(feature = "swc")]
-fn nothing_printed(_: Error) -> TransformOutput {
-  TransformOutput {
-    code: String::new(),
-    map: None,
-    output: None,
-    diagnostics: Vec::default(),
-    extracted_comments: None,
-  }
-}
-
-pub fn create_module(wrapped_expression: &Expr) -> Module {
-  Module {
-    span: DUMMY_SP,
-    body: vec![ModuleItem::Stmt(Stmt::Expr(ExprStmt {
-      span: DUMMY_SP,
-      expr: Box::new(wrapped_expression.clone()),
-    }))],
-    shebang: None,
-  }
 }
 
 /// Visitor that searches for a specific expression in an AST.
-/// Uses discriminant matching for fast filtering before expensive
-/// eq_ignore_span checks.
-#[derive(Debug)]
-pub(crate) struct ExpressionFinder {
-  target: Expr,
-  target_discriminant: std::mem::Discriminant<Expr>,
+/// Uses discriminant matching for fast filtering before the structural
+/// comparison.
+///
+/// The comparison is oxc's `ContentEq`, which ignores spans and the semantic
+/// id cells contexts live in, as SWC's `eq_ignore_span` over a target with its
+/// contexts emptied did. Like SWC's, it compares a string literal by its value
+/// and a number by its value, not by their raw text.
+pub(crate) struct ExpressionFinder<'a> {
+  target: Expression<'a>,
+  target_discriminant: std::mem::Discriminant<Expression<'a>>,
   found_span: Option<Span>,
 }
 
-/// Visitor that normalizes AST by removing syntax contexts and type
-/// annotations. This allows for more reliable expression matching across
-/// different parsing contexts.
-#[derive(Debug)]
-struct Cleaner {}
-impl VisitMut for Cleaner {
-  noop_visit_mut_type!();
+/// Removes the type annotations of binding identifiers, as SWC's `Cleaner` did, and the
+/// optional mark SWC's identifier equality ignored.
+/// oxc holds them on the node that owns the binding, so only an annotation of a
+/// plain identifier pattern is removed: SWC kept the ones of destructuring and
+/// rest patterns.
+struct Cleaner;
 
-  fn visit_mut_binding_ident(&mut self, node: &mut BindingIdent) {
-    node.id.ctxt = SyntaxContext::empty();
-    node.type_ann = None;
-    node.visit_mut_children_with(self);
+impl<'a> VisitMut<'a> for Cleaner {
+  fn visit_formal_parameter(&mut self, param: &mut FormalParameter<'a>) {
+    if matches!(param.pattern, BindingPattern::BindingIdentifier(_)) {
+      param.type_annotation = None;
+      // SWC's identifier equality ignored `optional`, so `x?` matches `x`.
+      param.optional = false;
+    }
+    walk_mut::walk_formal_parameter(self, param);
   }
 
-  fn visit_mut_ident(&mut self, ident: &mut Ident) {
-    ident.ctxt = SyntaxContext::empty();
-    ident.visit_mut_children_with(self);
+  fn visit_variable_declarator(&mut self, declarator: &mut VariableDeclarator<'a>) {
+    if matches!(declarator.id, BindingPattern::BindingIdentifier(_)) {
+      declarator.type_annotation = None;
+    }
+    walk_mut::walk_variable_declarator(self, declarator);
   }
+
+  fn visit_catch_parameter(&mut self, param: &mut CatchParameter<'a>) {
+    if matches!(param.pattern, BindingPattern::BindingIdentifier(_)) {
+      param.type_annotation = None;
+    }
+    walk_mut::walk_catch_parameter(self, param);
+  }
+
+  fn visit_ts_type(&mut self, _: &mut TSType<'a>) {}
 }
 
-impl ExpressionFinder {
-  pub(crate) fn new(target: &Expr) -> Self {
-    let mut cleaned_target = target.clone();
-    cleaned_target.visit_mut_children_with(&mut Cleaner {});
+impl<'a> ExpressionFinder<'a> {
+  pub(crate) fn new(allocator: &'a Allocator, target: &Expression<'a>) -> Self {
+    let mut cleaned_target = target.clone_keep(allocator);
+    walk_mut::walk_expression(&mut Cleaner, &mut cleaned_target);
     let target_discriminant = std::mem::discriminant(&cleaned_target);
 
     Self {
@@ -1098,55 +988,202 @@ impl ExpressionFinder {
 
 /// Visitor that normalizes template literals and string concatenations.
 /// Helps match expressions that may be written differently in source vs AST.
-#[derive(Debug)]
-pub(crate) struct TplConverter {}
+pub(crate) struct TplConverter<'a> {
+  allocator: &'a Allocator,
+}
 
-impl VisitMut for TplConverter {
-  noop_visit_mut_type!();
-
-  fn visit_mut_expr(&mut self, expr: &mut Expr) {
-    let converted = convert_simple_tpl_to_str_expr(convert_concat_to_tpl_expr(expr.take()));
-    *expr = converted;
-    expr.visit_mut_children_with(self);
+impl<'a> TplConverter<'a> {
+  pub(crate) fn new(allocator: &'a Allocator) -> Self {
+    Self { allocator }
   }
 }
 
-impl Visit for ExpressionFinder {
-  noop_visit_type!();
+impl<'a> VisitMut<'a> for TplConverter<'a> {
+  fn visit_expression(&mut self, expr: &mut Expression<'a>) {
+    let b = &AstBuilder::new(self.allocator);
+    let taken = expr.take_in(b);
+    *expr = convert_simple_tpl_to_str_expr(b, convert_concat_to_tpl_expr(b, taken));
+    walk_mut::walk_expression(self, expr);
+  }
 
-  fn visit_expr(&mut self, expr: &Expr) {
+  fn visit_ts_type(&mut self, _: &mut TSType<'a>) {}
+}
+
+impl<'a> Visit<'a> for ExpressionFinder<'a> {
+  fn visit_expression(&mut self, expr: &Expression<'a>) {
     if self.found_span.is_some() {
       return;
     }
 
     // Fast discriminant check filters expressions by variant type
     if std::mem::discriminant(expr) != self.target_discriminant {
-      expr.visit_children_with(self);
+      let chain_matches = match (&self.target, expr) {
+        (Expression::ChainExpression(chain), link) => chain_link_matches(&chain.expression, link),
+        (link, Expression::ChainExpression(chain)) => chain_link_matches(&chain.expression, link),
+        _ => false,
+      };
+      if chain_matches {
+        self.found_span = Some(expr.span());
+        return;
+      }
+      walk::walk_expression(self, expr);
       return;
     }
 
     // Expensive structural comparison only for matching variants
-    if self.target.eq_ignore_span(expr) {
-      self.found_span = Some(Span::new(expr.span_lo(), expr.span_hi()));
+    if self.target.content_eq(expr) {
+      self.found_span = Some(expr.span());
       return;
     }
 
-    expr.visit_children_with(self);
+    walk::walk_expression(self, expr);
+  }
+
+  // SWC held an update's operand as an expression; oxc holds it as an assignment target.
+  fn visit_update_expression(&mut self, update: &UpdateExpression<'a>) {
+    if self.found_span.is_some() {
+      return;
+    }
+
+    if assignment_target_matches(&self.target, &update.argument) {
+      self.found_span = Some(update.argument.span());
+      return;
+    }
+
+    walk::walk_update_expression(self, update);
+  }
+
+  // A key that is not computed was no expression in SWC (`PropName`), so it is not searched.
+  // Nor is a shorthand property's value: SWC held `{ c }` as a plain identifier.
+  fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
+    if property.shorthand {
+      return;
+    }
+    if property.computed {
+      self.visit_property_key(&property.key);
+    }
+    self.visit_expression(&property.value);
+  }
+
+  fn visit_method_definition(&mut self, method: &MethodDefinition<'a>) {
+    self.visit_decorators(&method.decorators);
+    if method.computed {
+      self.visit_property_key(&method.key);
+    }
+    self.visit_function(&method.value, method.kind.scope_flags());
+  }
+
+  fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
+    self.visit_decorators(&property.decorators);
+    if property.computed {
+      self.visit_property_key(&property.key);
+    }
+    if let Some(value) = &property.value {
+      self.visit_expression(value);
+    }
+  }
+
+  fn visit_accessor_property(&mut self, accessor: &AccessorProperty<'a>) {
+    self.visit_decorators(&accessor.decorators);
+    if accessor.computed {
+      self.visit_property_key(&accessor.key);
+    }
+    if let Some(value) = &accessor.value {
+      self.visit_expression(value);
+    }
+  }
+
+  fn visit_binding_property(&mut self, property: &BindingProperty<'a>) {
+    if property.computed {
+      self.visit_property_key(&property.key);
+    }
+    self.visit_binding_pattern(&property.value);
+  }
+
+  fn visit_assignment_target_property_property(
+    &mut self,
+    property: &AssignmentTargetPropertyProperty<'a>,
+  ) {
+    if property.computed {
+      self.visit_property_key(&property.name);
+    }
+    self.visit_assignment_target_maybe_default(&property.binding);
+  }
+
+  // What SWC's `noop_visit_type!` skipped.
+  fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+  fn visit_ts_type_annotation(&mut self, _: &TSTypeAnnotation<'a>) {}
+  fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
+  fn visit_ts_type_parameter_instantiation(&mut self, _: &TSTypeParameterInstantiation<'a>) {}
+  fn visit_ts_type_alias_declaration(&mut self, _: &TSTypeAliasDeclaration<'a>) {}
+  fn visit_ts_interface_declaration(&mut self, _: &TSInterfaceDeclaration<'a>) {}
+  fn visit_ts_index_signature(&mut self, _: &TSIndexSignature<'a>) {}
+  fn visit_ts_class_implements(&mut self, _: &TSClassImplements<'a>) {}
+}
+
+/// Whether the chain element `target` equals `link`, a member or call inside a longer chain.
+///
+/// SWC held every link of an optional chain as a chain node of its own, so `a?.b` in
+/// `a?.b.c` and a whole chain `a?.b` matched each other. oxc holds one chain node around the
+/// whole chain, and its inner links are plain members and calls. A link with no `?.` in it
+/// never equals a chain's element, which always holds one.
+fn chain_link_matches<'a>(target: &ChainElement<'a>, link: &Expression<'a>) -> bool {
+  match (target, link) {
+    (ChainElement::CallExpression(target), Expression::CallExpression(link)) => {
+      target.content_eq(link)
+    },
+    (ChainElement::StaticMemberExpression(target), Expression::StaticMemberExpression(link)) => {
+      target.content_eq(link)
+    },
+    (
+      ChainElement::ComputedMemberExpression(target),
+      Expression::ComputedMemberExpression(link),
+    ) => target.content_eq(link),
+    (ChainElement::PrivateFieldExpression(target), Expression::PrivateFieldExpression(link)) => {
+      target.content_eq(link)
+    },
+    _ => false,
+  }
+}
+
+/// Whether `target` equals the update operand `operand`, as SWC compared the operand
+/// expression: an identifier or a member expression.
+fn assignment_target_matches<'a>(
+  target: &Expression<'a>,
+  operand: &SimpleAssignmentTarget<'a>,
+) -> bool {
+  match (target, operand) {
+    (
+      Expression::Identifier(target),
+      SimpleAssignmentTarget::AssignmentTargetIdentifier(operand),
+    ) => target.content_eq(operand),
+    (
+      Expression::StaticMemberExpression(target),
+      SimpleAssignmentTarget::StaticMemberExpression(operand),
+    ) => target.content_eq(operand),
+    (
+      Expression::ComputedMemberExpression(target),
+      SimpleAssignmentTarget::ComputedMemberExpression(operand),
+    ) => target.content_eq(operand),
+    (
+      Expression::PrivateFieldExpression(target),
+      SimpleAssignmentTarget::PrivateFieldExpression(operand),
+    ) => target.content_eq(operand),
+    _ => false,
   }
 }
 
 #[track_caller]
 #[cold]
-pub fn build_code_frame_error_and_panic(
-  wrapped_expression: &Expr,
-  fault_expression: &Expr,
+pub fn build_code_frame_error_and_panic<'a>(
+  wrapped_expression: &Expression<'a>,
+  fault_expression: &Expression<'a>,
   error_message: &str,
-  state: &mut impl DiagnosticState,
+  state: &mut impl DiagnosticState<'a>,
 ) -> ! {
   let caller_location = std::panic::Location::caller();
   record_fault(fault_expression, state);
 
-  // Emit the code frame diagnostic to stderr (already [StyleX]-prefixed)
   // A host that catches the error renders its own code frame from the
   // recorded span; nothing is printed to stderr then.
   let quiet = stylex_macros::stylex_error::is_panic_stderr_suppressed();
@@ -1187,33 +1224,34 @@ pub fn build_code_frame_error_and_panic(
 
 /// Like [`build_code_frame_error_and_panic_at`], but the error is reported at
 /// `reported` (the node the Babel plugin throws at, e.g. the variable
-/// declarator of a top-level call) rather than at `expr`.
+/// declarator of a top-level call) rather than at `expr`. `reported` is an oxc
+/// span of the compiled file.
 #[track_caller]
 #[cold]
-pub fn build_code_frame_error_and_panic_reported_at(
-  expr: &Expr,
-  reported: swc_core::common::Span,
+pub fn build_code_frame_error_and_panic_reported_at<'a>(
+  expr: &Expression<'a>,
+  reported: Span,
   error_message: &str,
-  state: &mut impl DiagnosticState,
+  state: &mut impl DiagnosticState<'a>,
 ) -> ! {
   let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
     build_code_frame_error_and_panic(expr, expr, error_message, state)
   }));
   let Err(payload) = outcome;
-  if !reported.is_dummy() {
+  if !is_dummy(reported) {
     // The caller names the node the error is about; a binding the fault
     // expression's refusal framed is not it.
-    stylex_macros::stylex_error::report_panic_at(reported.lo.0, reported.hi.0);
+    stylex_macros::stylex_error::report_panic_at(reported.start, reported.end);
   }
   std::panic::resume_unwind(payload)
 }
 
 #[track_caller]
 #[cold]
-pub fn build_code_frame_error_and_panic_at(
-  expr: &Expr,
+pub fn build_code_frame_error_and_panic_at<'a>(
+  expr: &Expression<'a>,
   error_message: &str,
-  state: &mut impl DiagnosticState,
+  state: &mut impl DiagnosticState<'a>,
 ) -> ! {
   build_code_frame_error_and_panic(expr, expr, error_message, state)
 }
