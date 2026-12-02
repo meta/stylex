@@ -1,8 +1,46 @@
 # oxc front end: architecture
 
-Status: reviewed (gpt-6.1-sol, approve with changes; changes folded in
-below). Branch `oxc-front-end-port` of `mellyeliu/stylex`, based on #2008 head
-`95538975`.
+Status: stages A1 to A3 implemented. Design reviewed (gpt-6.1-sol, approve
+with changes; changes folded in below). Branch `oxc-front-end-port` of
+`mellyeliu/stylex`, based on #2008 head `95538975`.
+
+## Results (measured, Linux x86_64, Rust 1.99.1)
+
+Parity:
+
+| Suite | SWC | oxc (default build) | oxc-only build |
+| --- | --- | --- | --- |
+| Babel plugin suite on the addon | 1010 pass, 64 skip | 1010 pass, 64 skip | 1008 pass, 2 fail (Flow) |
+| Node suites | 237 / 237 | 237 / 237 | 232 / 237 (Flow, raw JSX text, SWC error wording) |
+| `cargo test --workspace` | 3251 pass, 1 fail | 3251 pass, 1 fail | 3049 pass, 3 fail (1 as SWC, 2 Flow) |
+| Babel-suite transform calls, byte-identical code, map, metadata, errors | reference | 912 / 912 | 910 / 912 (Flow) |
+
+- The one `cargo test` failure (`width_order_is_total_and_context_aware`)
+  also fails on #2008's head.
+- IR differential (`examples/frontend_diff.rs`), IR dump with spans, raw text
+  and comments: Babel-suite sources 707 / 707 identical, stylex repo files
+  768 / 768 (14 files both parsers reject).
+- Binding (`frontend_diff --bind`): oxc lowering plus binder against SWC
+  parser plus resolver, same partitions for every identifier and scoped node
+  on the same files.
+- Printer: every printed node captured from the test suites (1,435) and every
+  node of 2,524 parsed files byte-identical to SWC codegen.
+
+Speed (`examples/bench_frontends.rs`, median of 10 per file, single thread,
+files both front ends compile identically):
+
+| Corpus | Files | SWC ms/file | oxc ms/file |
+| --- | --- | --- | --- |
+| stylex repo files | 730 | 3.957 | 3.629 |
+| Babel-suite sources | 485 | 0.152 | 0.146 |
+
+Parsing is about 10% of a compile; the shared core and emitter take the rest.
+oxc parses about 3.9x faster than SWC, but lowering to the IR costs about
+twice oxc's parse, so parse plus lowering plus binding is about 17% cheaper
+than SWC's parse plus resolver.
+
+Addon size (release cdylib, `--features node`): #2008 head 17,891,896 bytes;
+both front ends 19,182,904; oxc only 15,521,080 (13% smaller than #2008).
 
 ## What #2008 is today
 
@@ -239,10 +277,7 @@ How:
   lowers (`stylex_frontend_oxc::parse_module(.., bind)`); a module it leaves
   unbound (`Binder::needs_swc_resolver`) goes to SWC's resolver, or is an
   error without it.
-- Size of the release addon (`cargo rustc --release --lib --crate-type cdylib
-  --features node`, fat LTO, linux-x64): both front ends 19,164,472 bytes
-  (19,381,112 before A3, which also linked SWC's plugin support); oxc only
-  15,502,520 bytes, oxc printer included.
+- Addon sizes: see Results.
 - Printing in the oxc-only build goes through the oxc printer
   (`stylex_frontend_oxc::print`): the emitter's generated nodes (a node it
   cannot print is an error, as there is no SWC codegen to fall back to),
