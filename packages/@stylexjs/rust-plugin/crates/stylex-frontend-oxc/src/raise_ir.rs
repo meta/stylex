@@ -278,7 +278,8 @@ impl<'a> Raise<'a> {
         if a.is_generator || a.type_params.is_some() || a.return_type.is_some() {
           return None;
         }
-        let params = self.params(a.params.iter().map(|p| (p, &[][..])))?;
+        let mut params = self.params(a.params.iter().map(|p| (p, &[][..])))?;
+        params.kind = o::FormalParameterKind::ArrowFormalParameters;
         let body = match &*a.body {
           ir::ArrowFunctionBody::FunctionBody(b) => {
             o::ArrowFunctionBody::FunctionBody(self.bx(self.body(&b.stmts, b.span)?))

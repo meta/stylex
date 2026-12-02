@@ -407,3 +407,37 @@ fn update_identifiers_chain_spans_and_scope_cells() {
     .set(Some(oxc_syntax::scope::ScopeId::from_usize(3)));
   assert_eq!(find("const f = function(){};", &function, js), None);
 }
+
+#[test]
+fn raised_arrows_match_parsed_ones() {
+  // Review 8 (NIT): the IR raiser gives arrow parameters their arrow kind.
+  use oxc_ast::builder::AstBuilder;
+  use swc_core::ecma::ast as ir;
+  let alloc = Allocator::default();
+  let source = "const f = x => x;";
+  let module = FrameModule::parse(&alloc, source, Dialect::JavaScript, SourceType::Module).unwrap();
+  let ret = oxc_parser::Parser::new(&alloc, source, oxc_span::SourceType::mjs())
+    .with_options(stylex_frontend_oxc::testing::parse_options())
+    .with_config(oxc_parser::config::TokensParserConfig)
+    .parse();
+  let Statement::VariableDeclaration(decl) = &ret.program.body[0] else {
+    panic!()
+  };
+  let init = decl.declarations[0].init.as_ref().unwrap();
+  let lowered: ir::Expr =
+    stylex_frontend_oxc::testing::lower_expression(source, &ret.tokens, Dialect::JavaScript, init)
+      .unwrap();
+  let raise = stylex_frontend_oxc::raise_ir::Raise {
+    ast: AstBuilder::new(&alloc),
+    alloc: &alloc,
+    base: 0,
+    contexts: None,
+  };
+  let raised = raise.expr(&lowered).unwrap();
+  assert_eq!(
+    module
+      .find_expression(&alloc, &raised)
+      .map(|s| (s.start, s.end)),
+    Some((10, 16))
+  );
+}
