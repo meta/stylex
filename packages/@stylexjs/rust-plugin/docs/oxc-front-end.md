@@ -242,8 +242,8 @@ contract (#2008 keeps type annotations in its output). `Dialect::Flow` input
    (`f<T>(x)` reads as comparisons) and `component` or `declare` before a
    line break at the start of a statement (`declare\nvar x`), which token
    guards send on. A file oxc accepts has no Flow syntax and is done. If
-   Flow's parser then rejects a file only a guard sent on, oxc's reading
-   stands.
+   Flow's parser then rejects a file a guard sent on, the guard's error is
+   the file's error.
 2. Otherwise Flow's own parser (`crates/flow-parser`, vendored from
    facebook/flow) reads the file, and its Flow-only syntax is replaced with
    spaces: the result has the same byte length and every other byte,
@@ -275,7 +275,8 @@ as Flow does:
   cannot evaluate. A statement case is a block, so `var`, `return`, `break`,
   `continue` and `await` keep their meaning; its argument statement is a
   `%match` call too. The emitter prints a `match` only from the original
-  text: a dynamic style that copies one is refused.
+  text: a transform that copies one (the same `%match` twice in its
+  output, as a dynamic style does) is refused before emission.
   Neither the SWC Flow parser nor Babel's flow plugin reads `match`.
   Bindings inside `|` alternatives and `as` or instance patterns nested in
   another pattern are unsupported.

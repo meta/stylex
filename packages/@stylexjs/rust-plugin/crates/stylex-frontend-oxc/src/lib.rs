@@ -213,7 +213,6 @@ fn parse(
       source_type,
       bind,
       checks,
-      true,
       phases,
     )
   };
@@ -293,28 +292,13 @@ fn parse_flow(
         source_type,
         bind,
         checks,
-        true,
         phases,
       )
     },
     // Input Flow's parser rejects may still be JavaScript it does not know
     // (newer syntax). oxc reads it as JavaScript, refusing what Flow would
-    // read as call type arguments; its error is the file's error. When oxc
-    // read it and only a guard (which errs on the side of Flow) refused it,
-    // the JavaScript reading stands.
+    // read otherwise (the guards); its error is the file's error.
     Err(flow::FlowError::Parse { .. }) => match fast_error {
-      Some(error) if is_guard_error(&error) => parse_text(
-        file,
-        &file.src,
-        None,
-        comments,
-        dialect,
-        source_type,
-        bind,
-        checks,
-        false,
-        phases,
-      ),
       Some(error) => Err(error),
       None => parse_text(
         file,
@@ -325,7 +309,6 @@ fn parse_flow(
         source_type,
         bind,
         checks,
-        true,
         phases,
       ),
     },
@@ -345,13 +328,11 @@ fn parse_flow(
 
 /// The guards' errors: oxc read Flow input as JavaScript, but Flow may read
 /// it otherwise (see `flow_type_argument_tokens` and
-/// `flow_keyword_before_line_break`).
+/// `flow_keyword_before_line_break`). If Flow's parser rejects the file,
+/// the guard's error is the file's error: the JavaScript reading may be
+/// wrong.
 const GUARD_TYPE_ARGUMENTS: &str = "Flow type arguments read as comparisons in JavaScript";
 const GUARD_KEYWORD: &str = "a Flow declaration keyword reads as an identifier in JavaScript";
-
-fn is_guard_error(error: &ParseError) -> bool {
-  error.message == GUARD_TYPE_ARGUMENTS || error.message == GUARD_KEYWORD
-}
 
 /// Parses `source` (the file's text, or Flow input rewritten as JavaScript
 /// with `flow`) with oxc and lowers it with spans in `file`.
@@ -365,7 +346,6 @@ fn parse_text(
   source_type: SourceType,
   bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
   checks: bool,
-  guard: bool,
   mut phases: Option<&mut Phases>,
 ) -> Result<(ir::Module, SourceType, bool), ParseError> {
   let mut clock = phases.as_ref().map(|_| std::time::Instant::now());
@@ -388,7 +368,7 @@ fn parse_text(
   };
   // Flow input oxc reads as is gets the call type argument guard; rewritten
   // Flow input has no type arguments left.
-  let flow_guard = guard && dialect == Dialect::Flow && flow.is_none();
+  let flow_guard = dialect == Dialect::Flow && flow.is_none();
   let allocator = Allocator::default();
   if checks {
     limits::scan(source, has_jsx(dialect))

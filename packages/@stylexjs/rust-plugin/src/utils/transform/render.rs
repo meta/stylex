@@ -41,7 +41,7 @@ pub(super) fn emit_module_with_options(
     // A Flow `match` from the oxc front end is a `%match` call standing for
     // authored text the emitter can copy only once. A transform that copies
     // one (a dynamic style's value) would print the call.
-    if parsed.file.src.contains("match") && flow_matches(&parsed.module) > flow_matches(original) {
+    if parsed.file.src.contains("match") && copies_flow_match(&parsed.module) {
         return Err(anyhow::anyhow!(
             "a Flow `match` the compiler would copy is not supported by the oxc front end"
         ));
@@ -91,18 +91,22 @@ pub(super) fn compose_input_source_map(
 #[path = "render_tests.rs"]
 mod tests;
 
-/// The Flow `match` calls (`%match`, unbound) the oxc front end put in `module`.
-fn flow_matches(module: &Module) -> usize {
+/// Whether `module` holds a Flow `match` call (`%match`, unbound, from the
+/// oxc front end) more than once: each authored one has its own span.
+fn copies_flow_match(module: &Module) -> bool {
     use swc_core::ecma::visit::{Visit, VisitWith};
-    struct Count(usize);
-    impl Visit for Count {
+    struct Seen(Vec<swc_core::common::BytePos>);
+    impl Visit for Seen {
         fn visit_ident(&mut self, ident: &swc_core::ecma::ast::Ident) {
             if &*ident.sym == "%match" {
-                self.0 += 1;
+                self.0.push(ident.span.lo);
             }
         }
     }
-    let mut count = Count(0);
-    module.visit_with(&mut count);
-    count.0
+    let mut seen = Seen(Vec::new());
+    module.visit_with(&mut seen);
+    let total = seen.0.len();
+    seen.0.sort_unstable();
+    seen.0.dedup();
+    seen.0.len() != total
 }

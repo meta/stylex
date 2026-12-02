@@ -141,6 +141,11 @@ fn flow_compiles_without_the_swc_flow_parser() {
             .contains("The left-hand side of a 'for...of' statement cannot use a type annotation"),
         "{message}"
     );
+
+    // A guard's refusal stands when Flow's parser rejects the file (here
+    // for `using`): `f<T>(x)` must not be read as comparisons.
+    let guarded = "using r = get();\nexport const v = f<T>(x);\n";
+    assert!(transform_source(guarded, "/app/a.js", &options("oxc")).is_err());
 }
 
 /// Flow `match`, which neither the SWC Flow parser nor Babel's flow plugin
@@ -217,6 +222,12 @@ fn flow_rewrites_survive_copies() {
         "{STYLES}export const s = stylex.create({{a: (x: T) => ({{width: match (x) {{ _ => 1 }}}})}});\n"
     );
     assert!(transform_source(&copied_expression, "/app/a.js", &unchecked).is_err());
+
+    // Copies are refused even when the transform also removes other matches.
+    let copied_and_removed = format!(
+        "{STYLES}const dead = stylex.create({{a0: (x) => ({{width: match (x) {{ _ => 1 }}}}), a1: (x) => ({{width: match (x) {{ _ => 1 }}}})}});\nexport const s = stylex.create({{a: (x: T) => ({{width: (() => {{ match (x) {{ _ => {{}} }} return x; }})()}})}});\n"
+    );
+    assert!(transform_source(&copied_and_removed, "/app/a.js", &unchecked).is_err());
 
     // `declare` as a property name is not a Flow keyword, even when Flow's
     // parser rejects the file (`using`).
