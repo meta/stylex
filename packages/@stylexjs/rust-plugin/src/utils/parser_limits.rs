@@ -47,6 +47,7 @@ pub(crate) fn syntax_for_filename(filename: &str) -> Syntax {
             decorators: true,
             enums: true,
             components: true,
+            pattern_matching: true,
             ..Default::default()
         })
     }

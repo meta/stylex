@@ -83,12 +83,13 @@ where
     // The comparison below ignores hygiene contexts, which is the same as
     // clearing them on both sides, so only parentheses need rewriting: in place
     // on an owned side, on a copy of a borrowed one.
-    if normalize_actual.parens {
-        actual.to_mut().visit_mut_with(&mut Normalize);
+    let renames = normalize_actual.match_subjects || normalize_expected.match_subjects;
+    if normalize_actual.parens || renames {
+        actual.to_mut().visit_mut_with(&mut Normalize::default());
     }
     let mut expected = Cow::Borrowed(expected);
-    if normalize_expected.parens {
-        expected.to_mut().visit_mut_with(&mut Normalize);
+    if normalize_expected.parens || renames {
+        expected.to_mut().visit_mut_with(&mut Normalize::default());
     }
     SyntaxContext::within_ignored_ctxt(|| actual.as_ref().eq_ignore_span(expected.as_ref()))
         && !contains_nan(actual.as_ref())
@@ -118,12 +119,28 @@ fn contains_nan<T: VisitWith<NumericValidity>>(value: &T) -> bool {
 struct NormalizationNeeded {
     parens: bool,
     contexts: bool,
+    match_subjects: bool,
 }
 
 impl NormalizationNeeded {
     fn any(&self) -> bool {
-        self.parens || self.contexts
+        self.parens || self.contexts || self.match_subjects
     }
+}
+
+/// SWC lowers a Flow `match` while parsing, into code that keeps the subject in a constant
+/// named after the byte offset of `match` (`__match_subject_<offset>`). The same source text
+/// parsed at another offset gets another name, so the names are compared by order of
+/// appearance instead.
+const MATCH_SUBJECT_PREFIX: &str = "__match_subject_";
+
+fn is_match_subject(identifier: &Ident) -> bool {
+    identifier
+        .sym
+        .strip_prefix(MATCH_SUBJECT_PREFIX)
+        .is_some_and(|offset| {
+            !offset.is_empty() && offset.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 impl Visit for NormalizationNeeded {
@@ -150,6 +167,11 @@ impl Visit for NormalizationNeeded {
     fn visit_syntax_context(&mut self, context: &SyntaxContext) {
         self.contexts |= *context != SyntaxContext::empty();
     }
+
+    fn visit_ident(&mut self, identifier: &Ident) {
+        self.match_subjects |= is_match_subject(identifier);
+        identifier.visit_children_with(self);
+    }
 }
 
 fn normalization_needed<T: VisitWith<NormalizationNeeded>>(value: &T) -> NormalizationNeeded {
@@ -158,11 +180,32 @@ fn normalization_needed<T: VisitWith<NormalizationNeeded>>(value: &T) -> Normali
     visitor
 }
 
-struct Normalize;
+#[derive(Default)]
+struct Normalize {
+    match_subjects: Vec<swc_core::ecma::atoms::Atom>,
+}
 
 impl VisitMut for Normalize {
     fn visit_mut_syntax_context(&mut self, context: &mut SyntaxContext) {
         *context = SyntaxContext::empty();
+    }
+
+    fn visit_mut_ident(&mut self, identifier: &mut Ident) {
+        if is_match_subject(identifier) {
+            let ordinal = match self
+                .match_subjects
+                .iter()
+                .position(|name| *name == identifier.sym)
+            {
+                Some(ordinal) => ordinal,
+                None => {
+                    self.match_subjects.push(identifier.sym.clone());
+                    self.match_subjects.len() - 1
+                }
+            };
+            identifier.sym = format!("{MATCH_SUBJECT_PREFIX}{ordinal}").into();
+        }
+        identifier.visit_mut_children_with(self);
     }
 
     fn visit_mut_expr(&mut self, expression: &mut Expr) {

@@ -52,6 +52,7 @@ pub(crate) fn supported_syntax(mut syntax: Syntax) -> Syntax {
             flow.decorators = true;
             flow.enums = true;
             flow.components = true;
+            flow.pattern_matching = true;
         }
     }
     syntax

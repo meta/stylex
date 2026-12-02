@@ -241,7 +241,7 @@ impl Emitter {
         });
         Ok(())
       },
-      Expr::New(n) => self.new_expr(n),
+      Expr::New(n) => self.new_expr(n, true),
       Expr::Object(n) => self.object(n),
       Expr::Paren(n) => {
         self.p("(");
@@ -391,7 +391,7 @@ impl Emitter {
   /// A callee, tag or member object in postfix position.
   fn callee_expr(&mut self, e: &Expr) -> R {
     if let Expr::New(new) = e {
-      self.new_expr(new)
+      self.new_expr(new, false)
     } else {
       self.expr_prec(e, Prec::Postfix)
     }
@@ -415,15 +415,27 @@ impl Emitter {
     self.expr(&a.expr)
   }
 
-  fn new_expr(&mut self, n: &NewExpr) -> R {
+  /// `new` as SWC prints it. Without `ignore_empty_args` the expression sits
+  /// where `new F` without `()` would mean something else (a callee, tag or
+  /// member object), so `()` is printed even when the AST has no argument list.
+  fn new_expr(&mut self, n: &NewExpr, ignore_empty_args: bool) -> R {
     self.p("new");
     self.sp();
-    self.expr_prec(&n.callee, Prec::Postfix)?;
+    let emits_args = !ignore_empty_args || n.args.is_some();
+    match &*n.callee {
+      // In `new new F()(x)`, `x` is passed to the constructed value, but in
+      // `new new F(x)`, `x` is passed to `F`.
+      Expr::New(callee) if emits_args => self.new_expr(callee, false)?,
+      _ => self.expr_prec(&n.callee, Prec::Postfix)?,
+    }
     if let Some(args) = &n.type_args {
       self.ts_type_args(args, ListFormat::TypeParameters)?;
     }
-    if let Some(args) = &n.args {
-      self.args(args, ListFormat::NewExpressionArguments)?;
+    if emits_args {
+      self.args(
+        n.args.as_deref().unwrap_or_default(),
+        ListFormat::NewExpressionArguments,
+      )?;
     }
     Ok(())
   }
@@ -431,7 +443,7 @@ impl Emitter {
   fn member(&mut self, n: &MemberExpr) -> R {
     let mut two_dots = false;
     match &*n.obj {
-      Expr::New(new) => self.new_expr(new)?,
+      Expr::New(new) => self.new_expr(new, false)?,
       Expr::Lit(Lit::Num(num)) => {
         two_dots = self.num_lit_expr(num, Prec::Postfix, true)?;
       },

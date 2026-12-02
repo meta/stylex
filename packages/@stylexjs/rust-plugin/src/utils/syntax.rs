@@ -36,6 +36,7 @@ mod lite {
         pub decorators: bool,
         pub enums: bool,
         pub components: bool,
+        pub pattern_matching: bool,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -17,7 +17,7 @@ default = []
 
 [dependencies]
 anyhow.workspace = true
-hstr = "4.0.0"
+hstr = "5.1.0"
 indexmap.workspace = true
 log.workspace = true
 rustc-hash.workspace = true

@@ -32,7 +32,7 @@ licenses.
 | ascii | 1.1.0 | Apache-2.0 OR MIT | crates.io |
 | base64 | 0.22.1 | MIT OR Apache-2.0 | crates.io |
 | base64-simd | 0.8.0 | MIT | crates.io |
-| better_scoped_tls | 1.0.1 | Apache-2.0 | crates.io |
+| better_scoped_tls | 2.0.0 | Apache-2.0 | crates.io |
 | bit-set | 0.8.0 | Apache-2.0 OR MIT | crates.io |
 | bit-vec | 0.8.0 | Apache-2.0 OR MIT | crates.io |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | crates.io |
@@ -107,7 +107,7 @@ licenses.
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 | crates.io |
 | heck | 0.5.0 | MIT OR Apache-2.0 | crates.io |
 | hex | 0.4.3 | MIT OR Apache-2.0 | crates.io |
-| hstr | 4.0.3 | Apache-2.0 | crates.io |
+| hstr | 5.1.0 | Apache-2.0 | crates.io |
 | humantime | 2.1.0 | MIT/Apache-2.0 | crates.io |
 | icu_collator | 2.3.1 | Unicode-3.0 | crates.io |
 | icu_collator_data | 2.3.0 | Unicode-3.0 | crates.io |
@@ -201,7 +201,7 @@ licenses.
 | ryu-js | 1.0.3 | Apache-2.0 OR BSL-1.0 | crates.io |
 | scoped-tls | 1.0.1 | MIT/Apache-2.0 | crates.io |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | crates.io |
-| self_cell | 1.2.1 | Apache-2.0 OR GPL-2.0-only | crates.io |
+| self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | crates.io |
 | semver | 1.0.28 | MIT OR Apache-2.0 | crates.io |
 | serde | 1.0.229 | MIT OR Apache-2.0 | crates.io |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | crates.io |
@@ -238,40 +238,40 @@ licenses.
 | stylex_transform | 0.19.2 | MIT | vendored (crates/) |
 | stylex_types | 0.19.2 | MIT | vendored (crates/) |
 | stylex_utils | 0.19.2 | MIT | vendored (crates/) |
-| swc_allocator | 5.0.1 | Apache-2.0 | crates.io |
-| swc_atoms | 10.0.1 | Apache-2.0 | crates.io |
-| swc_common | 27.0.0 | Apache-2.0 | crates.io |
-| swc_compiler_base | 67.0.0 | Apache-2.0 | crates.io |
-| swc_config | 6.0.1 | Apache-2.0 | crates.io |
-| swc_core | 84.0.3 | Apache-2.0 | crates.io |
-| swc_ecma_ast | 30.0.2 | Apache-2.0 | crates.io |
-| swc_ecma_codegen | 33.0.0 | Apache-2.0 | crates.io |
-| swc_ecma_hooks | 2.0.0 | Apache-2.0 | crates.io |
-| swc_ecma_minifier | 64.0.4 | Apache-2.0 | crates.io |
-| swc_ecma_parser | 47.0.1 | Apache-2.0 | crates.io |
-| swc_ecma_testing | 28.0.0 | Apache-2.0 | crates.io |
-| swc_ecma_transforms_base | 51.0.1 | Apache-2.0 | crates.io |
-| swc_ecma_transforms_optimization | 54.0.1 | Apache-2.0 | crates.io |
-| swc_ecma_transforms_react | 57.0.2 | Apache-2.0 | crates.io |
-| swc_ecma_transforms_testing | 55.1.0 | Apache-2.0 | crates.io |
-| swc_ecma_transforms_typescript | 57.0.3 | Apache-2.0 | crates.io |
-| swc_ecma_utils | 36.1.0 | Apache-2.0 | crates.io |
-| swc_ecma_visit | 30.0.0 | Apache-2.0 | crates.io |
-| swc_error_reporters | 29.0.0 | Apache-2.0 | crates.io |
-| swc_macros_common | 1.0.1 | Apache-2.0 | crates.io |
+| swc_allocator | 6.0.0 | Apache-2.0 | crates.io |
+| swc_atoms | 11.0.0 | Apache-2.0 | crates.io |
+| swc_common | 28.0.0 | Apache-2.0 | crates.io |
+| swc_compiler_base | 68.0.0 | Apache-2.0 | crates.io |
+| swc_config | 7.0.0 | Apache-2.0 | crates.io |
+| swc_core | 85.1.1 | Apache-2.0 | crates.io |
+| swc_ecma_ast | 31.0.0 | Apache-2.0 | crates.io |
+| swc_ecma_codegen | 34.0.1 | Apache-2.0 | crates.io |
+| swc_ecma_hooks | 3.0.0 | Apache-2.0 | crates.io |
+| swc_ecma_minifier | 65.0.2 | Apache-2.0 | crates.io |
+| swc_ecma_parser | 48.1.0 | Apache-2.0 | crates.io |
+| swc_ecma_testing | 29.0.0 | Apache-2.0 | crates.io |
+| swc_ecma_transforms_base | 52.0.1 | Apache-2.0 | crates.io |
+| swc_ecma_transforms_optimization | 55.0.1 | Apache-2.0 | crates.io |
+| swc_ecma_transforms_react | 58.0.0 | Apache-2.0 | crates.io |
+| swc_ecma_transforms_testing | 56.0.0 | Apache-2.0 | crates.io |
+| swc_ecma_transforms_typescript | 58.0.0 | Apache-2.0 | crates.io |
+| swc_ecma_utils | 37.0.1 | Apache-2.0 | crates.io |
+| swc_ecma_visit | 31.0.0 | Apache-2.0 | crates.io |
+| swc_error_reporters | 30.1.0 | Apache-2.0 | crates.io |
+| swc_macros_common | 1.0.2 | Apache-2.0 | crates.io |
 | swc_malloc | 1.2.5 | Apache-2.0 | crates.io |
-| swc_plugin | 1.0.1 | Apache-2.0 | crates.io |
-| swc_plugin_proxy | 31.0.0 | Apache-2.0 | crates.io |
-| swc_sourcemap | 10.0.3 | BSD-3-Clause | crates.io |
-| swc_transform_common | 21.0.0 | Apache-2.0 | crates.io |
-| swc_visit | 2.0.2 | Apache-2.0 | crates.io |
+| swc_plugin | 2.0.0 | Apache-2.0 | crates.io |
+| swc_plugin_proxy | 32.0.0 | Apache-2.0 | crates.io |
+| swc_sourcemap | 10.0.4 | BSD-3-Clause | crates.io |
+| swc_transform_common | 22.0.0 | Apache-2.0 | crates.io |
+| swc_visit | 3.0.0 | Apache-2.0 | crates.io |
 | syn | 2.0.119 | MIT OR Apache-2.0 | crates.io |
 | syn | 3.0.9 | MIT OR Apache-2.0 | crates.io |
 | synstructure | 0.14.0 | MIT | crates.io |
 | tap | 1.0.1 | MIT | crates.io |
 | tempfile | 3.21.0 | MIT OR Apache-2.0 | crates.io |
 | termcolor | 1.4.1 | Unlicense OR MIT | crates.io |
-| testing | 28.0.1 | Apache-2.0 | crates.io |
+| testing | 29.0.0 | Apache-2.0 | crates.io |
 | textwrap | 0.16.2 | MIT | crates.io |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | crates.io |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | crates.io |

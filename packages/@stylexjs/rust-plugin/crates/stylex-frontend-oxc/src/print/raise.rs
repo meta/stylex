@@ -186,7 +186,13 @@ impl<'a> Raise<'_, 'a> {
         let args = self.args(&c.args)?;
         oxc::Expression::new_call_expression(SPAN, callee, None, args, false, ast)
       },
-      Expr::New(n) if is_root(e) && slot < Precedence::Call => {
+      // A `new` without an argument list prints `()` as a callee or member
+      // object, as SWC does: `new F.x` would read `F.x` as the constructor.
+      Expr::New(n)
+        if n.type_args.is_none()
+          && (n.args.is_some() || slot >= Precedence::Postfix)
+          && slot < Precedence::Call =>
+      {
         let callee = self.expr_prec(&n.callee, Precedence::New, true, Prec::Postfix)?;
         let args = self.args(n.args.as_deref().unwrap_or_default())?;
         oxc::Expression::new_new_expression(SPAN, callee, None, args, ast)

@@ -38,12 +38,12 @@ ecma_plugin_transform = ["ecma_utils", "dep:swc_core_lib", "swc_core_lib/ecma_pl
 testing_transform = ["ecma_utils", "dep:swc_core_lib", "swc_core_lib/testing_transform"]
 
 [dependencies]
-swc_atoms = { version = "10.0.1", optional = true }
-swc_common = { version = "27.0.0", optional = true }
-swc_ecma_ast = { version = "30.0.2", optional = true }
-swc_ecma_utils = { version = "36.1.0", optional = true }
-swc_ecma_visit = { version = "30.0.0", optional = true }
-swc_core_lib = { package = "swc_core", version = "84.0.3", optional = true }
+swc_atoms = { version = "11.0.0", optional = true }
+swc_common = { version = "28.0.0", optional = true }
+swc_ecma_ast = { version = "31.0.0", optional = true }
+swc_ecma_utils = { version = "37.0.1", optional = true }
+swc_ecma_visit = { version = "31.0.0", optional = true }
+swc_core_lib = { package = "swc_core", version = "85.1.1", optional = true }
 
 [lints]
 workspace = true
