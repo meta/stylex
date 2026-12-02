@@ -382,6 +382,7 @@ fn offset_module(source: &str) -> ParsedModule {
         syntax: syntax_for_file("offset.jsx"),
         source_type: parser::SourceType::Module,
         module,
+        bound: false,
     }
 }
 

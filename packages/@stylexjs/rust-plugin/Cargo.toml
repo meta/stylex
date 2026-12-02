@@ -11,8 +11,21 @@ crate-type = ["cdylib", "rlib"]
 
 
 [features]
-default = ["frontend-oxc"]
-# The oxc front end (docs/oxc-front-end.md).
+default = ["frontend-swc", "frontend-oxc"]
+# The SWC front end: SWC's parser (also the Flow fallback of the oxc front
+# end), resolver and codegen, and the core's SWC code-frame parsing and
+# printing (docs/oxc-front-end.md, stage A3).
+frontend-swc = [
+  "dep:swc_ecma_parser",
+  "swc_core/ecma_codegen",
+  "swc_core/ecma_parser",
+  "swc_core/ecma_parser_typescript",
+  "swc_core/ecma_parser_unstable",
+  "swc_core/ecma_transforms",
+  "stylex_diagnostics/swc",
+]
+# The oxc front end (docs/oxc-front-end.md). Without `frontend-swc` it is the
+# only front end, and the build links no SWC parser, codegen or transform.
 frontend-oxc = ["dep:stylex_frontend_oxc"]
 node = ["dep:napi", "dep:napi-derive", "dep:napi-build", "dep:swc_malloc"]
 # Test-only N-API diagnostics (compilerFunctionCount), for the Node suites.
@@ -35,14 +48,16 @@ swc_core = { workspace = true, features = [
   "common_sourcemap",
   "ecma_ast",
   "ecma_ast_serde",
-  "ecma_codegen",
-  "ecma_parser",
-  "ecma_parser_typescript",
-  "ecma_parser_unstable",
   "ecma_visit",
-  "ecma_transforms",
 ] }
-swc_ecma_parser = { workspace = true, features = ["flow", "unstable", "typescript"] }
+# `verify` keeps the parser's reserved-word checks the core crates enabled
+# before they stopped depending on the parser.
+swc_ecma_parser = { workspace = true, optional = true, features = [
+  "flow",
+  "unstable",
+  "typescript",
+  "verify",
+] }
 stylex_structures = { path = "crates/stylex-structures" }
 stylex_state = { path = "crates/stylex-state" }
 stylex_transform = { path = "crates/stylex-transform" }
@@ -54,6 +69,8 @@ stylex_css = { path = "crates/stylex-css" }
 stylex_css_parser = { path = "crates/stylex-css-parser" }
 stylex_evaluator = { path = "crates/stylex-evaluator" }
 stylex_diagnostics = { path = "crates/stylex-diagnostics" }
+# The core's front-end hooks (`front_end`), installed by an oxc-only build.
+stylex_utils = { path = "crates/stylex-utils" }
 # The oxc front end (docs/oxc-front-end.md); selected per transform.
 stylex_frontend_oxc = { path = "crates/stylex-frontend-oxc", optional = true }
 rustc-hash = { workspace = true }
@@ -148,7 +165,9 @@ smallvec = { version = "1.15.1" }
 stacker = "0.1.24"
 swc_compiler_base = { version = "67.0.0" }
 swc_config = { version = "6.0.0" }
-swc_core = { version = "84.0.3" }
+# `swc_core` paths over the IR crates; SWC library code only on request
+# (crates/stylex-swc-core).
+swc_core = { package = "stylex_swc_core", path = "crates/stylex-swc-core" }
 swc_ecma_parser = { version = "47.0.1" }
 url = "2.5.8"
 # The Node addon's global allocator (root `node` feature): mimalloc where SWC's

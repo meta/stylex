@@ -12,22 +12,26 @@ version.workspace = true
 crate-type = ["rlib"]
 doctest = false
 
+[features]
+# Parse, strip and print code frames with SWC when no front end installed
+# hooks (`stylex_utils::front_end`).
+swc = [
+  "dep:swc_compiler_base",
+  "dep:swc_config",
+  "swc_core/ecma_codegen",
+  "swc_core/ecma_parser",
+  "swc_core/ecma_transforms_typescript",
+  "stylex_utils/swc",
+]
+
 [dependencies]
 anyhow.workspace = true
 log.workspace = true
 rustc-hash.workspace = true
 smallvec.workspace = true
-swc_compiler_base.workspace = true
-swc_config.workspace = true
-swc_core = { workspace = true, features = [
-  "common",
-  "ecma_ast",
-  "ecma_codegen",
-  "ecma_parser",
-  "ecma_transforms_typescript",
-  "ecma_utils",
-  "ecma_visit",
-] }
+swc_compiler_base = { workspace = true, optional = true }
+swc_config = { workspace = true, optional = true }
+swc_core = { workspace = true, features = ["common_tty", "ecma_utils"] }
 
 stylex_ast = { path = "../stylex-ast" }
 stylex_macros = { path = "../stylex-macros" }
@@ -36,6 +40,9 @@ stylex_state_index = { path = "../stylex-state-index" }
 stylex_utils = { path = "../stylex-utils" }
 
 [dev-dependencies]
+# The capturing test logger installs itself with `set_boxed_logger`.
+log = { workspace = true, features = ["std"] }
+stylex_diagnostics = { path = ".", features = ["swc"] }
 ctor.workspace = true
 stacker.workspace = true
 url.workspace = true

@@ -5,6 +5,7 @@ pub(crate) mod host;
 #[cfg(feature = "node")]
 pub(crate) mod js_host;
 mod parser;
+pub(crate) mod syntax;
 mod transform;
 
 pub use parser::{debug_parse, normalize_js};

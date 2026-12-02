@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use swc_core::ecma::ast::{BinaryOp, Decl, Expr, Lit, OptChainBase, Stmt};
+#[cfg(feature = "swc")]
 use swc_ecma_parser::{Syntax, TsSyntax};
 
 /// Returns the ESTree node kind of an expression for diagnostics, e.g. `"CallExpression"`.
@@ -102,6 +103,7 @@ const TYPESCRIPT_WITHOUT_JSX_EXTENSIONS: [&str; 3] = ["ts", "mts", "cts"];
 
 /// Returns the TypeScript syntax for `path`, enabling JSX unless the extension is TS-only.
 /// Matches `tsc`, Babel and Next.js; extensions are matched case-insensitively.
+#[cfg(feature = "swc")]
 pub fn syntax_for_file(path: &Path) -> Syntax {
   Syntax::Typescript(TsSyntax {
     tsx: admits_jsx(path),
@@ -110,7 +112,7 @@ pub fn syntax_for_file(path: &Path) -> Syntax {
 }
 
 /// Whether an angle bracket in a module at `path` may open a JSX element.
-fn admits_jsx(path: &Path) -> bool {
+pub fn admits_jsx(path: &Path) -> bool {
   !path
     .extension()
     .and_then(|extension| extension.to_str())

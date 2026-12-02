@@ -11,7 +11,6 @@ use swc_core::{
       BigInt, Bool, CallExpr, Expr, Ident, KeyValueProp, Lit, MemberProp, Number, ObjectLit, Prop,
       PropName, PropOrSpread, Str, Tpl, TplElement, UnaryExpr, UnaryOp, VarDeclarator,
     },
-    parser::Context,
     utils::{quote_ident, quote_str},
   },
 };
@@ -244,7 +243,51 @@ fn should_wrap_prop_name_key_with_quotes(key: &str) -> bool {
     return false;
   }
 
-  !Context::default().is_reserved_word(&key.into())
+  !is_reserved_word(key)
+}
+
+/// The words SWC's parser reserves outside strict mode and modules (its
+/// `Context::default().is_reserved_word` with the `verify` feature on).
+fn is_reserved_word(word: &str) -> bool {
+  matches!(
+    word,
+    "null"
+      | "true"
+      | "false"
+      | "break"
+      | "case"
+      | "catch"
+      | "continue"
+      | "debugger"
+      | "default"
+      | "do"
+      | "export"
+      | "else"
+      | "finally"
+      | "for"
+      | "function"
+      | "if"
+      | "return"
+      | "switch"
+      | "throw"
+      | "try"
+      | "var"
+      | "const"
+      | "while"
+      | "with"
+      | "new"
+      | "this"
+      | "super"
+      | "class"
+      | "extends"
+      | "import"
+      | "in"
+      | "instanceof"
+      | "typeof"
+      | "void"
+      | "delete"
+      | "enum"
+  )
 }
 
 pub fn convert_string_to_prop_name(value: &str) -> PropName {

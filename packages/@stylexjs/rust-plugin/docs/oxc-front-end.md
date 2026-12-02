@@ -178,7 +178,9 @@ contract (#2008 keeps type annotations in its output). So `Dialect::Flow`
 input (every `.js` file, as Babel's `flow` plugin is on for them) is first
 parsed by oxc as JavaScript with JSX. Plain JavaScript gives the same IR. If
 oxc rejects it, the file falls back to the SWC Flow parser and is counted as a
-Flow fallback. A Flow-to-JS pre-step for comb is a separate pipeline with its
+Flow fallback. A build without the SWC front end has no Flow parser: such a
+file fails with oxc's parse error and a note that the SWC Flow parser is not
+part of the build. A Flow-to-JS pre-step for comb is a separate pipeline with its
 own source map, not part of front-end parity.
 
 ## Parity gates
@@ -194,9 +196,55 @@ own source map, not part of front-end parity.
 ## Selection
 
 - Runtime: option `__frontEnd: "swc" | "oxc"`, else env `STYLEX_FRONT_END`,
-  else SWC. The N-API addon and the Babel adapter pass options through, so the
+  else SWC when it is built, else oxc. Naming a front end the build does not
+  include is an error. The N-API addon and the Babel adapter pass options through, so the
   Babel parity suite runs against either front end with no harness change.
 - The selection is thread-local for the duration of one transform, restored on
   unwind, so a nested transform from a host callback uses its own.
-- Cargo feature `frontend-oxc` (default on in this branch). The SWC front end
-  is always built until A3.
+- Cargo features `frontend-swc` and `frontend-oxc`, both default. See Builds.
+
+## Builds (stage A3)
+
+`--no-default-features --features frontend-oxc` builds the compiler with the
+oxc front end only. It links the IR crates (`swc_common`, `swc_atoms`,
+`swc_ecma_ast`, `swc_ecma_visit`, `swc_ecma_utils`, and `swc_sourcemap` for
+source maps) and no SWC parser, codegen, transform, minifier or
+`swc_compiler_base`.
+
+How:
+
+- `crates/stylex-swc-core` is what the workspace calls `swc_core`. It
+  re-exports the IR crates under `swc_core`'s paths, so the core's
+  `swc_core::ecma::ast` imports are unchanged. The real `swc_core` turns on
+  `swc_ecma_transforms_base`, and with it the SWC parser, for any `ecma_*`
+  feature; here only the library features (`ecma_parser`, `ecma_codegen`,
+  `ecma_transforms*`) pull it in.
+- The core crates ask for IR features only. Their residual library uses:
+  - code frames (`stylex-diagnostics`) reparse the module and print modules,
+    and value serialization (`stylex-state`) prints. Both go through
+    `stylex_utils::front_end::FrontEndHooks` when hooks are installed, else
+    through SWC with the crate's `swc` feature. An oxc-only build installs the
+    oxc hooks. The reparse strips TypeScript with `StripTypes`, an IR visitor
+    that finds the same expressions as SWC's `strip` on the corpora (test
+    `strip_types_finds_what_swc_strip_finds`); it does not lower enums or
+    namespaces, so it finds `E.A` where SWC's inlining finds nothing;
+  - the property-key reserved-word check is a word list (SWC's parser
+    `Context::is_reserved_word` with `verify`);
+  - `syntax_for_file` (`stylex-utils`) and the test pass `into_pass`
+    (`stylex-transform`, SWC's resolver) sit behind the crates' `swc`
+    features.
+- The root: SWC parsing, the Flow fallback, the resolver, codegen and the
+  emitter's SWC reparse are behind `frontend-swc`. Parsing happens inside the
+  transform's `GLOBALS` with its marks, so the oxc front end binds as it
+  lowers (`stylex_frontend_oxc::parse_module(.., bind)`); a module it leaves
+  unbound (`Binder::needs_swc_resolver`) goes to SWC's resolver, or is an
+  error without it.
+- Size of the release addon (`cargo rustc --release --lib --crate-type cdylib
+  --features node`, fat LTO, linux-x64, measured on this branch): both front
+  ends 18,391,480 bytes (18,611,832 before A3, which also linked SWC's plugin
+  support); oxc only 14,706,424 bytes, without the oxc printer yet.
+- Open in the oxc-only build: printing (the emitter's generated nodes,
+  `normalize_js`, code-frame quotes, value serialization) waits for the oxc
+  printer (`stylex_frontend_oxc::print`, WP3); the hooks return an error until
+  then.
+

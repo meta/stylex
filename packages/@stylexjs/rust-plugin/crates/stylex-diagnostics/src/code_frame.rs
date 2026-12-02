@@ -5,27 +5,38 @@ use std::{
   cell::Cell,
   fs,
   panic::{self, AssertUnwindSafe, UnwindSafe},
-  path::Path,
   sync::{Arc, Once, OnceLock},
 };
 use stylex_ast::ast::convertors::{convert_concat_to_tpl_expr, convert_simple_tpl_to_str_expr};
 use stylex_macros::{panic_macros::__stylex_panic, stylex_error::StyleXError, stylex_panic};
+#[cfg(feature = "swc")]
 use swc_compiler_base::{PrintArgs, SourceMapsConfig, TransformOutput, parse_js, print};
+#[cfg(feature = "swc")]
 use swc_config::is_module::IsModule;
 use swc_core::{
   atoms::Atom,
   common::{
-    DUMMY_SP, EqIgnoreSpan, FileName, Mark, SourceFile, SourceMap, Span, Spanned, SyntaxContext,
+    DUMMY_SP, EqIgnoreSpan, FileName, SourceFile, SourceMap, Span, Spanned, SyntaxContext,
     errors::{Handler, *},
     util::take::Take,
   },
-  ecma::{ast::*, codegen::Config, transforms::typescript::strip, utils::DropSpan, visit::*},
+  ecma::{ast::*, visit::*},
+};
+#[cfg(feature = "swc")]
+use swc_core::{
+  common::Mark,
+  ecma::{codegen::Config, transforms::typescript::strip, utils::DropSpan},
 };
 
 use crate::{declaration_span::find_declaration_span, state::DiagnosticState};
+#[cfg(feature = "swc")]
+use std::path::Path;
 use stylex_regex::regex::URL_REGEX;
 use stylex_state_index::key_span_index::{CallLookup, NamespaceKeyQuery};
-use stylex_utils::{hash::stable_hash_wide, swc::syntax_for_file};
+pub use stylex_utils::front_end::PrintStyle;
+#[cfg(feature = "swc")]
+use stylex_utils::swc::syntax_for_file;
+use stylex_utils::{front_end, hash::stable_hash_wide};
 
 /// One diagnostic's view of a file: the source map that the frame quotes from,
 /// and the handler that draws the caret.
@@ -734,7 +745,7 @@ fn memoize_module(
   // expression alone. Such a module always parses, which is what keeps an
   // answer available. The outcome is not examined for that reason: a state that
   // kept nothing is reported by the caller that asks for the module back.
-  let synthesized = print_module(create_module(wrapped_expression), None);
+  let synthesized = print_module(create_module(wrapped_expression), PrintStyle::Default);
 
   let _ = try_memoize_source(synthesized, target_expression, state, file_name, code_frame);
 
@@ -819,16 +830,7 @@ impl SourceCandidate {
       Self::PrintedModule => {
         let (module, _) = state.get_seen_module_source_code()?;
 
-        Some(print_module(
-          module.clone(),
-          Some(
-            Config::default()
-              .with_minify(false)
-              .with_omit_last_semi(false)
-              .with_reduce_escaped_newline(false)
-              .with_inline_script(false),
-          ),
-        ))
+        Some(print_module(module.clone(), PrintStyle::Readable))
       },
     }
   }
@@ -868,8 +870,48 @@ fn source_code_candidates(state: &impl DiagnosticState) -> SmallVec<[SourceCandi
   candidates
 }
 
-/// Parses source code into a Program AST and normalizes it
+/// Parses source code into a Program AST and normalizes it: types stripped,
+/// template literals converted. Through the installed front end when there is
+/// one, else through SWC.
 fn parse_and_normalize_program(
+  source_file: &Arc<swc_core::common::SourceFile>,
+  code_frame: &CodeFrame,
+  filename: &str,
+  target_expression: &Expr,
+) -> Option<Program> {
+  if let Some(hooks) = front_end::hooks() {
+    return match (hooks.parse_module)(source_file, filename) {
+      Ok(mut module) => {
+        module.visit_mut_with(&mut crate::strip_types::StripTypes::default());
+        module.visit_mut_with(&mut TplConverter {});
+        Some(Program::Module(module))
+      },
+      Err(message) => {
+        warn_unparseable(&anyhow::anyhow!(message), filename, target_expression);
+        None
+      },
+    };
+  }
+  parse_and_normalize_program_swc(source_file, code_frame, filename, target_expression)
+}
+
+#[cfg(not(feature = "swc"))]
+fn parse_and_normalize_program_swc(
+  _source_file: &Arc<swc_core::common::SourceFile>,
+  _code_frame: &CodeFrame,
+  filename: &str,
+  target_expression: &Expr,
+) -> Option<Program> {
+  warn_unparseable(
+    &anyhow::anyhow!("no front end can parse the module for a code frame"),
+    filename,
+    target_expression,
+  );
+  None
+}
+
+#[cfg(feature = "swc")]
+fn parse_and_normalize_program_swc(
   source_file: &Arc<swc_core::common::SourceFile>,
   code_frame: &CodeFrame,
   filename: &str,
@@ -918,10 +960,47 @@ fn warn_unparseable(error: &Error, filename: &str, target: &Expr) {
   }
 }
 
-pub fn print_module(module: Module, codegen_config: Option<Config>) -> String {
-  print_program(Program::Module(module), codegen_config)
+/// Prints `module` through the installed front end when there is one, else
+/// through SWC's codegen. Empty when nothing can print it: the callers print
+/// only to quote or serialize.
+pub fn print_module(module: Module, style: PrintStyle) -> String {
+  if let Some(hooks) = front_end::hooks() {
+    return (hooks.print_module)(&module, style).unwrap_or_else(|message| {
+      warn!("Failed to print a module: {}", message);
+      String::new()
+    });
+  }
+  print_module_swc(module, style)
 }
 
+#[cfg(not(feature = "swc"))]
+fn print_module_swc(_module: Module, _style: PrintStyle) -> String {
+  warn!("Failed to print a module: no front end can print");
+  String::new()
+}
+
+#[cfg(feature = "swc")]
+fn print_module_swc(module: Module, style: PrintStyle) -> String {
+  let config = match style {
+    PrintStyle::Default => None,
+    PrintStyle::Readable => Some(
+      Config::default()
+        .with_minify(false)
+        .with_omit_last_semi(false)
+        .with_reduce_escaped_newline(false)
+        .with_inline_script(false),
+    ),
+    PrintStyle::Minified => Some(
+      Config::default()
+        .with_minify(true)
+        .with_omit_last_semi(true)
+        .with_reduce_escaped_newline(true),
+    ),
+  };
+  print_program(Program::Module(module), config)
+}
+
+#[cfg(feature = "swc")]
 pub(crate) fn print_program(mut program: Program, codegen_config: Option<Config>) -> String {
   // The printed AST carries spans from the compiler's own source map, which
   // are meaningless in the shared code-frame map. The codegen resolves
@@ -947,6 +1026,7 @@ pub(crate) fn print_program(mut program: Program, codegen_config: Option<Config>
 /// What a print that failed leaves behind: no code, and nothing said about why.
 /// The caller is already printing only to *quote* a module back, so an empty
 /// quote is the graceful answer.
+#[cfg(feature = "swc")]
 fn nothing_printed(_: Error) -> TransformOutput {
   TransformOutput {
     code: String::new(),
@@ -972,7 +1052,7 @@ pub fn create_module(wrapped_expression: &Expr) -> Module {
 /// Uses discriminant matching for fast filtering before expensive
 /// eq_ignore_span checks.
 #[derive(Debug)]
-struct ExpressionFinder {
+pub(crate) struct ExpressionFinder {
   target: Expr,
   target_discriminant: std::mem::Discriminant<Expr>,
   found_span: Option<Span>,
@@ -999,7 +1079,7 @@ impl VisitMut for Cleaner {
 }
 
 impl ExpressionFinder {
-  fn new(target: &Expr) -> Self {
+  pub(crate) fn new(target: &Expr) -> Self {
     let mut cleaned_target = target.clone();
     cleaned_target.visit_mut_children_with(&mut Cleaner {});
     let target_discriminant = std::mem::discriminant(&cleaned_target);
@@ -1011,7 +1091,7 @@ impl ExpressionFinder {
     }
   }
 
-  fn get_span(&self) -> Option<Span> {
+  pub(crate) fn get_span(&self) -> Option<Span> {
     self.found_span
   }
 }
@@ -1019,7 +1099,7 @@ impl ExpressionFinder {
 /// Visitor that normalizes template literals and string concatenations.
 /// Helps match expressions that may be written differently in source vs AST.
 #[derive(Debug)]
-struct TplConverter {}
+pub(crate) struct TplConverter {}
 
 impl VisitMut for TplConverter {
   noop_visit_mut_type!();

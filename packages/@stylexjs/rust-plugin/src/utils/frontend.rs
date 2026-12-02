@@ -4,24 +4,40 @@
 //!
 //! The front end for a transform is chosen by the `__frontEnd` option
 //! (`"swc"` or `"oxc"`), else the `STYLEX_FRONT_END` environment variable,
-//! else SWC. Every parse during that transform (the input, and the emitter's
-//! reparse of its own output) uses the same front end.
+//! else the default: SWC when the SWC front end is built (cargo feature
+//! `frontend-swc`), else oxc. Every parse during that transform (the input,
+//! and the emitter's reparse of its own output) uses the same front end.
+//! Naming a front end the build does not include is an error.
 
 use std::cell::Cell;
 
-use swc_core::common::{comments::SingleThreadedComments, SourceFile, Spanned};
+use swc_core::common::{comments::SingleThreadedComments, Mark, SourceFile};
 use swc_core::ecma::ast::Module;
-use swc_ecma_parser::Syntax;
 
+#[cfg(feature = "frontend-oxc")]
 use crate::utils::parser::parser_limits::{self, Parsed};
 use crate::utils::parser::parser_modes::SourceType;
+#[cfg(not(feature = "frontend-swc"))]
+use crate::utils::syntax::Syntax;
+#[cfg(feature = "frontend-swc")]
+use swc_ecma_parser::Syntax;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrontEnd {
-    #[default]
     Swc,
     Oxc,
 }
+
+impl Default for FrontEnd {
+    fn default() -> Self {
+        DEFAULT
+    }
+}
+
+#[cfg(feature = "frontend-swc")]
+const DEFAULT: FrontEnd = FrontEnd::Swc;
+#[cfg(not(feature = "frontend-swc"))]
+const DEFAULT: FrontEnd = FrontEnd::Oxc;
 
 impl FrontEnd {
     pub(crate) fn parse(name: &str) -> Option<Self> {
@@ -32,7 +48,28 @@ impl FrontEnd {
         }
     }
 
-    /// `STYLEX_FRONT_END`, else SWC.
+    /// Whether this build includes the front end.
+    pub(crate) fn is_built(self) -> bool {
+        match self {
+            Self::Swc => cfg!(feature = "frontend-swc"),
+            Self::Oxc => cfg!(feature = "frontend-oxc"),
+        }
+    }
+
+    /// The message for selecting a front end this build does not include.
+    pub(crate) fn not_built(self) -> String {
+        match self {
+            Self::Swc => {
+                "the SWC front end is not part of this build (cargo feature `frontend-swc`)"
+            }
+            Self::Oxc => {
+                "the oxc front end is not part of this build (cargo feature `frontend-oxc`)"
+            }
+        }
+        .to_owned()
+    }
+
+    /// `STYLEX_FRONT_END`, else the default.
     pub(crate) fn from_env() -> Self {
         std::env::var("STYLEX_FRONT_END")
             .ok()
@@ -42,7 +79,7 @@ impl FrontEnd {
 }
 
 thread_local! {
-    static CURRENT: Cell<FrontEnd> = const { Cell::new(FrontEnd::Swc) };
+    static CURRENT: Cell<FrontEnd> = const { Cell::new(DEFAULT) };
 }
 
 pub(crate) fn current() -> FrontEnd {
@@ -82,9 +119,26 @@ pub fn flow_fallbacks() -> usize {
     FLOW_FALLBACKS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Whether a failed oxc parse of input in this grammar falls back to SWC.
+/// Whether a failed oxc parse of input in this grammar falls back to SWC. An
+/// oxc-only build has nothing to fall back to.
 pub(crate) fn falls_back(syntax: Syntax) -> bool {
-    matches!(syntax, Syntax::Flow(_))
+    cfg!(feature = "frontend-swc") && matches!(syntax, Syntax::Flow(_))
+}
+
+/// The message for Flow input oxc rejected in a build without the SWC Flow
+/// parser.
+pub(crate) fn flow_needs_swc(syntax: Syntax, message: String) -> String {
+    // The lowering's own refusals are not parse errors.
+    if cfg!(feature = "frontend-swc")
+        || !matches!(syntax, Syntax::Flow(_))
+        || message.starts_with("Unsupported syntax")
+    {
+        return message;
+    }
+    format!(
+        "{message} (Flow syntax that the oxc parser cannot read needs the SWC Flow parser, which \
+         is not part of this build: cargo feature `frontend-swc`)"
+    )
 }
 
 #[cfg(feature = "frontend-oxc")]
@@ -106,38 +160,50 @@ fn source_type(source_type: SourceType) -> stylex_frontend_oxc::SourceType {
     }
 }
 
+/// A module the oxc front end produced, and whether its identifiers carry
+/// binding contexts already.
+pub(crate) struct OxcModule {
+    pub module: Module,
+    pub source_type: SourceType,
+    pub bound: bool,
+}
+
 #[cfg(not(feature = "frontend-oxc"))]
 pub(crate) fn parse_module_oxc(
     _file: &SourceFile,
     _comments: &SingleThreadedComments,
     _syntax: Syntax,
     _mode: SourceType,
-) -> Result<(Module, SourceType), ParseFailure> {
+    _bind: Option<(Mark, Mark)>,
+) -> Result<OxcModule, ParseFailure> {
     Err(ParseFailure {
-        message: "the oxc front end is not built (cargo feature `frontend-oxc`)".into(),
+        message: FrontEnd::Oxc.not_built(),
         start: 0,
         end: 0,
     })
 }
 
 /// Parses `file` with the oxc front end, under the same stack and nesting
-/// bounds as the SWC parser.
+/// bounds as the SWC parser. With `bind` the front end binds identifiers when
+/// it can (see `stylex_frontend_oxc::parse_module`).
 #[cfg(feature = "frontend-oxc")]
 pub(crate) fn parse_module_oxc(
     file: &SourceFile,
     comments: &SingleThreadedComments,
     syntax: Syntax,
     mode: SourceType,
-) -> Result<(Module, SourceType), ParseFailure> {
+    bind: Option<(Mark, Mark)>,
+) -> Result<OxcModule, ParseFailure> {
     stacker::maybe_grow(
         parser_limits::PARSER_STACK_RED_ZONE,
         parser_limits::PARSER_STACK_SIZE,
         || {
-            let (module, actual) = stylex_frontend_oxc::parse_module(
+            let (module, actual, bound) = stylex_frontend_oxc::parse_module(
                 file,
                 comments,
                 dialect(syntax),
                 source_type(mode),
+                bind,
             )
             .map_err(|error| ParseFailure {
                 message: error.message,
@@ -147,10 +213,10 @@ pub(crate) fn parse_module_oxc(
             let mut check = parser_limits::NestingCheck::default();
             module.check_nesting(&mut check);
             if let Some(error) = check.exceeded {
-                let start = error.span().lo.0.saturating_sub(file.start_pos.0) as usize;
-                let end = error.span().hi.0.saturating_sub(file.start_pos.0) as usize;
+                let start = error.span.lo.0.saturating_sub(file.start_pos.0) as usize;
+                let end = error.span.hi.0.saturating_sub(file.start_pos.0) as usize;
                 return Err(ParseFailure {
-                    message: error.kind().msg().into_owned(),
+                    message: error.message(),
                     start,
                     end,
                 });
@@ -159,7 +225,53 @@ pub(crate) fn parse_module_oxc(
                 stylex_frontend_oxc::SourceType::Script => SourceType::Script,
                 _ => SourceType::Module,
             };
-            Ok((module, actual))
+            Ok(OxcModule {
+                module,
+                source_type: actual,
+                bound,
+            })
         },
     )
+}
+
+/// Installs the core's parsing and printing hooks (`stylex_utils::front_end`)
+/// for a build without the SWC front end. With SWC the core uses SWC itself.
+pub(crate) fn install_core_hooks() {
+    #[cfg(all(feature = "frontend-oxc", not(feature = "frontend-swc")))]
+    stylex_utils::front_end::install(stylex_utils::front_end::FrontEndHooks {
+        parse_module: core_hooks::parse_module,
+        print_module: core_hooks::print_module,
+    });
+}
+
+#[cfg(all(feature = "frontend-oxc", not(feature = "frontend-swc")))]
+mod core_hooks {
+    use stylex_utils::front_end::PrintStyle;
+    use swc_core::common::{comments::SingleThreadedComments, sync::Lrc, SourceFile};
+    use swc_core::ecma::ast::Module;
+
+    /// A code frame's reparse: TypeScript, with JSX unless the extension is
+    /// TypeScript-only, as the core's SWC path parses it.
+    pub(super) fn parse_module(file: &Lrc<SourceFile>, filename: &str) -> Result<Module, String> {
+        let dialect = if stylex_utils::swc::admits_jsx(std::path::Path::new(filename)) {
+            stylex_frontend_oxc::Dialect::Tsx
+        } else {
+            stylex_frontend_oxc::Dialect::TypeScript
+        };
+        let comments = SingleThreadedComments::default();
+        stylex_frontend_oxc::parse_module(
+            file,
+            &comments,
+            dialect,
+            stylex_frontend_oxc::SourceType::Module,
+            None,
+        )
+        .map(|(module, _, _)| module)
+        .map_err(|error| error.message)
+    }
+
+    pub(super) fn print_module(_module: &Module, _style: PrintStyle) -> Result<String, String> {
+        // TODO(oxc printer): print through `stylex_frontend_oxc::print` (WP3).
+        Err("the oxc printer is not part of this build yet".to_owned())
+    }
 }

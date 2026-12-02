@@ -12,6 +12,10 @@ version.workspace = true
 crate-type = ["rlib"]
 doctest = false
 
+[features]
+# `StyleXTransformBuilder::into_pass`, the test pass that runs SWC's resolver.
+swc = ["swc_core/ecma_transforms"]
+
 [dependencies]
 indexmap.workspace = true
 log.workspace = true
@@ -38,18 +42,12 @@ stylex_structures = { path = "../stylex-structures" }
 stylex_styleq = { path = "../stylex-styleq" }
 stylex_types = { path = "../stylex-types" }
 stylex_utils = { path = "../stylex-utils" }
-swc_config.workspace = true
-swc_core = { workspace = true, features = [
-  "common",
-  "ecma_codegen",
-  "ecma_parser",
-  "ecma_plugin_transform",
-  "ecma_transforms_typescript",
-  "ecma_utils",
-] }
-swc_ecma_parser = { workspace = true, features = ["verify"] }
+swc_core = { workspace = true, features = ["common", "ecma_utils"] }
 
 [dev-dependencies]
+swc_ecma_parser = { workspace = true, features = ["verify"] }
+stylex_diagnostics = { path = "../stylex-diagnostics", features = ["swc"] }
+stylex_transform = { path = ".", features = ["swc"] }
 criterion.workspace = true
 # The test binary prepares itself before any case runs, and prints what it logs.
 # Both belong to the suite, as they do in every other crate here.

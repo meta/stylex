@@ -28,10 +28,6 @@ swc_core = { workspace = true, features = [
   "ecma_utils",
   "ecma_visit",
 ] }
-# `verify` decides whether an object key is spelled as an identifier or quoted:
-# without it every reserved word reads as quotable, and the fold writes a key the
-# source does not describe.
-swc_ecma_parser = { workspace = true, features = ["verify"] }
 
 stylex_ast = { path = "../stylex-ast" }
 stylex_constants = { path = "../stylex-constants" }
@@ -45,6 +41,8 @@ stylex_structures = { path = "../stylex-structures" }
 stylex_utils = { path = "../stylex-utils" }
 
 [dev-dependencies]
+swc_ecma_parser = { workspace = true, features = ["verify"] }
+stylex_diagnostics = { path = "../stylex-diagnostics", features = ["swc"] }
 criterion.workspace = true
 ctor.workspace = true
 pretty_env_logger.workspace = true

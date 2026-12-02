@@ -17,13 +17,16 @@ use stylex_structures::plugin_pass::PluginPass;
 use stylex_structures::stylex_env::{EnvEntry, HostEnvironment};
 use stylex_transform::StyleXTransform;
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleBaseKind;
-use swc_core::common::{FileName, Mark, GLOBALS};
+use swc_core::common::{FileName, Globals, Mark, GLOBALS};
+use swc_core::ecma::ast::Module;
+#[cfg(feature = "frontend-swc")]
 use swc_core::ecma::transforms::base::resolver;
 use swc_core::ecma::visit::VisitMutWith;
 
 use crate::shared::{StyleXTransformOptions, TransformOutput};
 use crate::stylesheet::{process_stylex_rules, ProcessStylexRulesConfig, RuleEntry, RuleFields};
-use crate::utils::parser::{parse_module_with_options, syntax_for_file, SourceType};
+use crate::utils::parser::{parse_module_bound, syntax_for_file, SourceType};
+use crate::utils::syntax::Syntax;
 
 use options::{normalize_options, TransformState};
 use render::emit_module_with_origins;
@@ -229,6 +232,10 @@ fn transform_on_large_stack(
             .and_then(crate::utils::frontend::FrontEnd::parse)
             .ok_or_else(|| anyhow!("__frontEnd must be \"swc\" or \"oxc\""))?,
     };
+    if !front_end.is_built() {
+        return Err(anyhow!(front_end.not_built()));
+    }
+    crate::utils::frontend::install_core_hooks();
     stacker::maybe_grow(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, || {
         crate::utils::frontend::with_front_end(front_end, || {
             isolated(|| transform_on_stack(source, filename, options, host))
@@ -236,10 +243,7 @@ fn transform_on_large_stack(
     })
 }
 
-fn parse_options(
-    options: &StyleXTransformOptions,
-    filename: &str,
-) -> Result<(swc_ecma_parser::Syntax, SourceType)> {
+fn parse_options(options: &StyleXTransformOptions, filename: &str) -> Result<(Syntax, SourceType)> {
     // Integrations that already chose a grammar or source type for a file (a
     // bundler's extracted `<script lang="ts">`, Babel's `sourceType`) pass it.
     let syntax = match options.additional_options.get("__syntax") {
@@ -458,6 +462,31 @@ fn core_error(
     crate::utils::diagnostics::Diagnostic::syntax(message.to_owned(), span).into_error()
 }
 
+/// Binds a module the front end left unbound with SWC's resolver.
+#[cfg(feature = "frontend-swc")]
+fn bind_with_resolver(
+    module: &mut Module,
+    unresolved_mark: Mark,
+    top_level_mark: Mark,
+    typescript: bool,
+) -> Result<()> {
+    module.visit_mut_with(&mut resolver(unresolved_mark, top_level_mark, typescript));
+    Ok(())
+}
+
+#[cfg(not(feature = "frontend-swc"))]
+fn bind_with_resolver(
+    _module: &mut Module,
+    _unresolved_mark: Mark,
+    _top_level_mark: Mark,
+    _typescript: bool,
+) -> Result<()> {
+    Err(anyhow!(
+        "this module needs SWC's resolver (TypeScript namespaces that merge or are aliased), \
+         which is not part of this build (cargo feature `frontend-swc`)"
+    ))
+}
+
 fn transform_on_stack(
     source: &str,
     filename: &str,
@@ -476,8 +505,20 @@ fn transform_on_stack(
     params.import_resolver = host.resolver;
     params.debug_file_namer = host.debug_file_namer;
 
+    // The marks exist before parsing so the oxc front end can bind as it
+    // lowers; SWC's resolver uses the same marks for anything it did not bind.
+    let globals = Globals::default();
+    let (unresolved_mark, top_level_mark) = GLOBALS.set(&globals, || (Mark::new(), Mark::new()));
     let started = std::time::Instant::now();
-    let mut parsed = parse_module_with_options(source, filename, syntax, source_type)?;
+    let mut parsed = GLOBALS.set(&globals, || {
+        parse_module_bound(
+            source,
+            filename,
+            syntax,
+            source_type,
+            Some((unresolved_mark, top_level_mark)),
+        )
+    })?;
     phase_timing::add(phase_timing::PARSE, started);
     // Parsing (including grammar errors/resource bounds) and option validation
     // are never skipped. Only a conservative no-change proof bypasses the core
@@ -498,18 +539,18 @@ fn transform_on_stack(
             warnings: Vec::new(),
         });
     }
-    let globals = Default::default();
     GLOBALS.set(&globals, || -> Result<TransformOutput> {
-        let unresolved_mark = Mark::new();
-        let top_level_mark = Mark::new();
-        let is_typescript = matches!(syntax, swc_ecma_parser::Syntax::Typescript(_));
-        let started = std::time::Instant::now();
-        parsed.module.visit_mut_with(&mut resolver(
-            unresolved_mark,
-            top_level_mark,
-            is_typescript,
-        ));
-        phase_timing::add(phase_timing::BIND, started);
+        let is_typescript = matches!(syntax, Syntax::Typescript(_));
+        if !parsed.bound {
+            let started = std::time::Instant::now();
+            bind_with_resolver(
+                &mut parsed.module,
+                unresolved_mark,
+                top_level_mark,
+                is_typescript,
+            )?;
+            phase_timing::add(phase_timing::BIND, started);
+        }
         // The emitter compares the compiled module with the authored one; both
         // carry the same resolution marks.
         let original_module = parsed.module.clone();

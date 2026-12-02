@@ -1,12 +1,21 @@
 //! Explicit parser modes retained through lexical emission and postflight.
+#[cfg(feature = "frontend-swc")]
 use swc_core::common::Span;
+#[cfg(feature = "frontend-swc")]
 use swc_core::ecma::ast::*;
+#[cfg(feature = "frontend-swc")]
 use swc_core::ecma::visit::{Visit, VisitWith};
+#[cfg(feature = "frontend-swc")]
 use swc_ecma_parser::{
     error::{Error, SyntaxError},
     input::Tokens,
-    PResult, Parser, Syntax,
+    PResult, Parser,
 };
+
+#[cfg(not(feature = "frontend-swc"))]
+use crate::utils::syntax::Syntax;
+#[cfg(feature = "frontend-swc")]
+use swc_ecma_parser::Syntax;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum SourceType {
@@ -49,8 +58,10 @@ pub(crate) fn supported_syntax(mut syntax: Syntax) -> Syntax {
 }
 
 // SWC's Flow parser allows `await` as an identifier in modules; Babel does not.
+#[cfg(feature = "frontend-swc")]
 #[derive(Default)]
 struct ModuleNames(Option<Span>);
+#[cfg(feature = "frontend-swc")]
 impl ModuleNames {
     fn name(&mut self, ident: &Ident) {
         if self.0.is_none() && ident.sym == "await" {
@@ -58,6 +69,7 @@ impl ModuleNames {
         }
     }
 }
+#[cfg(feature = "frontend-swc")]
 impl Visit for ModuleNames {
     fn visit_binding_ident(&mut self, binding: &BindingIdent) {
         self.name(&binding.id);
@@ -138,12 +150,14 @@ impl Visit for ModuleNames {
     }
 }
 
+#[cfg(feature = "frontend-swc")]
 /// Private names are expressions only as the direct left operand of `in`.
 #[derive(Default)]
 struct PrivateBrands {
     scopes: Vec<Vec<PrivateName>>,
     error: Option<Error>,
 }
+#[cfg(feature = "frontend-swc")]
 impl PrivateBrands {
     fn brand(&mut self, name: &PrivateName) {
         if self.error.is_none()
@@ -163,6 +177,7 @@ impl PrivateBrands {
         }
     }
 }
+#[cfg(feature = "frontend-swc")]
 impl Visit for PrivateBrands {
     fn visit_class(&mut self, class: &Class) {
         // The new private environment begins at the body, not the heritage.
@@ -207,7 +222,7 @@ impl Visit for PrivateBrands {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "frontend-swc"))]
 pub(crate) fn validate_expr(expr: &Expr) -> PResult<()> {
     let mut brands = PrivateBrands::default();
     expr.visit_with(&mut brands);
@@ -217,6 +232,7 @@ pub(crate) fn validate_expr(expr: &Expr) -> PResult<()> {
     }
 }
 
+#[cfg(feature = "frontend-swc")]
 pub(crate) fn parse_source<I: Tokens>(
     parser: &mut Parser<I>,
     source_type: SourceType,

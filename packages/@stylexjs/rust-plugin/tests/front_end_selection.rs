@@ -1,0 +1,57 @@
+//! Front-end selection in each build (docs/oxc-front-end.md, Selection).
+//! `cargo test --test front_end_selection` checks the default build;
+//! `cargo test --no-default-features --features frontend-oxc --test
+//! front_end_selection` checks the oxc-only build.
+
+use stylex_swc_plugin::{transform_source, StyleXTransformOptions};
+
+fn options(front_end: Option<&str>) -> StyleXTransformOptions {
+    let mut options = StyleXTransformOptions::default();
+    if let Some(front_end) = front_end {
+        options
+            .additional_options
+            .insert("__frontEnd".into(), front_end.into());
+    }
+    options
+}
+
+fn error(source: &str, filename: &str, front_end: Option<&str>) -> String {
+    match transform_source(source, filename, &options(front_end)) {
+        Ok(output) => panic!("expected an error, got {:?}", output.code),
+        Err(error) => format!("{error:#}"),
+    }
+}
+
+#[test]
+fn unknown_front_end_is_an_error() {
+    assert!(error("const a = 1;", "a.js", Some("babel")).contains("__frontEnd"));
+}
+
+#[cfg(feature = "frontend-swc")]
+#[test]
+fn swc_is_the_default_with_the_swc_front_end() {
+    let output = transform_source("const a = 1;", "a.js", &options(None)).unwrap();
+    assert_eq!(output.code, "const a = 1;");
+}
+
+#[cfg(not(feature = "frontend-swc"))]
+#[test]
+fn selecting_swc_without_it_is_an_error() {
+    let message = error("const a = 1;", "a.js", Some("swc"));
+    assert!(
+        message.contains("SWC front end is not part of this build"),
+        "{message}"
+    );
+}
+
+#[cfg(not(feature = "frontend-swc"))]
+#[test]
+fn flow_oxc_rejects_names_the_missing_swc_flow_parser() {
+    for front_end in [None, Some("oxc")] {
+        let message = error("type A = number;\nconst a: A = 1;", "a.js", front_end);
+        assert!(
+            message.contains("Flow syntax") && message.contains("frontend-swc"),
+            "{message}"
+        );
+    }
+}

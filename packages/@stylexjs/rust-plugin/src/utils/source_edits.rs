@@ -6,17 +6,48 @@
 use crate::utils::parser::parser_limits;
 use crate::utils::parser::parser_modes::{self, ParseOptions, SourceType};
 use anyhow::{anyhow, bail, Context, Result};
+#[cfg(feature = "frontend-swc")]
 use parser_limits::with_bounded_file_parser;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+#[cfg(feature = "frontend-swc")]
+use swc_core::common::sync::Lrc;
 use swc_core::common::{
-    comments::SingleThreadedComments, sync::Lrc, EqIgnoreSpan, FileName, SourceFile, SourceMap,
-    Span, Spanned, DUMMY_SP,
+    comments::SingleThreadedComments, EqIgnoreSpan, FileName, SourceFile, SourceMap, Span, Spanned,
+    DUMMY_SP,
 };
 use swc_core::ecma::ast::*;
-use swc_core::ecma::codegen::{text_writer::JsWriter, Config, Emitter, Node};
+/// A node the front end's printer can print.
+#[cfg(feature = "frontend-swc")]
+pub(super) use swc_core::ecma::codegen::Node;
+#[cfg(feature = "frontend-swc")]
+use swc_core::ecma::codegen::{text_writer::JsWriter, Config, Emitter};
+
+/// A node the front end's printer can print. In an oxc-only build the printer
+/// is `stylex_frontend_oxc::print`.
+#[cfg(not(feature = "frontend-swc"))]
+pub(super) trait Node {
+    fn print(&self) -> Result<String>;
+}
+
+#[cfg(not(feature = "frontend-swc"))]
+macro_rules! oxc_printable {
+    ($($node:ty),*) => {$(
+        impl Node for $node {
+            fn print(&self) -> Result<String> {
+                // TODO(oxc printer): `stylex_frontend_oxc::print` (WP3) prints
+                // expressions, statements and module items.
+                Err(anyhow!(
+                    "printing generated code needs the oxc printer, which is not part of this build yet"
+                ))
+            }
+        }
+    )*};
+}
+#[cfg(not(feature = "frontend-swc"))]
+oxc_printable!(Expr, Stmt, ModuleItem, Decl, JSXAttrOrSpread);
 use swc_core::ecma::visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 
 #[cfg(test)]
@@ -296,6 +327,16 @@ where
     emit_owned_node(node.clone())
 }
 
+#[cfg(not(feature = "frontend-swc"))]
+fn emit_owned_node<N>(mut node: N) -> Result<String>
+where
+    N: Node + VisitMutWith<GeneratedStrings>,
+{
+    node.visit_mut_with(&mut GeneratedStrings);
+    node.print()
+}
+
+#[cfg(feature = "frontend-swc")]
 fn emit_owned_node<N>(mut node: N) -> Result<String>
 where
     N: Node + VisitMutWith<GeneratedStrings>,
@@ -585,37 +626,79 @@ fn finish_source_output(
     Ok(output)
 }
 
+/// A diagnostic from reparsing emitted code: SWC's recovered errors, kept as
+/// messages so the oxc-only build needs no SWC type.
+pub(super) struct ReparseError(String);
+
+impl ReparseError {
+    pub(super) fn msg(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Parses emitted code with the transform's front end (oxc falls back to the
 /// SWC Flow parser for Flow it cannot read, as for the input).
 fn reparse_output(
     file: &SourceFile,
     comments: &SingleThreadedComments,
-    errors: &mut Vec<swc_ecma_parser::error::Error>,
+    errors: &mut Vec<ReparseError>,
     grammar: ParseOptions,
 ) -> std::result::Result<(Module, SourceType), String> {
-    if crate::utils::frontend::current() == crate::utils::frontend::FrontEnd::Oxc {
+    let front_end = crate::utils::frontend::current();
+    if front_end == crate::utils::frontend::FrontEnd::Oxc || !front_end.is_built() {
         match crate::utils::frontend::parse_module_oxc(
             file,
             comments,
             grammar.syntax,
             grammar.source_type,
+            None,
         ) {
-            Ok(parsed) => return Ok(parsed),
+            Ok(parsed) => return Ok((parsed.module, parsed.source_type)),
             Err(failure) if !crate::utils::frontend::falls_back(grammar.syntax) => {
-                return Err(failure.message)
+                return Err(crate::utils::frontend::flow_needs_swc(
+                    grammar.syntax,
+                    failure.message,
+                ))
             }
             Err(_) => {}
         }
     }
-    with_bounded_file_parser(
+    reparse_output_swc(file, comments, errors, grammar)
+}
+
+#[cfg(feature = "frontend-swc")]
+fn reparse_output_swc(
+    file: &SourceFile,
+    comments: &SingleThreadedComments,
+    errors: &mut Vec<ReparseError>,
+    grammar: ParseOptions,
+) -> std::result::Result<(Module, SourceType), String> {
+    let mut recovered = Vec::new();
+    let result = with_bounded_file_parser(
         file,
         grammar.syntax,
         EsVersion::Es2022,
         Some(comments),
-        errors,
+        &mut recovered,
         |parser| parser_modes::parse_source(parser, grammar.source_type),
     )
-    .map_err(|error| error.kind().msg().into_owned())
+    .map_err(|error| error.kind().msg().into_owned());
+    errors.extend(
+        recovered
+            .into_iter()
+            .map(|error| ReparseError(error.kind().msg().into_owned())),
+    );
+    result
+}
+
+#[cfg(not(feature = "frontend-swc"))]
+fn reparse_output_swc(
+    _file: &SourceFile,
+    _comments: &SingleThreadedComments,
+    _errors: &mut Vec<ReparseError>,
+    _grammar: ParseOptions,
+) -> std::result::Result<(Module, SourceType), String> {
+    Err(crate::utils::frontend::FrontEnd::Swc.not_built())
 }
 
 fn verify_output_typed(
@@ -642,7 +725,7 @@ fn verify_output_typed(
     if !errors.is_empty() {
         bail!(
             "source edit produced recovered syntax errors: {}",
-            errors[0].kind().msg()
+            errors[0].msg()
         );
     }
     let (leading, trailing) = generated_comments.borrow_all();
