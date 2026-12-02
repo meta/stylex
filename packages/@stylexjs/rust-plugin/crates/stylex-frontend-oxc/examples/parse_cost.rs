@@ -106,7 +106,7 @@ fn main() {
   GLOBALS.set(&globals, || {
     let marks = bind.then(|| (Mark::new(), Mark::new()));
     let (mut t_parse, mut t_tokens, mut t_lower, mut t_swc) = (0u128, 0u128, 0u128, 0u128);
-    let (mut t_drop, mut t_binder) = (0u128, 0u128);
+    let (mut t_drop, mut t_binder, mut t_cold) = (0u128, 0u128, 0u128);
     let mut phases = stylex_frontend_oxc::Phases::default();
     let (mut n, mut bytes, mut swc_bound) = (0usize, 0usize, 0usize);
     for path in list.lines().filter(|l| !l.is_empty()) {
@@ -156,6 +156,24 @@ fn main() {
       bytes += src.len();
       t_parse += best(iters, || oxc_parse(&src, dialect, false));
       t_tokens += best(iters, || oxc_parse(&src, dialect, true));
+      // The same parse right after a full front-end run, whose lowering and
+      // IR drop evict the parser's code and data from the caches.
+      let mut b = u128::MAX;
+      for _ in 0..iters {
+        let c = SingleThreadedComments::default();
+        let r = stylex_frontend_oxc::parse_module(
+          &file,
+          &c,
+          dialect,
+          stylex_frontend_oxc::SourceType::Module,
+          marks,
+        );
+        drop(r);
+        let t = Instant::now();
+        oxc_parse(&src, dialect, true);
+        b = b.min(t.elapsed().as_nanos());
+      }
+      t_cold += b;
       t_lower += best(iters, || {
         let c = SingleThreadedComments::default();
         let r = stylex_frontend_oxc::parse_module(
@@ -266,6 +284,7 @@ fn main() {
       ms(t_swc),
     );
     println!("of which dropping the oxc IR {:.1} ms", ms(t_drop));
+    println!("oxc parse with tokens right after a front-end run {:.1} ms", ms(t_cold));
     println!(
       "front-end phases (best per file): parse {:.1} ms | bind {:.1} ms | lower {:.1} ms | comments {:.1} ms",
       phases.parse.as_secs_f64() * 1e3,
