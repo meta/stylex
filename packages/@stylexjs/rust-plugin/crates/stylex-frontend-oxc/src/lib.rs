@@ -101,6 +101,38 @@ pub fn parse_module(
   source_type: SourceType,
   bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
 ) -> Result<(ir::Module, SourceType, bool), ParseError> {
+  parse_module_timed(file, comments, dialect, source_type, bind, None)
+}
+
+/// Time spent in each phase of `parse_module`, for benchmarks.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Phases {
+  pub parse: std::time::Duration,
+  pub bind: std::time::Duration,
+  pub lower: std::time::Duration,
+  pub comments: std::time::Duration,
+}
+
+/// `parse_module`, adding the time of each phase to `phases`.
+#[doc(hidden)]
+pub fn parse_module_timed(
+  file: &SourceFile,
+  comments: &SingleThreadedComments,
+  dialect: Dialect,
+  source_type: SourceType,
+  bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
+  mut phases: Option<&mut Phases>,
+) -> Result<(ir::Module, SourceType, bool), ParseError> {
+  let mut clock = phases.as_ref().map(|_| std::time::Instant::now());
+  let mut lap = |slot: fn(&mut Phases) -> &mut std::time::Duration,
+                 phases: &mut Option<&mut Phases>| {
+    if let (Some(start), Some(phases)) = (clock.as_mut(), phases.as_deref_mut()) {
+      let now = std::time::Instant::now();
+      *slot(phases) += now - *start;
+      *start = now;
+    }
+  };
   let allocator = Allocator::default();
   let source: &str = &file.src;
   let ret = oxc_parser::Parser::new(&allocator, source, oxc_source_type(dialect, source_type))
@@ -110,6 +142,7 @@ pub fn parse_module(
   if let Some(error) = ret.diagnostics.first() {
     return Err(lower::parse_error(error, source.len()));
   }
+  lap(|p| &mut p.parse, &mut phases);
   let resolved = if ret.program.source_type.is_module() {
     SourceType::Module
   } else {
@@ -121,6 +154,7 @@ pub fn parse_module(
       bind::Binder::new(&ret.program, unresolved, top_level, typescript)
     })
     .filter(|binder| !binder.needs_swc_resolver());
+  lap(|p| &mut p.bind, &mut phases);
   let mut lowerer = match &binder {
     Some(binder) => {
       lower::Lowerer::with_binder(source, file.start_pos.0, dialect, &ret.tokens, binder)
@@ -134,6 +168,7 @@ pub fn parse_module(
   lowerer.flow_guard = dialect == Dialect::Flow;
   let module = lowerer.lower_program(&ret.program)?;
   let jsx_string_ends = lowerer.jsx_string_ends.take();
+  lap(|p| &mut p.lower, &mut phases);
   comments::attach(
     &comments::Input {
       source,
@@ -146,6 +181,7 @@ pub fn parse_module(
     },
     comments,
   );
+  lap(|p| &mut p.comments, &mut phases);
   Ok((module, resolved, binder.is_some()))
 }
 

@@ -2,7 +2,7 @@
 //! oxc front end (parse + lowering + comments, and with `--bind` also
 //! binding) and SWC (parse + comments, and with `--bind` also `resolver`).
 //!
-//! cargo run --release -p stylex_frontend_oxc --example parse_cost -- <list-file> [iters] [--bind] [--oxc-only]
+//! cargo run --release -p stylex_frontend_oxc --example parse_cost -- <list-file> [iters] [--bind] [--flow] [--oxc-only]
 
 use std::time::Instant;
 
@@ -14,8 +14,10 @@ use swc_core::common::{
   FileName, GLOBALS, Globals, Mark, SourceMap, comments::SingleThreadedComments, sync::Lrc,
 };
 
-fn dialect_for(path: &str) -> stylex_frontend_oxc::Dialect {
-  if path.ends_with(".tsx") {
+fn dialect_for(path: &str, flow: bool) -> stylex_frontend_oxc::Dialect {
+  if flow && (path.ends_with(".js") || path.ends_with(".jsx")) {
+    stylex_frontend_oxc::Dialect::Flow
+  } else if path.ends_with(".tsx") {
     stylex_frontend_oxc::Dialect::Tsx
   } else if path.ends_with(".ts") || path.ends_with(".mts") || path.ends_with(".cts") {
     stylex_frontend_oxc::Dialect::TypeScript
@@ -92,6 +94,9 @@ fn main() {
   let bind = args.iter().any(|a| a == "--bind");
   // `--oxc-only`: run only the oxc front end, once per file (for profilers).
   let oxc_only = args.iter().any(|a| a == "--oxc-only");
+  // `--flow`: parse `.js` and `.jsx` as the compiler does (Flow dialect: the
+  // oxc front end parses them as JavaScript and guards Flow-only shapes).
+  let flow = args.iter().any(|a| a == "--flow");
   let iters: usize = args
     .iter()
     .skip(1)
@@ -102,6 +107,7 @@ fn main() {
     let marks = bind.then(|| (Mark::new(), Mark::new()));
     let (mut t_parse, mut t_tokens, mut t_lower, mut t_swc) = (0u128, 0u128, 0u128, 0u128);
     let (mut t_drop, mut t_binder) = (0u128, 0u128);
+    let mut phases = stylex_frontend_oxc::Phases::default();
     let (mut n, mut bytes, mut swc_bound) = (0usize, 0usize, 0usize);
     for path in list.lines().filter(|l| !l.is_empty()) {
       let Ok(src) = std::fs::read_to_string(path) else {
@@ -109,7 +115,7 @@ fn main() {
       };
       let cm: Lrc<SourceMap> = Default::default();
       let file = cm.new_source_file(FileName::Real(path.into()).into(), src.clone());
-      let dialect = dialect_for(path);
+      let dialect = dialect_for(path, flow);
       if oxc_only {
         let r = stylex_frontend_oxc::parse_module(
           &file,
@@ -183,6 +189,36 @@ fn main() {
           std::hint::black_box(&binder);
         });
       }
+      // Each phase of the front end, best of `iters`.
+      let mut file_best: Option<stylex_frontend_oxc::Phases> = None;
+      for _ in 0..iters {
+        let mut p = stylex_frontend_oxc::Phases::default();
+        let c = SingleThreadedComments::default();
+        let r = stylex_frontend_oxc::parse_module_timed(
+          &file,
+          &c,
+          dialect,
+          stylex_frontend_oxc::SourceType::Module,
+          marks,
+          Some(&mut p),
+        );
+        std::hint::black_box(&r.is_ok());
+        file_best = Some(match file_best {
+          None => p,
+          Some(b) => stylex_frontend_oxc::Phases {
+            parse: b.parse.min(p.parse),
+            bind: b.bind.min(p.bind),
+            lower: b.lower.min(p.lower),
+            comments: b.comments.min(p.comments),
+          },
+        });
+      }
+      if let Some(b) = file_best {
+        phases.parse += b.parse;
+        phases.bind += b.bind;
+        phases.lower += b.lower;
+        phases.comments += b.comments;
+      }
       // Dropping the IR is part of every measurement above; time it alone.
       let mut drop_best = u128::MAX;
       for _ in 0..iters {
@@ -230,6 +266,13 @@ fn main() {
       ms(t_swc),
     );
     println!("of which dropping the oxc IR {:.1} ms", ms(t_drop));
+    println!(
+      "front-end phases (best per file): parse {:.1} ms | bind {:.1} ms | lower {:.1} ms | comments {:.1} ms",
+      phases.parse.as_secs_f64() * 1e3,
+      phases.bind.as_secs_f64() * 1e3,
+      phases.lower.as_secs_f64() * 1e3,
+      phases.comments.as_secs_f64() * 1e3,
+    );
     if bind {
       println!("of which the binder's walk {:.1} ms", ms(t_binder));
       println!("files the binder left to SWC's resolver: {swc_bound}");
