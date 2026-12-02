@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::shared::style_host::StyleState;
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use stylex_constants::constants::common::COMPILED_KEY;
 use stylex_state::{
@@ -16,7 +16,7 @@ fn default_marker_values(options: &StyleXStateOptions) -> FlatCompiledStyles {
 
   let marker_class = format!("{}default-marker", prefix);
 
-  let mut result = IndexMap::new();
+  let mut result = IndexMap::default();
 
   result.insert(
     marker_class.clone(),

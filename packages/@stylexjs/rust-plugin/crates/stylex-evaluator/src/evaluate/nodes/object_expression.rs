@@ -100,7 +100,7 @@ pub(in super::super) fn evaluate<'a>(
   let b = state.builder();
   let refusal_path = path;
   let mut props = Vec::with_capacity(obj_path.properties.len());
-  let mut typed_entries = IndexMap::new();
+  let mut typed_entries = IndexMap::default();
   let mut typed = false;
   let mut null_prototype = false;
   let mut custom_prototype = false;
@@ -323,7 +323,7 @@ pub(in super::super) fn evaluate<'a>(
 
   let props = order_own_keys(remove_duplicates(props));
   if typed {
-    let mut entries = IndexMap::new();
+    let mut entries = IndexMap::default();
     for prop in &props {
       if let Some(kv) = as_key_value(prop) {
         let key = key_value_name(kv).into_owned();

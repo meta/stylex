@@ -6,7 +6,7 @@ use crate::nested::{
   object_to_nested_consts_config, object_to_nested_string_config, object_to_nested_vars_config,
   to_vars_config_value, value_with_default_to_node,
 };
-use indexmap::IndexMap;
+type IndexMap<K, V> = indexmap::IndexMap<K, V, rustc_hash::FxBuildHasher>;
 use stylex_ast::ast::values::Numbering;
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
 use stylex_oxc_ast::{ast::Expression, testing::parse_expr};
@@ -28,7 +28,7 @@ fn object(source: &str) -> Object {
 }
 
 fn simple_css_type() -> BaseCSSType {
-  let mut values = IndexMap::new();
+  let mut values = IndexMap::default();
   values.insert(
     "default".to_string(),
     ValueWithDefault::String("red".into()),
@@ -45,12 +45,12 @@ fn simple_css_type() -> BaseCSSType {
 fn nested_vars_is_leaf_for_str_csstype_conditional() {
   assert!(is_vars_leaf(&NestedVarsValue::Str("v".into())));
   assert!(is_vars_leaf(&NestedVarsValue::CssType(simple_css_type())));
-  assert!(is_vars_leaf(&NestedVarsValue::Conditional(IndexMap::new())));
+  assert!(is_vars_leaf(&NestedVarsValue::Conditional(IndexMap::default())));
 }
 
 #[test]
 fn nested_vars_is_not_leaf_for_namespace() {
-  assert!(!is_vars_leaf(&NestedVarsValue::Namespace(IndexMap::new())));
+  assert!(!is_vars_leaf(&NestedVarsValue::Namespace(IndexMap::default())));
 }
 
 // ---------- to_vars_config_value ----------
@@ -65,7 +65,7 @@ fn to_vars_config_value_css_type_into_object() {
 
 #[test]
 fn flatten_nested_overrides_config_csstype_uses_value_with_default() {
-  let mut top = IndexMap::new();
+  let mut top = IndexMap::default();
   top.insert("a".to_string(), NestedVarsValue::CssType(simple_css_type()));
   let out = flatten_nested_overrides_config(&top);
   assert!(out.contains_key("a"));
@@ -148,7 +148,7 @@ fn nested_vars_as_namespace_returns_none_for_non_namespace_variants() {
       .is_none()
   );
   assert!(
-    NestedVarsValue::Conditional(IndexMap::new())
+    NestedVarsValue::Conditional(IndexMap::default())
       .as_namespace()
       .is_none()
   );
@@ -158,7 +158,7 @@ fn nested_vars_as_namespace_returns_none_for_non_namespace_variants() {
 fn nested_vars_as_namespace_returns_map_for_namespace_variant() {
   use stylex_structures::nested::NestedNamespace;
 
-  let value = NestedVarsValue::Namespace(IndexMap::new());
+  let value = NestedVarsValue::Namespace(IndexMap::default());
 
   assert!(value.as_namespace().is_some());
 }
@@ -166,19 +166,19 @@ fn nested_vars_as_namespace_returns_map_for_namespace_variant() {
 #[test]
 #[should_panic(expected = "Nested namespace cannot be transformed as a vars leaf.")]
 fn transform_vars_leaf_panics_for_namespace() {
-  let _ = super::transform_vars_leaf(&NestedVarsValue::Namespace(IndexMap::new()));
+  let _ = super::transform_vars_leaf(&NestedVarsValue::Namespace(IndexMap::default()));
 }
 
 #[test]
 #[should_panic(expected = "Nested namespace cannot be transformed as an overrides leaf.")]
 fn transform_overrides_leaf_panics_for_namespace() {
-  let _ = super::transform_overrides_leaf(&NestedVarsValue::Namespace(IndexMap::new()));
+  let _ = super::transform_overrides_leaf(&NestedVarsValue::Namespace(IndexMap::default()));
 }
 
 #[test]
 #[should_panic(expected = "Nested namespace cannot be transformed as a consts leaf.")]
 fn flatten_nested_consts_leaf_panics_for_namespace() {
-  let _ = super::flatten_nested_consts_leaf(&NestedConstsValue::Namespace(IndexMap::new()));
+  let _ = super::flatten_nested_consts_leaf(&NestedConstsValue::Namespace(IndexMap::default()));
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn object_to_nested_consts_config_skips_unsupported_value_types() {
 #[test]
 #[should_panic(expected = "must not contain")]
 fn flatten_nested_consts_config_panics_on_key_with_dot() {
-  let mut input = IndexMap::new();
+  let mut input = IndexMap::default();
   input.insert("a.b".to_string(), NestedConstsValue::Str("nope".into()));
   let _ = flatten_nested_consts_config(&input);
 }

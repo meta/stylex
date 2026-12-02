@@ -1,4 +1,4 @@
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::stylex_panic;
 use stylex_oxc_ast::{
   AstBuilder,

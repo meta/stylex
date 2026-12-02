@@ -1,4 +1,4 @@
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use log::{debug, info, warn};
 use rustc_hash::FxHashMap;
 use std::{path::Path, rc::Rc, sync::LazyLock};
@@ -43,7 +43,7 @@ pub(crate) fn add_source_map_data<'a>(
   functions: &FunctionMap<'a>,
 ) -> StylesObjectMap {
   let b = &AstBuilder::new(state.allocator());
-  let mut result: StylesObjectMap = IndexMap::with_capacity(obj.len());
+  let mut result: StylesObjectMap = IndexMap::with_capacity_and_hasher(obj.len(), Default::default());
   let mut style_node_paths: FxHashMap<String, &'a KeyValueProp<'a>> = FxHashMap::default();
 
   match call_expr.arguments.first() {
@@ -76,7 +76,7 @@ pub(crate) fn add_source_map_data<'a>(
 
   for (key, value) in obj {
     let styles = Rc::unwrap_or_clone(value);
-    let mut inner_map = IndexMap::with_capacity(styles.len() + 1);
+    let mut inner_map = IndexMap::with_capacity_and_hasher(styles.len() + 1, Default::default());
 
     inner_map.extend(styles);
 

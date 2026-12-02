@@ -1,4 +1,4 @@
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use std::rc::Rc;
 
 use stylex_oxc_ast::{
@@ -64,7 +64,7 @@ fn call_expr(call: CallExpression<'static>) -> Expression<'static> {
 }
 
 fn one_style() -> InjectableStylesMap {
-  let mut styles: InjectableStylesMap = IndexMap::new();
+  let mut styles: InjectableStylesMap = IndexMap::default();
 
   styles.insert(
     "x1e2nbdu".into(),

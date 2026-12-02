@@ -2,7 +2,7 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use rustc_hash::FxHashMap;
 use stylex_oxc_ast::{
   Atom, Id, SourceFile,

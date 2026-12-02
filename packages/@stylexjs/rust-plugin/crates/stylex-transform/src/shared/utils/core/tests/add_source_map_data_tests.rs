@@ -44,7 +44,7 @@ mod short_filenames {
   use std::path::PathBuf;
   use std::rc::Rc;
 
-  use indexmap::IndexMap;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
   use rustc_hash::FxHashMap;
   use stylex_ast::ast::convertors::create_string_expr;
   use stylex_constants::constants::common::COMPILED_KEY;
@@ -80,7 +80,7 @@ mod short_filenames {
     let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let mut state = StateManager::leaked_default();
     state.options.core.debug_file_namer = Some(std::rc::Rc::new(Namer(calls.clone())));
-    let mut values = IndexMap::new();
+    let mut values = IndexMap::default();
     let mut seen = FxHashMap::default();
     for line in [2, 4] {
       insert_compiled_entry(
@@ -112,7 +112,7 @@ mod short_filenames {
     }
     let mut state = StateManager::leaked_default();
     state.options.core.debug_file_namer = Some(std::rc::Rc::new(Namer));
-    let mut values = IndexMap::new();
+    let mut values = IndexMap::default();
     insert_compiled_entry(
       &mut values,
       "/absolute/Foo.tsx",
@@ -141,7 +141,7 @@ mod short_filenames {
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
     let mut state = StateManager::leaked_default();
     state.options.core.debug_file_namer = Some(std::rc::Rc::new(Namer(calls.clone())));
-    let mut values = IndexMap::new();
+    let mut values = IndexMap::default();
     let mut seen = FxHashMap::default();
     let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -410,7 +410,7 @@ mod short_filenames {
   }
 
   fn annotation_of(state: &mut StateManager<'static>, line: usize) -> FlatCompiledStylesValue {
-    let mut inner_map: IndexMap<String, Rc<FlatCompiledStylesValue>> = IndexMap::new();
+    let mut inner_map: IndexMap<String, Rc<FlatCompiledStylesValue>> = IndexMap::default();
 
     insert_compiled_entry(
       &mut inner_map,
@@ -490,7 +490,7 @@ mod short_filenames {
 mod annotations {
   use std::rc::Rc;
 
-  use indexmap::IndexMap;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
   use log::Level;
   use rustc_hash::FxHashMap;
   use stylex_constants::constants::common::COMPILED_KEY;
@@ -514,10 +514,10 @@ mod annotations {
   }
 
   fn namespaces(names: &[&str]) -> StylesObjectMap {
-    let mut obj: StylesObjectMap = IndexMap::new();
+    let mut obj: StylesObjectMap = IndexMap::default();
 
     for name in names {
-      let mut styles: FlatCompiledStyles = IndexMap::new();
+      let mut styles: FlatCompiledStyles = IndexMap::default();
 
       styles.insert(
         "color".to_owned(),
@@ -645,7 +645,7 @@ mod annotations {
 mod over_the_authored_text {
   use std::sync::Arc;
 
-  use indexmap::IndexMap;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
   use log::Level;
   use rustc_hash::FxHashMap;
   use std::rc::Rc;
@@ -695,14 +695,14 @@ mod over_the_authored_text {
   }
 
   fn namespace() -> StylesObjectMap {
-    let mut styles: FlatCompiledStyles = IndexMap::new();
+    let mut styles: FlatCompiledStyles = IndexMap::default();
 
     styles.insert(
       "color".to_owned(),
       Rc::new(FlatCompiledStylesValue::String("xabc".to_owned())),
     );
 
-    let mut obj: StylesObjectMap = IndexMap::new();
+    let mut obj: StylesObjectMap = IndexMap::default();
 
     obj.insert("root".to_owned(), Rc::new(styles));
 

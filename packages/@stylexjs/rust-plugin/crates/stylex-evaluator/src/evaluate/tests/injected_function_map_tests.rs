@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use super::source_evaluation::{leak, parse_expr, test_allocator, test_builder};
 use crate::evaluate::{evaluate, fold_placeholder_function};

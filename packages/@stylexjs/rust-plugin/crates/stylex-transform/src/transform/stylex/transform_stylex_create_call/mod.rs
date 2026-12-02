@@ -11,7 +11,7 @@ use std::{rc::Rc, sync::Arc};
 use stylex_macros::stylex_panic;
 use stylex_path_resolver::package_json::PackageJsonExtended;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use stylex_ast::ast::convertors::{convert_lit_to_string, create_null_expr, create_string_expr};
 use stylex_oxc_ast::{
@@ -166,7 +166,7 @@ impl<'a> StyleXTransform<'a> {
       // The only producer that rewrites its argument, so the only one that copies it.
       let first_arg = clone_keep(argument_at(call, 0, STYLEX_CREATE), b.arena());
 
-      let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::new();
+      let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::default();
       let function_map = build_runtime_function_map(self);
 
       let evaluated_arg = evaluate_stylex_create_arg(&first_arg, &mut self.state, &function_map);

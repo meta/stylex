@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::convertors::{convert_lit_to_string, is_js_undefined, normalize_expr};
 use stylex_ast::ast::values::Numbering;
 use stylex_ast::ast::views::{MemberProp, member_prop};
@@ -178,7 +178,7 @@ pub(crate) fn parse_nullable_style<'a>(
     if parsed_obj.confident
       && let Some(result) = parsed_obj.value.as_ref()
     {
-      let mut compiled_styles: IndexMap<String, Rc<FlatCompiledStylesValue>> = IndexMap::new();
+      let mut compiled_styles: IndexMap<String, Rc<FlatCompiledStylesValue>> = IndexMap::default();
 
       if let Some(value) = parse_compiled_styles(&mut compiled_styles, result, state) {
         return value;
@@ -280,12 +280,12 @@ fn parse_nullable_object(
 /// prototype names it doesn't shadow.
 fn declarations_of(object: &Object) -> IndexMap<String, Rc<FlatCompiledStylesValue>> {
   let mut declarations: IndexMap<String, Rc<FlatCompiledStylesValue>> =
-    IndexMap::with_capacity(object.props.len());
+    IndexMap::with_capacity_and_hasher(object.props.len(), Default::default());
   let mut prototype = read_declarations(&mut declarations, object);
 
   while let Some(object) = prototype {
     let mut inherited: IndexMap<String, Rc<FlatCompiledStylesValue>> =
-      IndexMap::with_capacity(object.props.len());
+      IndexMap::with_capacity_and_hasher(object.props.len(), Default::default());
 
     prototype = read_declarations(&mut inherited, object);
 

@@ -1,4 +1,4 @@
-use indexmap::IndexMap;
+type IndexMap<K, V> = indexmap::IndexMap<K, V, rustc_hash::FxBuildHasher>;
 use stylex_enums::value_with_default::ValueWithDefault;
 use stylex_macros::{stylex_panic, stylex_unreachable};
 use stylex_structures::base_css_type::BaseCSSType;
@@ -143,7 +143,7 @@ pub fn to_vars_config_value(value: &NestedVarsValue) -> Node {
 pub fn flatten_nested_vars_config(
   obj: &IndexMap<String, NestedVarsValue>,
 ) -> IndexMap<String, Node> {
-  let mut result = IndexMap::new();
+  let mut result = IndexMap::default();
   flatten_nested_vars_impl(obj, "", &mut result, transform_vars_leaf);
   result
 }
@@ -151,7 +151,7 @@ pub fn flatten_nested_vars_config(
 pub fn flatten_nested_overrides_config(
   obj: &IndexMap<String, NestedVarsValue>,
 ) -> IndexMap<String, Node> {
-  let mut result = IndexMap::new();
+  let mut result = IndexMap::default();
   flatten_nested_vars_impl(obj, "", &mut result, transform_overrides_leaf);
   result
 }
@@ -169,7 +169,7 @@ fn flatten_nested_consts_leaf(value: &NestedConstsValue) -> Node {
 pub fn flatten_nested_consts_config(
   obj: &IndexMap<String, NestedConstsValue>,
 ) -> IndexMap<String, Node> {
-  let mut result = IndexMap::new();
+  let mut result = IndexMap::default();
   flatten_nested_consts_impl(obj, "", &mut result);
   result
 }

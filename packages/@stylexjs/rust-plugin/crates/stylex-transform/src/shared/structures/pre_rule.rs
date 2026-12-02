@@ -1,7 +1,7 @@
 use std::fmt::Debug;
 
 use crate::shared::style_host::StyleState;
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::utils::core::convert_style_to_class_name::convert_style_to_class_name;
 use stylex_css::utils::{
@@ -157,7 +157,7 @@ impl PreRule for StylesPreRule {
       return CompiledResult::Null;
     };
 
-    let mut classes_to_original_paths = IndexMap::new();
+    let mut classes_to_original_paths = IndexMap::default();
 
     classes_to_original_paths.insert(class_name.clone(), self.key_path.clone());
 

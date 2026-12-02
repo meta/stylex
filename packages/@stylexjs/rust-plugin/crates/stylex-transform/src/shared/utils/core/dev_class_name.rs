@@ -1,6 +1,6 @@
 use std::{path::Path, rc::Rc};
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::stylex_panic;
 
 use stylex_constants::constants::common::COMPILED_KEY;
@@ -24,13 +24,13 @@ pub(crate) fn inject_dev_class_names<'a>(
 
 /// Prepends the name `label` gives each namespace, keyed by itself; consumes the styles.
 fn with_dev_class_names(obj: StylesObjectMap, label: impl Fn(&str) -> String) -> StylesObjectMap {
-  let mut result: StylesObjectMap = IndexMap::with_capacity(obj.len());
+  let mut result: StylesObjectMap = IndexMap::with_capacity_and_hasher(obj.len(), Default::default());
 
   for (key, value) in obj {
     let dev_class_name = label(&key);
     let styles = Rc::unwrap_or_clone(value);
 
-    let mut dev_class = IndexMap::with_capacity(styles.len() + 1);
+    let mut dev_class = IndexMap::with_capacity_and_hasher(styles.len() + 1, Default::default());
 
     dev_class.insert(
       dev_class_name.clone(),
@@ -51,12 +51,12 @@ pub(crate) fn convert_to_test_styles<'a>(
   state: &StateManager<'a>,
 ) -> StylesObjectMap {
   let prefix = dev_class_name_prefix(var_name, state.get_short_filename().as_str());
-  let mut result: StylesObjectMap = IndexMap::with_capacity(obj.len());
+  let mut result: StylesObjectMap = IndexMap::with_capacity_and_hasher(obj.len(), Default::default());
 
   for (key, _value) in obj {
     let dev_class_name = dev_class_name(&prefix, &key);
 
-    let mut dev_class = IndexMap::with_capacity(2);
+    let mut dev_class = IndexMap::with_capacity_and_hasher(2, Default::default());
 
     dev_class.insert(
       dev_class_name.clone(),
@@ -106,7 +106,7 @@ fn dev_class_name(prefix: &str, namespace: &str) -> String {
 }
 
 fn convert_theme_to_base_styles(variable_name: &str, filename: &str) -> FlatCompiledStyles {
-  let mut overrides_obj_extended = IndexMap::new();
+  let mut overrides_obj_extended = IndexMap::default();
 
   let dev_class_name = format!("{}__{}", file_basename(filename), variable_name);
 

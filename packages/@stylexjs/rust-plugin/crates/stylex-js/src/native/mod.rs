@@ -1,5 +1,5 @@
 //! Bounded modeled JavaScript values and pure builtins; never source evaluation.
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use std::{
   any::Any,
   cell::{Cell, RefCell},

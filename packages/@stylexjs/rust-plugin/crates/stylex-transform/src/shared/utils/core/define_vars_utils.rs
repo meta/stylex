@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_constants::constants::{
   common::SPLIT_TOKEN,
   messages::{EXPECTED_CSS_VAR, missing_default_value},
@@ -31,13 +31,13 @@ pub(crate) fn construct_css_variables_string(
   theme_name_hash: &String,
   typed_variables: &mut InjectableStylesMap,
 ) -> InjectableStylesMap {
-  let mut rules_by_at_rule = IndexMap::new();
+  let mut rules_by_at_rule = IndexMap::default();
 
   for (key, var) in variables.iter() {
     collect_vars_by_at_rules(key, var, &mut rules_by_at_rule, &[], typed_variables);
   }
 
-  let mut result: InjectableStylesMap = IndexMap::new();
+  let mut result: InjectableStylesMap = IndexMap::default();
 
   for (at_rule, value) in rules_by_at_rule.iter() {
     let suffix = if at_rule == "default" {

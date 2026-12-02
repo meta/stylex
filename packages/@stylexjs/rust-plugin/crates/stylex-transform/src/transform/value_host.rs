@@ -325,7 +325,7 @@ pub(crate) mod testing {
     types::{ClassPathsMap, InjectableStylesMap, StylesObjectMap},
   };
 
-  use indexmap::IndexMap;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_oxc_ast::ast::ObjectProperty as KeyValueProp;
 
   use super::{AstHost, create_namespaces};

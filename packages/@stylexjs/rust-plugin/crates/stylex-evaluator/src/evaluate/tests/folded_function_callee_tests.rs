@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use super::source_evaluation::*;
 use crate::evaluate::evaluate;
@@ -256,7 +256,7 @@ fn an_entry_that_is_not_a_function_refuses_a_call() {
   for entry in [
     FunctionConfigType::Map(FunctionConfigMap::default()),
     FunctionConfigType::IndexMap(Rc::new(IndexMap::default())),
-    FunctionConfigType::EnvObject(Rc::new(IndexMap::<String, EnvEntry>::default())),
+    FunctionConfigType::EnvObject(Rc::new(indexmap::IndexMap::<String, EnvEntry>::default())),
   ] {
     assert_refuses_both_ways(entry, "'a'", NON_CONSTANT);
   }
@@ -401,7 +401,7 @@ fn a_namespace_member_reached_through_a_computed_key_refuses() {
 }
 
 fn map_holding_an_env_object() -> FunctionMap<'static> {
-  let mut env: IndexMap<String, EnvEntry> = IndexMap::default();
+  let mut env: indexmap::IndexMap<String, EnvEntry> = indexmap::IndexMap::default();
 
   env.insert(
     "spacing".to_string(),

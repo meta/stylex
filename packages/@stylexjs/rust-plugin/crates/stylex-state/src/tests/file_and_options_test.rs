@@ -300,7 +300,6 @@ fn the_parsed_module_is_kept_for_a_diagnostic_to_quote() {
 fn the_env_option_reaches_the_function_map_both_ways() {
   use std::rc::Rc;
 
-  use indexmap::IndexMap;
   use stylex_oxc_ast::Atom;
 
   use stylex_structures::named_import_source::ImportSources;
@@ -309,7 +308,7 @@ fn the_env_option_reaches_the_function_map_both_ways() {
   use crate::functions::FunctionMap;
   use crate::state_manager::ImportKind;
 
-  let mut env = IndexMap::new();
+  let mut env = indexmap::IndexMap::default();
 
   env.insert(
     "breakpoint".to_string(),
@@ -545,14 +544,13 @@ fn a_file_outside_every_package_is_named_from_the_project_root() {
 fn a_namespace_import_carries_env_without_a_direct_import() {
   use std::rc::Rc;
 
-  use indexmap::IndexMap;
 
   use stylex_structures::named_import_source::ImportSources;
   use stylex_structures::stylex_env::{EnvEntry, EnvExpr};
 
   use crate::functions::FunctionMap;
 
-  let mut env = IndexMap::new();
+  let mut env = indexmap::IndexMap::default();
 
   env.insert(
     "breakpoint".to_string(),

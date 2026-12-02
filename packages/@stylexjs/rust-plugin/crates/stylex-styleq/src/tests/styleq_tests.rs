@@ -8,11 +8,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 #[test]
 fn a_merge_runs_from_the_crate_s_own_binary() {
   let styleq = create_styleq::<crate::StyleValue>(StyleqOptions::default());
-  let mut style = StyleMap::new();
+  let mut style = StyleMap::default();
   style.insert(COMPILED_KEY.to_string(), crate::StyleValue::Bool(true));
   style.insert("color".to_string(), crate::StyleValue::string("color-red"));
 
-  let mut dynamic = StyleMap::new();
+  let mut dynamic = StyleMap::default();
   dynamic.insert("width".to_string(), crate::StyleValue::string("10px"));
 
   let result = styleq.styleq(&[
@@ -62,7 +62,7 @@ mod wide_hasher {
   /// Includes the length bytes `Hash` writes for a string, as [`hash_style`] produces.
   #[test]
   fn a_style_hashed_through_the_trait_feeds_both_digests() {
-    let mut style = StyleMap::new();
+    let mut style = StyleMap::default();
     style.insert("color".to_string(), crate::StyleValue::string("color-red"));
 
     let mut hasher = WideHasher::default();

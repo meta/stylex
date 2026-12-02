@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use indexmap::{IndexMap, IndexSet};
+use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 use log::warn;
 use rustc_hash::FxHashSet;
 use stylex_css_parser::at_queries::media_query_transform::last_media_query_wins_transform;
@@ -140,7 +140,7 @@ fn flatten_entries<'n>(
   host: &mut dyn StyleHost,
   mut first_order: Option<&mut IndexSet<String>>,
 ) -> IndexMap<String, PreRules> {
-  let mut flattened: IndexMap<String, PreRules> = IndexMap::new();
+  let mut flattened: IndexMap<String, PreRules> = IndexMap::default();
 
   for (key, value) in style {
     let key = key.into_owned();
@@ -160,7 +160,7 @@ fn flatten_entries<'n>(
       Value::Array(property_array) => {
         // Expand each array value and collect values per property.
 
-        let mut equivalent_pairs: IndexMap<String, Vec<TRawValue>> = IndexMap::new();
+        let mut equivalent_pairs: IndexMap<String, Vec<TRawValue>> = IndexMap::default();
 
         property_array.iter().for_each(|each_val| {
           if let Some(element) = each_val {
@@ -356,7 +356,7 @@ fn flatten_entries<'n>(
           if obj.props.is_empty() {
             return flattened;
           }
-          let mut equivalent_pairs: IndexMap<String, IndexMap<String, PreRules>> = IndexMap::new();
+          let mut equivalent_pairs: IndexMap<String, IndexMap<String, PreRules>> = IndexMap::default();
 
           for prop in &obj.props {
             if let Prop::KeyValue(inner_key_value) = prop {
@@ -370,7 +370,7 @@ fn flatten_entries<'n>(
                 vec![css_property_key.to_string(), condition.clone()]
               };
 
-              let mut first_properties = IndexSet::new();
+              let mut first_properties = IndexSet::default();
               // The value is read under the property's own name.
               let mut pairs = flatten_entry(
                 Cow::Borrowed(css_property_key.as_ref()),
@@ -419,7 +419,7 @@ fn flatten_entries<'n>(
           let mut key_path = key_path.clone();
           key_path.push(key.clone());
 
-          let mut first_properties = IndexSet::new();
+          let mut first_properties = IndexSet::default();
           let mut pairs = flatten_entries(
             &mut inner_key_values
               .into_iter()

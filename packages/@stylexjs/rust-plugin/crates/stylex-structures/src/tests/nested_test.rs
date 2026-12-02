@@ -1,6 +1,6 @@
 //! Tests for the SWC-agnostic nested-config primitives.
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::nested::{
   NestedConstsValue, NestedNamespace, NestedStringValue, flatten_nested_string_config,
@@ -34,7 +34,7 @@ fn is_string_leaf_returns_true_for_str() {
 
 #[test]
 fn is_string_leaf_returns_false_for_namespace() {
-  let ns = NestedStringValue::Namespace(IndexMap::new());
+  let ns = NestedStringValue::Namespace(IndexMap::default());
   assert!(!is_string_leaf(&ns));
 }
 
@@ -65,7 +65,7 @@ fn is_consts_leaf_recognises_str_and_num() {
 #[test]
 fn is_consts_leaf_rejects_namespace() {
   assert!(!is_consts_leaf(&NestedConstsValue::Namespace(
-    IndexMap::new()
+    IndexMap::default()
   )));
 }
 

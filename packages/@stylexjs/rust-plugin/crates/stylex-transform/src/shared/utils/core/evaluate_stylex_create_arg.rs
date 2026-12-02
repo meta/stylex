@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::objects::{assign_props, order_own_map_keys};
 use stylex_css::css::common::get_number_suffix;
 use stylex_macros::{stylex_panic, stylex_unimplemented};
@@ -165,8 +165,8 @@ pub fn evaluate_stylex_create_arg<'a>(
   // Read through parentheses, as the validator beside this reader does.
   match normalize_expr(path) {
     Expr::ObjectExpression(style_object) => {
-      let mut result_value: IndexMap<ExprKey<'a>, Vec<&'a KeyValueProp<'a>>> = IndexMap::new();
-      let mut fns: DynamicFns<'a> = IndexMap::new();
+      let mut result_value: IndexMap<ExprKey<'a>, Vec<&'a KeyValueProp<'a>>> = IndexMap::default();
+      let mut fns: DynamicFns<'a> = IndexMap::default();
 
       for prop in &style_object.properties {
         match prop {
@@ -366,7 +366,7 @@ fn evaluate_partial_object_recursively<'a>(
   let allocator = traversal_state.allocator();
   let b = &AstBuilder::new(allocator);
   let key_path = key_path.unwrap_or_default();
-  let mut inline_styles: TInlineStyles<'a> = IndexMap::new();
+  let mut inline_styles: TInlineStyles<'a> = IndexMap::default();
   let mut obj: Vec<PropOrSpread<'a>> = vec![];
 
   for prop in &path.properties {

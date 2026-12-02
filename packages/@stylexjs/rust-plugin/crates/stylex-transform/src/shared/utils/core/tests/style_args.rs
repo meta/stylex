@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_constants::constants::common::COMPILED_KEY;
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles,
@@ -41,7 +41,7 @@ pub(crate) fn compiled(properties: &[(&str, &str)]) -> FlatCompiledStyles {
 
 /// An uncompiled style (no marker), which the merge writes out inline.
 pub(crate) fn inline(properties: &[(&str, &str)]) -> FlatCompiledStyles {
-  let mut styles: FlatCompiledStyles = IndexMap::new();
+  let mut styles: FlatCompiledStyles = IndexMap::default();
 
   for (property, value) in properties {
     styles.insert(
@@ -54,7 +54,7 @@ pub(crate) fn inline(properties: &[(&str, &str)]) -> FlatCompiledStyles {
 }
 
 pub(crate) fn inline_value(property: &str, value: FlatCompiledStylesValue) -> FlatCompiledStyles {
-  let mut styles: FlatCompiledStyles = IndexMap::new();
+  let mut styles: FlatCompiledStyles = IndexMap::default();
 
   styles.insert(property.to_owned(), Rc::new(value));
 

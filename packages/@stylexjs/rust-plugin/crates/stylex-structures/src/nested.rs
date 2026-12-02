@@ -1,4 +1,4 @@
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::stylex_panic;
 
 pub const SEPARATOR: &str = ".";
@@ -90,7 +90,7 @@ fn flatten_nested_string_impl(
 pub fn flatten_nested_string_config(
   obj: &IndexMap<String, NestedStringValue>,
 ) -> IndexMap<String, String> {
-  let mut result = IndexMap::new();
+  let mut result = IndexMap::default();
   flatten_nested_string_impl(obj, "", &mut result);
   result
 }

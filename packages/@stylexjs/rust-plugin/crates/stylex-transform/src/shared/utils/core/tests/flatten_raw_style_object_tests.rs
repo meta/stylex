@@ -1,6 +1,6 @@
 //! Flattening one authored style object into the rules it stands for.
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::views::as_key_value;
 use stylex_oxc_ast::ast::{ObjectProperty, Statement};
 use stylex_state::{functions::FunctionMap, state_manager::StateManager};

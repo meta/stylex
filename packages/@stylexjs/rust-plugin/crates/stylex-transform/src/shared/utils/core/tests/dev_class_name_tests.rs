@@ -99,7 +99,7 @@ fn reads_a_base_name_that_needs_no_change() {
 mod test_styles {
   use std::rc::Rc;
 
-  use indexmap::IndexMap;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_constants::constants::common::COMPILED_KEY;
   use stylex_oxc_ast::FileName;
   use stylex_state::{
@@ -126,7 +126,7 @@ mod test_styles {
   }
 
   fn styles_of(pairs: &[(&str, &str)]) -> Rc<FlatCompiledStyles> {
-    let mut styles: FlatCompiledStyles = IndexMap::new();
+    let mut styles: FlatCompiledStyles = IndexMap::default();
 
     for (key, value) in pairs {
       styles.insert(
@@ -139,7 +139,7 @@ mod test_styles {
   }
 
   fn namespaces_of(names: &[&str]) -> StylesObjectMap {
-    let mut obj: StylesObjectMap = IndexMap::new();
+    let mut obj: StylesObjectMap = IndexMap::default();
 
     for name in names {
       obj.insert((*name).to_owned(), styles_of(&[("color", "xabc")]));
@@ -207,7 +207,7 @@ mod test_styles {
   #[test]
   fn a_test_style_of_no_namespace_is_empty() {
     let result = convert_to_test_styles(
-      StylesObjectMap::new(),
+      StylesObjectMap::default(),
       &Some("s".to_owned()),
       &state_of("src/Card.tsx"),
     );
@@ -251,7 +251,7 @@ mod test_styles {
   fn a_theme_dev_style_keeps_the_variable_name_as_it_was_written() {
     let result = convert_theme_to_dev_styles(
       &Some("a+b".to_owned()),
-      &FlatCompiledStyles::new(),
+      &FlatCompiledStyles::default(),
       "input.ts",
     );
 
@@ -276,7 +276,7 @@ mod test_styles {
   #[test]
   #[should_panic(expected = "The variable name could not be determined.")]
   fn a_theme_dev_style_needs_a_variable_name() {
-    convert_theme_to_dev_styles(&None, &FlatCompiledStyles::new(), "Theme.ts");
+    convert_theme_to_dev_styles(&None, &FlatCompiledStyles::default(), "Theme.ts");
   }
 
   /// Babel's test branch (unchanged 2d42d72, visitors/stylex-create-theme.js:185-192).
@@ -337,6 +337,6 @@ mod test_styles {
   #[test]
   #[should_panic(expected = "The variable name could not be determined.")]
   fn a_theme_test_style_needs_a_variable_name() {
-    convert_theme_to_test_styles(&None, &FlatCompiledStyles::new(), "Theme.ts");
+    convert_theme_to_test_styles(&None, &FlatCompiledStyles::default(), "Theme.ts");
   }
 }

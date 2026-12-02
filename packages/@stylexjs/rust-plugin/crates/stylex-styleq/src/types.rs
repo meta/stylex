@@ -2,7 +2,7 @@ use std::{fmt::Debug, hash::Hash, rc::Rc, sync::Arc};
 
 use indexmap::IndexMap;
 
-pub type StyleMap<V> = IndexMap<String, V>;
+pub type StyleMap<V> = IndexMap<String, V, rustc_hash::FxBuildHasher>;
 pub type Transform<V> = Arc<dyn Fn(StyleMap<V>) -> StyleMap<V> + Send + Sync>;
 
 pub trait StyleqValue: Clone + Debug + Hash {

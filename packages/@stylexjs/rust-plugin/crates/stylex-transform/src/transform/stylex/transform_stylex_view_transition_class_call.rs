@@ -1,4 +1,4 @@
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use std::rc::Rc;
 use stylex_constants::constants::messages::expected_call_expression;
 
@@ -82,7 +82,7 @@ impl<'a> StyleXTransform<'a> {
         stylex_view_transition_class(&plain_node, host.state());
       drop(host);
 
-      let mut own_rules = IndexMap::new();
+      let mut own_rules = IndexMap::default();
 
       own_rules.insert(
         view_transition_class_name.clone().into(),

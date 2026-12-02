@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::flat_compiled_styles_value::FlatCompiledStylesValue;
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::{stylex_panic, stylex_unimplemented};
 use stylex_structures::value_read::{key_name, string_text, template_text};
 use stylex_values::{Node, Object, OpaqueKind, Prop, Value};
@@ -54,7 +54,7 @@ pub fn folded_value(node: &Node) -> FlatCompiledStylesValue {
 
     Value::Object(object) => {
       let mut nested: IndexMap<String, Rc<FlatCompiledStylesValue>> =
-        IndexMap::with_capacity(object.props.len());
+        IndexMap::with_capacity_and_hasher(object.props.len(), Default::default());
 
       read_declarations(&mut nested, object);
 

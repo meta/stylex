@@ -1,4 +1,4 @@
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use std::rc::Rc;
 
 use stylex_oxc_ast::{
@@ -38,7 +38,7 @@ fn state_with(runtime_injection: Option<RuntimeInjectionState>) -> StateManager<
 }
 
 fn regular_style(class_name: &str, css: &str, rtl: Option<&str>) -> InjectableStylesMap {
-  let mut styles: InjectableStylesMap = IndexMap::new();
+  let mut styles: InjectableStylesMap = IndexMap::default();
 
   styles.insert(
     class_name.into(),
@@ -53,7 +53,7 @@ fn regular_style(class_name: &str, css: &str, rtl: Option<&str>) -> InjectableSt
 }
 
 fn const_style(class_name: &str, const_key: &str, const_value: &str) -> InjectableStylesMap {
-  let mut styles: InjectableStylesMap = IndexMap::new();
+  let mut styles: InjectableStylesMap = IndexMap::default();
 
   styles.insert(
     class_name.into(),
@@ -147,8 +147,8 @@ fn parsed_item(source: &str) -> Statement<'static> {
 fn an_empty_style_map_registers_nothing() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
 
-  state.register_styles(&call_expr("create"), &IndexMap::new(), &object_expr(), None);
-  state.register_atom_styles(&IndexMap::new());
+  state.register_styles(&call_expr("create"), &IndexMap::default(), &object_expr(), None);
+  state.register_atom_styles(&IndexMap::default());
 
   assert!(state.metadata().is_empty());
 }
@@ -205,7 +205,7 @@ fn the_metadata_is_the_reported_rules_deduplicated_in_first_report_order() {
   state.register_styles(&call_expr("create"), &both, &object_expr(), None);
   state.register_atom_styles(&red);
 
-  let mut eager: IndexMap<String, indexmap::IndexSet<_>> = IndexMap::new();
+  let mut eager: IndexMap<String, indexmap::IndexSet<_>> = IndexMap::default();
   for rule in state.reported_rules() {
     let set = eager.entry("stylex".to_string()).or_default();
     if !set.contains(rule) {
@@ -784,7 +784,7 @@ fn the_treeshake_setting_is_read_off_the_project() {
 mod rewriting_the_call {
   use std::rc::Rc;
 
-  use indexmap::IndexMap;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_oxc_ast::{
     Ctxt, CtxtCarrier,
     ast::{CallExpression, Expression},
@@ -810,7 +810,7 @@ mod rewriting_the_call {
   }
 
   fn one_style() -> InjectableStylesMap {
-    let mut styles: InjectableStylesMap = IndexMap::new();
+    let mut styles: InjectableStylesMap = IndexMap::default();
 
     styles.insert(
       "x1e2nbdu".into(),
@@ -901,12 +901,12 @@ mod rewriting_the_call {
 
     state
       .style_map
-      .insert("styles".to_string(), Rc::new(StylesObjectMap::new()));
+      .insert("styles".to_string(), Rc::new(StylesObjectMap::default()));
     assert!(state.is_style_var_ident(&ident("styles")));
 
     state
       .style_map
-      .insert("other".to_string(), Rc::new(StylesObjectMap::new()));
+      .insert("other".to_string(), Rc::new(StylesObjectMap::default()));
     assert!(!state.is_style_var_ident(&ident("other")));
   }
 
@@ -920,7 +920,7 @@ mod rewriting_the_call {
     );
     state
       .style_map
-      .insert("styles".to_string(), Rc::new(StylesObjectMap::new()));
+      .insert("styles".to_string(), Rc::new(StylesObjectMap::default()));
 
     let shadowed = create_ident(builder(), "styles");
     shadowed.set_ctxt(Ctxt::from_u32(1));
@@ -1403,32 +1403,32 @@ mod style_var_registration_order {
   #[test]
   fn a_fresh_name_ends_in_the_same_state() {
     assert_same_state(Prior::None, rules());
-    assert_same_state(Prior::None, IndexMap::new());
+    assert_same_state(Prior::None, IndexMap::default());
   }
 
   #[test]
   fn a_name_an_earlier_binding_holds_ends_in_the_same_state() {
     assert_same_state(Prior::SameNameCompiled, rules());
-    assert_same_state(Prior::SameNameCompiled, IndexMap::new());
+    assert_same_state(Prior::SameNameCompiled, IndexMap::default());
   }
 
   #[test]
   fn an_earlier_binding_still_holding_the_call_ends_in_the_same_state() {
     assert_same_state(Prior::SameNameHoldingCall, rules());
-    assert_same_state(Prior::SameNameHoldingCall, IndexMap::new());
+    assert_same_state(Prior::SameNameHoldingCall, IndexMap::default());
   }
 
   #[test]
   fn another_name_still_holding_the_call_ends_in_the_same_state() {
     assert_same_state(Prior::OtherNameHoldingCall, rules());
-    assert_same_state(Prior::OtherNameHoldingCall, IndexMap::new());
+    assert_same_state(Prior::OtherNameHoldingCall, IndexMap::default());
   }
 
   #[test]
   fn the_unguarded_order_differs_where_the_guards_apply() {
     for (prior, styles) in [
-      (Prior::None, IndexMap::new()),
-      (Prior::SameNameCompiled, IndexMap::new()),
+      (Prior::None, IndexMap::default()),
+      (Prior::SameNameCompiled, IndexMap::default()),
       (Prior::OtherNameHoldingCall, rules()),
     ] {
       let call = create_call(10);
@@ -1451,7 +1451,7 @@ mod style_var_registration_order {
       "styles".to_string(),
       &declarator("styles", 2, as_expr(&call)),
     );
-    state.register_styles(&call, &IndexMap::new(), &compiled(), None);
+    state.register_styles(&call, &IndexMap::default(), &compiled(), None);
 
     let key = stable_hash_unspanned_call(&call);
     assert_eq!(
@@ -1480,7 +1480,7 @@ mod style_var_registration_order {
       "styles".to_string(),
       &declarator("styles", 1, as_expr(&call)),
     );
-    state.register_styles(&call, &IndexMap::new(), &compiled(), None);
+    state.register_styles(&call, &IndexMap::default(), &compiled(), None);
 
     assert!(
       state.style_vars["styles"]

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::factories::arena_box;
 use stylex_oxc_ast::{
   DUMMY_SP,
@@ -29,7 +29,7 @@ fn read(code: &str) -> StyleObject {
 }
 
 fn styles() -> IndexMap<String, Rc<FlatCompiledStylesValue>> {
-  IndexMap::new()
+  IndexMap::default()
 }
 
 fn object_of(value: &FlatCompiledStylesValue) -> Option<&FlatCompiledStyles> {
@@ -456,7 +456,7 @@ fn refuses_a_compiled_style_that_is_not_an_object() {
 fn refuses_an_array_element_that_is_not_a_style() {
   parse_compiled_styles(
     &mut styles(),
-    &EvaluateResultValue::Vec(vec![EvaluateResultValue::Map(IndexMap::new())]),
+    &EvaluateResultValue::Vec(vec![EvaluateResultValue::Map(IndexMap::default())]),
     &StateManager::leaked_default(),
   );
 }
@@ -466,7 +466,7 @@ fn refuses_an_array_element_that_is_not_a_style() {
 fn refuses_a_folded_value_that_is_not_a_style() {
   parse_compiled_styles(
     &mut styles(),
-    &EvaluateResultValue::Map(IndexMap::new()),
+    &EvaluateResultValue::Map(IndexMap::default()),
     &StateManager::leaked_default(),
   );
 }
@@ -484,7 +484,7 @@ fn shares_a_declared_style_with_the_state() {
     panic!("the fixture does not name a style variable: {member:?}");
   };
 
-  let mut style: FlatCompiledStyles = IndexMap::new();
+  let mut style: FlatCompiledStyles = IndexMap::default();
 
   style.insert(
     "color".to_owned(),
@@ -492,7 +492,7 @@ fn shares_a_declared_style_with_the_state() {
   );
 
   let declared = Rc::new(style);
-  let mut namespaces: StylesObjectMap = IndexMap::new();
+  let mut namespaces: StylesObjectMap = IndexMap::default();
 
   namespaces.insert("base".to_owned(), Rc::clone(&declared));
 

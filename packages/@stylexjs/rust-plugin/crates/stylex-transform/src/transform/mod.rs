@@ -1,4 +1,4 @@
-use indexmap::{IndexMap, IndexSet};
+use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 use rustc_hash::FxHashMap;
 use stylex_oxc_ast::{
   AstBuilder, Id, IdentLike,
@@ -282,7 +282,7 @@ impl StyleXTransformBuilder {
     self
   }
 
-  pub fn with_env(mut self, val: IndexMap<String, EnvEntry>) -> Self {
+  pub fn with_env(mut self, val: indexmap::IndexMap<String, EnvEntry>) -> Self {
     self.ensure_config().env = Some(val);
     self
   }
@@ -473,7 +473,7 @@ impl<'a> StyleXTransform<'a> {
 /// Default import sources in order: `@stylexjs/stylex`, then `stylex`. Configured sources
 /// appended later start at index 2, where the `sx` runtime binding looks them up.
 fn fill_stylex_imports_default() -> IndexSet<ImportSources> {
-  let mut stylex_imports = IndexSet::new();
+  let mut stylex_imports = IndexSet::default();
   stylex_imports.insert(ImportSources::Regular("@stylexjs/stylex".to_string()));
   stylex_imports.insert(ImportSources::Regular("stylex".to_string()));
   stylex_imports

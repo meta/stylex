@@ -25,7 +25,7 @@ pub(super) fn enumerable_values<'a>(
         .collect(),
     )),
     EvaluateResultValue::NativeArray(values) => {
-      let mut entries = IndexMap::new();
+      let mut entries = IndexMap::default();
       for (index, value) in values.iter().enumerate() {
         if matches!(value, stylex_js::native::Value::Hole) {
           continue;

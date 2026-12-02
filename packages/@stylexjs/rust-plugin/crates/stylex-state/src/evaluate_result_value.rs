@@ -1,6 +1,6 @@
 use std::{fmt, rc::Rc};
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use serde::{
   Deserialize, Deserializer, Serialize,
   de::{Error, Visitor},
@@ -56,7 +56,7 @@ pub enum EvaluateResultValue<'a> {
   ThemeRef(ThemeRef),
   Host(HostedValue),
   /// An env object from the `env` config option.
-  EnvObject(Rc<IndexMap<String, EnvEntry>>),
+  EnvObject(Rc<indexmap::IndexMap<String, EnvEntry>>),
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]

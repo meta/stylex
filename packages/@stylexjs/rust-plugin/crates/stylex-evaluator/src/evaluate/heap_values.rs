@@ -24,7 +24,7 @@ pub(super) fn share(value: EvaluateResultValue<'_>) -> EvaluateResultValue<'_> {
       ))
     },
     EvaluateResultValue::Expr(Expr::ObjectExpression(object)) => {
-      let mut entries = IndexMap::new();
+      let mut entries = IndexMap::default();
       for prop in &object.properties {
         if let Some(kv) = as_key_value(prop) {
           entries.insert(

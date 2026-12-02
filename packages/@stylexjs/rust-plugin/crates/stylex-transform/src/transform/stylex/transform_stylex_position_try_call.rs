@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use stylex_constants::constants::messages::expected_call_expression;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::convertors::create_string_expr;
 use stylex_macros::stylex_panic;
 use stylex_oxc_ast::{
@@ -80,7 +80,7 @@ impl<'a> StyleXTransform<'a> {
       let (position_try_name, injectable_style) = stylex_position_try(&plain_node, &mut host);
       drop(host);
 
-      let mut injected_styles = IndexMap::new();
+      let mut injected_styles = IndexMap::default();
 
       injected_styles.insert(position_try_name.clone().into(), Rc::new(injectable_style));
 
