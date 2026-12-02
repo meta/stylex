@@ -310,3 +310,53 @@ fn destructuring_keys_and_function_hints() {
     Some((35, 63))
   );
 }
+
+#[test]
+fn member_targets_that_are_ir_expressions() {
+  // Review 6: an update operand and a member in a pattern are expressions
+  // in the IR (a plain assignment's target is not), and a trailing `!` in
+  // an optional chain is stripped.
+  let alloc = Allocator::default();
+  let find = |source: &'static str, target: &'static str, dialect: Dialect| {
+    let module = FrameModule::parse(&alloc, source, dialect, SourceType::Module).unwrap();
+    let target = oxc_parser::Parser::new(&alloc, target, oxc_span::SourceType::mjs())
+      .parse_expression()
+      .unwrap();
+    module
+      .find_expression(&alloc, &target)
+      .map(|s| (s.start, s.end))
+  };
+  let js = Dialect::JavaScript;
+  assert_eq!(
+    find("obj.value++;\nconst x = obj.value;", "obj.value", js),
+    Some((0, 9))
+  );
+  assert_eq!(
+    find(
+      "for (obj.value of values);\nconst x = obj.value;",
+      "obj.value",
+      js
+    ),
+    Some((5, 14))
+  );
+  assert_eq!(
+    find(
+      "[obj.value] = values;\nconst x = obj.value;",
+      "obj.value",
+      js
+    ),
+    Some((1, 10))
+  );
+  assert_eq!(
+    find("obj.value = 1;\nconst x = obj.value;", "obj.value", js),
+    Some((25, 34))
+  );
+  assert_eq!(
+    find(
+      "const x = {value: obj?.value!};",
+      "{value: obj?.value}",
+      Dialect::TypeScript
+    ),
+    Some((10, 30))
+  );
+}

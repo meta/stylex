@@ -905,6 +905,55 @@ fn an_optional_parameter_keeps_its_mark() {
 }
 
 #[test]
+fn an_optional_parameter_keeps_its_mark_past_comments() {
+  // Review 6: the lowering finds the `?` token past comments.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const f = (x /* optional */ ?) => old();";
+  let program = oxc_parser::Parser::new(&alloc, source, SourceType::ts())
+    .with_options(oxc_parser::ParseOptions {
+      enable_ident_hashes: true,
+      ..stylex_frontend_oxc::testing::parse_options()
+    })
+    .parse()
+    .program;
+  let Statement::VariableDeclaration(decl) = &program.body[0] else {
+    panic!()
+  };
+  let old = decl.declarations[0].init.as_ref().unwrap();
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::ArrowFunctionExpression(arrow) = &mut new else {
+    panic!()
+  };
+  arrow.span = SPAN;
+  arrow.body = ArrowFunctionBody::from(Expression::new_numeric_literal(
+    SPAN,
+    1.0,
+    None,
+    NumberBase::Decimal,
+    &ast,
+  ));
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const f = ((x /* optional */ ?)=>1);");
+}
+
+#[test]
+fn the_output_check_ignores_optimizer_hints() {
+  // Review 6 (NIT): reparsing sets `pife` on a parenthesized function.
+  let alloc = Allocator::default();
+  let expected = parse(&alloc, "const f = (x) => 1;");
+  check_output("const f = ((x)=>1);", SourceType::mjs(), &expected).unwrap();
+}
+
+#[test]
 fn optimizer_hints_are_not_part_of_equality() {
   // Review 5: oxc's `pure`/`pife` flags have no IR counterpart.
   use oxc_allocator::CloneIn;

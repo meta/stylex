@@ -223,7 +223,7 @@ impl<'s, 'a> Planner<'s, 'a> {
     // Planned on the copy that is printed: reuse is keyed by node address.
     // The copy keeps the identifiers' context cells.
     let mut copy = new.clone_in_with_semantic_ids(self.allocator);
-    let planned = reuse::plan(self.source, old, New::Expr(&copy));
+    let planned = reuse::plan(self.source, self.comments, old, New::Expr(&copy));
     print_oxc::prepare_generated_expression_with(self.allocator, &mut copy, &planned.reuse);
     let code = print_oxc::print_expression_with(&copy, self.options(Some(&planned.reuse)))?;
     Ok((code, planned.reused))
@@ -236,7 +236,7 @@ impl<'s, 'a> Planner<'s, 'a> {
     new: &JSXAttributeItem<'a>,
   ) -> Result<(String, Vec<Range<usize>>)> {
     let mut copy = new.clone_in_with_semantic_ids(self.allocator);
-    let planned = reuse::plan(self.source, old, New::Attr(&copy));
+    let planned = reuse::plan(self.source, self.comments, old, New::Attr(&copy));
     print_oxc::prepare_generated_jsx_attribute_item_with(self.allocator, &mut copy, &planned.reuse);
     let code = print_oxc::print_jsx_attribute_item_with(&copy, self.options(Some(&planned.reuse)))?;
     Ok((code, planned.reused))

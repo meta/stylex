@@ -44,9 +44,15 @@ pub(crate) struct Planned {
 }
 
 /// Chooses the subtrees of `new` to copy from `source`.
-pub(crate) fn plan(source: &str, old: Old<'_, '_>, new: New<'_, '_>) -> Planned {
+pub(crate) fn plan(
+  source: &str,
+  comments: &[Range<usize>],
+  old: Old<'_, '_>,
+  new: New<'_, '_>,
+) -> Planned {
   let mut walker = Walker {
     source,
+    comments,
     old,
     reuse: Reuse::default(),
     reused: Vec::new(),
@@ -101,15 +107,28 @@ impl PatRef<'_, '_> {
 
   /// The source range the IR finder copies: the pattern through its
   /// annotation, and through the `?` of an unannotated optional arrow
-  /// parameter (whose IR span covers it; other parameters' do not).
-  fn range(&self, source: &str, arrow: bool) -> Range<usize> {
+  /// parameter (whose span covers it in the oxc front end's lowering;
+  /// other parameters' do not, and SWC's parser leaves the `?` out).
+  fn range(&self, source: &str, comments: &[Range<usize>], arrow: bool) -> Range<usize> {
     let span = self.pat.span();
     let mut end = self.ann.map_or(span.end, |ann| ann.span.end.max(span.end)) as usize;
     if arrow && self.optional && self.ann.is_none() && self.pat.is_binding_identifier() {
-      let rest = &source[end..];
-      let skipped = rest.len() - rest.trim_start().len();
-      if rest[skipped..].starts_with('?') {
-        end += skipped + 1;
+      // The next token, past white space and comments, as the lowering
+      // reads it.
+      let mut at = end;
+      loop {
+        if let Some(c) = source[at..].chars().next()
+          && c.is_whitespace()
+        {
+          at += c.len_utf8();
+        } else if let Some(comment) = comments.iter().find(|c| c.start == at) {
+          at = comment.end;
+        } else {
+          break;
+        }
+      }
+      if source[at..].starts_with('?') {
+        end = at + 1;
       }
     }
     span.start as usize..end
@@ -130,6 +149,7 @@ struct Finder<'n, 'b, 'a, 's> {
   needle: Needle<'n, 'b, 'a>,
   span: Span,
   source: &'s str,
+  comments: &'s [Range<usize>],
   found: Option<Range<usize>>,
   /// Visiting an arrow's parameters.
   arrow_params: bool,
@@ -147,7 +167,7 @@ impl Finder<'_, '_, '_, '_> {
         (needle.pat, needle.ann, needle.optional),
       )
     {
-      self.found = Some(candidate.range(self.source, self.arrow_params));
+      self.found = Some(candidate.range(self.source, self.comments, self.arrow_params));
     }
   }
 
@@ -429,6 +449,7 @@ impl<'a> Visit<'a> for Finder<'_, '_, '_, '_> {
 
 struct Walker<'b, 'a, 's> {
   source: &'s str,
+  comments: &'s [Range<usize>],
   old: Old<'b, 'a>,
   reuse: Reuse,
   reused: Vec<Range<usize>>,
@@ -442,6 +463,7 @@ impl<'a> Walker<'_, 'a, '_> {
       needle,
       span,
       source: self.source,
+      comments: self.comments,
       found: None,
       arrow_params: false,
     };

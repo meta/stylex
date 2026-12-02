@@ -928,12 +928,16 @@ pub fn check_output(
   if let Some(error) = ret.diagnostics.first() {
     return Err(anyhow!("emitted code does not parse: {}", error.message));
   }
+  let mut emitted = ret.program;
+  // oxc's optimizer hints (set by parentheses and annotations) are not
+  // part of the rewritten program's meaning.
+  oxc_ast_visit::VisitMut::visit_program(&mut ClearHints, &mut emitted);
   let scratch = Allocator::default();
   let mut expected = oxc_allocator::CloneIn::clone_in(expected, &scratch);
   strip_parens(&scratch, &mut expected);
-  if ret.program.directives.len() != expected.directives.len()
-    || !ret
-      .program
+  oxc_ast_visit::VisitMut::visit_program(&mut ClearHints, &mut expected);
+  if emitted.directives.len() != expected.directives.len()
+    || !emitted
       .directives
       .iter()
       .zip(&expected.directives)
@@ -941,14 +945,14 @@ pub fn check_output(
   {
     bail!("emitted code changes the directive prologue");
   }
-  if ret.program.body.len() != expected.body.len() {
+  if emitted.body.len() != expected.body.len() {
     bail!(
       "emitted code has {} statements, the rewritten program {}",
-      ret.program.body.len(),
+      emitted.body.len(),
       expected.body.len()
     );
   }
-  for (index, (a, b)) in ret.program.body.iter().zip(&expected.body).enumerate() {
+  for (index, (a, b)) in emitted.body.iter().zip(&expected.body).enumerate() {
     if !a.content_eq(b) {
       bail!("emitted statement {index} differs from the rewritten program");
     }

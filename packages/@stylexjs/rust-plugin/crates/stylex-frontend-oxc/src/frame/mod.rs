@@ -378,6 +378,36 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
       self.spine = saved;
     }
 
+    // A member in an update operand or in a pattern is an expression in
+    // the IR (`Pat::Expr`); a plain assignment's target is not (its object
+    // is).
+    fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+      if self.found.is_some() {
+        return;
+      }
+      if let Some(member) = it.as_member_expression()
+        && matches!(
+          self.target,
+          Expression::StaticMemberExpression(_)
+            | Expression::ComputedMemberExpression(_)
+            | Expression::PrivateFieldExpression(_)
+        )
+        && self.target.to_member_expression().content_eq(member)
+      {
+        self.found = Some(member.span());
+        return;
+      }
+      walk::walk_simple_assignment_target(self, it);
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+      match it.left.as_member_expression() {
+        Some(member) => walk::walk_member_expression(self, member),
+        None => self.visit_assignment_target(&it.left),
+      }
+      self.visit_expression(&it.right);
+    }
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
       let saved = self.spine;
       self.visit_expression(&it.callee);
@@ -611,6 +641,26 @@ impl<'a> VisitMut<'a> for StripTypes<'a> {
   fn visit_expression(&mut self, it: &mut Expression<'a>) {
     unwrap_ts(it, self.alloc);
     walk_mut::walk_expression(self, it);
+  }
+
+  // `a?.b!` keeps its chain without the assertion.
+  fn visit_chain_expression(&mut self, it: &mut ChainExpression<'a>) {
+    while let ChainElement::TSNonNullExpression(non_null) = &mut it.expression {
+      let mut inner = non_null.expression.take_in(&self.alloc);
+      unwrap_ts(&mut inner, self.alloc);
+      it.expression = match inner {
+        Expression::CallExpression(call) => ChainElement::CallExpression(call),
+        member if member.is_member_expression() => {
+          ChainElement::from(member.into_member_expression())
+        },
+        other => {
+          // Not a chain link: leave the assertion.
+          non_null.expression = other;
+          break;
+        },
+      };
+    }
+    walk_mut::walk_chain_expression(self, it);
   }
 
   fn visit_simple_assignment_target(&mut self, it: &mut SimpleAssignmentTarget<'a>) {
