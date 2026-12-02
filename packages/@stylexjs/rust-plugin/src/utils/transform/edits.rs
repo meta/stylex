@@ -450,6 +450,7 @@ fn inside(keys: &[Key], span: Span) -> bool {
 /// The edits that turn the authored program `original` (the text `source`)
 /// into the transformed `program`. `top_level_spans` are the spans of the
 /// transformed program's statements before the transform ran.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build<'p, 'a>(
     allocator: &'a Allocator,
     source: &str,
