@@ -28,6 +28,7 @@ const nodeSuites = [
   'memo_parameter_identity_current',
   'hole_spread_diagnostics_current',
   'benchmark_current',
+  'flow_syntax_current',
 ];
 const cargoTest = [
   'cargo',
