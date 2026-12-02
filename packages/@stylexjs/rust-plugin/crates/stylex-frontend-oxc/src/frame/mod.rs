@@ -6,8 +6,8 @@
 //!   `strip_types.rs`), then `"a".concat(b)` calls and simple templates
 //!   rewritten ([`convert_templates`], `TplConverter`).
 //! - [`FrameModule::find_expression`] finds the fault expression by
-//!   structure (`find_expression_span`): the first expression, in visit
-//!   order, equal to it ignoring spans (binding annotations of the target
+//!   structure (`find_expression_span`): the first expression, in SWC's
+//!   visit order (types skipped), equal to it ignoring spans (binding annotations of the target
 //!   dropped first, as `Cleaner` does), else the first equal to its
 //!   template-converted form.
 //! - [`LineIndex`](crate::line_index::LineIndex) gives the line SWC's source
@@ -296,6 +296,40 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
       }
       walk::walk_expression(self, it);
     }
+
+    // SWC's order: a class body before its heritage, a field's key and
+    // value before its decorators; types are not visited (`noop_visit_type`).
+    fn visit_class(&mut self, it: &Class<'a>) {
+      for decorator in &it.decorators {
+        self.visit_decorator(decorator);
+      }
+      self.visit_class_body(&it.body);
+      if let Some(heritage) = &it.heritage {
+        self.visit_expression(&heritage.expression);
+      }
+    }
+
+    fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+      self.visit_property_key(&it.key);
+      if let Some(value) = &it.value {
+        self.visit_expression(value);
+      }
+      for decorator in &it.decorators {
+        self.visit_decorator(decorator);
+      }
+    }
+
+    fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+
+    fn visit_ts_type_annotation(&mut self, _: &TSTypeAnnotation<'a>) {}
+
+    fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
+
+    fn visit_ts_type_parameter_instantiation(&mut self, _: &TSTypeParameterInstantiation<'a>) {}
+
+    fn visit_ts_interface_declaration(&mut self, _: &TSInterfaceDeclaration<'a>) {}
+
+    fn visit_ts_type_alias_declaration(&mut self, _: &TSTypeAliasDeclaration<'a>) {}
   }
   let mut finder = Finder {
     target,

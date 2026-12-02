@@ -443,3 +443,195 @@ fn identifiers_compare_by_context() {
   .unwrap();
   assert_eq!(out.code, "(g(width + (100)));");
 }
+
+#[test]
+fn a_key_that_becomes_computed_is_printed() {
+  // Review: `{ "__proto__": p }` and `{ ["__proto__"]: p }` differ; the
+  // value-only rule must not apply when `computed` changes.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let source = "const x = { \"__proto__\": p };";
+  let program = parse(&alloc, source);
+  let old = find(&program, "{ \"__proto__\": p }");
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::ObjectExpression(object) = &mut new else {
+    panic!()
+  };
+  let ObjectPropertyKind::ObjectProperty(prop) = &mut object.properties[0] else {
+    panic!()
+  };
+  prop.computed = true;
+  let expected = new.clone_in(&alloc);
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert!(out.code.contains('['), "{}", out.code);
+  let mut rewritten = parse(&alloc, source);
+  let Statement::VariableDeclaration(decl) = &mut rewritten.body[0] else {
+    panic!()
+  };
+  decl.declarations[0].init = Some(expected);
+  check_output(&out.code, SourceType::mjs(), &rewritten).unwrap();
+}
+
+#[test]
+fn copied_operands_of_members_and_new_match_the_ir() {
+  // Review: a copied `a + b` as a member object was grouped twice, and as a
+  // `new` argument it lost the argument-slot rule.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const x = a + b;";
+  let program = parse(&alloc, source);
+  let old = find(&program, "a + b");
+  let member = Expression::StaticMemberExpression(oxc_allocator::Box::new_in(
+    StaticMemberExpression::new(
+      SPAN,
+      old.clone_in_with_semantic_ids(&alloc),
+      IdentifierName::new(SPAN, "x", &ast),
+      false,
+      &ast,
+    ),
+    &&alloc,
+  ));
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new: member }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = ((a + b).x);");
+  let mut args = AVec::new_in(&&alloc);
+  args.push(Argument::from(old.clone_in_with_semantic_ids(&alloc)));
+  let new = Expression::new_new_expression(
+    SPAN,
+    Expression::new_identifier(SPAN, "C", &ast),
+    None,
+    args,
+    &ast,
+  );
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = (new C(a + b));");
+}
+
+#[test]
+fn list_edits_keep_the_directive_prologue() {
+  // Review: inserting before or removing a directive changes strict mode;
+  // the IR planner refuses both.
+  let alloc = Allocator::default();
+  let source = "\"use strict\"; foo();";
+  let program = parse(&alloc, source);
+  let stmt = oxc_parser::Parser::new(&alloc, "const inserted = 1;", SourceType::mjs())
+    .parse()
+    .program
+    .body
+    .into_iter()
+    .next()
+    .unwrap();
+  let insert = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::InsertItems {
+      at: 0,
+      items: vec![stmt],
+    }],
+    options(),
+  );
+  assert!(insert.is_err());
+  let remove = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::RemoveItem {
+      span: program.directives[0].span,
+    }],
+    options(),
+  );
+  assert!(remove.is_err());
+  // Removing the statements before a string would make it a directive.
+  let source = "foo(); 'x';";
+  let program = parse(&alloc, source);
+  let remove = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::RemoveItem {
+      span: program.body[0].span(),
+    }],
+    options(),
+  );
+  assert!(remove.is_err());
+}
+
+#[test]
+fn annotations_away_from_the_edits_stay() {
+  // Review: an unrelated `/*#__PURE__*/` must not block an edit.
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const keep = /*#__PURE__*/ f(); const x = old();";
+  let program = parse(&alloc, source);
+  let old = find(&program, "old()");
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr {
+      old,
+      new: string(&ast, "v"),
+    }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(
+    out.code,
+    "const keep = /*#__PURE__*/ f(); const x = (\"v\");"
+  );
+}
+
+#[test]
+fn an_edited_target_loses_its_annotation() {
+  // The IR rule: an annotation whose target an edit touches loses its
+  // marker (the comment goes when nothing else is in it).
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const a = /*#__PURE__*/ f(x); const b = /* keep #__PURE__ */ g(y);";
+  let program = parse(&alloc, source);
+  let x = find(&program, "x");
+  let y = find(&program, "y");
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![
+      Edit::ReplaceExpr {
+        old: x,
+        new: string(&ast, "v"),
+      },
+      Edit::ReplaceExpr {
+        old: y,
+        new: string(&ast, "w"),
+      },
+    ],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(
+    out.code,
+    "const a =  f((\"v\")); const b = /* keep  */ g((\"w\"));"
+  );
+}

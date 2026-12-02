@@ -186,6 +186,9 @@ pub(crate) struct ItemInfo {
   pub(crate) span: Span,
   pub(crate) terminated: bool,
   pub(crate) expression_ending: bool,
+  /// A directive or a string-literal expression statement (the IR's
+  /// `Root::directive`, which a prologue is made of).
+  pub(crate) directive_like: bool,
 }
 
 impl From<Item<'_, '_>> for ItemInfo {
@@ -194,8 +197,16 @@ impl From<Item<'_, '_>> for ItemInfo {
       span: item.span(),
       terminated: item.terminated(),
       expression_ending: item.expression_ending(),
+      directive_like: match item {
+        Item::Directive(_) => true,
+        Item::Stmt(s) => is_string_statement(s),
+      },
     }
   }
+}
+
+fn is_string_statement(s: &Statement<'_>) -> bool {
+  matches!(s, Statement::ExpressionStatement(e) if matches!(e.expression, Expression::StringLiteral(_)))
 }
 
 /// A statement list of the program and where it ends.
@@ -392,38 +403,245 @@ pub fn emit<'a>(
     }
   }
   unguided |= guard::terminate_before_risky_starts(source, &comments, &all_lists, &mut text_edits);
-  planner_annotations(source, &comments, program, &text_edits)?;
+  apply_annotation_changes(source, program, &comments, &mut text_edits)?;
   let mut output = apply_text_edits(source, options.file_name, text_edits, options.source_map)?;
   output.unguided = unguided;
   Ok(output)
 }
 
-/// Rejects edits that touch `/*#__PURE__*/`-style annotations: today's
-/// emitter strips the marker from an annotation whose target it rewrites
-/// (`annotation_changes`); that rule is not ported yet.
-fn planner_annotations(
-  source: &str,
-  comments: &[Range<usize>],
-  _program: &Program<'_>,
-  edits: &[TextEdit],
-) -> Result<()> {
-  if edits.is_empty() {
-    return Ok(());
-  }
-  for comment in comments {
-    let text = &source[comment.clone()];
-    if [
-      "#__PURE__",
-      "@__PURE__",
-      "#__NO_SIDE_EFFECTS__",
-      "@__NO_SIDE_EFFECTS__",
-    ]
-    .iter()
-    .any(|marker| text.contains(marker))
-    {
-      bail!("the emitter does not rewrite near optimizer annotations yet");
+fn optimizer_marker_ranges(text: &str) -> Vec<Range<usize>> {
+  let mut ranges = Vec::new();
+  for marker in [
+    "#__PURE__",
+    "@__PURE__",
+    "#__NO_SIDE_EFFECTS__",
+    "@__NO_SIDE_EFFECTS__",
+  ] {
+    for (start, _) in text.match_indices(marker) {
+      ranges.push(start..start + marker.len());
     }
   }
+  ranges.sort_by_key(|range| range.start);
+  ranges
+}
+
+/// The comment without its optimizer markers (empty if nothing else stays).
+fn strip_optimizer_markers(text: &str) -> String {
+  let mut output = String::with_capacity(text.len());
+  let mut cursor = 0;
+  for range in optimizer_marker_ranges(text) {
+    output.push_str(&text[cursor..range.start]);
+    cursor = range.end;
+  }
+  output.push_str(&text[cursor..]);
+  let content = output
+    .strip_prefix("/*")
+    .and_then(|value| value.strip_suffix("*/"))
+    .or_else(|| output.strip_prefix("//"));
+  if content.is_some_and(|value| value.trim().is_empty()) {
+    String::new()
+  } else {
+    output
+  }
+}
+
+#[derive(Clone)]
+struct AnnotationChange {
+  range: Range<usize>,
+  replacement: String,
+}
+
+/// `annotation_changes`: the optimizer annotations whose target (the next
+/// call, `new`, arrow, function or declaration through trivia and `(`) an
+/// edit touches lose their markers.
+fn annotation_changes(
+  source: &str,
+  program: &Program<'_>,
+  comments: &[Range<usize>],
+  edits: &[TextEdit],
+) -> Vec<AnnotationChange> {
+  let annotations: Vec<_> = comments
+    .iter()
+    .filter(|range| !optimizer_marker_ranges(&source[(*range).clone()]).is_empty())
+    .collect();
+  if annotations.is_empty() || edits.is_empty() {
+    return Vec::new();
+  }
+  let mut gaps = Vec::new();
+  for range in &annotations {
+    let mut end = range.end;
+    loop {
+      if let Some(comment) = comments.iter().find(|comment| comment.start == end) {
+        end = comment.end;
+        continue;
+      }
+      let Some(c) = source[end..].chars().next() else {
+        break;
+      };
+      if c.is_whitespace() || c == '(' {
+        end += c.len_utf8();
+      } else {
+        break;
+      }
+    }
+    gaps.push(range.end..end);
+  }
+  struct Targets<'g> {
+    gaps: &'g [Range<usize>],
+    targets: Vec<Option<Range<usize>>>,
+  }
+  impl Targets<'_> {
+    fn target(&mut self, span: Span) {
+      let range = span.start as usize..span.end as usize;
+      for (gap, target) in self.gaps.iter().zip(&mut self.targets) {
+        if gap.start <= range.start
+          && range.start <= gap.end
+          && target.as_ref().is_none_or(|old| {
+            range.start < old.start || range.start == old.start && range.end > old.end
+          })
+        {
+          *target = Some(range.clone());
+        }
+      }
+    }
+  }
+  impl<'a> Visit<'a> for Targets<'_> {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+      self.target(it.span);
+      walk::walk_call_expression(self, it);
+    }
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+      self.target(it.span);
+      walk::walk_new_expression(self, it);
+    }
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+      self.target(it.span);
+      walk::walk_arrow_function_expression(self, it);
+    }
+    fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+      self.target(it.span);
+      walk::walk_function(self, it, flags);
+    }
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+      self.target(it.span);
+      walk::walk_variable_declaration(self, it);
+    }
+  }
+  let mut collector = Targets {
+    gaps: &gaps,
+    targets: vec![None; annotations.len()],
+  };
+  collector.visit_program(program);
+  annotations
+    .into_iter()
+    .zip(collector.targets)
+    .filter_map(|(comment, target)| {
+      let end = target.as_ref().map_or(comment.end, |range| range.end);
+      let affected = edits.iter().any(|edit| {
+        if edit.start == edit.end {
+          comment.start <= edit.start && edit.start < end
+        } else {
+          edit.start < end && comment.start < edit.end
+        }
+      });
+      affected.then(|| AnnotationChange {
+        range: comment.clone(),
+        replacement: strip_optimizer_markers(&source[comment.clone()]),
+      })
+    })
+    .collect()
+}
+
+/// Applies the annotation changes: a marker copied into an edit's text is
+/// stripped there (found through the ordered comments of a reparse of the
+/// output, never by scanning strings), one left in place is stripped in
+/// place.
+fn apply_annotation_changes(
+  source: &str,
+  program: &Program<'_>,
+  comments: &[Range<usize>],
+  edits: &mut Vec<TextEdit>,
+) -> Result<()> {
+  edits.sort_by_key(|edit| (edit.start, edit.end));
+  let changes = annotation_changes(source, program, comments, edits);
+  if changes.is_empty() {
+    return Ok(());
+  }
+  let first = apply_text_edits(source, "", edits.clone(), false)?;
+  let allocator = Allocator::default();
+  let ret = oxc_parser::Parser::new(&allocator, &first.code, program.source_type).parse();
+  if let Some(error) = ret.diagnostics.first() {
+    bail!(
+      "annotation preservation produced invalid syntax: {}",
+      error.message
+    );
+  }
+  let mut emitted: Vec<Range<usize>> = ret
+    .program
+    .comments
+    .iter()
+    .map(|c| c.span.start as usize..c.span.end as usize)
+    .collect();
+  emitted.sort_by_key(|range| (range.start, range.end));
+  emitted.dedup();
+  let mut cursor = 0;
+  let mut generated_changes = Vec::new();
+  for original in comments {
+    let text = &source[original.clone()];
+    while cursor < emitted.len() && &first.code[emitted[cursor].clone()] != text {
+      cursor += 1;
+    }
+    if cursor == emitted.len() {
+      bail!("source edit dropped or reordered an original comment");
+    }
+    if let Some(change) = changes.iter().find(|change| change.range == *original) {
+      generated_changes.push((emitted[cursor].clone(), change.clone()));
+    }
+    cursor += 1;
+  }
+  let mut spans = Vec::with_capacity(edits.len());
+  let (mut old_cursor, mut new_cursor) = (0, 0);
+  for edit in edits.iter() {
+    new_cursor += edit.start - old_cursor;
+    spans.push(new_cursor..new_cursor + edit.new_text.len());
+    new_cursor += edit.new_text.len();
+    old_cursor = edit.end;
+  }
+  let mut local: rustc_hash::FxHashMap<usize, Vec<TextEdit>> = rustc_hash::FxHashMap::default();
+  let mut outside = Vec::new();
+  for (generated, change) in generated_changes {
+    if let Some((index, span)) = spans
+      .iter()
+      .enumerate()
+      .find(|(_, span)| span.start <= generated.start && generated.end <= span.end)
+    {
+      local.entry(index).or_default().push(TextEdit {
+        start: generated.start - span.start,
+        end: generated.end - span.start,
+        new_text: change.replacement,
+      });
+    } else {
+      outside.push(TextEdit {
+        start: change.range.start,
+        end: change.range.end,
+        new_text: change.replacement,
+      });
+    }
+  }
+  for (index, mut updates) in local {
+    updates.sort_by_key(|edit| (edit.start, edit.end));
+    let old = edits[index].new_text.clone();
+    let mut replacement = String::new();
+    let mut cursor = 0;
+    for update in &updates {
+      replacement.push_str(&old[cursor..update.start]);
+      replacement.push_str(&update.new_text);
+      cursor = update.end;
+    }
+    replacement.push_str(&old[cursor..]);
+    edits[index].new_text = replacement;
+  }
+  edits.extend(outside);
   Ok(())
 }
 
@@ -486,6 +704,30 @@ fn list_edits(
   let total: usize = ops.inserts.iter().map(|(_, items)| items.len()).sum();
   if placed != total {
     bail!("an insertion point is the start of a removed statement");
+  }
+  // The directive prologue stays as it was: no item removed from it or
+  // inserted before it, and no later string promoted into it.
+  let directive_count = list
+    .items
+    .iter()
+    .take_while(|item| item.directive_like)
+    .count();
+  let after_directives = after
+    .iter()
+    .take_while(|entry| match entry {
+      Entry::Kept(i) => list.items[*i].directive_like,
+      Entry::New(stmt) => is_string_statement(stmt),
+    })
+    .count();
+  if after_directives != directive_count {
+    bail!(
+      "source edits must preserve the original directive prologue without promoting later strings"
+    );
+  }
+  for (index, entry) in after.iter().take(directive_count).enumerate() {
+    if !matches!(entry, Entry::Kept(i) if *i == index) {
+      bail!("original directive items must retain their source-owned containers");
+    }
   }
   let mut generated = Vec::new();
   for entry in &after {

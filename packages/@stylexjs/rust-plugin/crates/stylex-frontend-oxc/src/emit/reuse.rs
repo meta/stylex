@@ -520,6 +520,14 @@ impl<'a> Visit<'a> for Walker<'_, 'a, '_> {
     walk::walk_expression(self, it);
   }
 
+  // `walk_arguments` (a `new` expression's) does not go through
+  // `visit_argument`.
+  fn visit_arguments(&mut self, it: &oxc_allocator::Vec<'a, Argument<'a>>) {
+    for argument in it {
+      self.visit_argument(argument);
+    }
+  }
+
   fn visit_argument(&mut self, it: &Argument<'a>) {
     match it {
       Argument::SpreadElement(s) => self.slot(&s.argument),

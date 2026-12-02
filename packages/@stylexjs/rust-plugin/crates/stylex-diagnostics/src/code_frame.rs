@@ -275,20 +275,7 @@ pub fn build_code_frame_error<'a>(
   state: &mut impl DiagnosticState,
 ) -> &'a str {
   record_fault(fault_expression, state);
-  if let Some(hook) = FRAME_CAPTURE.get()
-    && let Ok((code_frame, span)) =
-      get_span_from_source_code(wrapped_expression, fault_expression, state)
-  {
-    let rendered = render_frame(&code_frame, span, error_message);
-    capture_frame(
-      *hook,
-      &code_frame,
-      span,
-      fault_expression,
-      state,
-      Some((error_message, &rendered)),
-    );
-  }
+  capture_error_frame(wrapped_expression, fault_expression, error_message, state);
   // A host that catches the error renders its own code frame from the
   // recorded span; nothing is printed to stderr then.
   if stylex_macros::stylex_error::is_panic_stderr_suppressed() {
@@ -406,6 +393,30 @@ fn capture_frame(
     message: error.map(|(message, _)| message),
     rendered: error.map(|(_, rendered)| rendered),
   });
+}
+
+/// With a capture hook, locates and renders the frame of a reported error
+/// (also when the host renders its own) for the hook.
+fn capture_error_frame(
+  wrapped_expression: &Expr,
+  fault_expression: &Expr,
+  error_message: &str,
+  state: &mut impl DiagnosticState,
+) {
+  if let Some(hook) = FRAME_CAPTURE.get()
+    && let Ok((code_frame, span)) =
+      get_span_from_source_code(wrapped_expression, fault_expression, state)
+  {
+    let rendered = render_frame(&code_frame, span, error_message);
+    capture_frame(
+      *hook,
+      &code_frame,
+      span,
+      fault_expression,
+      state,
+      Some((error_message, &rendered)),
+    );
+  }
 }
 
 /// The frame `emit_error` prints, rendered into a string.
@@ -1251,6 +1262,7 @@ pub fn build_code_frame_error_and_panic(
 ) -> ! {
   let caller_location = std::panic::Location::caller();
   record_fault(fault_expression, state);
+  capture_error_frame(wrapped_expression, fault_expression, error_message, state);
 
   // Emit the code frame diagnostic to stderr (already [StyleX]-prefixed)
   // A host that catches the error renders its own code frame from the

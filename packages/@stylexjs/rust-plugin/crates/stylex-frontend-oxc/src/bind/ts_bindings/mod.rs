@@ -150,6 +150,9 @@ pub(crate) struct TsBindings {
   aliases: Vec<TsAlias>,
   alias_states: Vec<AliasState>,
   bodies: Vec<NamespaceBody>,
+  /// Each body by the start of its node (`TSNamespaceDeclarationBody`), so
+  /// the completion walk finds a body by identity whatever its own order.
+  bodies_by_start: FxHashMap<u32, TsNamespaceBodyId>,
   erased_scopes: ScopeOwners,
 }
 
@@ -159,8 +162,9 @@ impl TsBindings {
     self
   }
 
-  pub(crate) fn namespace_body(&self, index: usize) -> Option<TsNamespaceBodyId> {
-    (index < self.bodies.len()).then(|| TsNamespaceBodyId::from_index(index))
+  /// The body whose node starts at `start`.
+  pub(crate) fn namespace_body(&self, start: u32) -> Option<TsNamespaceBodyId> {
+    self.bodies_by_start.get(&start).copied()
   }
 
   pub(crate) fn container(&self, declaration: &Id) -> Option<TsContainerId> {

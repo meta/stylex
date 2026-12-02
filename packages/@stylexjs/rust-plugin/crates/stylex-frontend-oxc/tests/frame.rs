@@ -167,3 +167,31 @@ fn finds_the_fault_after_stripping_types() {
   }
   assert!(found);
 }
+
+#[test]
+fn the_search_walks_like_swc() {
+  // Review: SWC's finder skips types and visits a class body before its
+  // heritage; the first match is the frame.
+  let alloc = Allocator::default();
+  let find = |source: &'static str, dialect: Dialect| {
+    let module = FrameModule::parse(&alloc, source, dialect, SourceType::Module).unwrap();
+    let target = oxc_parser::Parser::new(&alloc, "bad()", oxc_span::SourceType::mjs())
+      .parse_expression()
+      .unwrap();
+    module.find_expression(&alloc, &target).map(|s| s.start)
+  };
+  assert_eq!(
+    find(
+      "type T = { [bad()]: number }; const value = bad();",
+      Dialect::TypeScript
+    ),
+    Some(44)
+  );
+  assert_eq!(
+    find(
+      "class C extends base(bad()) { m() { bad(); } }",
+      Dialect::JavaScript
+    ),
+    Some(36)
+  );
+}

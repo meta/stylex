@@ -55,7 +55,6 @@ pub(super) fn resolve(
     bindings,
     alias_fallbacks,
     bodies: Vec::new(),
-    next_body: 0,
     enum_container: None,
     space: TsReferenceSpace::Value,
     idents,
@@ -67,7 +66,6 @@ struct NamespaceResolver<'m> {
   bindings: TsBindings,
   alias_fallbacks: FxHashMap<Id, Ctxt>,
   bodies: Vec<TsNamespaceBodyId>,
-  next_body: usize,
   enum_container: Option<TsContainerId>,
   space: TsReferenceSpace,
   idents: &'m mut FxHashMap<u32, Ctxt>,
@@ -138,11 +136,12 @@ impl NamespaceResolver<'_> {
   }
 
   fn namespace_body(&mut self, body: &TSNamespaceDeclarationBody<'_>) {
+    // By identity: this walk visits a class body before its heritage, the
+    // collection walk in source order.
     let current = self
       .bindings
-      .namespace_body(self.next_body)
-      .expect("namespace lookup must walk the collected declaration sequence");
-    self.next_body += 1;
+      .namespace_body(oxc_span::GetSpan::span(body).start)
+      .expect("every namespace body was collected");
     self.bodies.push(current);
     match body {
       TSNamespaceDeclarationBody::TSModuleBlock(block) => self.visit_ts_module_block(block),

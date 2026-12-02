@@ -276,6 +276,10 @@ impl Collector<'_> {
       container,
       parent: self.body,
     });
+    self
+      .bindings
+      .bodies_by_start
+      .insert(body.span().start, next);
     let previous_body = self.body.replace(next);
     let previous_ambient = self.ambient;
     self.ambient |= declare;

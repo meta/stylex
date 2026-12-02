@@ -234,13 +234,15 @@ impl<'a> Generated<'a, '_> {
   }
 
   fn group_member_object(&self, object: &mut Expression<'a>) {
-    if precedence(object) < 14
-      || matches!(
-        object,
-        Expression::ObjectExpression(_)
-          | Expression::FunctionExpression(_)
-          | Expression::ClassExpression(_)
-      )
+    if self.prec(object) < 14
+      || self.is(object, |o| {
+        matches!(
+          o,
+          Expression::ObjectExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ClassExpression(_)
+        )
+      })
     {
       self.group(object);
     }
@@ -278,10 +280,12 @@ impl<'a> VisitMut<'a> for Generated<'a, '_> {
     walk_mut::walk_arrow_function_expression(self, it);
     // `{}` after `=>` is a block, and a comma ends the arrow body.
     if let Some(body) = it.body.as_expression_mut()
-      && matches!(
-        body,
-        Expression::ObjectExpression(_) | Expression::SequenceExpression(_)
-      )
+      && self.is(body, |b| {
+        matches!(
+          b,
+          Expression::ObjectExpression(_) | Expression::SequenceExpression(_)
+        )
+      })
     {
       self.group(body);
     }
@@ -406,13 +410,15 @@ impl<'a> VisitMut<'a> for Generated<'a, '_> {
     // The IR's optional calls (`OptCall`) are not grouped.
     if !opt
       && !matches!(it.callee, Expression::Super(_))
-      && (precedence(&it.callee) < 14
-        || matches!(
-          it.callee,
-          Expression::FunctionExpression(_)
-            | Expression::ObjectExpression(_)
-            | Expression::ClassExpression(_)
-        ))
+      && (self.prec(&it.callee) < 14
+        || self.is(&it.callee, |c| {
+          matches!(
+            c,
+            Expression::FunctionExpression(_)
+              | Expression::ObjectExpression(_)
+              | Expression::ClassExpression(_)
+          )
+        }))
     {
       // Parenthesize only where JavaScript precedence requires it.
       self.group(&mut it.callee);

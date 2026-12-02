@@ -388,7 +388,10 @@ impl<'s, 'a> Planner<'s, 'a> {
           };
           match (o, n) {
             (ObjectPropertyKind::ObjectProperty(op), ObjectPropertyKind::ObjectProperty(np))
-              if is_key_value(op) && is_key_value(np) && same_key(&op.key, &np.key) =>
+              if is_key_value(op)
+                && is_key_value(np)
+                && op.computed == np.computed
+                && same_key(&op.key, &np.key) =>
             {
               edits.extend(self.expr(&op.value, &np.value)?)
             },
