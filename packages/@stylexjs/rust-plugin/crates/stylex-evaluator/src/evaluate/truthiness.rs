@@ -1,6 +1,9 @@
 use super::*;
 use stylex_structures::stylex_env::HostError;
-pub(super) fn truthy(value: &EvaluateResultValue, state: &StateManager) -> Result<bool, HostError> {
+pub(super) fn truthy(
+  value: &EvaluateResultValue<'_>,
+  state: &StateManager<'_>,
+) -> Result<bool, HostError> {
   if let EvaluateResultValue::Host(value) = value {
     let Some(host) = state
       .host_environment()

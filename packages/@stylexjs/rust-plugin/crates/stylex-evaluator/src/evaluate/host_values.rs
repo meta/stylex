@@ -1,43 +1,35 @@
 //! Fallible conversion between host values and evaluator data.
 use super::*;
+use stylex_ast::ast::convertors::{create_ident_expr, create_null_expr};
+use stylex_ast::ast::factories::create_str_key_value_prop;
+use stylex_oxc_ast::{ast::StringLiteral, str::JSStrBuilder};
 use stylex_structures::stylex_env::{HostEnv, HostError, HostResult, HostValue, Materialized};
-use swc_core::common::DUMMY_SP;
 
-pub fn utf16_expr(units: &[u16]) -> Expr {
-  let mut encoded = hstr::wtf8::Wtf8Buf::new();
-  for point in char::decode_utf16(units.iter().copied()) {
-    match point {
-      Ok(c) => encoded.push(hstr::wtf8::CodePoint::from_char(c)),
-      Err(e) => {
-        if let Some(point) = hstr::wtf8::CodePoint::from_u32(e.unpaired_surrogate() as u32) {
-          encoded.push(point);
-        }
-      },
-    }
-  }
-  Expr::Lit(Lit::Str(swc_core::ecma::ast::Str {
-    span: DUMMY_SP,
-    value: encoded.into(),
-    raw: None,
-  }))
+/// A string literal holding `units`, lone surrogates included.
+pub fn utf16_expr<'a>(b: &AstBuilder<'a>, units: &[u16]) -> Expr<'a> {
+  let mut encoded = JSStrBuilder::with_capacity_in(units.len(), b);
+  encoded.push_utf16(units);
+  Expr::StringLiteral(arena_box(
+    b,
+    StringLiteral::new(stylex_oxc_ast::DUMMY_SP, encoded.into_js_str(), None, b),
+  ))
 }
-pub fn host_primitive_expr(value: &HostValue) -> Option<Expr> {
+pub fn host_primitive_expr<'a>(b: &AstBuilder<'a>, value: &HostValue) -> Option<Expr<'a>> {
   Some(match value {
-    HostValue::Undefined => {
-      Expr::Ident(Ident::new("undefined".into(), DUMMY_SP, Default::default()))
-    },
-    HostValue::Null => Expr::Lit(Lit::Null(swc_core::ecma::ast::Null { span: DUMMY_SP })),
-    HostValue::Bool(value) => create_bool_expr(*value),
-    HostValue::Number(value) => create_number_expr(*value),
-    HostValue::String(value) => create_string_expr(value),
-    HostValue::Utf16(units) => utf16_expr(units),
+    HostValue::Undefined => create_ident_expr(b, "undefined"),
+    HostValue::Null => create_null_expr(b),
+    HostValue::Bool(value) => create_bool_expr(b, *value),
+    HostValue::Number(value) => create_number_expr(b, *value),
+    HostValue::String(value) => create_string_expr(b, value),
+    HostValue::Utf16(units) => utf16_expr(b, units),
     _ => return None,
   })
 }
-pub fn materialize_result(
-  value: &EvaluateResultValue,
-  traversal: &StateManager,
-) -> HostResult<Option<Expr>> {
+pub fn materialize_result<'a>(
+  value: &EvaluateResultValue<'a>,
+  traversal: &StateManager<'a>,
+) -> HostResult<Option<Expr<'a>>> {
+  let b = AstBuilder::new(traversal.allocator());
   match value {
     EvaluateResultValue::Host(value) => {
       let Some(environment) = traversal.host_environment() else {
@@ -46,6 +38,7 @@ pub fn materialize_result(
         });
       };
       materialize(
+        &b,
         &value.value,
         environment.host.as_ref(),
         0,
@@ -58,11 +51,13 @@ pub fn materialize_result(
         let Some(expr) = materialize_result(value, traversal)? else {
           return Ok(None);
         };
-        elems.push(Some(create_expr_or_spread(expr)));
+        elems.push(create_array_element(expr));
       }
-      Ok(Some(create_array_expression(elems)))
+      Ok(Some(create_array_expression(&b, elems)))
     },
-    EvaluateResultValue::NativeArray(values) => Ok(super::native_call::native_array_expr(values)),
+    EvaluateResultValue::NativeArray(values) => {
+      Ok(super::native_call::native_array_expr(&b, values))
+    },
     EvaluateResultValue::Object(value) => {
       let mut props = Vec::new();
       for (key, value) in &value.entries {
@@ -72,39 +67,40 @@ pub fn materialize_result(
         let Some(value) = materialize_result(value, traversal)? else {
           return Ok(None);
         };
-        props.push(create_ident_key_value_prop(key, value));
+        props.push(create_ident_key_value_prop(&b, key, value));
       }
-      Ok(Some(Expr::Object(create_object_lit(props))))
+      Ok(Some(create_object_expression(&b, props)))
     },
     EvaluateResultValue::Vec(values) => {
       let mut elems = Vec::with_capacity(values.len());
       for value in values {
         if matches!(value, EvaluateResultValue::Null) {
-          elems.push(Some(create_expr_or_spread(super::undefined_expr())));
+          elems.push(create_array_element(super::undefined_expr(&b)));
           continue;
         }
         let Some(expr) = materialize_result(value, traversal)? else {
           return Ok(None);
         };
-        elems.push(Some(create_expr_or_spread(expr)));
+        elems.push(create_array_element(expr));
       }
-      Ok(Some(create_array_expression(elems)))
+      Ok(Some(create_array_expression(&b, elems)))
     },
-    _ => Ok(evaluate_result_as_expr(value)),
+    _ => Ok(evaluate_result_as_expr(&b, value)),
   }
 }
-fn materialize(
+fn materialize<'a>(
+  b: &AstBuilder<'a>,
   value: &HostValue,
   host: &dyn HostEnv,
   depth: usize,
   path: &mut rustc_hash::FxHashSet<(u64, Rc<str>)>,
-) -> HostResult<Option<Expr>> {
+) -> HostResult<Option<Expr<'a>>> {
   if depth >= stylex_js::native::MAX_DEPTH || stylex_js::native::charge_work(1).is_none() {
     return Err(HostError {
       message: "Static evaluation exceeded its resource limit.".into(),
     });
   }
-  if let Some(expr) = host_primitive_expr(value) {
+  if let Some(expr) = host_primitive_expr(b, value) {
     return Ok(Some(expr));
   }
   let data = match value {
@@ -118,10 +114,10 @@ fn materialize(
       let data = host.materialize(reference)?;
       let result = match data {
         Some(Materialized::Array(items)) => {
-          materialize(&HostValue::Array(items), host, depth + 1, path)
+          materialize(b, &HostValue::Array(items), host, depth + 1, path)
         },
         Some(Materialized::Object { entries, .. }) => {
-          materialize(&HostValue::Object(entries), host, depth + 1, path)
+          materialize(b, &HostValue::Object(entries), host, depth + 1, path)
         },
         None => Ok(None),
       };
@@ -131,32 +127,22 @@ fn materialize(
     HostValue::Array(values) => {
       let mut elems = Vec::with_capacity(values.len());
       for value in values {
-        let Some(expr) = materialize(value, host, depth + 1, path)? else {
+        let Some(expr) = materialize(b, value, host, depth + 1, path)? else {
           return Ok(None);
         };
-        elems.push(Some(create_expr_or_spread(expr)));
+        elems.push(create_array_element(expr));
       }
-      Some(create_array_expression(elems))
+      Some(create_array_expression(b, elems))
     },
     HostValue::Object(values) => {
       let mut props = Vec::with_capacity(values.len());
       for (key, value) in values {
-        let Some(expr) = materialize(value, host, depth + 1, path)? else {
+        let Some(expr) = materialize(b, value, host, depth + 1, path)? else {
           return Ok(None);
         };
-        props.push(PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-          key: PropName::Str(swc_core::ecma::ast::Str {
-            span: DUMMY_SP,
-            value: key.clone().into(),
-            raw: None,
-          }),
-          value: Box::new(expr),
-        }))));
+        props.push(create_str_key_value_prop(b, key, expr));
       }
-      Some(Expr::Object(ObjectLit {
-        span: DUMMY_SP,
-        props,
-      }))
+      Some(create_object_expression(b, props))
     },
     _ => None,
   };

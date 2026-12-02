@@ -1,8 +1,10 @@
 use super::*;
 use rustc_hash::FxHashMap;
 use std::{cell::RefCell, rc::Rc};
-use swc_core::ecma::visit::{Visit, VisitWith};
-pub type MemberReadObserver = Rc<dyn Fn(&EvaluateResultValue, &str)>;
+use stylex_oxc_ast::visit::{Visit, walk};
+/// Told of each member read off a value. The native engine's observer slot is `'static`, so the
+/// observer is too, and it takes values of any arena.
+pub type MemberReadObserver = Rc<dyn for<'v, 'a> Fn(&'v EvaluateResultValue<'a>, &'v str)>;
 struct ObservedReads {
   observer: MemberReadObserver,
   paths: RefCell<FxHashMap<u128, bool>>,
@@ -22,13 +24,13 @@ pub fn with_member_read_observer<T>(
 pub(super) fn active() -> bool {
   stylex_js::native::scoped_read_observer::<ObservedReads>().is_some()
 }
-pub(super) fn notify(receiver: &EvaluateResultValue, key: &str) {
+pub(super) fn notify(receiver: &EvaluateResultValue<'_>, key: &str) {
   if let Some(reads) = stylex_js::native::scoped_read_observer::<ObservedReads>() {
     (reads.observer)(receiver, key);
   }
 }
 /// Preserve pure AST memoization.
-pub(super) fn needs_events(path: &Expr, key: u128) -> bool {
+pub(super) fn needs_events(path: &Expr<'_>, key: u128) -> bool {
   let Some(reads) = stylex_js::native::scoped_read_observer::<ObservedReads>() else {
     return false;
   };
@@ -40,8 +42,8 @@ pub(super) fn needs_events(path: &Expr, key: u128) -> bool {
     depth: usize,
     nodes: usize,
   }
-  impl Visit for Gets {
-    fn visit_expr(&mut self, expr: &Expr) {
+  impl<'a> Visit<'a> for Gets {
+    fn visit_expression(&mut self, expr: &Expr<'a>) {
       if self.found {
         return;
       }
@@ -50,15 +52,20 @@ pub(super) fn needs_events(path: &Expr, key: u128) -> bool {
         return;
       }
       self.nodes += 1;
-      if matches!(expr, Expr::Member(_) | Expr::Call(_) | Expr::OptChain(_)) {
+      if expr.is_member_expression()
+        || matches!(expr, Expr::CallExpression(_) | Expr::ChainExpression(_))
+      {
         self.found = true;
         return;
       }
-      if matches!(expr, Expr::Arrow(_) | Expr::Fn(_)) {
+      if matches!(
+        expr,
+        Expr::ArrowFunctionExpression(_) | Expr::FunctionExpression(_)
+      ) {
         return;
       }
       self.depth += 1;
-      expr.visit_children_with(self);
+      walk::walk_expression(self, expr);
       self.depth -= 1;
     }
   }
@@ -67,7 +74,7 @@ pub(super) fn needs_events(path: &Expr, key: u128) -> bool {
     depth: 0,
     nodes: 0,
   };
-  path.visit_with(&mut gets);
+  gets.visit_expression(path);
   reads.paths.borrow_mut().insert(key, gets.found);
   gets.found
 }

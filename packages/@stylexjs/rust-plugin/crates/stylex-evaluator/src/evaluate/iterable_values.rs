@@ -1,10 +1,11 @@
 use super::*;
 use stylex_structures::stylex_env::{HostError, HostResult, HostValue};
 /// Expand one already-evaluated value by JavaScript iteration.
-pub(super) fn iterable_values(
-  value: &EvaluateResultValue,
-  state: &StateManager,
-) -> HostResult<Option<Vec<EvaluateResultValue>>> {
+pub(super) fn iterable_values<'a>(
+  value: &EvaluateResultValue<'a>,
+  state: &StateManager<'a>,
+) -> HostResult<Option<Vec<EvaluateResultValue<'a>>>> {
+  let allocator = state.allocator();
   let promoted = super::heap_values::promoted(value, state);
   let value = promoted.as_ref().unwrap_or(value);
   let values = match value {
@@ -14,11 +15,14 @@ pub(super) fn iterable_values(
       .iter()
       .cloned()
       .map(|value| {
-        super::native_call::native_result(if matches!(value, stylex_js::native::Value::Hole) {
-          stylex_js::native::Value::Undefined
-        } else {
-          value
-        })
+        super::native_call::native_result(
+          if matches!(value, stylex_js::native::Value::Hole) {
+            stylex_js::native::Value::Undefined
+          } else {
+            value
+          },
+          state,
+        )
       })
       .collect::<Option<Vec<_>>>()
       .ok_or_else(|| HostError {
@@ -38,25 +42,26 @@ pub(super) fn iterable_values(
         .host
         .iterate(reference)?
         .into_iter()
-        .map(|value| super::host_dispatch::host_result(value, None))
+        .map(|value| super::host_dispatch::host_result(allocator, value, None))
         .collect()
     },
-    EvaluateResultValue::Expr(Expr::Array(values)) => {
-      let mut result = Vec::with_capacity(values.elems.len());
-      for element in &values.elems {
+    EvaluateResultValue::Expr(Expr::ArrayExpression(values)) => {
+      let mut result = Vec::with_capacity(values.elements.len());
+      for element in &values.elements {
         match element {
-          None => result.push(super::js_undefined()),
-          Some(element) if element.spread.is_none() => {
-            result.push(EvaluateResultValue::Expr(*element.expr.clone()))
+          ArrayExpressionElement::Elision(_) => result.push(super::js_undefined(allocator)),
+          ArrayExpressionElement::SpreadElement(_) => return Ok(None),
+          element => match element.as_expression() {
+            // An element of a value the evaluator holds is an arena node owned by no tree.
+            Some(element) => result.push(EvaluateResultValue::Expr(element)),
+            None => return Ok(None),
           },
-          _ => return Ok(None),
         }
       }
       result
     },
-    EvaluateResultValue::Expr(Expr::Lit(Lit::Str(text))) => {
-      let units =
-        stylex_js::native::wtf_units(text.value.code_points().map(|point| point.to_u32()));
+    EvaluateResultValue::Expr(Expr::StringLiteral(text)) => {
+      let units = text.value.encode_utf16().collect::<Vec<u16>>();
       let mut result = vec![];
       let mut index = 0;
       while index < units.len() {
@@ -69,9 +74,10 @@ pub(super) fn iterable_values(
         } else {
           1
         };
-        result.push(EvaluateResultValue::Expr(super::host_values::utf16_expr(
-          &units[index..index + width],
-        )));
+        result.push(expr_value(
+          allocator,
+          super::host_values::utf16_expr(&AstBuilder::new(allocator), &units[index..index + width]),
+        ));
         index += width;
       }
       result

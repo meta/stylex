@@ -1,64 +1,87 @@
 use super::super::*;
+use stylex_ast::ast::convertors::big_int_digits;
 use stylex_macros::deopt_unsupported;
 use stylex_utils::number::to_js_string;
-use swc_core::{
-  common::Spanned,
-  ecma::ast::{Invalid, ObjectLit},
-};
 
 /// The own enumerable properties a spread operand contributes, mirroring `Object.assign({}, value)` — which is literally what the reference implementation calls, on a real JavaScript value, at this point.
-fn indexed_props(
-  elements: impl ExactSizeIterator<Item = Option<Expr>>,
-) -> Option<Vec<PropOrSpread>> {
+fn indexed_props<'a>(
+  b: &AstBuilder<'a>,
+  elements: impl ExactSizeIterator<Item = Option<Expr<'a>>>,
+) -> Option<Vec<PropOrSpread<'a>>> {
   let mut props = Vec::with_capacity(elements.len());
   let mut key = IndexKey::default();
 
   for (index, element) in elements.enumerate() {
-    props.push(create_ident_key_value_prop(key.of(index), element?));
+    props.push(create_ident_key_value_prop(b, key.of(index), element?));
   }
 
   Some(props)
 }
 
-/// The own enumerable properties a spread operand contributes.
-pub fn spread_own_properties(value: EvaluateResultValue) -> Option<Vec<PropOrSpread>> {
+/// The own enumerable properties a spread operand contributes, as arena clones.
+pub fn spread_own_properties<'a>(
+  b: &AstBuilder<'a>,
+  value: EvaluateResultValue<'a>,
+) -> Option<Vec<PropOrSpread<'a>>> {
+  let allocator = b.allocator();
   match value {
-    EvaluateResultValue::Expr(Expr::Object(object)) => Some(object.props),
+    EvaluateResultValue::Expr(Expr::ObjectExpression(object)) => Some(
+      object
+        .properties
+        .iter()
+        .map(|prop| clone_keep(prop, allocator))
+        .collect(),
+    ),
 
     // An astral character occupies two of them and each is a lone surrogate, which no Rust string can hold — upstream duly emits two replacement characters into the stylesheet.
-    EvaluateResultValue::Expr(Expr::Lit(Lit::Str(strng))) => {
-      let units = stylex_js::native::wtf_units(strng.value.code_points().map(|p| p.to_u32()));
+    EvaluateResultValue::Expr(Expr::StringLiteral(strng)) => {
+      let units = strng.value.encode_utf16().collect::<Vec<u16>>();
       indexed_props(
+        b,
         units
           .iter()
-          .map(|unit| Some(super::super::host_values::utf16_expr(&[*unit]))),
+          .map(|unit| Some(super::super::host_values::utf16_expr(b, &[*unit]))),
       )
     },
 
-    EvaluateResultValue::Vec(items) => indexed_props(items.iter().map(|item| match item {
-      EvaluateResultValue::Vec(nested) => evaluate_result_vec_to_array_expr(nested),
-      _ => item.as_expr().cloned(),
-    })),
+    EvaluateResultValue::Vec(items) => indexed_props(
+      b,
+      items.iter().map(|item| match item {
+        EvaluateResultValue::Vec(nested) => evaluate_result_vec_to_array_expr(b, nested),
+        _ => item.as_expr().map(|expr| clone_keep(expr, allocator)),
+      }),
+    ),
 
-    EvaluateResultValue::Expr(Expr::Array(array)) => indexed_props(
-      array
-        .elems
-        .iter()
-        .map(|elem| elem.as_ref().map(|elem| *elem.expr.clone())),
+    // SWC read a spread element's operand as the element.
+    EvaluateResultValue::Expr(Expr::ArrayExpression(array)) => indexed_props(
+      b,
+      array.elements.iter().map(|elem| match elem {
+        ArrayExpressionElement::Elision(_) => None,
+        ArrayExpressionElement::SpreadElement(spread) => {
+          Some(clone_keep(&spread.argument, allocator))
+        },
+        elem => elem.as_expression().map(|elem| clone_keep(elem, allocator)),
+      }),
     ),
 
     EvaluateResultValue::Expr(
-      Expr::Lit(Lit::Num(_) | Lit::Bool(_) | Lit::Null(_)) | Expr::Arrow(_) | Expr::Fn(_),
+      Expr::NumericLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::NullLiteral(_)
+      | Expr::ArrowFunctionExpression(_)
+      | Expr::FunctionExpression(_),
     )
     | EvaluateResultValue::Callback(_) => Some(vec![]),
 
     // A folded function map or function config is a plain object upstream, not a function, so its keys are own enumerable properties and a spread of it contributes every one.
     value
     @ (EvaluateResultValue::FunctionConfig(_) | EvaluateResultValue::FunctionConfigMap(_)) => {
-      function_fold_to_object(&value).map(|object| object.props)
+      function_fold_to_object(b, &value).map(|object| object.properties.into_iter().collect())
     },
 
-    EvaluateResultValue::Expr(Expr::Ident(ident)) if is_global_spelled_as_an_identifier(&ident) => {
+    EvaluateResultValue::Expr(Expr::Identifier(ident))
+      if is_global_spelled_as_an_identifier(ident) =>
+    {
       Some(vec![])
     },
 
@@ -66,23 +89,26 @@ pub fn spread_own_properties(value: EvaluateResultValue) -> Option<Vec<PropOrSpr
   }
 }
 
-pub(in super::super) fn evaluate(
-  obj_path: &ObjectLit,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<EvaluateResultValue> {
-  let refusal_path = || Expr::Object(obj_path.clone());
-  let mut props = Vec::with_capacity(obj_path.props.len());
+pub(in super::super) fn evaluate<'a>(
+  obj_path: &ObjectLit<'a>,
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  let allocator = state.allocator;
+  let b = state.builder();
+  let refusal_path = path;
+  let mut props = Vec::with_capacity(obj_path.properties.len());
   let mut typed_entries = IndexMap::new();
   let mut typed = false;
   let mut null_prototype = false;
   let mut custom_prototype = false;
 
-  for prop in &obj_path.props {
+  for prop in &obj_path.properties {
     match prop {
-      PropOrSpread::Spread(prop) => {
-        let spread_expression = evaluate_cached(&prop.expr, state, traversal_state, fns);
+      PropOrSpread::SpreadProperty(prop) => {
+        let spread_expression = evaluate_cached(&prop.argument, state, traversal_state, fns);
 
         if !state.confident {
           let reason = state
@@ -91,34 +117,35 @@ pub(in super::super) fn evaluate(
             .unwrap_or("unknown error")
             .to_string();
 
-          return deopt(&refusal_path(), state, &reason);
+          return deopt(refusal_path, state, &reason);
         }
 
         if let Some(value) = spread_expression.as_ref() {
           let entries =
             match super::super::enumerable_values::enumerable_values(value, traversal_state) {
               Ok(entries) => entries,
-              Err(error) => return deopt(&prop.expr, state, &error.message),
+              Err(error) => return deopt(&prop.argument, state, &error.message),
             };
           if let Some(entries) = entries {
             if entries.values().any(|value| {
               matches!(value, EvaluateResultValue::Vec(items)
-                if evaluate_result_vec_to_array_expr(items).is_none())
+                if evaluate_result_vec_to_array_expr(&b, items).is_none())
             }) {
-              deopt_unsupported!(deopt, &refusal_path(), state, SPREAD_PROPERTIES_UNREADABLE);
+              deopt_unsupported!(deopt, refusal_path, state, SPREAD_PROPERTIES_UNREADABLE);
             }
             let mut added = Vec::with_capacity(entries.len());
             for (key, value) in entries {
               typed_entries.insert(key.clone(), value);
-              added.push(create_ident_key_value_prop(&key, undefined_expr()));
+              added.push(create_ident_key_value_prop(&b, &key, undefined_expr(&b)));
             }
             props = assign_props(props, added);
             typed = true;
             continue;
           }
         }
-        let Some(new_props) = spread_expression.and_then(spread_own_properties) else {
-          deopt_unsupported!(deopt, &refusal_path(), state, SPREAD_PROPERTIES_UNREADABLE);
+        let Some(new_props) = spread_expression.and_then(|value| spread_own_properties(&b, value))
+        else {
+          deopt_unsupported!(deopt, refusal_path, state, SPREAD_PROPERTIES_UNREADABLE);
         };
 
         let merged_object = assign_props(props, new_props);
@@ -127,42 +154,33 @@ pub(in super::super) fn evaluate(
 
         continue;
       },
-      PropOrSpread::Prop(prop) => {
-        if prop.is_method() {
+      PropOrSpread::ObjectProperty(prop) => {
+        let form = prop_of(prop);
+        if matches!(form, Prop::Method(_)) {
           // Babel rejects the ObjectMethod itself, not its containing object (evaluate-path.js:879-886).
-          let fault = Expr::Invalid(Invalid { span: prop.span() });
+          let fault = create_invalid_expr(&b, prop.span);
           return deopt(&fault, state, OBJECT_METHOD);
         }
 
-        let shorthand = matches!(&**prop, Prop::Shorthand(_));
-        let prop = match &**prop {
-          Prop::Shorthand(id) => std::borrow::Cow::Owned(Prop::KeyValue(KeyValueProp {
-            key: PropName::Ident(swc_core::ecma::ast::IdentName {
-              sym: id.sym.clone(),
-              span: id.span,
-            }),
-            value: Box::new(Expr::Ident(id.clone())),
-          })),
-          prop => std::borrow::Cow::Borrowed(prop),
-        };
+        // A shorthand reads as the key-value pair it stands for. oxc already writes its key
+        // and its value.
+        let shorthand = matches!(form, Prop::Shorthand(_));
 
-        match prop.as_ref() {
-          Prop::KeyValue(path_key_value) => {
-            let key = match &path_key_value.key {
-              PropName::Ident(ident) => ident.sym.to_string(),
+        match form {
+          Prop::KeyValue(_) | Prop::Shorthand(_) => {
+            let path_key_value: &ObjectProperty<'a> = prop;
+            let key = match prop_name(path_key_value) {
+              PropName::Ident(ident) => ident.name.to_string(),
 
               PropName::Str(strng) => match strng.value.as_str() {
                 Some(text) => text.to_string(),
-                None => deopt_unsupported!(deopt, &refusal_path(), state, KEY_HAS_NO_NAME),
+                None => deopt_unsupported!(deopt, refusal_path, state, KEY_HAS_NO_NAME),
               },
 
               PropName::Num(num) => to_js_string(num.value),
               PropName::Computed(computed) => {
-                let evaluated_result = evaluate_with_functions(
-                  &computed.expr,
-                  traversal_state,
-                  Rc::clone(&state.functions),
-                );
+                let evaluated_result =
+                  evaluate_with_functions(computed, traversal_state, Rc::clone(&state.functions));
 
                 if !evaluated_result.confident {
                   let deopt_reason = state
@@ -176,24 +194,27 @@ pub(in super::super) fn evaluate(
                     )
                     .to_string();
 
-                  let deopt_path = evaluated_result.deopt.unwrap_or_else(refusal_path);
+                  let deopt_path = evaluated_result.deopt.unwrap_or(refusal_path);
 
-                  return deopt(&deopt_path, state, &deopt_reason);
+                  return deopt(deopt_path, state, &deopt_reason);
                 }
 
                 let named = evaluated_result
                   .value
                   .as_ref()
-                  .and_then(evaluate_result_as_expr)
+                  .and_then(|value| evaluate_result_as_expr(&b, value))
                   .and_then(|expr| coercions::to_js_string(&expr));
 
                 let Some(text) = named else {
-                  deopt_unsupported!(deopt, &refusal_path(), state, KEY_HAS_NO_NAME);
+                  deopt_unsupported!(deopt, refusal_path, state, KEY_HAS_NO_NAME);
                 };
 
                 text
               },
-              PropName::BigInt(big_int) => big_int.value.to_string(),
+              PropName::BigInt(big_int) => big_int_digits(big_int.value.as_str()),
+              PropName::PrivateName(_) => {
+                deopt_unsupported!(deopt, refusal_path, state, KEY_HAS_NO_NAME)
+              },
             };
 
             let eval_value = evaluate_with_functions(
@@ -209,15 +230,15 @@ pub(in super::super) fn evaluate(
                 .unwrap_or(eval_value.reason.as_deref().unwrap_or("unknown error"))
                 .to_string();
 
-              let deopt_path = eval_value.deopt.unwrap_or_else(refusal_path);
+              let deopt_path = eval_value.deopt.unwrap_or(refusal_path);
 
-              return deopt(&deopt_path, state, &base_reason);
+              return deopt(deopt_path, state, &base_reason);
             }
 
             let Some(value) = eval_value.value else {
               deopt_unsupported!(
                 deopt,
-                &refusal_path(),
+                refusal_path,
                 state,
                 format!(
                   "Value of key '{}' has no compile-time value, but got {}",
@@ -229,15 +250,13 @@ pub(in super::super) fn evaluate(
             };
 
             // A value this evaluator cannot write down is a refusal, never an omission.
-            if key == "__proto__"
-              && !matches!(path_key_value.key, PropName::Computed(_))
-              && !shorthand
-            {
+            if key == "__proto__" && !path_key_value.computed && !shorthand {
               null_prototype = evaluate_result_is_nullish(&value);
               custom_prototype = !null_prototype
                 && matches!(
                   value,
-                  EvaluateResultValue::Object(_) | EvaluateResultValue::Expr(Expr::Object(_))
+                  EvaluateResultValue::Object(_)
+                    | EvaluateResultValue::Expr(Expr::ObjectExpression(_))
                 );
               typed = true;
               continue;
@@ -250,47 +269,51 @@ pub(in super::super) fn evaluate(
                 | EvaluateResultValue::Object(_)
             ) {
               typed = true;
-              props.push(create_ident_key_value_prop(&key, undefined_expr()));
+              props.push(create_ident_key_value_prop(&b, &key, undefined_expr(&b)));
               continue;
             }
             let value = match value {
               EvaluateResultValue::NativeArray(values) => {
-                match super::super::native_call::native_array_expr(&values) {
+                match super::super::native_call::native_array_expr(&b, &values) {
                   Some(expr) => expr,
                   None => {
                     typed = true;
-                    props.push(create_ident_key_value_prop(&key, undefined_expr()));
+                    props.push(create_ident_key_value_prop(&b, &key, undefined_expr(&b)));
                     continue;
                   },
                 }
               },
               EvaluateResultValue::SharedArray(values) => {
-                match evaluate_result_vec_to_array_expr(&values) {
+                match evaluate_result_vec_to_array_expr(&b, &values) {
                   Some(expr) => expr,
                   None => {
                     typed = true;
-                    props.push(create_ident_key_value_prop(&key, undefined_expr()));
+                    props.push(create_ident_key_value_prop(&b, &key, undefined_expr(&b)));
                     continue;
                   },
                 }
               },
-              EvaluateResultValue::Expr(expr) => expr,
-              EvaluateResultValue::Vec(items) => match evaluate_result_vec_to_array_expr(&items) {
-                Some(expr) => expr,
-                None => deopt_unsupported!(deopt, &refusal_path(), state, ILLEGAL_PROP_ARRAY_VALUE),
+              EvaluateResultValue::Expr(expr) => clone_keep(expr, allocator),
+              EvaluateResultValue::Vec(items) => {
+                match evaluate_result_vec_to_array_expr(&b, &items) {
+                  Some(expr) => expr,
+                  None => {
+                    deopt_unsupported!(deopt, refusal_path, state, ILLEGAL_PROP_ARRAY_VALUE)
+                  },
+                }
               },
 
-              value => match function_fold_to_object(&value) {
-                Some(object) => Expr::from(object),
-                None => deopt_unsupported!(deopt, &refusal_path(), state, ILLEGAL_PROP_VALUE),
+              value => match function_fold_to_object(&b, &value) {
+                Some(object) => Expr::ObjectExpression(arena_box(&b, object)),
+                None => deopt_unsupported!(deopt, refusal_path, state, ILLEGAL_PROP_VALUE),
               },
             };
 
-            props.push(create_ident_key_value_prop(&key, value));
+            props.push(create_ident_key_value_prop(&b, &key, value));
           },
 
           _ => {
-            let fault = Expr::Invalid(Invalid { span: prop.span() });
+            let fault = create_invalid_expr(&b, prop.span);
             return deopt(&fault, state, OBJECT_METHOD);
           },
         }
@@ -302,15 +325,13 @@ pub(in super::super) fn evaluate(
   if typed {
     let mut entries = IndexMap::new();
     for prop in &props {
-      if let PropOrSpread::Prop(prop) = prop
-        && let Prop::KeyValue(kv) = &**prop
-      {
+      if let Some(kv) = as_key_value(prop) {
         let key = key_value_name(kv).into_owned();
         entries.insert(
           key.clone(),
           typed_entries
             .shift_remove(&key)
-            .unwrap_or_else(|| EvaluateResultValue::Expr(*kv.value.clone())),
+            .unwrap_or_else(|| kept_expr_value(allocator, &kv.value)),
         );
       }
     }
@@ -322,9 +343,7 @@ pub(in super::super) fn evaluate(
       },
     )));
   }
-  Some(EvaluateResultValue::Expr(Expr::Object(create_object_lit(
-    props,
-  ))))
+  Some(expr_value(allocator, create_object_expression(&b, props)))
 }
 
 #[cfg(test)]

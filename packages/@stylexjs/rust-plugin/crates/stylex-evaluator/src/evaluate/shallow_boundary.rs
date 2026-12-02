@@ -2,10 +2,10 @@
 use super::*;
 use stylex_state::evaluate_result_value::EvaluatedObject;
 use stylex_structures::stylex_env::{HostError, HostResult, HostValue, Materialized};
-pub fn materialize_result_shallow(
-  value: &EvaluateResultValue,
-  state: &StateManager,
-) -> HostResult<Option<EvaluateResultValue>> {
+pub fn materialize_result_shallow<'a>(
+  value: &EvaluateResultValue<'a>,
+  state: &StateManager<'a>,
+) -> HostResult<Option<EvaluateResultValue<'a>>> {
   let promoted = super::heap_values::promoted(value, state);
   let value = promoted.as_ref().unwrap_or(value);
   match value {
@@ -13,7 +13,7 @@ pub fn materialize_result_shallow(
     | EvaluateResultValue::SharedArray(_)
     | EvaluateResultValue::NativeArray(_)
     | EvaluateResultValue::Vec(_) => Ok(Some(value.clone())),
-    EvaluateResultValue::Expr(Expr::Object(_) | Expr::Array(_)) => {
+    EvaluateResultValue::Expr(Expr::ObjectExpression(_) | Expr::ArrayExpression(_)) => {
       Ok(Some(super::heap_values::share(value.clone())))
     },
     EvaluateResultValue::Host(value) => {
@@ -37,7 +37,7 @@ pub fn materialize_result_shallow(
           Ok(Some(EvaluateResultValue::SharedArray(Rc::new(
             values
               .into_iter()
-              .map(|value| super::host_dispatch::host_result(value, None))
+              .map(|value| super::host_dispatch::host_result(state.allocator(), value, None))
               .collect(),
           ))))
         },
@@ -55,7 +55,12 @@ pub fn materialize_result_shallow(
             EvaluatedObject {
               entries: entries
                 .into_iter()
-                .map(|(key, value)| (key, super::host_dispatch::host_result(value, None)))
+                .map(|(key, value)| {
+                  (
+                    key,
+                    super::host_dispatch::host_result(state.allocator(), value, None),
+                  )
+                })
                 .collect(),
               null_prototype,
               custom_prototype: false,

@@ -2,10 +2,10 @@ use super::*;
 use stylex_structures::stylex_env::{HostError, HostResult, HostValue};
 /// Shallow enumerable own values.
 /// This preserves typed callables instead of printing/re-evaluating their source, and performs real host Gets only for a spread/entries operation (never for a keys-only inspection).
-pub(super) fn enumerable_values(
-  value: &EvaluateResultValue,
-  state: &StateManager,
-) -> HostResult<Option<IndexMap<String, EvaluateResultValue>>> {
+pub(super) fn enumerable_values<'a>(
+  value: &EvaluateResultValue<'a>,
+  state: &StateManager<'a>,
+) -> HostResult<Option<IndexMap<String, EvaluateResultValue<'a>>>> {
   let promoted = super::heap_values::promoted(value, state);
   let value = promoted.as_ref().unwrap_or(value);
   match value {
@@ -30,7 +30,7 @@ pub(super) fn enumerable_values(
         if matches!(value, stylex_js::native::Value::Hole) {
           continue;
         }
-        let Some(value) = super::native_call::native_result(value.clone()) else {
+        let Some(value) = super::native_call::native_result(value.clone(), state) else {
           return Ok(None);
         };
         entries.insert(index.to_string(), value);
@@ -51,7 +51,12 @@ pub(super) fn enumerable_values(
       Ok(Some(
         entries
           .into_iter()
-          .map(|(key, value)| (key, super::host_dispatch::host_result(value, None)))
+          .map(|(key, value)| {
+            (
+              key,
+              super::host_dispatch::host_result(state.allocator(), value, None),
+            )
+          })
           .collect(),
       ))
     },

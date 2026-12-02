@@ -1,19 +1,19 @@
 use super::super::*;
 /// Cooked template contents stay UTF-16 through every intermediate operation; lone surrogates are never sent through a Rust-string conversion here.
-pub(in super::super) fn evaluate_quasis(
-  path: &Expr,
-  exprs: &[Box<Expr>],
-  quasis: &[TplElement],
-  state: &mut EvaluationState,
-  traversal: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<EvaluateResultValue> {
+pub(in super::super) fn evaluate_quasis<'a>(
+  path: &Expr<'a>,
+  exprs: &[Expr<'a>],
+  quasis: &[stylex_oxc_ast::ast::TemplateElement<'a>],
+  state: &mut EvaluationState<'a>,
+  traversal: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   let mut output = Vec::new();
   for (index, quasi) in quasis.iter().enumerate() {
-    let Some(cooked) = quasi.cooked.as_ref() else {
+    let Some(cooked) = quasi.value.cooked.as_ref() else {
       return deopt(path, state, EXPRESSION_IS_NOT_A_STRING);
     };
-    let units = stylex_js::native::wtf_units(cooked.code_points().map(|point| point.to_u32()));
+    let units = cooked.encode_utf16().collect::<Vec<u16>>();
     let limit = traversal.character_ceiling();
     let observed = output.len().saturating_add(units.len());
     if observed > limit {
@@ -87,8 +87,9 @@ pub(in super::super) fn evaluate_quasis(
       output.extend(units);
     }
   }
-  Some(EvaluateResultValue::Expr(
-    super::super::host_values::utf16_expr(&output),
+  Some(expr_value(
+    state.allocator,
+    super::super::host_values::utf16_expr(&state.builder(), &output),
   ))
 }
 #[cfg(test)]

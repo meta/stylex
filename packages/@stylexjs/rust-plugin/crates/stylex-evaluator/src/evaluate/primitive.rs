@@ -1,7 +1,6 @@
 use super::*;
 use stylex_state::types::EvaluationFailure;
 use stylex_structures::stylex_env::{HostKind, HostValue, PrimitiveHint};
-use swc_core::common::Span;
 fn failure(message: &str, span: Span) -> EvaluationFailure {
   EvaluationFailure {
     message: message.into(),
@@ -9,10 +8,14 @@ fn failure(message: &str, span: Span) -> EvaluationFailure {
     plain: false,
   }
 }
-fn is_primitive(value: &EvaluateResultValue) -> bool {
+fn is_primitive(value: &EvaluateResultValue<'_>) -> bool {
   match value {
     EvaluateResultValue::Expr(
-      Expr::Lit(Lit::Str(_) | Lit::Num(_) | Lit::Bool(_) | Lit::Null(_)) | Expr::Ident(_),
+      Expr::StringLiteral(_)
+      | Expr::NumericLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::NullLiteral(_)
+      | Expr::Identifier(_),
     )
     | EvaluateResultValue::Null => true,
     EvaluateResultValue::Host(value) => {
@@ -21,12 +24,14 @@ fn is_primitive(value: &EvaluateResultValue) -> bool {
     _ => false,
   }
 }
-pub(super) fn primitive(
-  value: &EvaluateResultValue,
+pub(super) fn primitive<'a>(
+  value: &EvaluateResultValue<'a>,
   hint: PrimitiveHint,
-  state: &mut StateManager,
+  state: &mut StateManager<'a>,
   span: Span,
-) -> Result<EvaluateResultValue, EvaluationFailure> {
+) -> Result<EvaluateResultValue<'a>, EvaluationFailure> {
+  let allocator = state.allocator();
+  let b = AstBuilder::new(allocator);
   stylex_js::native::charge_work(1)
     .ok_or_else(|| failure("Static evaluation exceeded its resource limit.", span))?;
   if is_primitive(value) {
@@ -38,12 +43,14 @@ pub(super) fn primitive(
   match value {
     EvaluateResultValue::FunctionConfigMap(_)
     | EvaluateResultValue::EnvObject(_)
-    | EvaluateResultValue::Map(_) => Ok(EvaluateResultValue::Expr(create_string_expr(
-      "[object Object]",
-    ))),
-    EvaluateResultValue::ThemeRef(reference) => Ok(EvaluateResultValue::Expr(create_string_expr(
-      &reference.to_string_value(),
-    ))),
+    | EvaluateResultValue::Map(_) => Ok(expr_value(
+      allocator,
+      create_string_expr(&b, "[object Object]"),
+    )),
+    EvaluateResultValue::ThemeRef(reference) => Ok(expr_value(
+      allocator,
+      create_string_expr(&b, &reference.to_string_value()),
+    )),
     EvaluateResultValue::Object(object) => {
       if object.custom_prototype {
         return Err(failure(
@@ -72,23 +79,25 @@ pub(super) fn primitive(
           },
           Some(_) => {},
           None if method == "toString" && !object.null_prototype => {
-            return Ok(EvaluateResultValue::Expr(create_string_expr(
-              "[object Object]",
-            )));
+            return Ok(expr_value(
+              allocator,
+              create_string_expr(&b, "[object Object]"),
+            ));
           },
           None => {},
         }
       }
       Err(failure("Cannot convert object to primitive value", span))
     },
-    EvaluateResultValue::Expr(Expr::Object(_)) => {
+    EvaluateResultValue::Expr(Expr::ObjectExpression(_)) => {
       primitive(&super::heap_values::share(value.clone()), hint, state, span)
     },
     EvaluateResultValue::Vec(_)
     | EvaluateResultValue::SharedArray(_)
     | EvaluateResultValue::NativeArray(_)
-    | EvaluateResultValue::Expr(Expr::Array(_)) => Ok(EvaluateResultValue::Expr(
-      super::host_values::utf16_expr(&string_units(value, state, span)?),
+    | EvaluateResultValue::Expr(Expr::ArrayExpression(_)) => Ok(expr_value(
+      allocator,
+      super::host_values::utf16_expr(&b, &string_units(value, state, span)?),
     )),
     EvaluateResultValue::Host(value) => {
       let HostValue::Ref(reference) = &value.value else {
@@ -104,7 +113,7 @@ pub(super) fn primitive(
       let value = host
         .to_primitive(reference, hint)
         .map_err(|error| failure(&error.message, span))?;
-      Ok(super::host_dispatch::host_result(value, None))
+      Ok(super::host_dispatch::host_result(allocator, value, None))
     },
     _ => Err(failure(
       "Cannot convert a function to a compile-time primitive.",
@@ -112,11 +121,12 @@ pub(super) fn primitive(
     )),
   }
 }
-pub(super) fn string_units(
-  value: &EvaluateResultValue,
-  state: &mut StateManager,
+pub(super) fn string_units<'a>(
+  value: &EvaluateResultValue<'a>,
+  state: &mut StateManager<'a>,
   span: Span,
 ) -> Result<Vec<u16>, EvaluationFailure> {
+  let allocator = state.allocator();
   if let Some(promoted) = super::heap_values::promoted(value, state) {
     return string_units(&promoted, state, span);
   }
@@ -125,7 +135,7 @@ pub(super) fn string_units(
     EvaluateResultValue::Vec(_)
       | EvaluateResultValue::SharedArray(_)
       | EvaluateResultValue::NativeArray(_)
-      | EvaluateResultValue::Expr(Expr::Array(_))
+      | EvaluateResultValue::Expr(Expr::ArrayExpression(_))
   ) {
     Some(
       stylex_js::native::enter_value_depth()
@@ -134,62 +144,40 @@ pub(super) fn string_units(
   } else {
     None
   };
-  let mut append = |values: Vec<EvaluateResultValue>| -> Result<Vec<u16>, EvaluationFailure> {
-    let mut output = vec![];
-    for (index, value) in values.into_iter().enumerate() {
-      if index > 0 {
-        output.push(44);
-      }
-      if !evaluate_result_is_nullish(&value) {
-        output.extend(string_units(&value, state, span)?);
-      }
-      let limit = stylex_js::native::character_limit();
-      if output.len() > limit {
-        let _: Option<()> = stylex_js::native::refuse_quota(
-          stylex_js::native::QuotaKind::Characters,
-          limit,
-          output.len(),
-        );
-        return Err(failure(
-          "Static evaluation exceeded its resource limit.",
-          span,
-        ));
-      }
-    }
-    Ok(output)
-  };
   match value {
-    EvaluateResultValue::Expr(Expr::Array(array)) => {
-      let mut values = Vec::with_capacity(array.elems.len());
-      for element in &array.elems {
+    EvaluateResultValue::Expr(Expr::ArrayExpression(array)) => {
+      let mut values = Vec::with_capacity(array.elements.len());
+      for element in &array.elements {
         match element {
-          None => values.push(super::js_undefined()),
-          Some(element) if element.spread.is_none() => {
-            values.push(EvaluateResultValue::Expr(*element.expr.clone()))
-          },
-          _ => {
-            return Err(failure(
-              "Unsupported unevaluated array spread during coercion.",
-              span,
-            ));
+          ArrayExpressionElement::Elision(_) => values.push(super::js_undefined(allocator)),
+          element => match element.as_expression() {
+            // An element of a value the evaluator holds is an arena node owned by no tree.
+            Some(element) => values.push(EvaluateResultValue::Expr(element)),
+            None => {
+              return Err(failure(
+                "Unsupported unevaluated array spread during coercion.",
+                span,
+              ));
+            },
           },
         }
       }
-      return append(values);
+      return append(values, state, span);
     },
-    EvaluateResultValue::Vec(values) => return append(values.clone()),
-    EvaluateResultValue::SharedArray(values) => return append(values.iter().cloned().collect()),
+    EvaluateResultValue::Vec(values) => return append(values.clone(), state, span),
+    EvaluateResultValue::SharedArray(values) => {
+      return append(values.iter().cloned().collect(), state, span);
+    },
     EvaluateResultValue::NativeArray(values) => {
-      return append(
-        values
-          .iter()
-          .cloned()
-          .map(|value| {
-            super::native_call::native_result(value)
-              .ok_or_else(|| failure("Unsupported array string conversion.", span))
-          })
-          .collect::<Result<Vec<_>, _>>()?,
-      );
+      let values = values
+        .iter()
+        .cloned()
+        .map(|value| {
+          super::native_call::native_result(value, state)
+            .ok_or_else(|| failure("Unsupported array string conversion.", span))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+      return append(values, state, span);
     },
     _ => {},
   }
@@ -199,21 +187,21 @@ pub(super) fn string_units(
     primitive(value, PrimitiveHint::String, state, span)?
   };
   match value {
-    EvaluateResultValue::Expr(Expr::Lit(Lit::Str(value))) => Ok(stylex_js::native::wtf_units(
-      value.value.code_points().map(|point| point.to_u32()),
-    )),
-    EvaluateResultValue::Expr(Expr::Lit(Lit::Num(value))) => Ok(
+    EvaluateResultValue::Expr(Expr::StringLiteral(value)) => {
+      Ok(value.value.encode_utf16().collect())
+    },
+    EvaluateResultValue::Expr(Expr::NumericLiteral(value)) => Ok(
       stylex_js::native::number_string(value.value)
         .encode_utf16()
         .collect(),
     ),
-    EvaluateResultValue::Expr(Expr::Lit(Lit::Bool(value))) => Ok(
+    EvaluateResultValue::Expr(Expr::BooleanLiteral(value)) => Ok(
       if value.value { "true" } else { "false" }
         .encode_utf16()
         .collect(),
     ),
-    EvaluateResultValue::Expr(Expr::Lit(Lit::Null(_))) => Ok("null".encode_utf16().collect()),
-    EvaluateResultValue::Expr(Expr::Ident(id)) => match id.sym.as_ref() {
+    EvaluateResultValue::Expr(Expr::NullLiteral(_)) => Ok("null".encode_utf16().collect()),
+    EvaluateResultValue::Expr(Expr::Identifier(id)) => match id.name.as_str() {
       "undefined" => Ok("undefined".encode_utf16().collect()),
       "NaN" => Ok("NaN".encode_utf16().collect()),
       "Infinity" => Ok("Infinity".encode_utf16().collect()),
@@ -242,4 +230,33 @@ pub(super) fn string_units(
       span,
     )),
   }
+}
+/// The `,`-joined string units of `values`, as `Array.prototype.join` writes them.
+fn append<'a>(
+  values: Vec<EvaluateResultValue<'a>>,
+  state: &mut StateManager<'a>,
+  span: Span,
+) -> Result<Vec<u16>, EvaluationFailure> {
+  let mut output = vec![];
+  for (index, value) in values.into_iter().enumerate() {
+    if index > 0 {
+      output.push(44);
+    }
+    if !evaluate_result_is_nullish(&value) {
+      output.extend(string_units(&value, state, span)?);
+    }
+    let limit = stylex_js::native::character_limit();
+    if output.len() > limit {
+      let _: Option<()> = stylex_js::native::refuse_quota(
+        stylex_js::native::QuotaKind::Characters,
+        limit,
+        output.len(),
+      );
+      return Err(failure(
+        "Static evaluation exceeded its resource limit.",
+        span,
+      ));
+    }
+  }
+  Ok(output)
 }

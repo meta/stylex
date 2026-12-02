@@ -3,44 +3,42 @@ use super::super::*;
 use super::global_conversion::Conversion;
 use stylex_macros::deopt_unsupported;
 use stylex_state::types::EvaluationCallback;
-use swc_core::ecma::ast::{CallExpr, MemberExpr, MemberProp};
 
-pub(in super::super) fn evaluate(
-  call: &CallExpr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<EvaluateResultValue> {
-  stylex_js::native::with_callsite(call.span.lo.0, || {
-    evaluate_inner(call, state, traversal_state, fns)
+pub(in super::super) fn evaluate<'a>(
+  call: &CallExpr<'a>,
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  stylex_js::native::with_callsite(call.span.start, || {
+    evaluate_inner(call, path, state, traversal_state, fns)
   })
 }
-fn evaluate_inner(
-  call: &CallExpr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<EvaluateResultValue> {
+fn evaluate_inner<'a>(
+  call: &CallExpr<'a>,
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  let allocator = state.allocator;
+  let b = state.builder();
   // JSON is not in Babel's static-callee inventory. An unbound global JSON
   // member call therefore reaches its CallExpression refusal, not evaluation
   // of an invented JSON binding (evaluate-path.js:51-52,1201). Real bindings
   // and registered overlays still take the ordinary receiver/argument path.
-  if let Callee::Expr(callee) = &call.callee
-    && let Expr::Member(member) = normalize_expr(callee)
-    && let Expr::Ident(object) = normalize_expr(&member.obj)
-    && object.sym == "JSON"
-    && !traversal_state.declares_binding(object)
+  if let Some(member) = as_plain_member(normalize_expr(&call.callee))
+    && let Expr::Identifier(object) = normalize_expr(member.object())
+    && object.name == "JSON"
+    && !traversal_state.declares_binding(&**object)
     && !fns.bindings.contains_key(&object.to_id())
-    && !fns.identifiers.contains_key(&object.sym)
+    && !fns.identifiers.contains_key(object.name.as_str())
     && !fns
       .member_expressions
-      .contains_key(&ImportSources::Regular(object.sym.to_string()))
+      .contains_key(&ImportSources::Regular(object.name.to_string()))
   {
-    return deopt(
-      &Expr::Call(call.clone()),
-      state,
-      &unsupported_expression("CallExpression"),
-    );
+    return deopt(path, state, &unsupported_expression("CallExpression"));
   }
 
   // A method call whose every leaf resolves to a value the bridge can carry is
@@ -57,14 +55,14 @@ fn evaluate_inner(
   match super::super::engine_fold::try_fold(call, state, traversal_state, fns) {
     Some(Ok(value)) => return Some(value),
     Some(Err(reason)) => {
-      if matches!(&call.callee, Callee::Expr(callee) if normalize_expr(callee).is_member())
-        && matches!(&state.deopt_path, Some(Expr::Seq(seq)) if seq.span.is_dummy() && seq.exprs.is_empty())
+      if as_plain_member(normalize_expr(&call.callee)).is_some()
+        && is_unlocated_hole_fault(state.deopt_path)
       {
-        state.deopt_path = Some(Expr::Call(call.clone()));
+        state.deopt_path = Some(alloc_keep(path, allocator));
         state.deopt_reason = Some(unsupported_expression("CallExpression"));
         return None;
       }
-      return deopt(&Expr::Call(call.clone()), state, &reason);
+      return deopt(path, state, &reason);
     },
     None => {},
   }
@@ -72,26 +70,27 @@ fn evaluate_inner(
   if !state.confident {
     return None;
   }
-  let path = Expr::Call(call.clone());
-  let path = &path;
 
   // A conversion the engine handed back, because what it was applied to is one
   // of this compiler's own values rather than a JavaScript one.
-  if let Callee::Expr(callee) = &call.callee
-    && let Some(global) = engine_fold::unshadowed_applied_global(callee, traversal_state)
+  if let Some(global) = engine_fold::unshadowed_applied_global(&call.callee, traversal_state)
     && let Some(conversion) = Conversion::named(global)
   {
     return conversion.evaluate(call, path, state, traversal_state, fns);
   }
 
-  if let Callee::Expr(callee) = &call.callee {
-    let callee = normalize_expr(callee);
+  // SWC kept `super(..)` out of the callee expression; it reached none of the arms below.
+  if !matches!(call.callee, Expr::Super(_)) {
+    let callee = normalize_expr(&call.callee);
     // Function/class expressions are callable in JavaScript but their invocation
     // is unsupported by this model; label the call, without inventing semantics.
-    if matches!(callee, Expr::Fn(_) | Expr::Class(_)) {
+    if matches!(
+      callee,
+      Expr::FunctionExpression(_) | Expr::ClassExpression(_)
+    ) {
       return deopt(path, state, &unsupported_expression("CallExpression"));
     }
-    if !matches!(callee, Expr::Ident(_) | Expr::Member(_)) {
+    if !matches!(callee, Expr::Identifier(_)) && as_plain_member(callee).is_none() {
       let value = evaluate_cached(callee, state, traversal_state, fns)?;
       let args = evaluate_func_call_args(call, state, traversal_state, fns)?;
       return match value {
@@ -117,24 +116,24 @@ fn evaluate_inner(
       };
     }
   }
-  let mut func: Option<Box<FunctionConfig>> = None;
+  let mut func: Option<Box<FunctionConfig<'a>>> = None;
 
-  if let Callee::Expr(callee_expr) = &call.callee {
+  if !matches!(call.callee, Expr::Super(_)) {
     // A parenthesis is not a different callee, so both arms below read through
     // it: `(pick)()` and `(palette.pick)()` name what the bare spellings name.
     // The receiver inside keeps its own parentheses, because the engine fold
     // prints the source back and `{ a: 1 }.valueOf()` is not an expression.
-    let callee_expr = normalize_expr(callee_expr);
+    let callee_expr = normalize_expr(&call.callee);
 
     // A bare name reaching here is one the module bound — an unbound global is a
     // native function and was folded above, whether it could be applied or not.
     // So this is the author's own function and is called as one.
-    if let Expr::Ident(ident) = callee_expr {
+    if let Expr::Identifier(ident) = callee_expr {
       let entry = state
         .functions
         .bindings
         .get(&ident.to_id())
-        .or_else(|| state.functions.identifiers.get(&ident.to_id().0))
+        .or_else(|| state.functions.identifiers.get(ident.name.as_str()))
         .map(|entry| applied_entry(entry.as_ref()));
 
       if let Some(entry) = entry {
@@ -180,7 +179,7 @@ fn evaluate_inner(
       }
     }
 
-    if let Expr::Member(member) = callee_expr {
+    if let Some(member) = as_plain_member(callee_expr) {
       match member_callee(member, call, path, state, traversal_state, fns)? {
         MemberCallee::Function(config) => func = Some(config),
         MemberCallee::Value(value) => return Some(value),
@@ -191,16 +190,24 @@ fn evaluate_inner(
 
   if let Some(func) = func {
     if func.takes_path {
-      let args = call.args.iter().map(|arg| &*arg.expr).collect::<Vec<_>>();
+      // SWC handed a spread argument's operand on as the argument.
+      let args = call
+        .arguments
+        .iter()
+        .filter_map(|arg| match arg {
+          Argument::SpreadElement(spread) => Some(&spread.argument),
+          arg => arg.as_expression(),
+        })
+        .collect::<Vec<_>>();
 
       match func.fn_ptr {
         FunctionType::ArrayArgs(func) => {
           let func_result = (func)(
-            args.iter().map(|arg| (*arg).clone()).collect(),
+            args.iter().map(|arg| clone_keep(*arg, allocator)).collect(),
             traversal_state,
             fns,
           );
-          return Some(EvaluateResultValue::Expr(func_result));
+          return Some(expr_value(allocator, func_result));
         },
         FunctionType::StylexExprFn(func) => {
           let Some(first_arg) = args.first() else {
@@ -212,9 +219,9 @@ fn evaluate_inner(
             );
           };
 
-          let func_result = (func)((**first_arg).clone(), traversal_state);
+          let func_result = (func)(clone_keep(*first_arg, allocator), traversal_state);
 
-          return Some(EvaluateResultValue::Expr(func_result));
+          return Some(expr_value(allocator, func_result));
         },
         // Every remaining function kind takes evaluated arguments rather
         // than raw paths, so reaching one here means the call cannot be
@@ -239,19 +246,23 @@ fn evaluate_inner(
           let mut fn_args = Vec::with_capacity(args.len());
 
           for arg in args {
-            match arg.as_expr().cloned() {
-              Some(expr) => fn_args.push(expr),
+            match arg.as_expr() {
+              Some(expr) => fn_args.push(clone_keep(expr, allocator)),
               None => deopt_unsupported!(deopt, path, state, ARGUMENT_NOT_EXPRESSION),
             }
           }
 
           let func_result = (func)(fn_args, traversal_state, fns);
 
-          return Some(EvaluateResultValue::Expr(func_result));
+          return Some(expr_value(allocator, func_result));
         },
         FunctionType::StylexExprFn(func) => {
           let args = evaluate_func_call_args(call, state, traversal_state, fns)?;
-          let Some(first_arg) = args.first().and_then(|arg| arg.as_expr().cloned()) else {
+          let Some(first_arg) = args
+            .first()
+            .and_then(|arg| arg.as_expr())
+            .map(|arg| clone_keep(arg, allocator))
+          else {
             deopt_unsupported!(
               deopt,
               path,
@@ -262,7 +273,7 @@ fn evaluate_inner(
 
           let func_result = (func)(first_arg, traversal_state);
 
-          return Some(EvaluateResultValue::Expr(func_result));
+          return Some(expr_value(allocator, func_result));
         },
         FunctionType::StylexWhenFn(func) => {
           let mut args = evaluate_func_call_args(call, state, traversal_state, fns)?.into_iter();
@@ -275,7 +286,7 @@ fn evaluate_inner(
             );
           };
           let func_result = (func)(pseudo, args.next(), traversal_state);
-          return Some(EvaluateResultValue::Expr(func_result));
+          return Some(expr_value(allocator, func_result));
         },
         FunctionType::StylexTypeFn(func) => {
           let args = evaluate_func_call_args(call, state, traversal_state, fns)?;
@@ -285,15 +296,19 @@ fn evaluate_inner(
           };
 
           match expr {
-            Expr::Object(obj) => {
+            Expr::ObjectExpression(obj) => {
               for key_value in written_key_values(obj) {
-                let Some(key) = key_value.key.as_ident().map(|ident| ident.sym.to_string()) else {
+                let Some(key) = prop_name(key_value)
+                  .as_ident()
+                  .map(|ident| ident.name.to_string())
+                else {
                   deopt_unsupported!(deopt, path, state, OBJECT_KEY_MUST_BE_IDENT);
                 };
 
-                let Some(value) = key_value.value.as_lit() else {
+                let value = &key_value.value;
+                if !value.is_literal() {
                   deopt_unsupported!(deopt, path, state, VALUE_MUST_BE_LITERAL);
-                };
+                }
 
                 let Some(text) = super::super::text_boundary::literal_text(value) else {
                   return deopt(path, state, EXPRESSION_IS_NOT_A_STRING);
@@ -301,7 +316,7 @@ fn evaluate_inner(
                 fn_args.insert(key, ValueWithDefault::String(text));
               }
             },
-            Expr::Lit(lit) => {
+            lit if lit.is_literal() => {
               let Some(text) = super::super::text_boundary::literal_text(lit) else {
                 return deopt(path, state, EXPRESSION_IS_NOT_A_STRING);
               };
@@ -311,7 +326,7 @@ fn evaluate_inner(
           }
 
           let func_result = (func)(ValueWithDefault::Map(fn_args));
-          return Some(EvaluateResultValue::Expr(func_result));
+          return Some(expr_value(allocator, func_result));
         },
         FunctionType::ValueMapper(mapper) => {
           let value = mapper();
@@ -331,7 +346,7 @@ fn evaluate_inner(
           };
         },
         FunctionType::Callback(arrow_fn) => {
-          let evaluation_result = evaluate_cached(&arrow_fn, state, traversal_state, fns);
+          let evaluation_result = evaluate_cached(arrow_fn, state, traversal_state, fns);
 
           let Some(EvaluateResultValue::Callback(cb)) = evaluation_result else {
             deopt_unsupported!(deopt, path, state, NON_CONSTANT);
@@ -351,23 +366,19 @@ fn evaluate_inner(
 
           for arg in &args {
             match arg.as_expr() {
-              Some(expr) => env_args.push(expr.clone()),
+              Some(expr) => env_args.push(clone_keep(expr, allocator)),
               None => deopt_unsupported!(deopt, path, state, ARGUMENT_NOT_EXPRESSION),
             }
           }
-          let result = env_fn.call(env_args);
-          return Some(EvaluateResultValue::Expr(result));
+          let result = env_fn.call(&b, env_args);
+          return Some(expr_value(allocator, result));
         },
         _ => deopt_unsupported!(deopt, path, state, NON_CONSTANT),
       }
     }
   }
 
-  deopt(
-    path,
-    state,
-    &unsupported_expression(get_expr_node_kind(path)),
-  )
+  deopt(path, state, &unsupported_expression(node_kind(path)))
 }
 
 /// The value an author's own arrow answers when it is applied to this call's
@@ -396,14 +407,14 @@ fn evaluate_inner(
 /// the argument -- a true sentence about the call, and not the most useful one
 /// available. Naming the parameter instead would mean carrying the arrow's own
 /// parameter list beside the closure, which no other position needs.
-fn apply_own_arrow(
-  cb: &EvaluationCallback,
-  call: &CallExpr,
-  _path: &Expr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<EvaluateResultValue> {
+fn apply_own_arrow<'a>(
+  cb: &EvaluationCallback<'a>,
+  call: &CallExpr<'a>,
+  _path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   let args = evaluate_func_call_args(call, state, traversal_state, fns)?;
   match cb(args, traversal_state) {
     Ok(value) => Some(value),
@@ -412,12 +423,12 @@ fn apply_own_arrow(
 }
 
 /// What a `receiver.method()` callee names.
-enum MemberCallee {
+enum MemberCallee<'a> {
   /// A function, applied below to whichever arguments its kind takes.
-  Function(Box<FunctionConfig>),
+  Function(Box<FunctionConfig<'a>>),
   /// The answer itself. One member read resolves to a value rather than to
   /// something callable: an `env` entry the options configured as a value.
-  Value(EvaluateResultValue),
+  Value(EvaluateResultValue<'a>),
   /// Nothing here names a function. The terminal refusal names the call.
   Unnamed,
 }
@@ -434,28 +445,30 @@ enum MemberCallee {
 /// the receiver's *value*, for a method on something the evaluator resolved. The
 /// second is skipped where the first named a function, which is what the early
 /// return says.
-fn member_callee(
-  member: &MemberExpr,
-  call: &CallExpr,
-  path: &Expr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<MemberCallee> {
+fn member_callee<'a>(
+  member: &MemberExpr<'a>,
+  call: &CallExpr<'a>,
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<MemberCallee<'a>> {
   if !state.confident {
     return None;
   }
-  let object = &member.obj;
+  let allocator = state.allocator;
+  let b = state.builder();
+  let object = member.object();
   // The receiver's *name* is read through its parentheses -- `(stylex).types`
   // names what `stylex.types` names. Only the name: the evaluation below is
   // handed the receiver as written, because the memo that answers it is keyed
   // by the subtree as written and a parenthesis is a node in this tree.
   let named_object = normalize_expr(object);
-  let property = &member.prop;
+  let property = &member_prop(member);
 
   // A member read this dispatch answers by name, at both levels: the receiver's
   // own name, and the property's.
-  if let Some(obj_ident) = named_object.as_ident() {
+  if let Expr::Identifier(obj_ident) = named_object {
     if let Some(prop_ident) = property.as_ident() {
       if is_mutating_object_method(property) {
         deopt_unsupported!(deopt, path, state, NON_CONSTANT);
@@ -464,7 +477,8 @@ fn member_callee(
       // The receiver's name is read once. `obj_ident` came out of
       // `named_object`, so asking the expression and then the name would be
       // the same question twice.
-      if is_a_valid_callee_name(&obj_ident.sym) && is_valid_callee_method(&obj_ident.sym, property)
+      if is_a_valid_callee_name(&obj_ident.name)
+        && is_valid_callee_method(&obj_ident.name, property)
       {
         return global_static_callee(
           named_object,
@@ -477,14 +491,13 @@ fn member_callee(
         );
       }
 
-      let obj_name = obj_ident.sym.to_string();
-      let prop_id = prop_ident.sym.to_id();
+      let obj_name = obj_ident.name.to_string();
 
       let entry = state
         .functions
         .member_expressions
         .get(&ImportSources::Regular(obj_name))
-        .and_then(|entries| entries.get(&prop_id.0))
+        .and_then(|entries| entries.get(prop_ident.name.as_str()))
         .map(|entry| applied_entry(entry.as_ref()));
 
       if let Some(entry) = entry {
@@ -496,7 +509,7 @@ fn member_callee(
     }
 
     if let Some(prop_id) = is_id_prop(property) {
-      let obj_name = obj_ident.sym.to_string();
+      let obj_name = obj_ident.name.to_string();
 
       if let Some(member_expr) = state
         .functions
@@ -548,7 +561,7 @@ fn member_callee(
   }
 
   if let Some(prop_ident) = property.as_ident() {
-    let prop_name = prop_ident.sym.to_string();
+    let prop_name = prop_ident.name.to_string();
 
     let Some(value) = parsed_obj.value else {
       deopt_unsupported!(
@@ -591,7 +604,10 @@ fn member_callee(
       &value,
       EvaluateResultValue::Vec(_)
         | EvaluateResultValue::Expr(
-          Expr::Array(_) | Expr::Lit(Lit::Str(_) | Lit::Num(_) | Lit::Bool(_))
+          Expr::ArrayExpression(_)
+            | Expr::StringLiteral(_)
+            | Expr::NumericLiteral(_)
+            | Expr::BooleanLiteral(_)
         )
     ) {
       // Evaluated for the refusal it may record, and its values are dropped: a
@@ -605,7 +621,7 @@ fn member_callee(
 
     return match value {
       EvaluateResultValue::Expr(expr) => match expr {
-        Expr::Object(object) => {
+        Expr::ObjectExpression(object) => {
           // The name comes from a dot, so it is always an identifier, and a
           // quoted key can never equal it however the key is read. Reading the
           // key as an identifier is therefore the cheap way to get a comparable
@@ -613,19 +629,19 @@ fn member_callee(
           // quoted key that could not match anyway.
           //
           // Scanned in place, and only the property found is copied.
-          let key_value = written_key_values(&object).find(|key_value| {
-            key_value
-              .key
+          let key_value = written_key_values(object).find(|key_value| {
+            stylex_ast::ast::views::prop_name(key_value)
               .as_ident()
-              .is_some_and(|key_ident| key_ident.sym == prop_name)
+              .is_some_and(|key_ident| key_ident.name.as_str() == prop_name)
           });
 
           let Some(key_value) = key_value else {
             deopt_unsupported!(deopt, path, state, PROPERTY_NOT_FOUND);
           };
 
+          // A property of a value the evaluator holds is an arena node owned by no tree.
           Some(MemberCallee::Function(Box::new(FunctionConfig {
-            fn_ptr: FunctionType::Callback(key_value.value.clone()),
+            fn_ptr: FunctionType::Callback(&key_value.value),
             takes_path: false,
           })))
         },
@@ -640,7 +656,7 @@ fn member_callee(
           deopt,
           path,
           state,
-          &unsupported_expression(get_expr_node_kind(&expr))
+          &unsupported_expression(get_expr_node_kind(expr))
         ),
       },
       EvaluateResultValue::FunctionConfig(fc) => match fc.fn_ptr {
@@ -701,7 +717,7 @@ fn member_callee(
             .host_environment()
             .and_then(|e| e.env.as_ref())
             .map(|r| stylex_structures::stylex_env::HostValue::Ref(r.clone()));
-          let value = super::super::host_dispatch::host_result(value.clone(), receiver);
+          let value = super::super::host_dispatch::host_result(allocator, value.clone(), receiver);
           let EvaluateResultValue::Host(function) = value else {
             return Some(MemberCallee::Value(value));
           };
@@ -720,7 +736,7 @@ fn member_callee(
             takes_path: false,
           }))),
           None => Some(MemberCallee::Value(resolve_env_entry_to_result(
-            env_val, &env_map,
+            &b, env_val, &env_map,
           ))),
         }
       },
@@ -767,15 +783,15 @@ fn member_callee(
 /// not a surface of names this compiler picked — `Object.getOwnPropertyNames`,
 /// `Object.fromEntries` and the whole of `Math` fold in the engine — and nothing
 /// but a receiver the language never sees comes this far.
-fn global_static_callee(
-  object: &Expr,
-  property: &MemberProp,
-  call: &CallExpr,
-  path: &Expr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<MemberCallee> {
+fn global_static_callee<'a>(
+  object: &Expr<'a>,
+  property: &MemberProp<'_, 'a>,
+  call: &CallExpr<'a>,
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<MemberCallee<'a>> {
   let callee_name = get_callee_name(object);
   let method_name = get_method_name(property);
 
@@ -802,23 +818,23 @@ fn global_static_callee(
   // So the fall-through names no callee, and the terminal refusal names the
   // call.
   call
-    .args
+    .arguments
     .first()
-    .filter(|arg| arg.spread.is_none())
+    .and_then(Argument::as_expression)
     .map_or(Some(MemberCallee::Unnamed), |arg| {
       own_keys_callee(question, arg, path, state, traversal_state, fns)
     })
 }
 
 /// The own keys of one argument, as the question asked of it.
-fn own_keys_callee(
+fn own_keys_callee<'a>(
   question: OwnKeysQuestion,
-  arg: &ExprOrSpread,
-  path: &Expr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<MemberCallee> {
+  arg: &Expr<'a>,
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<MemberCallee<'a>> {
   // An argument with no value is not a receiver, in either of the two ways it
   // can have none. One refused, and its own sentence is the better one: it says
   // which element the author has to look at, where a list answered here would
@@ -828,19 +844,19 @@ fn own_keys_callee(
   //
   // Either way a list must not be answered. The empty one used to be, and it
   // wrote a declaration the source does not describe.
-  let value =
-    evaluate_cached(&arg.expr, state, traversal_state, fns).filter(|_| state.confident)?;
+  let value = evaluate_cached(arg, state, traversal_state, fns).filter(|_| state.confident)?;
 
-  match normalize_object_method_receiver(value).own_keys(question) {
-    Ok(list) => Some(MemberCallee::Value(EvaluateResultValue::Expr(list))),
+  let b = state.builder();
+  match normalize_object_method_receiver(&b, value).own_keys(&b, question) {
+    Ok(list) => Some(MemberCallee::Value(expr_value(state.allocator, list))),
     Err(reason) => deopt_unsupported!(deopt, path, state, reason),
   }
 }
 
 /// What one of the injected maps holds under a name.
-enum MapEntry {
+enum MapEntry<'a> {
   /// A function, which is the one entry shape a call can apply.
-  Function(Box<FunctionConfig>),
+  Function(Box<FunctionConfig<'a>>),
   /// One of the three object shapes — a map of entries, an ordered map of them,
   /// or the `env` option's own object. Each is reached through a member read
   /// rather than called, so a call on one is a call on something that is not a
@@ -856,7 +872,7 @@ enum MapEntry {
 ///
 /// Answered as a value rather than refused here, because the lookup borrows the
 /// map out of the state a refusal needs to write to.
-fn applied_entry(entry: &FunctionConfigType) -> MapEntry {
+fn applied_entry<'a>(entry: &FunctionConfigType<'a>) -> MapEntry<'a> {
   match entry {
     FunctionConfigType::Regular(config) => MapEntry::Function(Box::new(config.clone())),
     FunctionConfigType::Map(_)

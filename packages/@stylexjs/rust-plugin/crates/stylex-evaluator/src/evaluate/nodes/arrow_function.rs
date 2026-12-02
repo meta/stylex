@@ -1,43 +1,51 @@
 use super::super::*;
+use stylex_oxc_ast::ast::{ArrowFunctionExpression as ArrowExpr, BindingPattern};
 use stylex_state::types::{EvaluatedFunction, EvaluationFailure};
-use swc_core::{
-  common::Spanned,
-  ecma::ast::{ArrowExpr, Id},
-};
-pub(in super::super) fn evaluate(
-  arrow: &ArrowExpr,
-  state: &mut EvaluationState,
-) -> Option<EvaluateResultValue> {
-  if arrow.is_async {
+
+/// The parameters of `arrow` when each is a plain name with no default value, as SWC's
+/// `Pat::Ident` was, and there is no rest parameter.
+fn plain_params<'a>(arrow: &ArrowExpr<'a>) -> Option<Vec<Id<'a>>> {
+  if arrow.params.rest.is_some() {
+    return None;
+  }
+  arrow
+    .params
+    .items
+    .iter()
+    .map(|p| match (&p.pattern, &p.initializer) {
+      (BindingPattern::BindingIdentifier(id), None) => Some(id.to_id()),
+      _ => None,
+    })
+    .collect()
+}
+
+pub(in super::super) fn evaluate<'a>(
+  arrow: &ArrowExpr<'a>,
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  if arrow.r#async {
     return deopt(
-      &Expr::Arrow(arrow.clone()),
+      path,
       state,
       &unsupported_expression("ArrowFunctionExpression"),
     );
   }
-  let ArrowFunctionBody::Expr(_) = arrow.body.as_ref() else {
-    return None;
-  };
-  let params = arrow
-    .params
-    .iter()
-    .map(|p| match p {
-      Pat::Ident(id) => Some(id.to_id()),
-      _ => None,
-    })
-    .collect::<Option<Vec<_>>>()?;
-  let original = Rc::new(arrow.clone());
-  let invoked = original.clone();
+  arrow.get_expression()?;
+  let params = plain_params(arrow)?;
+  // The arrow the callback keeps is an arena clone owned by no tree.
+  let original: &'a ArrowExpr<'a> = alloc_keep(arrow, state.allocator);
+  let invoked = original;
   let captured = state.functions.clone();
   let invoke_with_overlays = Rc::new(
-    move |args: Vec<EvaluateResultValue>,
-          traversal: &mut StateManager,
-          overlays: &rustc_hash::FxHashMap<Id, EvaluateResultValue>| {
+    move |args: Vec<EvaluateResultValue<'a>>,
+          traversal: &mut StateManager<'a>,
+          overlays: &rustc_hash::FxHashMap<Id<'a>, EvaluateResultValue<'a>>| {
       let mut functions = (*captured).clone();
       for (id, value) in overlays {
         let value = value.clone();
         functions.bindings.insert(
-          id.clone(),
+          *id,
           Box::new(FunctionConfigType::Regular(FunctionConfig {
             fn_ptr: FunctionType::ValueMapper(Rc::new(move || value.clone())),
             takes_path: false,
@@ -45,16 +53,19 @@ pub(in super::super) fn evaluate(
         );
       }
       for (index, id) in params.iter().enumerate() {
-        let value = args.get(index).cloned().unwrap_or_else(js_undefined);
+        let value = args
+          .get(index)
+          .cloned()
+          .unwrap_or_else(|| js_undefined(traversal.allocator()));
         functions.bindings.insert(
-          id.clone(),
+          *id,
           Box::new(FunctionConfigType::Regular(FunctionConfig {
             fn_ptr: FunctionType::ValueMapper(Rc::new(move || value.clone())),
             takes_path: false,
           })),
         );
       }
-      let ArrowFunctionBody::Expr(body) = invoked.body.as_ref() else {
+      let Some(body) = invoked.get_expression() else {
         return Err(EvaluationFailure {
           message: unsupported_expression("ArrowFunctionExpression"),
           span: invoked.span,
@@ -70,7 +81,7 @@ pub(in super::super) fn evaluate(
           message: result
             .reason
             .unwrap_or_else(|| unsupported_expression("ArrowFunctionExpression")),
-          span: result.deopt.as_ref().map_or(body.span(), Spanned::span),
+          span: result.deopt.map_or(body.span(), GetSpan::span),
           // Resource refusal is terminal evaluator control flow, not an author's evaluated-arrow exception.
           plain: !stylex_js::native::budget_exhausted()
             && stylex_js::native::model_refusal_epoch() == model_before,
@@ -80,7 +91,7 @@ pub(in super::super) fn evaluate(
   );
   let delegated = invoke_with_overlays.clone();
   let invoke = Rc::new(
-    move |args: Vec<EvaluateResultValue>, state: &mut StateManager| {
+    move |args: Vec<EvaluateResultValue<'a>>, state: &mut StateManager<'a>| {
       delegated(args, state, &rustc_hash::FxHashMap::default())
     },
   );

@@ -6,7 +6,6 @@ use stylex_ast::ast::convertors::{
   atom_utf16_length, convert_member_prop_to_string, normalize_expr,
 };
 use stylex_state::evaluate_result_value::string_key_of_expr;
-use swc_core::ecma::ast::MemberExpr;
 
 /// The one property a string or an array answers by counting.
 const LENGTH: &str = "length";
@@ -56,10 +55,10 @@ enum ArrayLikeLookup {
 ///
 /// The evaluator's own list is read through the array it writes, which is the
 /// form the language joins its elements into.
-fn property_name(property: &EvaluateResultValue) -> Option<String> {
-  property
-    .as_string_key()
-    .or_else(|| evaluate_result_as_expr(property).and_then(|expr| coercions::to_js_string(&expr)))
+fn property_name<'a>(b: &AstBuilder<'a>, property: &EvaluateResultValue<'a>) -> Option<String> {
+  property.as_string_key().or_else(|| {
+    evaluate_result_as_expr(b, property).and_then(|expr| coercions::to_js_string(&expr))
+  })
 }
 
 /// The same name, written at most once per member read.
@@ -69,11 +68,14 @@ fn property_name(property: &EvaluateResultValue) -> Option<String> {
 /// answers from its own keys, and a theme member derives its own. So the name
 /// is held in a cell the first asking fills, and a read nobody asks is a read
 /// that allocates nothing.
-fn spelled_name<'a>(
-  spelled: &'a OnceCell<Option<String>>,
-  property: &EvaluateResultValue,
-) -> Option<&'a str> {
-  spelled.get_or_init(|| property_name(property)).as_deref()
+fn spelled_name<'s, 'a>(
+  b: &AstBuilder<'a>,
+  spelled: &'s OnceCell<Option<String>>,
+  property: &EvaluateResultValue<'a>,
+) -> Option<&'s str> {
+  spelled
+    .get_or_init(|| property_name(b, property))
+    .as_deref()
 }
 
 /// Reads what a member lookup is asking for, from the name the evaluated
@@ -138,13 +140,14 @@ fn index_slot(key: &str) -> Option<usize> {
 /// [evaluator-written arrays](../../../CONTEXT.md#evaluator-written-array); the
 /// slot reader stops trusting that rather than resting on it, because the answer
 /// a hole or a spread would be read as is a value and not a refusal.
-fn index_answer<T>(
+fn index_answer<'a, T>(
+  allocator: &'a Allocator,
   element: Option<&T>,
-  read: impl FnOnce(&T) -> EvaluateResultValue,
-) -> EvaluateResultValue {
+  read: impl FnOnce(&T) -> EvaluateResultValue<'a>,
+) -> EvaluateResultValue<'a> {
   match element {
     Some(element) => read(element),
-    None => js_undefined(),
+    None => js_undefined(allocator),
   }
 }
 
@@ -154,14 +157,18 @@ fn index_answer<T>(
 /// an author wrote, which is why it is not the general object reader above: no
 /// spread, getter, setter or computed key can appear in it, so there is no
 /// shape here that has to refuse.
-fn fold_entry_value(object: &ObjectLit, key: &str) -> Option<Expr> {
+fn fold_entry_value<'a>(
+  allocator: &'a Allocator,
+  object: &ObjectLit<'a>,
+  key: &str,
+) -> Option<Expr<'a>> {
   // Read through the one walk of an evaluator-written object, which passes
   // over whatever is not a key-value pair. This object holds nothing else, so
   // what the walk skips is a shape that cannot arrive rather than one this read
   // decides about.
   written_key_values(object)
     .find(|key_value| key_value_name(key_value) == key)
-    .map(|key_value| *key_value.value.clone())
+    .map(|key_value| clone_keep(&key_value.value, allocator))
 }
 
 /// A member read off a value whose only form is the object a fold stands for.
@@ -173,22 +180,26 @@ fn fold_entry_value(object: &ObjectLit, key: &str) -> Option<Expr> {
 /// evaluator holds the entry as a configuration with no expression form, and
 /// used to report that it could not name the property, which is a sentence
 /// about this compiler rather than about what was written.
-fn read_fold_member(
-  value: &EvaluateResultValue,
-  property: &EvaluateResultValue,
-  path: &Expr,
-  state: &mut EvaluationState,
-) -> Option<EvaluateResultValue> {
+fn read_fold_member<'a>(
+  value: &EvaluateResultValue<'a>,
+  property: &EvaluateResultValue<'a>,
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  let allocator = state.allocator;
   // Asked together because both answer the same sentence, and only one of the
   // two can fail: every caller hands over a fold, which always has an object
   // form. What is really being tested is the key.
-  let (Some(object), Some(key)) = (function_fold_to_object(value), property.as_string_key()) else {
+  let (Some(object), Some(key)) = (
+    function_fold_to_object(&state.builder(), value),
+    property.as_string_key(),
+  ) else {
     deopt_unsupported!(deopt, path, state, UNEXPECTED_MEMBER_LOOKUP);
   };
 
-  Some(match fold_entry_value(&object, &key) {
-    Some(expr) => EvaluateResultValue::Expr(expr),
-    None => js_undefined(),
+  Some(match fold_entry_value(allocator, &object, &key) {
+    Some(expr) => expr_value(allocator, expr),
+    None => js_undefined(allocator),
   })
 }
 
@@ -199,16 +210,19 @@ fn read_fold_member(
 /// because a group that named one variable through one of them and another
 /// through the other would put two custom properties in the stylesheet, one of
 /// which nothing defines.
-fn read_theme_member(
+fn read_theme_member<'a>(
   theme_ref: &mut ThemeRef,
   key: &str,
-  path: &Expr,
-  state: &mut EvaluationState,
-) -> Option<EvaluateResultValue> {
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   let receiver = EvaluateResultValue::ThemeRef(theme_ref.clone());
   let value = theme_ref.get(key);
   if matches!(&value, stylex_enums::theme_ref::ThemeRefResult::Proxy) {
-    return Some(EvaluateResultValue::Expr(create_bool_expr(true)));
+    return Some(expr_value(
+      state.allocator,
+      create_bool_expr(&state.builder(), true),
+    ));
   }
 
   let Some(css_var) = value.as_css_var() else {
@@ -216,13 +230,19 @@ fn read_theme_member(
   };
 
   super::super::member_observer::notify(&receiver, key);
-  Some(EvaluateResultValue::Expr(create_string_expr(css_var)))
+  Some(expr_value(
+    state.allocator,
+    create_string_expr(&state.builder(), css_var),
+  ))
 }
 
 /// A spread expands to an evaluated element count; otherwise use written slots.
 /// Source-literal holes refuse before this helper can be reached.
-fn written_slot_count(elems: &[Option<ExprOrSpread>]) -> Option<usize> {
-  match elems.iter().flatten().any(|elem| elem.spread.is_some()) {
+fn written_slot_count(elems: &[ArrayExpressionElement<'_>]) -> Option<usize> {
+  match elems
+    .iter()
+    .any(|elem| matches!(elem, ArrayExpressionElement::SpreadElement(_)))
+  {
     true => None,
     false => Some(elems.len()),
   }
@@ -242,12 +262,12 @@ fn written_slot_count(elems: &[Option<ExprOrSpread>]) -> Option<usize> {
 /// The receiver is unwrapped before it is asked, because a parenthesis is not a
 /// different receiver: `([1, 2]).length` reaches the evaluated count otherwise,
 /// which is the same number here and need not stay so.
-fn written_slot_count_of(obj: &Expr, items: &[EvaluateResultValue]) -> usize {
-  match normalize_expr(obj).as_array() {
+fn written_slot_count_of(obj: &Expr<'_>, items: &[EvaluateResultValue<'_>]) -> usize {
+  match normalize_expr(obj) {
     // Source literals without spreads use their written element count. A
     // resolved spread uses the evaluated count; source holes never reach here.
-    Some(ArrayLit { elems, .. }) => written_slot_count(elems).unwrap_or(items.len()),
-    None => items.len(),
+    Expr::ArrayExpression(array) => written_slot_count(&array.elements).unwrap_or(items.len()),
+    _ => items.len(),
   }
 }
 
@@ -263,10 +283,10 @@ fn written_slot_count_of(obj: &Expr, items: &[EvaluateResultValue]) -> usize {
 /// A name the map binds as a value wins, as it does everywhere else: a dynamic
 /// style's parameter named `stylex` is the parameter, and reading the import
 /// through it would fold a value the language says is the argument's.
-fn namespace_entries<'a>(
-  receiver: &Ident,
-  fns: &'a FunctionMap,
-) -> Option<&'a FxHashMap<Atom, Box<FunctionConfigType>>> {
+fn namespace_entries<'f, 'a>(
+  receiver: &Ident<'a>,
+  fns: &'f FunctionMap<'a>,
+) -> Option<&'f FxHashMap<Atom, Box<FunctionConfigType<'a>>>> {
   // Walked rather than looked up, because the key is an owned `ImportSources`
   // and building one to ask the question would allocate on every member read.
   // A module names one or two StyleX imports, so the walk is shorter than the
@@ -280,11 +300,11 @@ fn namespace_entries<'a>(
     .member_expressions
     .iter()
     .find_map(|(source, entries)| {
-      matches!(source, ImportSources::Regular(name) if name.as_str() == receiver.sym.as_str())
+      matches!(source, ImportSources::Regular(name) if name.as_str() == receiver.name.as_str())
         .then(|| entries.as_ref())
     })?;
 
-  if fns.identifiers.contains_key(&receiver.sym) {
+  if fns.identifiers.contains_key(receiver.name.as_str()) {
     return None;
   }
 
@@ -301,20 +321,21 @@ fn namespace_entries<'a>(
 /// Only an environment entry is answered here. Every other entry a namespace
 /// carries stands for a helper, and what a helper read off a namespace folds to
 /// is the arms below's question -- answering it here would change it.
-fn namespace_env_object(
-  member: &MemberExpr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<EvaluateResultValue> {
-  let receiver = normalize_expr(&member.obj).as_ident()?;
+fn namespace_env_object<'a>(
+  member: &MemberExpr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  let Expr::Identifier(receiver) = normalize_expr(member.object()) else {
+    return None;
+  };
   let entries = namespace_entries(receiver, fns)?;
 
-  let key = match &member.prop {
-    // Taken as the interned name it already is. This is the spelling nearly
-    // every read uses, and the round trip through `String` would be paid on
-    // every member expression the evaluator folds.
-    MemberProp::Ident(ident) => ident.sym.clone(),
+  let key = match member_prop(member) {
+    // Taken as the name it already is. This is the spelling nearly
+    // every read uses.
+    MemberProp::Ident(ident) => Atom::from(ident.name.as_str()),
     // A computed key names what it holds, so `stylex[key]` resolves the entry
     // `stylex.env` resolves where `key` holds `"env"`. Read only once the
     // receiver is known to name a namespace, so nothing else pays for it.
@@ -323,7 +344,8 @@ fn namespace_env_object(
     // with nothing. That is the reason it is read here and not earlier: the
     // walk below is handed a state that already says why, and reports the key
     // rather than the member expression around it.
-    MemberProp::Computed(ComputedPropName { expr, .. }) => Atom::from(property_name(
+    MemberProp::Computed(expr) => Atom::from(property_name(
+      &state.builder(),
       &evaluate_cached(expr, state, traversal_state, fns)?,
     )?),
     MemberProp::PrivateName(_) => return None,
@@ -335,28 +357,30 @@ fn namespace_env_object(
   }
 }
 
-pub(in super::super) fn evaluate(
-  member: &MemberExpr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<EvaluateResultValue> {
+pub(in super::super) fn evaluate<'a>(
+  member: &MemberExpr<'a>,
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  let allocator = state.allocator;
+  let b = state.builder();
   if let Some(result) = super::super::host_chain::evaluate(member, state, traversal_state, fns) {
     return match result {
       Ok(value) => Some(value),
-      Err(error) => deopt(&Expr::Member(member.clone()), state, &error.message),
+      Err(error) => deopt(path, state, &error.message),
     };
   }
-  let path = Expr::Member(member.clone());
-  let path = &path;
+  let member_prop = member_prop(member);
 
   // A read that walks off the value onto the language's function graph, refused
   // here as well as inside a fold: the rule is about the property alone, so a
   // read with no call around it is no safer than one with. Answered before the
   // receiver is evaluated, for the reason the fold's own walk answers it first —
   // the name decides it, and no receiver could make it safe.
-  if let Some(refusal) = refusal_for_a_property_read(&member.prop) {
-    return deopt(&property_frame(&member.prop, path), state, &refusal);
+  if let Some(refusal) = refusal_for_a_property_read(&member_prop) {
+    return deopt(&property_frame(&b, member_prop, path), state, &refusal);
   }
 
   let parent_is_call_expr = traversal_state.is_member_call_callee(member);
@@ -375,20 +399,21 @@ pub(in super::super) fn evaluate(
       return Some(env_object);
     }
 
-    if let Some(array) = normalize_expr(&member.obj).as_array()
-      && array.elems.iter().any(Option::is_none)
-      && let Some(Some(elem)) = array
-        .elems
+    if let Expr::ArrayExpression(array) = normalize_expr(member.object())
+      && array
+        .elements
         .iter()
-        .find(|elem| elem.as_ref().is_none_or(|elem| elem.spread.is_some()))
-      && let Some(spread) = elem.spread
+        .any(|elem| matches!(elem, ArrayExpressionElement::Elision(_)))
+      && let Some(ArrayExpressionElement::SpreadElement(spread)) =
+        array.elements.iter().find(|elem| {
+          matches!(
+            elem,
+            ArrayExpressionElement::Elision(_) | ArrayExpressionElement::SpreadElement(_)
+          )
+        })
     {
-      let span = swc_core::common::Span::new(spread.lo, elem.expr.span().hi);
-      return deopt(
-        &Expr::Invalid(swc_core::ecma::ast::Invalid { span }),
-        state,
-        SPREAD_ELEMENT,
-      );
+      // The spread element's span covers the dots and the operand, as SWC's did.
+      return deopt(&create_invalid_expr(&b, spread.span), state, SPREAD_ELEMENT);
     }
 
     // ThemeRef fast-path. Only run for member chains whose base is a plain
@@ -404,10 +429,10 @@ pub(in super::super) fn evaluate(
     // every call but `create`, so the read below answers it off the namespace's
     // entries instead.
     if let Some((base_path, parts)) = get_full_member_path(member)
-      && let Some(base_ident) = theme_ref_base(&base_path)
+      && let Some(base_ident) = theme_ref_base(base_path)
       && namespace_entries(base_ident, fns).is_none()
     {
-      let base_object = evaluate_cached(&base_path, state, traversal_state, fns);
+      let base_object = evaluate_cached(base_path, state, traversal_state, fns);
 
       if !state.confident {
         return None;
@@ -418,7 +443,7 @@ pub(in super::super) fn evaluate(
       }
     }
 
-    evaluate_cached(&member.obj, state, traversal_state, fns)
+    evaluate_cached(member.object(), state, traversal_state, fns)
   };
   match evaluated_value {
     Some(object) => {
@@ -437,11 +462,15 @@ pub(in super::super) fn evaluate(
       );
 
       let object = super::super::heap_values::promoted(&object, traversal_state).unwrap_or(object);
-      let prop_path = &member.prop;
+      let prop_path = member_prop;
 
       let property = match prop_path {
-        MemberProp::Ident(ident) => Some(EvaluateResultValue::Expr(Expr::from(ident.clone()))),
-        MemberProp::Computed(ComputedPropName { expr, .. }) => {
+        // An identifier with no context, as SWC's `Expr::from(IdentName)` built.
+        MemberProp::Ident(ident) => Some(expr_value(
+          allocator,
+          Expr::Identifier(arena_box(&b, Ident::new(ident.span, ident.name, &b))),
+        )),
+        MemberProp::Computed(expr) => {
           let result = evaluate_cached(expr, state, traversal_state, fns);
 
           if !state.confident {
@@ -495,36 +524,38 @@ pub(in super::super) fn evaluate(
 
       if matches!(prop_path, MemberProp::Computed(_))
         && let Some(refusal) =
-          spelled_name(&spelled, &property).and_then(refusal_for_a_property_name)
+          spelled_name(&b, &spelled, &property).and_then(refusal_for_a_property_name)
       {
-        return deopt(&property_frame(prop_path, path), state, &refusal);
+        return deopt(&property_frame(&b, prop_path, path), state, &refusal);
       }
 
-      if spelled_name(&spelled, &property)
+      if spelled_name(&b, &spelled, &property)
         .is_some_and(|key| super::super::builtin_value::value_read(&object, key))
       {
         return super::super::builtin_value::refuse(path, state);
       }
       match object {
-        EvaluateResultValue::Expr(expr) => match &expr {
+        EvaluateResultValue::Expr(expr) => match expr {
           // An evaluator-written array, which is what a fold hands back and
           // what a property read plucks out of an object. It carries no hole
           // and no spread — see the term in CONTEXT.md — so the slots are
           // counted and read straight off the list. The receiver an author
           // wrote is read through `written_slot_count` above, which answers for
           // both.
-          Expr::Array(ArrayLit { elems, .. }) => {
-            let slot = match classify_lookup(spelled_name(&spelled, &property)) {
+          Expr::ArrayExpression(array) => {
+            let elems = &array.elements;
+            let slot = match classify_lookup(spelled_name(&b, &spelled, &property)) {
               // The count of slots the language reports.
               ArrayLikeLookup::Length => {
-                return Some(EvaluateResultValue::Expr(create_number_expr(
-                  elems.len() as f64
-                )));
+                return Some(expr_value(
+                  allocator,
+                  create_number_expr(&b, elems.len() as f64),
+                ));
               },
               // A property an array does not carry is `undefined`, the answer
               // the language gives and the one the object arm below gives for
               // the matching case.
-              ArrayLikeLookup::Missing => return Some(js_undefined()),
+              ArrayLikeLookup::Missing => return Some(js_undefined(allocator)),
               ArrayLikeLookup::Unreadable => {
                 deopt_unsupported!(deopt, path, state, UNEXPECTED_MEMBER_LOOKUP);
               },
@@ -537,15 +568,18 @@ pub(in super::super) fn evaluate(
             // evaluator's own list answering alike. A spread stands for a
             // count the source does not state, so the slot it occupies is read
             // as holding no element rather than as holding the operand.
-            Some(index_answer(
-              elems
+            // An element of a value the evaluator holds is an arena node owned by no tree.
+            Some(
+              match elems
                 .get(slot)
-                .and_then(Option::as_ref)
-                .filter(|element| element.spread.is_none()),
-              |element| EvaluateResultValue::Expr(*element.expr.clone()),
-            ))
+                .and_then(ArrayExpressionElement::as_expression)
+              {
+                Some(element) => EvaluateResultValue::Expr(element),
+                None => js_undefined(allocator),
+              },
+            )
           },
-          Expr::Object(object) => {
+          Expr::ObjectExpression(object) => {
             let ident = match &property {
               EvaluateResultValue::Expr(ident) => ident,
               EvaluateResultValue::ThemeRef(theme) => {
@@ -591,16 +625,17 @@ pub(in super::super) fn evaluate(
             // and no property is copied to be read.
             let found = written_key_values(object)
               .find(|key_value| key_value_name(key_value) == ident_string_name)
-              .map(|key_value| key_value.value.clone());
+              .map(|key_value| &key_value.value);
 
             // A key the object does not carry reads as `undefined`, which is a
             // value the evaluator is confident about rather than one it failed
             // to resolve. Returning it is what lets `token.missing ?? fallback`
             // fold, where a deopt here would send the whole declaration to the
             // runtime.
+            // A property of a value the evaluator holds is an arena node owned by no tree.
             Some(match found {
-              Some(value) => EvaluateResultValue::Expr(*value),
-              None => js_undefined(),
+              Some(value) => EvaluateResultValue::Expr(value),
+              None => js_undefined(allocator),
             })
           },
           // A string answers its length, in the UTF-16 code units the
@@ -616,33 +651,33 @@ pub(in super::super) fn evaluate(
           // astral character answers the replacement character -- the same
           // substitution the engine fold makes, so `s[0]` and `s.charAt(0)` are
           // one read written two ways rather than two answers.
-          Expr::Lit(Lit::Str(strng)) => match classify_lookup(spelled_name(&spelled, &property)) {
-            ArrayLikeLookup::Length => Some(EvaluateResultValue::Expr(create_number_expr(
-              atom_utf16_length(&strng.value) as f64,
-            ))),
-            ArrayLikeLookup::Missing => Some(js_undefined()),
-            // Indexing a string yields one exact UTF-16 code unit. A lone
-            // surrogate remains WTF-8 until a later numeric/string operation.
-            ArrayLikeLookup::Index(slot) => Some(
-              match stylex_js::native::wtf_units(strng.value.code_points().map(|p| p.to_u32()))
-                .get(slot)
-              {
-                Some(unit) => {
-                  EvaluateResultValue::Expr(super::super::host_values::utf16_expr(&[*unit]))
-                },
-                None => js_undefined(),
+          Expr::StringLiteral(strng) => {
+            match classify_lookup(spelled_name(&b, &spelled, &property)) {
+              ArrayLikeLookup::Length => Some(expr_value(
+                allocator,
+                create_number_expr(&b, atom_utf16_length(&strng.value) as f64),
+              )),
+              ArrayLikeLookup::Missing => Some(js_undefined(allocator)),
+              // Indexing a string yields one exact UTF-16 code unit. A lone
+              // surrogate stays a lone surrogate until a later numeric/string operation.
+              ArrayLikeLookup::Index(slot) => Some(match strng.value.encode_utf16().nth(slot) {
+                Some(unit) => expr_value(
+                  allocator,
+                  super::super::host_values::utf16_expr(&b, &[unit]),
+                ),
+                None => js_undefined(allocator),
+              }),
+              ArrayLikeLookup::Unreadable => {
+                deopt_unsupported!(deopt, path, state, UNEXPECTED_MEMBER_LOOKUP);
               },
-            ),
-            ArrayLikeLookup::Unreadable => {
-              deopt_unsupported!(deopt, path, state, UNEXPECTED_MEMBER_LOOKUP);
-            },
+            }
           },
           // Reading a property off `undefined` throws in the language, and
           // `undefined` is what a property the receiver does not carry now
           // answers — so `"abc".foo.length` has to refuse rather than answer
           // `undefined` a second time. Checked here rather than in the arms
           // that produce it, because this is the arm that would swallow it.
-          Expr::Ident(nested_ident) if is_js_undefined(nested_ident) => {
+          Expr::Identifier(nested_ident) if is_js_undefined(nested_ident) => {
             deopt(path, state, UNEXPECTED_MEMBER_LOOKUP)
           },
           // A member access on a call, an arrow, a class — expression kinds
@@ -651,7 +686,7 @@ pub(in super::super) fn evaluate(
             deopt,
             path,
             state,
-            &unsupported_expression(get_expr_node_kind(&expr))
+            &unsupported_expression(get_expr_node_kind(expr))
           ),
         },
         EvaluateResultValue::FunctionConfigMap(fc_map) => {
@@ -667,7 +702,9 @@ pub(in super::super) fn evaluate(
           // through the one reading `as_string_key` decides, which is what makes
           // the two agree.
           let name: Option<Atom> = match &property {
-            EvaluateResultValue::Expr(Expr::Ident(ident)) => Some(ident.sym.clone()),
+            EvaluateResultValue::Expr(Expr::Identifier(ident)) => {
+              Some(Atom::from(ident.name.as_str()))
+            },
             other => other.as_string_key().map(|key| Atom::from(key.as_str())),
           };
 
@@ -722,29 +759,33 @@ pub(in super::super) fn evaluate(
         EvaluateResultValue::FunctionConfig(_) => read_fold_member(&object, &property, path, state),
         // Literal and evaluated arrays use the same lookup. A source hole
         // refuses before reaching this arm; live sparse carriers stay modeled.
-        EvaluateResultValue::Vec(items) => match classify_lookup(spelled_name(&spelled, &property))
-        {
-          ArrayLikeLookup::Length => Some(EvaluateResultValue::Expr(create_number_expr(
-            written_slot_count_of(&member.obj, &items) as f64,
-          ))),
-          // An index reads the element it names, and answers `undefined` past
-          // the end.
-          ArrayLikeLookup::Index(slot) => Some(index_answer(items.get(slot), Clone::clone)),
-          ArrayLikeLookup::Missing => Some(js_undefined()),
-          ArrayLikeLookup::Unreadable => {
-            deopt_unsupported!(deopt, path, state, UNEXPECTED_MEMBER_LOOKUP);
-          },
+        EvaluateResultValue::Vec(items) => {
+          match classify_lookup(spelled_name(&b, &spelled, &property)) {
+            ArrayLikeLookup::Length => Some(expr_value(
+              allocator,
+              create_number_expr(&b, written_slot_count_of(member.object(), &items) as f64),
+            )),
+            // An index reads the element it names, and answers `undefined` past
+            // the end.
+            ArrayLikeLookup::Index(slot) => {
+              Some(index_answer(allocator, items.get(slot), Clone::clone))
+            },
+            ArrayLikeLookup::Missing => Some(js_undefined(allocator)),
+            ArrayLikeLookup::Unreadable => {
+              deopt_unsupported!(deopt, path, state, UNEXPECTED_MEMBER_LOOKUP);
+            },
+          }
         },
         EvaluateResultValue::ThemeRef(mut theme_ref) => {
           let key = match &property {
-            EvaluateResultValue::Expr(Expr::Ident(Ident { sym, .. })) => sym.to_string(),
-            EvaluateResultValue::Expr(Expr::Lit(lit @ (Lit::Str(_) | Lit::Num(_)))) => {
+            EvaluateResultValue::Expr(Expr::Identifier(ident)) => ident.name.to_string(),
+            EvaluateResultValue::Expr(lit @ (Expr::StringLiteral(_) | Expr::NumericLiteral(_))) => {
               match super::super::text_boundary::literal_text(lit) {
                 Some(key) => key,
                 None => deopt_unsupported!(deopt, path, state, UNEXPECTED_MEMBER_LOOKUP),
               }
             },
-            EvaluateResultValue::Expr(Expr::Lit(_)) => {
+            EvaluateResultValue::Expr(lit) if lit.is_literal() => {
               deopt_unsupported!(deopt, path, state, UNEXPECTED_MEMBER_LOOKUP)
             },
             _ => deopt_unsupported!(deopt, path, state, MEMBER_NOT_RESOLVED),
@@ -753,39 +794,50 @@ pub(in super::super) fn evaluate(
           read_theme_member(&mut theme_ref, &key, path, state)
         },
         EvaluateResultValue::SharedArray(values) => {
-          match classify_lookup(spelled_name(&spelled, &property)) {
-            ArrayLikeLookup::Length => Some(EvaluateResultValue::Expr(create_number_expr(
-              values.len() as f64,
-            ))),
-            ArrayLikeLookup::Index(index) => {
-              Some(values.get(index).cloned().unwrap_or_else(js_undefined))
-            },
-            ArrayLikeLookup::Missing => Some(js_undefined()),
+          match classify_lookup(spelled_name(&b, &spelled, &property)) {
+            ArrayLikeLookup::Length => Some(expr_value(
+              allocator,
+              create_number_expr(&b, values.len() as f64),
+            )),
+            ArrayLikeLookup::Index(index) => Some(
+              values
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| js_undefined(allocator)),
+            ),
+            ArrayLikeLookup::Missing => Some(js_undefined(allocator)),
             ArrayLikeLookup::Unreadable => deopt(path, state, UNEXPECTED_MEMBER_LOOKUP),
           }
         },
         EvaluateResultValue::NativeArray(values) => {
-          match classify_lookup(spelled_name(&spelled, &property)) {
-            ArrayLikeLookup::Length => Some(EvaluateResultValue::Expr(create_number_expr(
-              values.len() as f64,
-            ))),
+          match classify_lookup(spelled_name(&b, &spelled, &property)) {
+            ArrayLikeLookup::Length => Some(expr_value(
+              allocator,
+              create_number_expr(&b, values.len() as f64),
+            )),
             ArrayLikeLookup::Index(index) => values
               .get(index)
               .cloned()
-              .and_then(super::super::native_call::native_result)
-              .or_else(|| Some(js_undefined())),
-            ArrayLikeLookup::Missing => Some(js_undefined()),
+              .and_then(|value| super::super::native_call::native_result(value, traversal_state))
+              .or_else(|| Some(js_undefined(allocator))),
+            ArrayLikeLookup::Missing => Some(js_undefined(allocator)),
             ArrayLikeLookup::Unreadable => deopt(path, state, UNEXPECTED_MEMBER_LOOKUP),
           }
         },
         EvaluateResultValue::Object(value) => {
-          let Some(key) = spelled_name(&spelled, &property) else {
+          let Some(key) = spelled_name(&b, &spelled, &property) else {
             return deopt(path, state, UNEXPECTED_MEMBER_LOOKUP);
           };
-          Some(value.entries.get(key).cloned().unwrap_or_else(js_undefined))
+          Some(
+            value
+              .entries
+              .get(key)
+              .cloned()
+              .unwrap_or_else(|| js_undefined(allocator)),
+          )
         },
         EvaluateResultValue::Host(value) => {
-          let Some(key) = spelled_name(&spelled, &property) else {
+          let Some(key) = spelled_name(&b, &spelled, &property) else {
             return deopt(path, state, UNEXPECTED_MEMBER_LOOKUP);
           };
           match super::super::host_dispatch::get(&value, key, traversal_state) {
@@ -794,7 +846,7 @@ pub(in super::super) fn evaluate(
           }
         },
         EvaluateResultValue::EnvObject(env_map) => {
-          let Some(key) = spelled_name(&spelled, &property) else {
+          let Some(key) = spelled_name(&b, &spelled, &property) else {
             deopt_unsupported!(deopt, path, state, UNEXPECTED_MEMBER_LOOKUP);
           };
 
@@ -802,7 +854,7 @@ pub(in super::super) fn evaluate(
           // that undefined value to the style validator, as Babel does, rather
           // than creating a member diagnostic with a code frame here.
           if env_map.is_empty() {
-            return Some(js_undefined());
+            return Some(js_undefined(allocator));
           }
           let Some(entry) = env_map.get(key) else {
             deopt_unsupported!(
@@ -817,7 +869,7 @@ pub(in super::super) fn evaluate(
             );
           };
 
-          let value = resolve_env_entry_to_result(entry, &env_map);
+          let value = resolve_env_entry_to_result(&b, entry, &env_map);
           Some(match value {
             EvaluateResultValue::Host(mut value) => {
               if let Some(environment) = traversal_state.host_environment() {
@@ -852,25 +904,26 @@ pub(in super::super) fn evaluate(
 /// group answers the whole dotted path as one variable — so the guard has to
 /// recognise exactly what this recognises, or the two would answer the same
 /// source differently.
-pub(in crate::evaluate) fn get_full_member_path(
-  member: &MemberExpr,
-) -> Option<(Expr, Vec<String>)> {
+pub(in crate::evaluate) fn get_full_member_path<'b, 'a>(
+  member: &'b MemberExpr<'a>,
+) -> Option<(&'b Expr<'a>, Vec<String>)> {
   let mut parts = Vec::new();
   let mut current = member;
 
   loop {
-    parts.insert(0, convert_member_prop_to_string(&current.prop)?);
+    parts.insert(0, convert_member_prop_to_string(member_prop(current))?);
 
-    match current.obj.as_ref() {
-      Expr::Member(member) => {
+    // An optional link is SWC's `OptChainExpr`, which is not a member expression.
+    match as_plain_member(current.object()) {
+      Some(member) => {
         current = member;
       },
-      base => {
+      None => {
         if parts.len() < 2 {
           return None;
         }
 
-        return Some((base.clone(), parts));
+        return Some((current.object(), parts));
       },
     }
   }
@@ -888,8 +941,11 @@ pub(in crate::evaluate) fn get_full_member_path(
 /// The name rather than a `bool`, because the guard's own reading of the same
 /// source needs it -- see `Walk::record_a_dotted_theme_read`. One reading of
 /// the rule for both, so widening it here cannot leave the guard behind.
-pub(in crate::evaluate) fn theme_ref_base(base: &Expr) -> Option<&Ident> {
-  base.as_ident()
+pub(in crate::evaluate) fn theme_ref_base<'b, 'a>(base: &'b Expr<'a>) -> Option<&'b Ident<'a>> {
+  match base {
+    Expr::Identifier(ident) => Some(ident),
+    _ => None,
+  }
 }
 
 #[cfg(test)]
@@ -901,12 +957,10 @@ mod member_lookup_tests;
 /// BLOCKED_PROPERTY_ACCESS)`, `lib/index.js:6579`) -- the name the author has
 /// to change, not the whole read. A dot key is its identifier, a computed key
 /// the expression inside the brackets.
-fn property_frame(prop: &MemberProp, read: &Expr) -> Expr {
+fn property_frame<'a>(b: &AstBuilder<'a>, prop: MemberProp<'_, 'a>, read: &Expr<'a>) -> Expr<'a> {
   match prop {
-    MemberProp::Ident(name) => {
-      Expr::Ident(Ident::new(name.sym.clone(), name.span, Default::default()))
-    },
-    MemberProp::Computed(key) => (*key.expr).clone(),
-    MemberProp::PrivateName(_) => read.clone(),
+    MemberProp::Ident(name) => Expr::Identifier(arena_box(b, Ident::new(name.span, name.name, b))),
+    MemberProp::Computed(key) => clone_keep(key, b.allocator()),
+    MemberProp::PrivateName(_) => clone_keep(read, b.allocator()),
   }
 }

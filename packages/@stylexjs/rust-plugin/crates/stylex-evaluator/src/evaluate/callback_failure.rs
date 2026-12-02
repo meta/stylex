@@ -7,6 +7,9 @@ pub(super) struct CausalInvocation {
   previous: usize,
 }
 impl CausalInvocation {
+  /// Entered by a compiler callback the JavaScript host calls. The oxc port cannot run one
+  /// yet (see `host_dispatch::argument`), so nothing enters it until that returns.
+  #[allow(dead_code)]
   pub(super) fn enter() -> Self {
     let previous = CAUSAL_INVOCATIONS.with(|scope| {
       let previous = scope.get();
@@ -30,14 +33,14 @@ pub(crate) fn with_isolated_causal_failures<T>(operation: impl FnOnce() -> T) ->
   operation()
 }
 /// Expression-arrow errors preserve typed kind/message/span.
-pub(super) fn invocation_failure(
+pub(super) fn invocation_failure<'a>(
   failure: EvaluationFailure,
-  state: &mut EvaluationState,
-) -> Option<EvaluateResultValue> {
+  state: &mut EvaluationState<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   if failure.plain && !in_causal_invocation() {
     stylex_macros::stylex_error::mark_panic_plain();
     stylex_macros::stylex_panic!("{}", failure.message);
   }
-  let expression = Expr::Invalid(swc_core::ecma::ast::Invalid { span: failure.span });
+  let expression = create_invalid_expr(&state.builder(), failure.span);
   deopt(&expression, state, &failure.message)
 }

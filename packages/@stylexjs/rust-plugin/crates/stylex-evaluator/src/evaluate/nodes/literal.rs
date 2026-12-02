@@ -1,6 +1,8 @@
 use super::super::*;
-use swc_core::ecma::ast::Lit;
 
-pub(in super::super) fn evaluate(lit_path: &Lit) -> Option<EvaluateResultValue> {
-  Some(EvaluateResultValue::Expr(Expr::Lit(lit_path.clone())))
+pub(in super::super) fn evaluate<'a>(
+  lit_path: &Expr<'a>,
+  state: &EvaluationState<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  Some(kept_expr_value(state.allocator, lit_path))
 }

@@ -1,24 +1,31 @@
 use super::*;
 use crate::growable_stack;
 use stylex_constants::constants::evaluation_errors::expression_too_deep;
-use swc_core::common::EqIgnoreSpan;
 
-pub(crate) fn evaluate_cached(
-  path: &Expr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<EvaluateResultValue> {
+/// SWC's `eq_ignore_span`, read as equal structural keys.
+fn eq_ignore_span(left: &Expr<'_>, right: &Expr<'_>) -> bool {
+  stable_hash_unspanned(left) == stable_hash_unspanned(right)
+}
+
+pub(crate) fn evaluate_cached<'a>(
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   if !state.confident {
     return None;
   }
   let normalized = normalize_expr(path);
   if matches!(
     normalized,
-    Expr::Lit(Lit::Str(_) | Lit::Num(_) | Lit::Bool(_) | Lit::Null(_))
+    Expr::StringLiteral(_)
+      | Expr::NumericLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::NullLiteral(_)
   ) {
     let bytes = traversal_state.input_source_file.as_ref().map_or_else(
-      || path.span().hi.0.saturating_sub(path.span().lo.0) as usize,
+      || path.span().end.saturating_sub(path.span().start) as usize,
       |source| source.src.len(),
     );
     return stylex_js::native::with_evaluation_sized(bytes, || {
@@ -36,7 +43,7 @@ pub(crate) fn evaluate_cached(
           "Static evaluation exceeded its resource limit.",
         );
       }
-      Some(EvaluateResultValue::Expr(normalized.clone()))
+      Some(kept_expr_value(state.allocator, normalized))
     });
   }
   folded_once(path, state, traversal_state, |state, traversal_state| {
@@ -45,12 +52,12 @@ pub(crate) fn evaluate_cached(
 }
 
 /// A value one level of a fold can answer with, and what the memo keeps of it.
-pub(crate) trait Memoized: Sized {
+pub(crate) trait Memoized<'a>: Sized {
   /// A remembered answer, read back as this caller's own value.
-  fn from_memo(remembered: EvaluateResultValue) -> Self;
+  fn from_memo(remembered: EvaluateResultValue<'a>) -> Self;
 
   /// This value, as the one the memo stores.
-  fn to_memo(&self) -> EvaluateResultValue;
+  fn to_memo(&self, allocator: &'a Allocator) -> EvaluateResultValue<'a>;
 
   fn can_memoize(&self) -> bool {
     true
@@ -58,12 +65,12 @@ pub(crate) trait Memoized: Sized {
 }
 
 /// Values that can cross the AST memo boundary.
-impl Memoized for EvaluateResultValue {
+impl<'a> Memoized<'a> for EvaluateResultValue<'a> {
   fn from_memo(remembered: Self) -> Self {
     remembered
   }
 
-  fn to_memo(&self) -> Self {
+  fn to_memo(&self, _allocator: &'a Allocator) -> Self {
     self.clone()
   }
 
@@ -71,20 +78,29 @@ impl Memoized for EvaluateResultValue {
     // Fresh containers/closures must retain per-invocation identity.
     matches!(
       self,
-      Self::Expr(Expr::Lit(_) | Expr::Ident(_)) | Self::Null | Self::ThemeRef(_)
+      Self::Expr(
+        Expr::StringLiteral(_)
+          | Expr::NumericLiteral(_)
+          | Expr::BooleanLiteral(_)
+          | Expr::NullLiteral(_)
+          | Expr::BigIntLiteral(_)
+          | Expr::RegExpLiteral(_)
+          | Expr::Identifier(_)
+      ) | Self::Null
+        | Self::ThemeRef(_)
     )
   }
 }
 
 /// One level of a fold, through the ceiling and through the memo.
-pub(crate) fn folded_once<T: Memoized>(
-  path: &Expr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fold: impl FnOnce(&mut EvaluationState, &mut StateManager) -> Option<T>,
+pub(crate) fn folded_once<'a, T: Memoized<'a>>(
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fold: impl FnOnce(&mut EvaluationState<'a>, &mut StateManager<'a>) -> Option<T>,
 ) -> Option<T> {
   let bytes = traversal_state.input_source_file.as_ref().map_or_else(
-    || path.span().hi.0.saturating_sub(path.span().lo.0) as usize,
+    || path.span().end.saturating_sub(path.span().start) as usize,
     |source| source.src.len(),
   );
   if !stylex_js::native::has_active_evaluation() {
@@ -123,11 +139,11 @@ pub(crate) fn folded_once<T: Memoized>(
 }
 
 /// Charge one evaluation level before a memo lookup or descent.
-fn descend_one_level<T>(
-  path: &Expr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  descend: impl FnOnce(&mut EvaluationState, &mut StateManager) -> Option<T>,
+fn descend_one_level<'a, T>(
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  descend: impl FnOnce(&mut EvaluationState<'a>, &mut StateManager<'a>) -> Option<T>,
 ) -> Option<T> {
   let ceiling = traversal_state.evaluation_ceiling();
 
@@ -152,42 +168,45 @@ fn descend_one_level<T>(
   result
 }
 
-fn inert_literal_repeat(call: &CallExpr) -> bool {
-  let Callee::Expr(callee) = &call.callee else {
+fn inert_literal_repeat(call: &CallExpr<'_>) -> bool {
+  let Some(member) = as_plain_member(normalize_expr(&call.callee)) else {
     return false;
   };
-  let Expr::Member(member) = normalize_expr(callee) else {
-    return false;
-  };
-  if !matches!(normalize_expr(&member.obj), Expr::Lit(Lit::Str(_))) {
+  if !matches!(normalize_expr(member.object()), Expr::StringLiteral(_)) {
     return false;
   }
-  let repeat = match &member.prop {
-    MemberProp::Ident(name) => name.sym == "repeat",
+  let repeat = match member_prop(member) {
+    MemberProp::Ident(name) => name.name == "repeat",
     MemberProp::Computed(key) => {
-      matches!(normalize_expr(&key.expr), Expr::Lit(Lit::Str(name)) if name.value.as_str() == Some("repeat"))
+      matches!(normalize_expr(key), Expr::StringLiteral(name) if name.value.as_str() == Some("repeat"))
     },
     MemberProp::PrivateName(_) => false,
   };
   repeat
-    && call.args.first().is_some_and(|arg| {
-      arg.spread.is_none() && matches!(normalize_expr(&arg.expr), Expr::Lit(Lit::Num(_)))
+    && call.arguments.first().is_some_and(|arg| {
+      arg
+        .as_expression()
+        .is_some_and(|arg| matches!(normalize_expr(arg), Expr::NumericLiteral(_)))
     })
-    && call.args.iter().all(|arg| {
-      arg.spread.is_none()
-        && matches!(
-          normalize_expr(&arg.expr),
-          Expr::Lit(Lit::Str(_) | Lit::Num(_) | Lit::Bool(_) | Lit::Null(_))
+    && call.arguments.iter().all(|arg| {
+      arg.as_expression().is_some_and(|arg| {
+        matches!(
+          normalize_expr(arg),
+          Expr::StringLiteral(_)
+            | Expr::NumericLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NullLiteral(_)
         )
+      })
     })
 }
 
 /// The memo fold runs inside the caller's charged evaluation level.
-fn memoized_fold<T: Memoized>(
-  path: &Expr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fold: impl FnOnce(&mut EvaluationState, &mut StateManager) -> Option<T>,
+fn memoized_fold<'a, T: Memoized<'a>>(
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fold: impl FnOnce(&mut EvaluationState<'a>, &mut StateManager<'a>) -> Option<T>,
 ) -> Option<T> {
   // Call-time parameters, overlays and externally supplied mapper bindings must run for every call.
   if !state.functions.is_static_memo_context() {
@@ -195,21 +214,21 @@ fn memoized_fold<T: Memoized>(
   }
 
   let normalized = normalize_expr(path);
-  if matches!(normalized, Expr::Call(call) if !inert_literal_repeat(call))
+  if matches!(normalized, Expr::CallExpression(call) if !inert_literal_repeat(call))
+    || as_plain_member(normalized).is_some()
     || matches!(
       normalized,
-      Expr::Member(_)
-        | Expr::Ident(_)
-        | Expr::Object(_)
-        | Expr::Array(_)
-        | Expr::Arrow(_)
-        | Expr::Fn(_)
+      Expr::Identifier(_)
+        | Expr::ObjectExpression(_)
+        | Expr::ArrayExpression(_)
+        | Expr::ArrowFunctionExpression(_)
+        | Expr::FunctionExpression(_)
     )
   {
     return fold(state, traversal_state);
   }
   // Retained immutable initializer roots use exact owned identity.
-  use stylex_state::seen_value::{MemoContext, MemoExpressionKey};
+  use stylex_state::seen_value::{ExprRef, MemoContext, MemoExpressionKey};
   if super::member_observer::active()
     && super::member_observer::needs_events(path, stable_hash_unspanned(path))
   {
@@ -241,12 +260,12 @@ fn memoized_fold<T: Memoized>(
 
   match existing {
     Some(evaluate_value) => {
-      let evaluated_value: &SeenValue = evaluate_value.borrow();
+      let evaluated_value: &SeenValue<'a> = evaluate_value.borrow();
       if matches!(key.subtree, MemoExpressionKey::SubtreeHash(_))
         && !evaluated_value
           .expression
           .as_deref()
-          .is_some_and(|recorded| recorded.eq_ignore_span(path))
+          .is_some_and(|recorded| eq_ignore_span(recorded, path))
       {
         // The hash selects a bucket, never a semantic answer.
         return fold(state, traversal_state);
@@ -280,21 +299,23 @@ fn memoized_fold<T: Memoized>(
       if state.confident && val.as_ref().is_none_or(Memoized::can_memoize) {
         traversal_state.keep_evaluation_functions(Rc::clone(&state.functions));
         // Only primitive/shareable values reach this copy; allocating AST containers and callbacks are never cloned into the module memo.
+        let allocator = state.allocator;
         traversal_state.seen.entry(key).or_insert_with(|| {
           Rc::new(SeenValue {
             expression: matches!(expression, MemoExpressionKey::SubtreeHash(_))
-              .then(|| Rc::new(path.clone())),
-            value: val.as_ref().map(T::to_memo),
+              .then(|| ExprRef(alloc_keep(path, allocator))),
+            value: val.as_ref().map(|value| value.to_memo(allocator)),
             resolved: true,
           })
         });
       } else if !state.confident && traversal_state.owns_its_refusals() {
         traversal_state.keep_evaluation_functions(Rc::clone(&state.functions));
 
+        let allocator = state.allocator;
         traversal_state.seen.entry(key).or_insert_with(|| {
           Rc::new(SeenValue {
             expression: matches!(expression, MemoExpressionKey::SubtreeHash(_))
-              .then(|| Rc::new(path.clone())),
+              .then(|| ExprRef(alloc_keep(path, allocator))),
             value: None,
             resolved: false,
           })

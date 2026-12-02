@@ -1,7 +1,10 @@
 use super::*;
-use swc_core::ecma::ast::MemberExpr;
+use stylex_state::state_manager::evaluation_scope::HeapRc;
 /// Refuse a known builtin function value rather than misrepresenting it as undefined.
-pub(super) fn refuse(path: &Expr, state: &mut EvaluationState) -> Option<EvaluateResultValue> {
+pub(super) fn refuse<'a>(
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   stylex_js::native::observe_model_refusal();
   deopt(path, state, &unsupported_expression("MemberExpression"))
 }
@@ -100,22 +103,20 @@ pub(super) fn prototype_function(kind: &str, key: &str) -> bool {
       _ => false,
     }
 }
-pub(super) fn value_read(value: &EvaluateResultValue, key: &str) -> bool {
+pub(super) fn value_read(value: &EvaluateResultValue<'_>, key: &str) -> bool {
   match value {
-    EvaluateResultValue::Expr(Expr::Lit(Lit::Str(_))) => prototype_function("string", key),
-    EvaluateResultValue::Expr(Expr::Lit(Lit::Num(_) | Lit::Bool(_))) => {
+    EvaluateResultValue::Expr(Expr::StringLiteral(_)) => prototype_function("string", key),
+    EvaluateResultValue::Expr(Expr::NumericLiteral(_) | Expr::BooleanLiteral(_)) => {
       prototype_function("number", key)
     },
-    EvaluateResultValue::Expr(Expr::Array(_))
+    EvaluateResultValue::Expr(Expr::ArrayExpression(_))
     | EvaluateResultValue::Vec(_)
     | EvaluateResultValue::NativeArray(_)
     | EvaluateResultValue::SharedArray(_) => prototype_function("array", key),
-    EvaluateResultValue::Expr(Expr::Object(object)) => {
-      !object.props.iter().any(|prop| {
-        prop
-          .as_prop()
-          .and_then(|prop| prop.as_key_value())
-          .and_then(|prop| literal_key(&prop.key))
+    EvaluateResultValue::Expr(Expr::ObjectExpression(object)) => {
+      !object.properties.iter().any(|prop| {
+        as_key_value(prop)
+          .and_then(|prop| literal_key(prop_name(prop)))
           .is_some_and(|name| name == key)
       }) && prototype_function("object", key)
     },
@@ -125,7 +126,7 @@ pub(super) fn value_read(value: &EvaluateResultValue, key: &str) -> bool {
         && prototype_function("object", key)
     },
     EvaluateResultValue::FunctionConfigMap(map) => {
-      !map.contains_key(&swc_core::atoms::Atom::from(key)) && prototype_function("object", key)
+      !map.contains_key(&Atom::from(key)) && prototype_function("object", key)
     },
     EvaluateResultValue::FunctionConfig(_) => prototype_function("object", key),
     EvaluateResultValue::EnvObject(map) => {
@@ -134,29 +135,30 @@ pub(super) fn value_read(value: &EvaluateResultValue, key: &str) -> bool {
     _ => false,
   }
 }
-pub(super) fn static_read(member: &MemberExpr, state: &StateManager, fns: &FunctionMap) -> bool {
-  let Expr::Ident(base) = normalize_expr(&member.obj) else {
+pub(super) fn static_read<'a>(
+  member: &MemberExpr<'a>,
+  state: &StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> bool {
+  let Expr::Identifier(base) = normalize_expr(member.object()) else {
     return false;
   };
-  if state.declares_binding(base)
+  if state.declares_binding(&**base)
     || fns.bindings.contains_key(&base.to_id())
-    || fns.identifiers.contains_key(&base.sym)
+    || fns.identifiers.contains_key(base.name.as_str())
   {
     return false;
   }
-  let key = match &member.prop {
-    MemberProp::Ident(key) => Some(key.sym.as_ref()),
-    MemberProp::Computed(key) => match &*key.expr {
-      Expr::Lit(Lit::Str(key)) => key.value.as_str(),
-      _ => None,
-    },
+  let key = match member_prop(member) {
+    MemberProp::Ident(key) => Some(key.name.as_str()),
+    MemberProp::Computed(Expr::StringLiteral(key)) => key.value.as_str(),
     _ => None,
   };
   let Some(key) = key else {
     return false;
   };
-  stylex_js::native::supports_static(base.sym.as_ref(), key)
-    || match base.sym.as_ref() {
+  stylex_js::native::supports_static(base.name.as_str(), key)
+    || match base.name.as_str() {
       "Math" => key == "random",
       "Object" => matches!(
         key,
@@ -175,15 +177,15 @@ pub(super) fn static_read(member: &MemberExpr, state: &StateManager, fns: &Funct
 }
 
 /// The JavaScript function a source callback became when it crossed to the host, if it has.
-pub(super) fn registered_callback(
-  value: &EvaluateResultValue,
-  state: &StateManager,
-) -> Option<EvaluateResultValue> {
+pub(super) fn registered_callback<'a>(
+  value: &EvaluateResultValue<'a>,
+  state: &StateManager<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   let EvaluateResultValue::Callback(callback) = value else {
     return None;
   };
   let environment = state.host_environment()?;
-  let allocation: Rc<dyn std::any::Any> = callback.clone();
+  let allocation: HeapRc<'a> = callback.clone();
   let registered = state
     .evaluation_heap()
     .as_ref()
@@ -197,14 +199,14 @@ pub(super) fn registered_callback(
   ))
 }
 
-fn literal_key(key: &PropName) -> Option<String> {
+fn literal_key(key: PropName<'_, '_>) -> Option<String> {
   match key {
-    PropName::Ident(key) => Some(key.sym.to_string()),
+    PropName::Ident(key) => Some(key.name.to_string()),
     PropName::Str(key) => key.value.as_str().map(str::to_owned),
     PropName::Num(key) => Some(stylex_js::native::number_string(key.value)),
-    PropName::Computed(key) => match &*key.expr {
-      Expr::Lit(Lit::Str(key)) => key.value.as_str().map(str::to_owned),
-      Expr::Lit(Lit::Num(key)) => Some(stylex_js::native::number_string(key.value)),
+    PropName::Computed(key) => match key {
+      Expr::StringLiteral(key) => key.value.as_str().map(str::to_owned),
+      Expr::NumericLiteral(key) => Some(stylex_js::native::number_string(key.value)),
       _ => None,
     },
     _ => None,

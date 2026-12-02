@@ -17,17 +17,11 @@ default = []
 
 [dependencies]
 anyhow.workspace = true
-hstr = "4.0.0"
 indexmap.workspace = true
 log.workspace = true
 rustc-hash.workspace = true
 stacker.workspace = true
-swc_core = { workspace = true, features = [
-  "common",
-  "ecma_ast",
-  "ecma_utils",
-  "ecma_visit",
-] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
 
 stylex_ast = { path = "../stylex-ast" }
 stylex_constants = { path = "../stylex-constants" }
