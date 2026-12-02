@@ -75,6 +75,10 @@ pub struct EmitLog {
   /// top-level statement holding each with its authored form; a statement no span here or
   /// above falls in is unchanged. SWC's emitter compared every statement instead.
   pub touched: Vec<Span>,
+  /// Authored expressions the inline-atoms pass replaced. SWC's transform did not log these,
+  /// so its emitter planned the statements holding them from the top (the general planner);
+  /// the emitter does the same for them.
+  pub unlogged: Vec<Span>,
   /// Tags given out so far.
   tags: u32,
 }
@@ -92,6 +96,12 @@ impl EmitLog {
   }
 
   /// Records that the authored node at `span` changed in a way the other lists do not name.
+  pub(crate) fn unlogged(&mut self, span: Span) {
+    if !is_dummy(span) {
+      self.unlogged.push(span);
+    }
+  }
+
   pub(crate) fn touch(&mut self, span: Span) {
     if !is_dummy(span) {
       self.touched.push(span);

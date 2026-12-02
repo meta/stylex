@@ -126,6 +126,7 @@ fn changed(
 ) -> bool {
     !log.is_empty()
         || !log.touched.is_empty()
+        || !log.unlogged.is_empty()
         || !alias_rewrites.is_empty()
         || program.body.len() != top_level_spans.len()
         || program

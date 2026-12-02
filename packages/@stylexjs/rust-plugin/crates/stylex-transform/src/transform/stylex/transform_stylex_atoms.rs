@@ -168,8 +168,8 @@ impl<'a> Compile<'a> for StyleXTransform<'a> {
     self.state.register_atom_styles(&style_map);
   }
 
-  fn replaced(&mut self, span: stylex_oxc_ast::span::Span, new: &Expr<'a>) {
-    self.emit_log.replaced(span, new);
+  fn replaced(&mut self, span: stylex_oxc_ast::span::Span, _new: &Expr<'a>) {
+    self.emit_log.unlogged(span);
   }
 
   fn hoist_expression(&mut self, expr: Expr<'a>) -> Expr<'a> {

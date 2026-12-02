@@ -306,12 +306,21 @@ impl<'a> VisitMut<'a> for CompiledStyleObjectHoister<'_, 'a> {
     if let Expr::ObjectExpression(object) = expr
       && object_has_css_marker(object)
     {
+      // The emitter finds a logged replacement by the tag in its node's id, where SWC's
+      // emitter found it by slot: the reference now in the slot takes the tag over.
+      let id = expr.node_id();
       let object = expr.take_in(&self.state.allocator());
+      if crate::EmitLog::is_tag(id) {
+        object.set_node_id(stylex_oxc_ast::syntax::node::NodeId::DUMMY);
+      }
       let ident = (self.hoist_expression)(object, self.state);
       *expr = Expr::Identifier(stylex_oxc_ast::allocator::Box::new_in(
         ident,
         &self.state.allocator(),
       ));
+      if crate::EmitLog::is_tag(id) {
+        expr.set_node_id(id);
+      }
     }
   }
 }

@@ -25,7 +25,7 @@ use stylex_oxc_ast::{
     ast::{Expression, JSXOpeningElement, Program, Statement},
     clone_keep,
     span::{ContentEq, GetSpan, Span},
-    visit::{walk, Visit},
+    visit::{walk, walk_mut, Visit, VisitMut},
 };
 use stylex_transform::EmitLog;
 
@@ -180,6 +180,206 @@ impl<'p, 'a> Substitute<'_, 'p, 'a> {
     }
 }
 
+/// The authored statement with every outermost logged node swapped for its compiled
+/// counterpart: today's guided emission's copy, which must equal the compiled statement for
+/// the log to explain the statement's changes.
+fn substituted<'a>(
+    allocator: &'a Allocator,
+    old: &Statement<'a>,
+    replaced: &FxHashMap<Key, u32>,
+    by_tag: &FxHashMap<u32, &Expression<'a>>,
+    by_span: &FxHashMap<Key, &Expression<'a>>,
+    opening_by_span: &FxHashMap<Key, &JSXOpeningElement<'a>>,
+) -> Statement<'a> {
+    struct Swap<'m, 'a> {
+        allocator: &'a Allocator,
+        replaced: &'m FxHashMap<Key, u32>,
+        by_tag: &'m FxHashMap<u32, &'m Expression<'a>>,
+        by_span: &'m FxHashMap<Key, &'m Expression<'a>>,
+        opening_by_span: &'m FxHashMap<Key, &'m JSXOpeningElement<'a>>,
+    }
+    impl<'a> VisitMut<'a> for Swap<'_, 'a> {
+        fn visit_expression(&mut self, expr: &mut Expression<'a>) {
+            let span = expr.span();
+            if !is_dummy(span) {
+                let new = match self.replaced.get(&key(span)) {
+                    Some(tag) => self.by_tag.get(tag).copied(),
+                    None => self.by_span.get(&key(span)).copied(),
+                };
+                if let Some(new) = new {
+                    *expr = clone_keep(new, self.allocator);
+                    return;
+                }
+            }
+            walk_mut::walk_expression(self, expr);
+        }
+
+        fn visit_jsx_opening_element(&mut self, opening: &mut JSXOpeningElement<'a>) {
+            if !is_dummy(opening.span) {
+                if let Some(new) = self.opening_by_span.get(&key(opening.span)) {
+                    *opening = clone_keep(*new, self.allocator);
+                    return;
+                }
+            }
+            walk_mut::walk_jsx_opening_element(self, opening);
+        }
+    }
+    let mut copy = clone_keep(old, allocator);
+    Swap {
+        allocator,
+        replaced,
+        by_tag,
+        by_span,
+        opening_by_span,
+    }
+    .visit_statement(&mut copy);
+    copy
+}
+
+/// Today's general planner, from a statement down to the expressions it rewrites (`root`,
+/// `decl`, `function_body`, `list` in the IR emitter), for statements whose changes the
+/// transform did not log: each changed expression the descent reaches becomes one
+/// `ReplaceExpr`, which the splice emitter plans further. `None` where the planner would have
+/// rewritten the statement as a region (printed whole here).
+fn general_root<'p, 'a>(
+    allocator: &'a Allocator,
+    old: &'p Statement<'a>,
+    new: &Statement<'a>,
+    edits: &mut Vec<Edit<'p, 'a>>,
+) -> Option<()> {
+    if old.content_eq(new) {
+        return Some(());
+    }
+    let mut replace = |old: &'p Expression<'a>, new: &Expression<'a>| {
+        if !old.content_eq(new) {
+            edits.push(Edit::ReplaceExpr {
+                old,
+                new: clone_keep(new, allocator),
+            });
+        }
+    };
+    match (old, new) {
+        (Statement::ExpressionStatement(old), Statement::ExpressionStatement(new)) => {
+            replace(&old.expression, &new.expression);
+            Some(())
+        },
+        (Statement::ReturnStatement(old), Statement::ReturnStatement(new)) => {
+            match (&old.argument, &new.argument) {
+                (Some(old), Some(new)) => {
+                    replace(old, new);
+                    Some(())
+                },
+                _ => None,
+            }
+        },
+        (Statement::ThrowStatement(old), Statement::ThrowStatement(new)) => {
+            replace(&old.argument, &new.argument);
+            Some(())
+        },
+        (Statement::ExportDefaultDeclaration(old), Statement::ExportDefaultDeclaration(new)) => {
+            match (old.declaration.as_expression(), new.declaration.as_expression()) {
+                (Some(old), Some(new)) => {
+                    replace(old, new);
+                    Some(())
+                },
+                _ => None,
+            }
+        },
+        (Statement::BlockStatement(old), Statement::BlockStatement(new)) => {
+            general_list(allocator, &old.body, &new.body, edits)
+        },
+        (Statement::ExportDeclaration(old), Statement::ExportDeclaration(new)) => {
+            general_decl(allocator, &old.declaration, &new.declaration, edits)
+        },
+        (Statement::VariableDeclaration(_), Statement::VariableDeclaration(_))
+        | (Statement::FunctionDeclaration(_), Statement::FunctionDeclaration(_)) => {
+            let (Some(old), Some(new)) = (old.as_declaration(), new.as_declaration()) else {
+                return None;
+            };
+            general_decl(allocator, old, new, edits)
+        },
+        _ => None,
+    }
+}
+
+fn general_decl<'p, 'a>(
+    allocator: &'a Allocator,
+    old: &'p stylex_oxc_ast::ast::Declaration<'a>,
+    new: &stylex_oxc_ast::ast::Declaration<'a>,
+    edits: &mut Vec<Edit<'p, 'a>>,
+) -> Option<()> {
+    use stylex_oxc_ast::ast::Declaration;
+    match (old, new) {
+        (Declaration::FunctionDeclaration(old), Declaration::FunctionDeclaration(new)) => {
+            // `function_body`: the header must not change; the bodies' statements are planned.
+            if !old.id.content_eq(&new.id)
+                || !old.params.content_eq(&new.params)
+                || old.r#async != new.r#async
+                || old.generator != new.generator
+                || !old.type_parameters.content_eq(&new.type_parameters)
+                || !old.return_type.content_eq(&new.return_type)
+            {
+                return None;
+            }
+            match (&old.body, &new.body) {
+                (Some(old), Some(new)) if old.span == new.span => {
+                    general_list(allocator, &old.statements, &new.statements, edits)
+                },
+                (None, None) => Some(()),
+                _ => None,
+            }
+        },
+        (Declaration::VariableDeclaration(old), Declaration::VariableDeclaration(new))
+            if old.kind == new.kind
+                && old.declare == new.declare
+                && old.declarations.len() == new.declarations.len()
+                && old
+                    .declarations
+                    .iter()
+                    .zip(&new.declarations)
+                    .all(|(old, new)| old.id.content_eq(&new.id) && old.definite == new.definite) =>
+        {
+            for (old, new) in old.declarations.iter().zip(&new.declarations) {
+                match (&old.init, &new.init) {
+                    (Some(old), Some(new)) => {
+                        if !old.content_eq(new) {
+                            edits.push(Edit::ReplaceExpr {
+                                old,
+                                new: clone_keep(new, allocator),
+                            });
+                        }
+                    },
+                    (None, None) => {},
+                    _ => return None,
+                }
+            }
+            Some(())
+        },
+        _ => None,
+    }
+}
+
+/// `list` for a nested statement list whose statements kept their places.
+fn general_list<'p, 'a>(
+    allocator: &'a Allocator,
+    old: &'p [Statement<'a>],
+    new: &[Statement<'a>],
+    edits: &mut Vec<Edit<'p, 'a>>,
+) -> Option<()> {
+    if old.len() != new.len()
+        || old
+            .iter()
+            .zip(new)
+            .any(|(old, new)| old.span() != new.span())
+    {
+        return None;
+    }
+    for (old, new) in old.iter().zip(new) {
+        general_root(allocator, old, new, edits)?;
+    }
+    Some(())
+}
+
 /// Whether a logged or touched span lies inside `span`.
 fn inside(keys: &[Key], span: Span) -> bool {
     let start = keys.partition_point(|key| key.0 < span.start);
@@ -224,6 +424,8 @@ pub(super) fn build<'p, 'a>(
     logged.sort_unstable();
     let mut touched: Vec<Key> = log.touched.iter().map(|span| key(*span)).collect();
     touched.sort_unstable();
+    let mut unlogged: Vec<Key> = log.unlogged.iter().map(|span| key(*span)).collect();
+    unlogged.sort_unstable();
 
     let mut collector = Collect {
         tags: &tags,
@@ -316,12 +518,11 @@ pub(super) fn build<'p, 'a>(
             }
             item_edits.extend(substitute.edits);
         }
-        // A node changed in ways the log does not describe, outside every node a logged
-        // rewrite replaces: the statement is printed whole in its place (removed, and inserted
-        // before the next statement that stays), as today's general planner reprinted it.
-        if !reprint {
-            let start = touched.partition_point(|touched| touched.0 < span.start);
-            reprint = touched[start..]
+        // Rewrites the transform did not log, outside every node a logged rewrite replaces:
+        // the statement is planned from the top, as today's general planner did.
+        let uncovered = |keys: &[Key]| {
+            let start = keys.partition_point(|touched| touched.0 < span.start);
+            keys[start..]
                 .iter()
                 .take_while(|touched| touched.0 <= span.end)
                 .filter(|touched| touched.1 <= span.end)
@@ -329,13 +530,52 @@ pub(super) fn build<'p, 'a>(
                     !covered
                         .iter()
                         .any(|cover| cover.0 <= touched.0 && touched.1 <= cover.1)
-                });
+                })
+        };
+        if uncovered(&unlogged) {
+            let mut general_edits: Vec<Edit<'p, 'a>> = Vec::new();
+            match general_root(allocator, old, statement, &mut general_edits) {
+                Some(()) => {
+                    if !pending.is_empty() {
+                        edits.push(Edit::InsertItems {
+                            at: span.start,
+                            items: std::mem::take(&mut pending),
+                        });
+                    }
+                    unguided = true;
+                    edits.extend(general_edits);
+                },
+                None => {
+                    unguided = true;
+                    edits.push(Edit::RemoveItem { span });
+                    pending.push(clone_keep(statement, allocator));
+                },
+            }
+            continue;
         }
-        // A touched statement may have come out as authored (an in-place rewrite that left
-        // the nodes as they were): then nothing changed, as today's emitter found by comparing.
-        if reprint && old.content_eq(statement) {
-            reprint = false;
-            item_edits.clear();
+        // A node changed in ways the log does not describe (touched, outside every node a
+        // logged rewrite replaces): the log explains the statement only if the authored
+        // statement with the logged nodes swapped in equals the compiled one, as today's
+        // guided emission checked. Otherwise the statement is printed whole in its place
+        // (removed, and inserted before the next statement that stays).
+        if !reprint {
+            if uncovered(&touched) {
+                let copy = substituted(
+                    allocator,
+                    old,
+                    &replaced,
+                    &by_tag,
+                    &by_span,
+                    &opening_by_span,
+                );
+                reprint = !copy.content_eq(statement);
+                if reprint && std::env::var_os("STYLEX_DEBUG_EDITS").is_some() {
+                    eprintln!("unexplained: copy {copy:#?}\ncompiled {statement:#?}");
+                }
+            }
+        }
+        if reprint && std::env::var_os("STYLEX_DEBUG_EDITS").is_some() {
+            eprintln!("reprint statement at {:?}", span);
         }
         if reprint {
             unguided = true;
