@@ -50,6 +50,18 @@ pub(crate) struct Lowerer<'s> {
   pub(crate) atoms: AtomStoreCell,
   /// Refuse `a < b > (c)`, which Flow reads as a call with type arguments.
   pub(crate) flow_guard: bool,
+  /// Flow input rewritten as JavaScript (`crate::flow`): the original text,
+  /// the offset map back to it and the facts the rewrite removed.
+  pub(crate) flow: Option<FlowInput<'s>>,
+}
+
+/// What the lowering of rewritten Flow input needs besides the text oxc
+/// parsed.
+#[derive(Clone, Copy)]
+pub(crate) struct FlowInput<'s> {
+  pub(crate) original: &'s str,
+  pub(crate) map: Option<&'s crate::flow::OffsetMap>,
+  pub(crate) facts: &'s crate::flow::FlowFacts,
 }
 
 impl<'s> Lowerer<'s> {
@@ -64,6 +76,7 @@ impl<'s> Lowerer<'s> {
       jsx_string_ends: std::cell::RefCell::default(),
       atoms: AtomStoreCell::default(),
       flow_guard: false,
+      flow: None,
     }
   }
 
@@ -84,16 +97,51 @@ impl<'s> Lowerer<'s> {
 
   #[inline]
   pub(crate) fn span(&self, span: oxc_span::Span) -> Span {
-    Span::new(
-      BytePos(self.base + span.start),
-      BytePos(self.base + span.end),
-    )
+    self.span_of(span.start, span.end)
   }
 
-  /// An IR span from two oxc offsets.
+  /// An IR span from two oxc offsets. For rewritten Flow input, a node
+  /// that SWC spans over blanked type syntax (an annotation after a binding,
+  /// a cast after an expression, type parameters before an arrow) gets that
+  /// span (`FlowFacts::adjust`).
   #[inline]
   pub(crate) fn span_of(&self, start: u32, end: u32) -> Span {
+    let (mut start, mut end) = (self.original_offset(start), self.original_offset(end));
+    if let Some(flow) = self.flow {
+      (start, end) = flow.facts.adjust(start, end);
+    }
     Span::new(BytePos(self.base + start), BytePos(self.base + end))
+  }
+
+  /// The span of an identifier or a private name: never adjusted for Flow
+  /// syntax around it (SWC spans the name alone).
+  #[inline]
+  pub(crate) fn span_exact(&self, span: oxc_span::Span) -> Span {
+    let start = self.original_offset(span.start);
+    let mut end = self.original_offset(span.end);
+    if let Some(flow) = self.flow {
+      end = flow.facts.name_end(start, end);
+    }
+    Span::new(BytePos(self.base + start), BytePos(self.base + end))
+  }
+
+  /// The offset in the original text of an offset in the text oxc parsed.
+  /// They differ only after a rewritten Flow hook (`crate::flow`).
+  #[inline]
+  pub(crate) fn original_offset(&self, offset: u32) -> u32 {
+    match self.flow.and_then(|flow| flow.map) {
+      Some(map) => map.original(offset),
+      None => offset,
+    }
+  }
+
+  /// An IR span from two offsets in the original text.
+  #[inline]
+  pub(crate) fn original_span(&self, range: &std::ops::Range<u32>) -> Span {
+    Span::new(
+      BytePos(self.base + range.start),
+      BytePos(self.base + range.end),
+    )
   }
 
   #[inline]
@@ -221,7 +269,7 @@ impl<'s> Lowerer<'s> {
 
   pub(crate) fn ident_binding(&self, id: &oxc_ast::ast::BindingIdentifier<'_>) -> ir::Ident {
     ir::Ident {
-      span: self.span(id.span),
+      span: self.span_exact(id.span),
       ctxt: self.binding_ctxt(id),
       sym: self.atom(id.name.as_str()),
       optional: false,
@@ -230,7 +278,7 @@ impl<'s> Lowerer<'s> {
 
   pub(crate) fn ident_ref(&self, id: &oxc_ast::ast::IdentifierReference<'_>) -> ir::Ident {
     ir::Ident {
-      span: self.span(id.span),
+      span: self.span_exact(id.span),
       ctxt: self.reference_ctxt(id),
       sym: self.atom(id.name.as_str()),
       optional: false,
@@ -243,7 +291,7 @@ impl<'s> Lowerer<'s> {
   /// resolver touches their context (`Binder::name`); the rest stay empty.
   pub(crate) fn ident_plain(&self, span: oxc_span::Span, name: &str) -> ir::Ident {
     ir::Ident {
-      span: self.span(span),
+      span: self.span_exact(span),
       ctxt: self.name_ctxt(span),
       sym: self.atom(name),
       optional: false,
@@ -252,7 +300,7 @@ impl<'s> Lowerer<'s> {
 
   pub(crate) fn ident_name(&self, id: &oxc_ast::ast::IdentifierName<'_>) -> ir::IdentName {
     ir::IdentName {
-      span: self.span(id.span),
+      span: self.span_exact(id.span),
       sym: self.atom(id.name.as_str()),
     }
   }

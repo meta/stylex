@@ -94,6 +94,9 @@ pub(crate) struct Input<'a> {
   pub shebang_end: Option<u32>,
   /// The offset where the input starts (0 for a module).
   pub start: u32,
+  /// Maps offsets in `source` to the original text, for Flow input
+  /// rewritten with a hook (`crate::flow`).
+  pub map: Option<&'a crate::flow::OffsetMap>,
 }
 
 fn classify(source: &str, token: &Token, jsx_string_ends: &FxHashSet<u32>) -> Prev {
@@ -165,7 +168,8 @@ fn has_line_break(text: &str) -> bool {
 }
 
 pub(crate) fn attach(input: &Input<'_>, out: &SingleThreadedComments) {
-  let pos = |offset: u32| BytePos(input.base + offset);
+  let pos =
+    |offset: u32| BytePos(input.base + input.map.map_or(offset, |map| map.original(offset)));
   // A local store, as SWC's lexer uses: comment text does not stay in the
   // thread's global atom store.
   let atoms = AtomStoreCell::default();

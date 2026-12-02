@@ -228,6 +228,7 @@ fn main() {
             bind: b.bind.min(p.bind),
             lower: b.lower.min(p.lower),
             comments: b.comments.min(p.comments),
+            flow: b.flow.min(p.flow),
           },
         });
       }
@@ -236,6 +237,7 @@ fn main() {
         phases.bind += b.bind;
         phases.lower += b.lower;
         phases.comments += b.comments;
+        phases.flow += b.flow;
       }
       // Dropping the IR is part of every measurement above; time it alone.
       let mut drop_best = u128::MAX;

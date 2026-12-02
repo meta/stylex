@@ -276,7 +276,7 @@ impl Lowerer<'_> {
 
   pub(crate) fn private_name(&self, id: &ast::PrivateIdentifier<'_>) -> ir::PrivateName {
     ir::PrivateName {
-      span: self.span(id.span),
+      span: self.span_exact(id.span),
       name: self.atom(id.name.as_str()),
     }
   }

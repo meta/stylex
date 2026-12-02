@@ -21,6 +21,67 @@ impl Lowerer<'_> {
     self.lower_function_with_span(func, oxc_span::Span::new(member.start, func.span.end))
   }
 
+  /// A Flow component's props, lowered as parameters, gathered into the one
+  /// object pattern the SWC Flow parser gives a component: spanning the
+  /// declaration up to `)`, one key-value property per prop (a default
+  /// written after a renamed prop starts at the name), then the rest.
+  fn flow_component_params(
+    &self,
+    params: Vec<ir::Param>,
+    component: &crate::flow::ComponentFact,
+  ) -> LResult<Vec<ir::Param>> {
+    let original = self.flow.map_or("", |flow| flow.original);
+    let mut props = Vec::with_capacity(params.len());
+    let mut facts = component.props.iter();
+    for param in params {
+      match param.pat {
+        ir::Pat::Rest(rest) => props.push(ir::ObjectPatProp::Rest(rest)),
+        mut pat => {
+          let Some(prop) = facts.next() else {
+            return Err(crate::ParseError {
+              message: "Unsupported syntax: rewritten Flow component".into(),
+              start: component.start as usize,
+              end: component.params_end as usize,
+            });
+          };
+          let text = &original[prop.key.start as usize..prop.key.end as usize];
+          let key = if prop.key_is_string {
+            ir::PropName::Str(ir::Str {
+              span: self.original_span(&prop.key),
+              value: self.atom(&text[1..text.len() - 1]).into(),
+              raw: Some(self.atom(text)),
+            })
+          } else {
+            ir::PropName::Ident(ir::IdentName {
+              span: self.original_span(&prop.key),
+              sym: self.atom(text),
+            })
+          };
+          if prop.renamed {
+            if let ir::Pat::Assign(assign) = &mut pat {
+              assign.span.lo = swc_core::common::BytePos(self.base + prop.key.start);
+            }
+          }
+          props.push(ir::ObjectPatProp::KeyValue(ir::KeyValuePatProp {
+            key,
+            value: Box::new(pat),
+          }));
+        },
+      }
+    }
+    let span = self.original_span(&(component.start..component.params_end));
+    Ok(vec![ir::Param {
+      span,
+      decorators: Vec::new(),
+      pat: ir::Pat::Object(ir::ObjectPat {
+        span,
+        props,
+        optional: false,
+        type_ann: None,
+      }),
+    }])
+  }
+
   pub(crate) fn lower_function_with_span(
     &mut self,
     func: &ast::Function<'_>,
@@ -30,7 +91,13 @@ impl Lowerer<'_> {
       Some(this) => Some(Box::new(self.lower_this_param(this)?)),
       None => None,
     };
-    let params = self.lower_params(&func.params)?;
+    let mut params = self.lower_params(&func.params)?;
+    if let Some(component) = self
+      .flow
+      .and_then(|flow| flow.facts.component(self.original_offset(func.span.start)))
+    {
+      params = self.flow_component_params(params, component)?;
+    }
     let type_params = self.lower_type_params_opt(func.type_parameters.as_deref())?;
     let return_type = self.lower_type_ann_opt(func.return_type.as_deref())?;
     let body = match &func.body {

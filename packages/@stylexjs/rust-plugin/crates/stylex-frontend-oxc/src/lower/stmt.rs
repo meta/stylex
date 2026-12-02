@@ -14,7 +14,7 @@ pub(crate) enum Item {
   ModuleDecl(ir::ModuleDecl),
 }
 
-impl Lowerer<'_> {
+impl<'s> Lowerer<'s> {
   /// A directive prologue entry as the expression statement SWC keeps.
   pub(crate) fn lower_directive(&self, directive: &ast::Directive<'_>) -> ir::Stmt {
     ir::Stmt::Expr(ir::ExprStmt {
@@ -252,10 +252,22 @@ impl Lowerer<'_> {
     &mut self,
     decl: &ast::VariableDeclaration<'_>,
   ) -> LResult<ir::Decl> {
+    if let Some(flow_enum) = self.flow_enum(decl) {
+      return self.lower_flow_enum(decl, flow_enum);
+    }
     let mut decls = Vec::with_capacity(decl.declarations.len());
     for declarator in &decl.declarations {
+      let mut span = self.span(declarator.span);
+      if declarator.init.is_none() {
+        if let Some(flow) = self.flow {
+          // `let x: T;`: SWC spans the declarator over the annotation.
+          let start = self.original_offset(declarator.span.start);
+          let end = self.original_offset(declarator.span.end);
+          span.hi = swc_core::common::BytePos(self.base + flow.facts.declarator_end(start, end));
+        }
+      }
       decls.push(ir::VarDeclarator {
-        span: self.span(declarator.span),
+        span,
         name: self.lower_binding_pattern(
           &declarator.id,
           declarator.type_annotation.as_deref(),
@@ -287,6 +299,80 @@ impl Lowerer<'_> {
       kind,
       declare: decl.declare,
       decls,
+    })))
+  }
+
+  /// The Flow enum a `let` declaration was rewritten from, if any.
+  fn flow_enum(&self, decl: &ast::VariableDeclaration<'_>) -> Option<&'s crate::flow::EnumFact> {
+    let flow = self.flow?;
+    if decl.kind != ast::VariableDeclarationKind::Let {
+      return None;
+    }
+    let start = self.original_offset(decl.span.start);
+    let enums = &flow.facts.enums;
+    let index = enums.binary_search_by_key(&start, |e| e.span.start).ok()?;
+    Some(&enums[index])
+  }
+
+  /// A Flow enum, rewritten as `let E = [inits]`, lowered as the SWC Flow
+  /// parser lowers it: a `TsEnumDecl` whose members have empty contexts.
+  fn lower_flow_enum(
+    &mut self,
+    decl: &ast::VariableDeclaration<'_>,
+    fact: &crate::flow::EnumFact,
+  ) -> LResult<ir::Decl> {
+    let span = decl.span;
+    let unexpected = |lowerer: &Self| lowerer.unsupported("rewritten Flow enum", span);
+    let [declarator] = decl.declarations.as_slice() else {
+      return Err(unexpected(self));
+    };
+    let ast::BindingPattern::BindingIdentifier(id) = &declarator.id else {
+      return Err(unexpected(self));
+    };
+    let mut inits: Vec<&ast::Expression<'_>> = Vec::new();
+    match &declarator.init {
+      Some(ast::Expression::ArrayExpression(array)) => {
+        for element in &array.elements {
+          if let Some(expr) = element.as_expression() {
+            inits.push(expr);
+          }
+        }
+      },
+      Some(ast::Expression::NumericLiteral(_)) => {},
+      _ => return Err(unexpected(self)),
+    }
+    let original = self.flow.map_or("", |flow| flow.original);
+    let mut members = Vec::with_capacity(fact.members.len());
+    for member in &fact.members {
+      let init = match &member.init {
+        Some(range) => {
+          let Some(expr) = inits
+            .iter()
+            .find(|expr| self.original_offset(expr.span().start) == range.start)
+          else {
+            return Err(unexpected(self));
+          };
+          Some(self.lower_box_expr(expr)?)
+        },
+        None => None,
+      };
+      members.push(ir::TsEnumMember {
+        span: self.original_span(&member.span),
+        id: ir::TsEnumMemberId::Ident(ir::Ident {
+          span: self.original_span(&member.id),
+          ctxt: Default::default(),
+          sym: self.atom(&original[member.id.start as usize..member.id.end as usize]),
+          optional: false,
+        }),
+        init,
+      });
+    }
+    Ok(ir::Decl::TsEnum(Box::new(ir::TsEnumDecl {
+      span: self.original_span(&fact.span),
+      declare: false,
+      is_const: false,
+      id: self.ident_binding(id),
+      members,
     })))
   }
 

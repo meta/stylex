@@ -20,6 +20,7 @@ use swc_core::ecma::ast as ir;
 pub mod bind;
 mod comments;
 mod early_errors;
+pub mod flow;
 mod limits;
 mod lower;
 pub mod print;
@@ -29,9 +30,9 @@ pub mod print;
 pub enum Dialect {
   /// JavaScript with JSX.
   JavaScript,
-  /// Flow is not parsed by oxc. Input must be stripped to JavaScript first;
-  /// the front end parses it as JavaScript with JSX and reports Flow syntax as
-  /// a parse error.
+  /// Flow with JSX. oxc does not parse Flow: Flow's parser reads the file,
+  /// its Flow-only syntax is blanked, and oxc parses the JavaScript left
+  /// (`flow`). Spans index the original text.
   Flow,
   TypeScript,
   Tsx,
@@ -162,6 +163,8 @@ pub struct Phases {
   pub bind: std::time::Duration,
   pub lower: std::time::Duration,
   pub comments: std::time::Duration,
+  /// Flow input: Flow's parser and the blanking (`flow`).
+  pub flow: std::time::Duration,
 }
 
 /// `parse_module`, adding the time of each phase to `phases`.
@@ -200,6 +203,87 @@ fn parse(
   checks: bool,
   mut phases: Option<&mut Phases>,
 ) -> Result<(ir::Module, SourceType, bool), ParseError> {
+  if dialect != Dialect::Flow {
+    return parse_text(
+      file,
+      &file.src,
+      None,
+      comments,
+      dialect,
+      source_type,
+      bind,
+      checks,
+      phases,
+    );
+  }
+  // Flow: Flow's parser reads the file and its Flow-only syntax is blanked
+  // (`flow`), then oxc parses the JavaScript that is left.
+  let clock = phases.as_ref().map(|_| std::time::Instant::now());
+  if checks {
+    limits::scan(&file.src, true).map_err(|at| ParseError::resource_limit(at, at))?;
+  }
+  let rewritten = flow::to_javascript(&file.src);
+  if let (Some(start), Some(phases)) = (clock, phases.as_deref_mut()) {
+    phases.flow += start.elapsed();
+  }
+  match rewritten {
+    Ok(flow) => {
+      let input = lower::FlowInput {
+        original: &file.src,
+        map: flow.map.as_ref(),
+        facts: &flow.facts,
+      };
+      parse_text(
+        file,
+        &flow.text,
+        Some(input),
+        comments,
+        dialect,
+        source_type,
+        bind,
+        checks,
+        phases,
+      )
+    },
+    // Input Flow's parser rejects may still be JavaScript it does not know
+    // (newer syntax). oxc reads it as JavaScript, refusing what Flow would
+    // read as call type arguments; its error is the file's error.
+    Err(flow::FlowError::Parse { .. }) => parse_text(
+      file,
+      &file.src,
+      None,
+      comments,
+      dialect,
+      source_type,
+      bind,
+      checks,
+      phases,
+    ),
+    Err(error @ flow::FlowError::Unsupported { .. }) => {
+      let (start, end) = error.range();
+      Err(ParseError {
+        message: error.message(),
+        start: start as usize,
+        end: end as usize,
+      })
+    },
+  }
+}
+
+/// Parses `source` (the file's text, or Flow input rewritten as JavaScript
+/// with `flow`) with oxc and lowers it with spans in `file`.
+#[allow(clippy::too_many_arguments)]
+fn parse_text(
+  file: &SourceFile,
+  source: &str,
+  flow: Option<lower::FlowInput<'_>>,
+  comments: &SingleThreadedComments,
+  dialect: Dialect,
+  source_type: SourceType,
+  bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
+  checks: bool,
+  mut phases: Option<&mut Phases>,
+) -> Result<(ir::Module, SourceType, bool), ParseError> {
   let mut clock = phases.as_ref().map(|_| std::time::Instant::now());
   let mut lap = |slot: fn(&mut Phases) -> &mut std::time::Duration,
                  phases: &mut Option<&mut Phases>| {
@@ -209,19 +293,31 @@ fn parse(
       *start = now;
     }
   };
+  let map = flow.and_then(|flow| flow.map);
+  let to_original = |error: ParseError| match map {
+    Some(map) => ParseError {
+      start: map.original(error.start as u32) as usize,
+      end: map.original(error.end as u32) as usize,
+      ..error
+    },
+    None => error,
+  };
+  // Flow input oxc reads as is gets the call type argument guard; rewritten
+  // Flow input has no type arguments left.
+  let flow_guard = dialect == Dialect::Flow && flow.is_none();
   let allocator = Allocator::default();
-  let source: &str = &file.src;
   if checks {
-    limits::scan(source, has_jsx(dialect)).map_err(|at| ParseError::resource_limit(at, at))?;
+    limits::scan(source, has_jsx(dialect))
+      .map_err(|at| to_original(ParseError::resource_limit(at, at)))?;
   }
   let ret = oxc_parser::Parser::new(&allocator, source, oxc_source_type(dialect, source_type))
     .with_options(parse_options(bind.is_some()))
     .with_config(oxc_parser::config::TokensParserConfig)
     .parse();
   if let Some(error) = ret.diagnostics.iter().find(|error| !swc_accepts(error)) {
-    return Err(lower::parse_error(error, source.len()));
+    return Err(to_original(lower::parse_error(error, source.len())));
   }
-  if dialect == Dialect::Flow {
+  if flow_guard {
     if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
       return Err(ParseError {
         message: "Flow type arguments read as comparisons in JavaScript".into(),
@@ -236,17 +332,17 @@ fn parse(
       early_errors::EarlyErrors::new(source, dialect, ret.program.source_type.is_module());
     early.visit_program(&ret.program);
     if let Some(span) = early.depth.exceeded {
-      return Err(ParseError::resource_limit(
+      return Err(to_original(ParseError::resource_limit(
         span.start as usize,
         span.end as usize,
-      ));
+      )));
     }
     if let Some((message, span)) = early.error {
-      return Err(ParseError {
+      return Err(to_original(ParseError {
         message,
         start: span.start as usize,
         end: span.end as usize,
-      });
+      }));
     }
   }
   lap(|p| &mut p.parse, &mut phases);
@@ -266,12 +362,12 @@ fn parse(
     },
     None => lower::Lowerer::new(source, file.start_pos.0, dialect, &ret.tokens),
   };
+  lowerer.flow = flow;
   // Flow call type arguments (`f<T>(x)`) are valid JavaScript with another
-  // meaning (`(f < T) > (x)`), so oxc accepts them silently. The lowering
-  // refuses that shape for Flow input, so the file goes to the SWC Flow
-  // parser, which reads it as Babel's Flow parser does.
-  lowerer.flow_guard = dialect == Dialect::Flow;
-  let mut module = lowerer.lower_program(&ret.program)?;
+  // meaning (`(f < T) > (x)`), so oxc accepts them silently. For Flow input
+  // oxc reads as is, the lowering refuses that shape.
+  lowerer.flow_guard = flow_guard;
+  let mut module = lowerer.lower_program(&ret.program).map_err(to_original)?;
   let jsx_string_ends = lowerer.jsx_string_ends.take();
   lap(|p| &mut p.lower, &mut phases);
   if let Some(binder) = &mut binder {
@@ -287,6 +383,7 @@ fn parse(
       jsx_string_ends: &jsx_string_ends,
       shebang_end: ret.program.hashbang.as_ref().map(|h| h.span.end),
       start: 0,
+      map,
     },
     comments,
   );
@@ -397,6 +494,7 @@ pub fn parse_expr(
       jsx_string_ends: &jsx_string_ends,
       shebang_end: None,
       start: 1,
+      map: None,
     },
     comments,
   );
@@ -421,25 +519,52 @@ mod flow_ambiguity_tests {
     .is_ok()
   }
 
+  /// The first statement's expression, unwrapped from its expression
+  /// statement.
+  fn first_expr(source: &str, dialect: Dialect) -> Option<ir::Expr> {
+    let cm: Lrc<SourceMap> = Default::default();
+    let file = cm.new_source_file(FileName::Anon.into(), source.to_owned());
+    let (module, _, _) = parse_module(
+      &file,
+      &SingleThreadedComments::default(),
+      dialect,
+      SourceType::Module,
+      None,
+    )
+    .ok()?;
+    match module.body.into_iter().next()? {
+      ir::ModuleItem::Stmt(ir::Stmt::Expr(stmt)) => Some(*stmt.expr),
+      _ => None,
+    }
+  }
+
   #[test]
-  fn flow_call_type_arguments_go_to_the_flow_parser() {
+  fn flow_call_type_arguments_are_calls() {
+    // Flow reads `f<T>(x)` as a call with type arguments, JavaScript as
+    // comparisons. Flow input is read by Flow's parser, so the type
+    // arguments are blanked and oxc sees the call.
     for source in [
       "t.color<string>(value);",
-      "const v = stylex.create<T>({root: {color: 'red'}}).root;",
       "f<A, B>(x);",
       "f<T>(x)(y);",
-      "f<T>(x) + y;",
       "f<Array<T>>(x);",
-      "f<T>`x`;",
       "f<T> (x).y;",
       "f<T>\n(x).y;",
       "f<T> /* c */ (x).y;",
     ] {
-      assert!(!parse(source, Dialect::Flow), "{source}");
-      assert!(parse(source, Dialect::JavaScript), "{source}");
+      let flow = first_expr(source, Dialect::Flow).expect(source);
+      assert!(
+        !matches!(flow, ir::Expr::Bin(_) | ir::Expr::Seq(_)),
+        "{source}: Flow input read as comparisons"
+      );
+      let js = first_expr(source, Dialect::JavaScript).expect(source);
+      assert!(matches!(js, ir::Expr::Bin(_) | ir::Expr::Seq(_)), "{source}");
     }
-    assert!(!parse("t.color<string>(value);", Dialect::Flow));
-    assert!(parse("t.color<string>(value);", Dialect::JavaScript));
+    assert!(matches!(
+      first_expr("f<T>`x`;", Dialect::Flow),
+      Some(ir::Expr::TaggedTpl(_))
+    ));
+    assert!(parse("const v = stylex.create<T>({root: {color: 'red'}}).root;", Dialect::Flow));
     assert!(parse("a < b; c > d;", Dialect::Flow));
   }
 }

@@ -35,8 +35,39 @@ impl Lowerer<'_> {
       Some(hashbang) if first.is_none() => hashbang.span.end,
       _ => end,
     };
+    let span = match self.flow {
+      // Rewritten Flow input: SWC's first and last tokens may be blanked
+      // type syntax, so span the module over the original text.
+      Some(flow) => {
+        let comments: Vec<(u32, u32)> = program
+          .comments
+          .iter()
+          .map(|c| {
+            (
+              self.original_offset(c.span.start),
+              self.original_offset(c.span.end),
+            )
+          })
+          .collect();
+        let after = program
+          .hashbang
+          .as_ref()
+          .map_or(0, |hashbang| self.original_offset(hashbang.span.end));
+        match significant_bounds(flow.original, &comments, after) {
+          Some((first, last)) => {
+            let start = match &program.hashbang {
+              Some(hashbang) => self.original_offset(hashbang.span.start).min(first),
+              None => first,
+            };
+            self.original_span(&(start..last))
+          },
+          None => self.span_of(start, end),
+        }
+      },
+      None => self.span_of(start, end),
+    };
     Ok(ir::Module {
-      span: self.span_of(start, end),
+      span,
       body,
       shebang: program
         .hashbang
@@ -131,16 +162,31 @@ impl Lowerer<'_> {
         specifiers.push(match specifier {
           ast::ImportDeclarationSpecifier::ImportSpecifier(s) => {
             let local = self.ident_binding(&s.local);
-            let imported = if s.imported.span() == s.local.span {
+            let mut imported = if s.imported.span() == s.local.span {
               None
             } else {
               Some(self.lower_module_export_name(&s.imported))
             };
+            let mut span = self.span(s.span);
+            let mut is_type_only = s.import_kind == ast::ImportOrExportKind::Type;
+            if let Some(flow) = self.flow_type_only_specifier(s.span.start) {
+              // `type x` / `typeof x` in Flow: the keyword was blanked. SWC
+              // starts the specifier at the keyword and, for `typeof`, also
+              // names the import.
+              is_type_only = true;
+              span.lo = swc_core::common::BytePos(self.base + flow.keyword);
+              if flow.typeof_ && imported.is_none() {
+                imported = Some(ir::ModuleExportName::Ident(ir::Ident {
+                  ctxt: Default::default(),
+                  ..local.clone()
+                }));
+              }
+            }
             ir::ImportSpecifier::Named(ir::ImportNamedSpecifier {
-              span: self.span(s.span),
+              span,
               local,
               imported,
-              is_type_only: s.import_kind == ast::ImportOrExportKind::Type,
+              is_type_only,
             })
           },
           ast::ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
@@ -162,7 +208,14 @@ impl Lowerer<'_> {
       span: self.span(import.span),
       specifiers,
       src: Box::new(self.lower_str(&import.source)),
-      type_only: import.import_kind == ast::ImportOrExportKind::Type,
+      type_only: import.import_kind == ast::ImportOrExportKind::Type
+        || self.flow.is_some_and(|flow| {
+          flow
+            .facts
+            .type_only_imports
+            .binary_search(&self.original_offset(import.span.start))
+            .is_ok()
+        }),
       with: self.lower_with_clause(import.with_clause.as_deref())?,
       phase: match import.phase {
         None => ir::ImportPhase::Evaluation,
@@ -170,6 +223,16 @@ impl Lowerer<'_> {
         Some(ast::ImportPhase::Defer) => ir::ImportPhase::Defer,
       },
     })
+  }
+
+  /// The Flow `type`/`typeof` keyword of the import specifier starting at
+  /// `start` (an oxc offset), if it had one.
+  fn flow_type_only_specifier(&self, start: u32) -> Option<crate::flow::TypeOnlySpecifier> {
+    let flow = self.flow?;
+    let start = self.original_offset(start);
+    let specifiers = &flow.facts.type_only_specifiers;
+    let index = specifiers.binary_search_by_key(&start, |s| s.start).ok()?;
+    Some(specifiers[index])
   }
 
   fn lower_with_clause(
@@ -272,4 +335,23 @@ impl Lowerer<'_> {
       decl,
     }))
   }
+}
+
+/// The first and last byte offsets (end exclusive) of `text` after `after`
+/// that are neither whitespace nor inside one of `comments` (sorted ranges).
+fn significant_bounds(text: &str, comments: &[(u32, u32)], after: u32) -> Option<(u32, u32)> {
+  let in_comment = |offset: u32| {
+    let index = comments.partition_point(|&(start, _)| start <= offset);
+    index.checked_sub(1).is_some_and(|i| offset < comments[i].1)
+  };
+  let significant = |(offset, c): &(usize, char)| {
+    !c.is_whitespace() && *c != '\u{feff}' && !in_comment(*offset as u32)
+  };
+  let rest = &text[after as usize..];
+  let first = rest.char_indices().find(significant)?;
+  let last = rest.char_indices().rev().find(significant)?;
+  Some((
+    after + first.0 as u32,
+    after + (last.0 + last.1.len_utf8()) as u32,
+  ))
 }
