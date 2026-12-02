@@ -240,8 +240,10 @@ contract (#2008 keeps type annotations in its output). `Dialect::Flow` input
 1. Fast path: oxc parses the original text as JavaScript with JSX. Flow
    syntax fails to parse as JavaScript, except call type arguments
    (`f<T>(x)` reads as comparisons) and `component` or `declare` before a
-   line break (`declare\nvar x`), which a token guard sends on. A file oxc
-   accepts has no Flow syntax and is done.
+   line break at the start of a statement (`declare\nvar x`), which token
+   guards send on. A file oxc accepts has no Flow syntax and is done. If
+   Flow's parser then rejects a file only a guard sent on, oxc's reading
+   stands.
 2. Otherwise Flow's own parser (`crates/flow-parser`, vendored from
    facebook/flow) reads the file, and its Flow-only syntax is replaced with
    spaces: the result has the same byte length and every other byte,
