@@ -30,10 +30,9 @@ RESULTS_PLACEHOLDER
    `stylex_frontend_oxc::emit` applies them to the authored text, with a source
    map when asked.
 
-`text_to_parse` is the hook for a front end that rewrites the input before
-oxc parses it (Flow). Edits splice into the original source at the parse's
-byte offsets, so such a rewrite must keep the offsets of every byte the
-compiler can change or copy.
+Flow input that goes through Flow's parser is parsed from rewritten text,
+but every span is an original offset by the time the core runs, so edits
+splice into the original source (see Parsing).
 
 ## Arena and compiler callbacks
 
@@ -78,9 +77,14 @@ inputs are accepted and refused:
   (`compiler statement/block nesting exceeds 8192`, ...).
 - A raw `>` or `}` in JSX text, which Babel 7 reads as text, is parsed as a
   text character of the same width and restored from the source.
-- Flow: oxc does not parse Flow. A `.js` file is parsed as JavaScript with
-  JSX, so Flow-only syntax is a parse error, and Flow call type arguments
-  (`f<T>(x)`, which JavaScript reads as comparisons) are refused.
+- Flow (`.js` files): oxc first reads the file as it is, guarded against
+  `f<T>(x)` (which JavaScript reads as comparisons). If that fails, Flow's
+  parser (vendored in `crates/flow-parser`) reads it and `flow::to_javascript`
+  blanks its Flow-only syntax; oxc parses the rest, and
+  `flow_ast::apply` puts back what the blanking removed, after binding:
+  original offsets, SWC's spans, type-only imports, enums, and every type as
+  an opaque type whose name is its original text (it prints as that text).
+  Flow output is checked by reading it the same way.
 
 ## Binder
 

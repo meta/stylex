@@ -40,6 +40,28 @@ pub struct Position {
     pub cr: bool,
 }
 impl Position {
+    // Used by tests/source_maps_current.rs to build identity maps.
+    #[allow(dead_code)]
+    /// Advance an original JS location (CRLF, CR, LF, U+2028 and U+2029).
+    pub fn advance(&mut self, character: char) {
+        match character {
+            '\r' => {
+                self.line += 1;
+                self.column = 0;
+                self.cr = true;
+            }
+            '\n' if self.cr => self.cr = false,
+            '\n' | '\u{2028}' | '\u{2029}' => {
+                self.line += 1;
+                self.column = 0;
+                self.cr = false;
+            }
+            _ => {
+                self.column += character.len_utf16();
+                self.cr = false;
+            }
+        }
+    }
     /// Advance a generated source-map position: LF only, UTF-16 columns.
     pub fn advance_generated(&mut self, character: char) {
         if character == '\n' {
@@ -49,6 +71,94 @@ impl Position {
             self.column += character.len_utf16();
         }
         self.cr = false;
+    }
+}
+
+/// Single-source map writer: identity chunks map every code unit, inserted
+/// chunks one segment per line.
+// Used by tests/source_maps_current.rs to build identity maps.
+#[allow(dead_code)]
+pub struct MappingWriter {
+    mappings: String,
+    generated: Position,
+    mapping_line: usize,
+    previous_generated_column: usize,
+    previous_original: Position,
+    last_mapping: Option<(usize, usize, usize)>,
+    line_has_segment: bool,
+}
+impl Default for MappingWriter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+#[allow(dead_code)]
+impl MappingWriter {
+    pub fn new() -> Self {
+        Self {
+            mappings: String::new(),
+            generated: Position::default(),
+            mapping_line: 0,
+            previous_generated_column: 0,
+            previous_original: Position::default(),
+            last_mapping: None,
+            line_has_segment: false,
+        }
+    }
+    pub fn map(&mut self, original: Position) {
+        self.map_at(self.generated, original);
+    }
+    fn map_at(&mut self, generated: Position, original: Position) {
+        let key = (generated.line, original.line, original.column);
+        if self.last_mapping == Some(key) {
+            return;
+        }
+        while self.mapping_line < generated.line {
+            self.mappings.push(';');
+            self.mapping_line += 1;
+            self.previous_generated_column = 0;
+            self.line_has_segment = false;
+        }
+        if self.line_has_segment {
+            self.mappings.push(',');
+        }
+        for value in [
+            generated.column as i64 - self.previous_generated_column as i64,
+            0,
+            original.line as i64 - self.previous_original.line as i64,
+            original.column as i64 - self.previous_original.column as i64,
+        ] {
+            write_vlq(value, &mut self.mappings);
+        }
+        self.previous_generated_column = generated.column;
+        self.previous_original = original;
+        self.last_mapping = Some(key);
+        self.line_has_segment = true;
+    }
+    pub fn text(&mut self, text: &str, mut original: Position, unchanged: bool) {
+        for character in text.chars() {
+            // CR is a generated column, so LF must not be suppressed after CR.
+            self.map(original);
+            if unchanged && character.len_utf16() == 2 {
+                let mut generated_half = self.generated;
+                generated_half.column += 1;
+                let mut original_half = original;
+                original_half.column += 1;
+                self.map_at(generated_half, original_half);
+            }
+            self.generated.advance_generated(character);
+            if unchanged {
+                original.advance(character);
+            }
+        }
+    }
+    pub fn finish(mut self) -> String {
+        // Include empty trailing lines.
+        while self.mapping_line < self.generated.line {
+            self.mappings.push(';');
+            self.mapping_line += 1;
+        }
+        self.mappings
     }
 }
 

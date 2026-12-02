@@ -43,9 +43,8 @@ the file keeps its exact text.
   was removed; `parser: 'swc'` (or `STYLEX_PARSER=swc`) fails with an error
   that says so. Any other name is an error too.
 - `parsers()` returns `['oxc']`.
-- Flow: oxc does not parse Flow. A `.js` file is read as JavaScript with JSX,
-  and Flow-only syntax is a parse error. Flow call type arguments such as
-  `f<T>(x)` are refused rather than read as comparisons.
+- Flow: a `.js` file with Flow syntax is read with Flow's parser, its types
+  blanked for oxc and kept in the output.
 - A raw `>` or `}` in JSX text compiles, as in Babel 7.
 - Input nested past the compiler's budgets fails with a nesting error instead
   of crashing.

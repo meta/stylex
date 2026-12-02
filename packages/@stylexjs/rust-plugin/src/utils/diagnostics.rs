@@ -69,10 +69,12 @@ impl fmt::Display for DiagnosticError {
 }
 impl std::error::Error for DiagnosticError {}
 #[cfg(test)]
+#[cfg_attr(not(feature = "node"), allow(dead_code))]
 pub(crate) fn syntax_error(message: impl Into<String>, span: (u32, u32)) -> anyhow::Error {
     Diagnostic::syntax(message, span).into_error()
 }
 #[cfg(test)]
+#[cfg_attr(not(feature = "node"), allow(dead_code))]
 pub(crate) fn plain_error(message: impl Into<String>) -> anyhow::Error {
     Diagnostic::plain(message).into_error()
 }

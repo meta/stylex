@@ -107,22 +107,20 @@ fn statement_budget_boundaries_include_live_code_block_overhead() {
             "function f(){{{}return 1;}}",
             "if(a) ".repeat(MAX_STATEMENT_DEPTH - 1)
         );
-        let parsed = parse(&accepted, "boundary.js", false).unwrap();
-        drop(parsed);
+        parse(&accepted, "boundary.js", false).unwrap();
         assert_resource_rejected(format!(
             "function f(){{{}return 1;}}",
             "if(a) ".repeat(MAX_STATEMENT_DEPTH)
         ));
         // One control per arm, plus the function and the open arm's block.
-        let parsed = parse(
+        parse(
             &elseif_source(MAX_STATEMENT_DEPTH - 2),
             "boundary.js",
             false,
         )
         .unwrap();
-        drop(parsed);
         assert_resource_rejected(elseif_source(MAX_STATEMENT_DEPTH - 1));
-        let parsed = parse(
+        parse(
             &format!(
                 "{};{}",
                 "{".repeat(MAX_STATEMENT_DEPTH),
@@ -132,8 +130,7 @@ fn statement_budget_boundaries_include_live_code_block_overhead() {
             false,
         )
         .unwrap();
-        drop(parsed);
-        let parsed = parse(
+        parse(
             &format!(
                 "f()\n{};{}",
                 "{".repeat(MAX_STATEMENT_DEPTH),
@@ -143,7 +140,6 @@ fn statement_budget_boundaries_include_live_code_block_overhead() {
             false,
         )
         .unwrap();
-        drop(parsed);
         assert_resource_rejected(format!(
             "{};{}",
             "{".repeat(MAX_STATEMENT_DEPTH + 100),
