@@ -12,7 +12,7 @@ const A_CEILING_A_PLAIN_CALLBACK_CLEARS: usize = 5;
 
 const GROUP: &str = "colors";
 
-fn a_module_importing_a_group() -> FunctionMap {
+fn a_module_importing_a_group() -> FunctionMap<'static> {
   let theme = ThemeRef::new("vars.stylex.js", "vars", "x");
 
   let mut fns = FunctionMap::default();

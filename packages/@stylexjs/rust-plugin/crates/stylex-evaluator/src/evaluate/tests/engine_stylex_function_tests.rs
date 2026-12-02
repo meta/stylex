@@ -19,7 +19,7 @@ fn importing_both(state: &mut StateManager) {
 }
 
 /// Registers `firstThatWorks` under both import spellings; imports alone do not populate the map.
-fn the_create_function_map() -> FunctionMap {
+fn the_create_function_map() -> FunctionMap<'static> {
   let entry = folded_entry(FunctionType::ArrayArgs(stylex_first_that_works), false);
   let mut fns = FunctionMap::default();
 
@@ -35,7 +35,7 @@ fn the_create_function_map() -> FunctionMap {
   fns
 }
 
-fn the_create_function_map_with_a_fold() -> FunctionMap {
+fn the_create_function_map_with_a_fold() -> FunctionMap<'static> {
   let mut fns = a_function_fold();
   let create = the_create_function_map();
 

@@ -20,19 +20,18 @@ use stylex_state::{
 };
 use stylex_structures::{
   named_import_source::{ImportSources, NamedImportSource},
-  stylex_env::{EnvEntry, JSFunction},
+  stylex_env::{EnvEntry, EnvExpr, JSFunction},
   stylex_options::StyleXOptions,
 };
-use swc_core::common::{GLOBALS, Globals};
-use swc_core::ecma::ast::Expr;
 
 use stylex_ast::ast::convertors::{convert_atom_to_string, create_string_expr};
+use stylex_oxc_ast::{AstBuilder, ast::Expression as Expr, clone_keep};
 
 const CALLED: &str = "make";
 const NAMESPACE: &str = "sx";
 
 /// Registers `entry` as both a bare name and a namespace property.
-fn map_holding(entry: FunctionConfigType) -> FunctionMap {
+fn map_holding(entry: FunctionConfigType<'static>) -> FunctionMap<'static> {
   let mut fns = FunctionMap::default();
 
   fns
@@ -52,7 +51,7 @@ fn map_holding(entry: FunctionConfigType) -> FunctionMap {
 }
 
 #[track_caller]
-fn folded_both_ways(entry: FunctionConfigType, arguments: &str) -> String {
+fn folded_both_ways(entry: FunctionConfigType<'static>, arguments: &str) -> String {
   let fns = map_holding(entry);
 
   let bare = folded_call(&fns, &format!("{CALLED}({arguments})"));
@@ -67,12 +66,12 @@ fn folded_both_ways(entry: FunctionConfigType, arguments: &str) -> String {
 }
 
 #[track_caller]
-fn folded_call(fns: &FunctionMap, source: &str) -> String {
+fn folded_call(fns: &FunctionMap<'static>, source: &str) -> String {
   folded_text_of(evaluated_against(fns, source), source)
 }
 
 #[track_caller]
-fn assert_refuses_both_ways(entry: FunctionConfigType, arguments: &str, reason: &str) {
+fn assert_refuses_both_ways(entry: FunctionConfigType<'static>, arguments: &str, reason: &str) {
   let fns = map_holding(entry);
 
   for source in [
@@ -83,23 +82,26 @@ fn assert_refuses_both_ways(entry: FunctionConfigType, arguments: &str, reason: 
   }
 }
 
-fn joined(args: Vec<Expr>) -> Expr {
+fn joined<'a>(b: &AstBuilder<'a>, args: Vec<Expr<'a>>) -> Expr<'a> {
   let parts = args
     .iter()
-    .map(|arg| match arg.as_lit().and_then(|lit| lit.as_str()) {
-      Some(text) => convert_atom_to_string(&text.value),
-      None => String::from("?"),
+    .map(|arg| match arg {
+      Expr::StringLiteral(text) => convert_atom_to_string(&text.value),
+      _ => String::from("?"),
     })
     .collect::<Vec<String>>();
 
-  create_string_expr(&parts.join("-"))
+  create_string_expr(b, &parts.join("-"))
 }
 
 #[test]
 fn a_list_taking_function_reads_every_argument() {
   assert_eq!(
     folded_both_ways(
-      folded_entry(FunctionType::ArrayArgs(|args, _, _| joined(args)), false),
+      folded_entry(
+        FunctionType::ArrayArgs(|args, state, _| joined(state.builder(), args)),
+        false
+      ),
       "'a', 'b'"
     ),
     "a-b"
@@ -110,14 +112,20 @@ fn a_list_taking_function_reads_every_argument() {
 fn a_list_taking_function_can_take_the_written_arguments() {
   assert_eq!(
     folded_both_ways(
-      folded_entry(FunctionType::ArrayArgs(|args, _, _| joined(args)), true),
+      folded_entry(
+        FunctionType::ArrayArgs(|args, state, _| joined(state.builder(), args)),
+        true
+      ),
       "'a', 'b'"
     ),
     "a-b"
   );
   assert_eq!(
     folded_both_ways(
-      folded_entry(FunctionType::ArrayArgs(|args, _, _| joined(args)), true),
+      folded_entry(
+        FunctionType::ArrayArgs(|args, state, _| joined(state.builder(), args)),
+        true
+      ),
       "'a' + 'b'"
     ),
     "?"
@@ -164,7 +172,7 @@ fn a_when_function_takes_a_selector_and_an_optional_marker() {
         let selector = folded_or(&pseudo, "?");
         let observed = marker.map_or(String::from("default"), |value| folded_or(&value, "?"));
 
-        create_string_expr(&format!("{selector}/{observed}"))
+        create_string_expr(&test_builder(), &format!("{selector}/{observed}"))
       }),
       false,
     )
@@ -178,7 +186,7 @@ fn a_when_function_takes_a_selector_and_an_optional_marker() {
 fn a_when_function_with_no_selector_refuses() {
   assert_refuses_both_ways(
     folded_entry(
-      FunctionType::StylexWhenFn(|_, _, _| create_string_expr("")),
+      FunctionType::StylexWhenFn(|_, _, _| create_string_expr(&test_builder(), "")),
       false,
     ),
     "",
@@ -191,7 +199,7 @@ fn a_type_function_reads_an_object_or_a_bare_literal() {
   let entry = || {
     folded_entry(
       FunctionType::StylexTypeFn(Rc::new(|value| {
-        create_string_expr(&describe_value_with_default(&value))
+        create_string_expr(&test_builder(), &describe_value_with_default(&value))
       })),
       false,
     )
@@ -220,7 +228,7 @@ fn a_callback_entry_is_applied_to_the_calls_arguments() {
   assert_eq!(
     folded_both_ways(
       folded_entry(
-        FunctionType::Callback(Box::new(parse_expr("(a, b) => a + b"))),
+        FunctionType::Callback(leak(parse_expr("(a, b) => a + b"))),
         false
       ),
       "'a', 'b'"
@@ -232,10 +240,10 @@ fn a_callback_entry_is_applied_to_the_calls_arguments() {
 #[test]
 fn a_kind_that_cannot_take_the_written_arguments_refuses() {
   for fn_ptr in [
-    FunctionType::StylexWhenFn(|_, _, _| create_string_expr("")),
-    FunctionType::StylexTypeFn(Rc::new(|_| create_string_expr(""))),
-    FunctionType::StylexFnsFactory(|_| Rc::new(|_| create_string_expr(""))),
-    FunctionType::Callback(Box::new(parse_expr("() => 'a'"))),
+    FunctionType::StylexWhenFn(|_, _, _| create_string_expr(&test_builder(), "")),
+    FunctionType::StylexTypeFn(Rc::new(|_| create_string_expr(&test_builder(), ""))),
+    FunctionType::StylexFnsFactory(|_| Rc::new(|_| create_string_expr(&test_builder(), ""))),
+    FunctionType::Callback(leak(parse_expr("() => 'a'"))),
     FunctionType::DefaultMarker(Arc::new(IndexMap::default())),
     FunctionType::EnvFunction(JSFunction::new(joined)),
   ] {
@@ -255,13 +263,9 @@ fn an_entry_that_is_not_a_function_refuses_a_call() {
 }
 
 fn folded_or(value: &EvaluateResultValue, fallback: &str) -> String {
-  match value
-    .as_expr()
-    .and_then(|expr| expr.as_lit())
-    .and_then(|lit| lit.as_str())
-  {
-    Some(text) => convert_atom_to_string(&text.value),
-    None => fallback.to_string(),
+  match value.as_expr() {
+    Some(Expr::StringLiteral(text)) => convert_atom_to_string(&text.value),
+    _ => fallback.to_string(),
   }
 }
 
@@ -310,10 +314,10 @@ fn a_factory_member_answers_a_type_function_for_the_property() {
     Box::new(folded_entry(
       FunctionType::StylexFnsFactory(|property| {
         Rc::new(move |value| {
-          create_string_expr(&format!(
-            "{property}:{}",
-            describe_value_with_default(&value)
-          ))
+          create_string_expr(
+            &test_builder(),
+            &format!("{property}:{}", describe_value_with_default(&value)),
+          )
         })
       }),
       false,
@@ -331,7 +335,7 @@ fn a_marker_member_answers_a_when_function_for_the_marker_it_names() {
   let mut markers: IndexMap<String, StylexWhenFn> = IndexMap::default();
 
   markers.insert("hover".to_string(), |pseudo, _, _| {
-    create_string_expr(&folded_or(&pseudo, "?"))
+    create_string_expr(&test_builder(), &folded_or(&pseudo, "?"))
   });
 
   let mut fns = FunctionMap::default();
@@ -396,7 +400,7 @@ fn a_namespace_member_reached_through_a_computed_key_refuses() {
   assert_refused_with(&evaluated_against(&fns, &source), &source, NON_CONSTANT);
 }
 
-fn map_holding_an_env_object() -> FunctionMap {
+fn map_holding_an_env_object() -> FunctionMap<'static> {
   let mut env: IndexMap<String, EnvEntry> = IndexMap::default();
 
   env.insert(
@@ -405,7 +409,7 @@ fn map_holding_an_env_object() -> FunctionMap {
   );
   env.insert(
     "breakpoint".to_string(),
-    EnvEntry::Expr(create_string_expr("40rem")),
+    EnvEntry::Expr(EnvExpr::new(|b| create_string_expr(b, "40rem"))),
   );
 
   let mut fns = FunctionMap::default();
@@ -451,7 +455,10 @@ fn a_type_function_reads_no_entries_out_of_any_other_expression() {
 fn every_kind_refuses_an_argument_with_no_expression_form() {
   for (entry, reason) in [
     (
-      folded_entry(FunctionType::ArrayArgs(|args, _, _| joined(args)), false),
+      folded_entry(
+        FunctionType::ArrayArgs(|args, state, _| joined(state.builder(), args)),
+        false,
+      ),
       ARGUMENT_NOT_EXPRESSION,
     ),
     (
@@ -480,19 +487,22 @@ fn every_kind_refuses_an_argument_with_no_expression_form() {
 #[test]
 fn every_kind_reads_a_spread_argument_it_can_iterate() {
   for entry in [
-    folded_entry(FunctionType::ArrayArgs(|args, _, _| joined(args)), false),
+    folded_entry(
+      FunctionType::ArrayArgs(|args, state, _| joined(state.builder(), args)),
+      false,
+    ),
     folded_entry(FunctionType::EnvFunction(JSFunction::new(joined)), false),
     a_type_function(),
     folded_entry(FunctionType::StylexExprFn(|expr, _| expr), false),
     folded_entry(
-      FunctionType::StylexWhenFn(|pseudo, _, _| match pseudo.as_expr() {
-        Some(expr) => expr.clone(),
-        None => create_string_expr("no selector"),
+      FunctionType::StylexWhenFn(|pseudo, _, state| match pseudo.as_expr() {
+        Some(expr) => clone_keep(expr, state.allocator()),
+        None => create_string_expr(&test_builder(), "no selector"),
       }),
       false,
     ),
     folded_entry(
-      FunctionType::Callback(Box::new(parse_expr("(part) => part"))),
+      FunctionType::Callback(leak(parse_expr("(part) => part"))),
       false,
     ),
   ] {
@@ -512,7 +522,7 @@ fn every_kind_reads_a_spread_argument_it_can_iterate() {
 fn every_kind_refuses_a_spread_argument_it_cannot_iterate() {
   for operand in ["...1", "...unknownThing"] {
     let fns = map_holding(folded_entry(
-      FunctionType::ArrayArgs(|args, _, _| joined(args)),
+      FunctionType::ArrayArgs(|args, state, _| joined(state.builder(), args)),
       false,
     ));
     let source = format!("{CALLED}({operand})");
@@ -539,16 +549,16 @@ fn a_marker_map_called_as_a_bare_name_answers_the_marker_map() {
   );
 }
 
-fn a_type_function() -> FunctionConfigType {
+fn a_type_function() -> FunctionConfigType<'static> {
   folded_entry(
     FunctionType::StylexTypeFn(Rc::new(|value| {
-      create_string_expr(&describe_value_with_default(&value))
+      create_string_expr(&test_builder(), &describe_value_with_default(&value))
     })),
     false,
   )
 }
 
-fn a_namespace() -> FunctionConfigType {
+fn a_namespace() -> FunctionConfigType<'static> {
   let mut entries = FunctionConfigMap::default();
 
   entries.insert(FOLD_ENTRY.into(), a_folded_function());
@@ -561,16 +571,14 @@ const FOLDED: &str = "folded";
 #[test]
 fn a_value_folded_under_a_map_with_the_helper_is_not_answered_under_a_map_without_it() {
   let with_helper = map_holding(folded_entry(
-    FunctionType::ArrayArgs(|_, _, _| create_string_expr(FOLDED)),
+    FunctionType::ArrayArgs(|_, _, _| create_string_expr(&test_builder(), FOLDED)),
     false,
   ));
   let without_helper = FunctionMap::default();
   let source = format!("{CALLED}('a', 'b')");
 
-  let globals = Globals::new();
-
-  GLOBALS.set(&globals, || {
-    let mut traversal_state = StateManager::new(StyleXOptions::default());
+  {
+    let mut traversal_state = StateManager::new(test_allocator(), StyleXOptions::default());
 
     let first = evaluate(&parse_expr(&source), &mut traversal_state, &with_helper);
     assert_eq!(folded_text_of(first, &source), FOLDED);
@@ -580,7 +588,7 @@ fn a_value_folded_under_a_map_with_the_helper_is_not_answered_under_a_map_withou
 
     let third = evaluate(&parse_expr(&source), &mut traversal_state, &with_helper);
     assert_eq!(folded_text_of(third, &source), FOLDED);
-  });
+  };
 }
 
 #[test]

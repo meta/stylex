@@ -18,7 +18,7 @@ use super::source_evaluation::*;
 use stylex_constants::constants::evaluation_errors::{
   BLOCKED_PROPERTY_ACCESS, unsupported_expression,
 };
-use swc_core::ecma::ast::{Expr, Lit};
+use stylex_oxc_ast::ast::Expression as Expr;
 
 // ==================== the fold this file is about ====================
 
@@ -606,7 +606,7 @@ fn a_chain_past_the_length_refuses() {
 #[track_caller]
 fn folded_code_units(source: &str) -> Vec<u16> {
   match assert_folds(source) {
-    Expr::Lit(Lit::Str(text)) => text.value.to_ill_formed_utf16().collect(),
+    Expr::StringLiteral(text) => text.value.encode_utf16().collect(),
     other => panic!("expected `{}` to fold to a string, got {:?}", source, other),
   }
 }

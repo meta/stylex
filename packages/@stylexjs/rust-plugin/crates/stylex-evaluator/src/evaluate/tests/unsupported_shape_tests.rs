@@ -5,7 +5,7 @@ use stylex_ast::ast::convertors::convert_atom_to_string;
 use stylex_constants::constants::evaluation_errors::{
   NON_CONSTANT, SPREAD_ELEMENT, UNDEFINED_CONST, UNEXPECTED_MEMBER_LOOKUP, unsupported_expression,
 };
-use swc_core::ecma::ast::{Expr, Lit};
+use stylex_oxc_ast::ast::Expression as Expr;
 
 #[test]
 fn a_string_method_the_evaluator_does_not_fold_refuses_rather_than_aborting() {
@@ -451,7 +451,7 @@ fn assert_own_keys_are(source: &str, expected: &[&str]) {
 #[track_caller]
 fn string_of(expr: &Expr, source: &str) -> String {
   match expr {
-    Expr::Lit(Lit::Str(strng)) => convert_atom_to_string(&strng.value),
+    Expr::StringLiteral(strng) => convert_atom_to_string(&strng.value),
     other => panic!("expected `{}` to hold strings, got {:?}", source, other),
   }
 }

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use indexmap::IndexMap;
 
-use super::source_evaluation::parse_expr;
+use super::source_evaluation::{leak, parse_expr, test_allocator, test_builder};
 use crate::evaluate::{evaluate, fold_placeholder_function};
 use stylex_state::{
   evaluate_result_value::EvaluateResultValue,
@@ -14,23 +14,20 @@ use stylex_state::{
   types::FlatCompiledStyles,
 };
 use stylex_structures::stylex_options::StyleXOptions;
-use swc_core::common::{GLOBALS, Globals};
 
-fn resolved(entry: FunctionConfigType) -> Option<EvaluateResultValue> {
-  let globals = Globals::new();
-
-  GLOBALS.set(&globals, || {
+fn resolved(entry: FunctionConfigType<'static>) -> Option<EvaluateResultValue<'static>> {
+  {
     let mut fns = FunctionMap::default();
 
     fns.identifiers.insert("token".into(), Box::new(entry));
 
-    let mut traversal_state = StateManager::new(StyleXOptions::default());
+    let mut traversal_state = StateManager::new(test_allocator(), StyleXOptions::default());
     let result = evaluate(&parse_expr("token"), &mut traversal_state, &fns);
 
     assert!(result.confident, "`token` refused: {:?}", result.reason);
 
     result.value
-  })
+  }
 }
 
 #[test]
@@ -43,7 +40,9 @@ fn an_index_map_folds_to_a_function() {
 
   assert_eq!(
     value,
-    Some(EvaluateResultValue::Expr(fold_placeholder_function())),
+    Some(EvaluateResultValue::Expr(leak(fold_placeholder_function(
+      &test_builder()
+    )))),
     "expected the placeholder function"
   );
 }

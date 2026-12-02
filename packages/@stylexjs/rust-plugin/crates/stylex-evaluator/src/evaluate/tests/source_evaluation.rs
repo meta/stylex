@@ -8,10 +8,9 @@ pub(crate) use crate::tests::scaffolding::{
 use crate::tests::scaffolding::{parse_expr_in, parse_module_in, parse_ts_expr_in};
 use stylex_ast::ast::convertors::convert_atom_to_string;
 use stylex_ast::ast::factories::{create_binding_ident, create_var_declarator};
-use stylex_diagnostics::code_frame::{PrintStyle, create_module, print_module};
+pub(crate) use stylex_oxc_ast::testing::test_allocator;
 use stylex_oxc_ast::{
   ast::{ArrayExpressionElement as ArrayElement, VariableDeclarator as VarDeclarator},
-  testing::test_allocator,
   visit::{Visit, walk},
 };
 use stylex_state::{
@@ -19,6 +18,7 @@ use stylex_state::{
   types::FunctionConfigMap,
 };
 use stylex_structures::stylex_options::StyleXOptions;
+use stylex_utils::front_end::{PrintStyle, print_expression};
 
 /// A builder over a fresh leaked arena.
 pub(crate) fn test_builder() -> AstBuilder<'static> {
@@ -249,20 +249,21 @@ fn assert_folds_to_a_value_result<'a>(
 #[track_caller]
 pub(crate) fn folds_to_a_list(source: &str) -> Vec<EvaluateResultValue<'static>> {
   let allocator = test_allocator();
-  match assert_folds_to_a_value(source) {
+  let expression = parse_expr_in(allocator, source);
+  // A native callback element is read back through the state that kept it.
+  let mut traversal = StateManager::new(allocator, StyleXOptions::default());
+  let result = evaluate(&expression, &mut traversal, &FunctionMap::default());
+  match assert_folds_to_a_value_result(*result, source) {
     EvaluateResultValue::Vec(items) => items,
     EvaluateResultValue::SharedArray(items) => items.iter().cloned().collect(),
-    EvaluateResultValue::NativeArray(items) => {
-      let traversal = StateManager::new(allocator, StyleXOptions::default());
-      items
-        .iter()
-        .cloned()
-        .map(|value| {
-          super::native_call::native_result(value, &traversal)
-            .unwrap_or_else(|| panic!("unreadable native array element in {source}"))
-        })
-        .collect()
-    },
+    EvaluateResultValue::NativeArray(items) => items
+      .iter()
+      .cloned()
+      .map(|value| {
+        super::native_call::native_result(value, &traversal)
+          .unwrap_or_else(|| panic!("unreadable native array element in {source}"))
+      })
+      .collect(),
     EvaluateResultValue::Expr(Expr::ArrayExpression(items)) => items
       .elements
       .iter()
@@ -743,13 +744,18 @@ pub(crate) fn assert_written_form(expr: &Expr<'_>, source: &str) {
 }
 
 /// Prints an expression on one line without spaces.
+///
+/// SWC printed a module of one statement. oxc's printer guards a statement that starts with a
+/// string or an object with parentheses, so the expression is printed on its own.
 pub(crate) fn printed(expr: &Expr<'_>) -> String {
-  let b = test_builder();
-  let expr = clone_keep(expr, b.allocator());
-  print_module(&create_module(&b, &expr), PrintStyle::Default)
+  print_expression(expr, PrintStyle::Default)
+    .unwrap_or_else(|message| panic!("could not print {expr:?}: {message}"))
     .chars()
     .filter(|character| !character.is_whitespace())
     .collect::<String>()
-    .trim_end_matches(';')
-    .to_string()
+}
+
+/// Moves `value` to the heap for the rest of the process, for values that hold `&'a` nodes.
+pub(crate) fn leak<T>(value: T) -> &'static T {
+  Box::leak(Box::new(value))
 }

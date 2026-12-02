@@ -43,7 +43,7 @@ fn a_number_conversion_that_answers_not_a_number_folds() {
     "Number([1, 2])",
   ] {
     match assert_folds_to_a_value(source) {
-      EvaluateResultValue::Expr(Expr::Lit(Lit::Num(number))) => {
+      EvaluateResultValue::Expr(Expr::NumericLiteral(number)) => {
         assert!(
           number.value.is_nan(),
           "expected `{}` to fold to NaN",
@@ -72,7 +72,9 @@ fn a_counted_array_folds_to_holes() {
   // The shared reader performs Get: holes read as undefined without changing sparse materialization.
   for item in &items {
     match item {
-      EvaluateResultValue::Expr(Expr::Ident(ident)) => assert_eq!(&*ident.sym, "undefined"),
+      EvaluateResultValue::Expr(Expr::Identifier(ident)) => {
+        assert_eq!(ident.name.as_str(), "undefined")
+      },
       other => panic!("expected a hole to be `undefined`, got {:?}", other),
     }
   }

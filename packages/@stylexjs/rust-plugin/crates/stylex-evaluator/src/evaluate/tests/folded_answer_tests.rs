@@ -3,44 +3,51 @@
 use super::source_evaluation::*;
 use crate::evaluate_result::EvaluateResult;
 use stylex_ast::ast::convertors::convert_atom_to_string;
+use stylex_ast::ast::views::{PropName, as_key_value, prop_name};
 use stylex_constants::constants::evaluation_errors::{
   folded_string_too_large, object_size_too_large, unsupported_expression,
 };
+use stylex_oxc_ast::allocator::CloneIn;
+use stylex_oxc_ast::ast::{ArrayExpressionElement, Expression as Expr, ObjectPropertyKind};
 use stylex_state::{evaluate_result_value::EvaluateResultValue, functions::FunctionMap};
-use swc_core::ecma::ast::{Expr, Lit, Prop, PropOrSpread};
 
-fn at_a_character_ceiling(limit: usize, source: &str) -> Box<EvaluateResult> {
+fn at_a_character_ceiling(limit: usize, source: &str) -> Box<EvaluateResult<'static>> {
   evaluated_at_a_character_ceiling(limit, &FunctionMap::default(), source)
 }
 
-fn at_an_entry_ceiling(limit: usize, source: &str) -> Box<EvaluateResult> {
+fn at_an_entry_ceiling(limit: usize, source: &str) -> Box<EvaluateResult<'static>> {
   evaluated_at_an_entry_ceiling(limit, &FunctionMap::default(), source)
 }
 
 #[track_caller]
-fn strings_of(value: EvaluateResultValue, source: &str) -> Vec<String> {
+fn strings_of(value: EvaluateResultValue<'static>, source: &str) -> Vec<String> {
   let value = stylex_evaluator_data(&value, source);
   match value {
-    Expr::Array(items) => items
-      .elems
+    Expr::ArrayExpression(items) => items
+      .elements
       .iter()
       .map(|item| match item {
-        Some(item) if item.spread.is_none() => string_of(&item.expr, source),
-        _ => panic!("expected `{}` to hold a dense list of strings", source),
+        ArrayExpressionElement::Elision(_) | ArrayExpressionElement::SpreadElement(_) => {
+          panic!("expected `{}` to hold a dense list of strings", source)
+        },
+        item => string_of(item.to_expression(), source),
       })
       .collect(),
     other => panic!("expected `{}` to fold to an array, got {:?}", source, other),
   }
 }
 
-fn stylex_evaluator_data(value: &EvaluateResultValue, source: &str) -> Expr {
-  crate::evaluate::materialize_result(value, &stylex_state::state_manager::StateManager::default())
-    .expect("the test's evaluated data must materialize without a host error")
-    .unwrap_or_else(|| panic!("expected `{source}` to carry materializable data, got {value:?}"))
+fn stylex_evaluator_data(value: &EvaluateResultValue<'static>, source: &str) -> Expr<'static> {
+  crate::evaluate::materialize_result(
+    value,
+    &stylex_state::state_manager::StateManager::leaked_default(),
+  )
+  .expect("the test's evaluated data must materialize without a host error")
+  .unwrap_or_else(|| panic!("expected `{source}` to carry materializable data, got {value:?}"))
 }
 
 #[track_caller]
-fn keys_of(value: EvaluateResultValue, source: &str) -> Vec<String> {
+fn keys_of(value: EvaluateResultValue<'static>, source: &str) -> Vec<String> {
   properties_of(value, source)
     .into_iter()
     .map(|(key, _)| key)
@@ -48,7 +55,7 @@ fn keys_of(value: EvaluateResultValue, source: &str) -> Vec<String> {
 }
 
 #[track_caller]
-fn entries_of(value: EvaluateResultValue, source: &str) -> Vec<(String, String)> {
+fn entries_of(value: EvaluateResultValue<'static>, source: &str) -> Vec<(String, String)> {
   properties_of(value, source)
     .iter()
     .map(|(key, value)| (key.clone(), string_of(value, source)))
@@ -56,9 +63,12 @@ fn entries_of(value: EvaluateResultValue, source: &str) -> Vec<(String, String)>
 }
 
 #[track_caller]
-fn properties_of(value: EvaluateResultValue, source: &str) -> Vec<(String, Expr)> {
+fn properties_of(
+  value: EvaluateResultValue<'static>,
+  source: &str,
+) -> Vec<(String, Expr<'static>)> {
   let object = match stylex_evaluator_data(&value, source) {
-    Expr::Object(object) => object,
+    Expr::ObjectExpression(object) => object,
     other => panic!(
       "expected `{}` to fold to an object, got {:?}",
       source, other
@@ -66,21 +76,21 @@ fn properties_of(value: EvaluateResultValue, source: &str) -> Vec<(String, Expr)
   };
 
   object
-    .props
+    .properties
     .iter()
     .map(|prop| match prop {
-      PropOrSpread::Prop(prop) => match prop.as_ref() {
-        Prop::KeyValue(pair) => match pair.key.as_ident() {
-          Some(name) => (name.sym.to_string(), *pair.value.clone()),
-          None => panic!("expected `{}` to fold to identifier keys", source),
-        },
-        other => panic!(
-          "expected `{}` to fold to key-value props, got {:?}",
-          source, other
-        ),
-      },
-      PropOrSpread::Spread(_) => {
+      ObjectPropertyKind::SpreadProperty(_) => {
         panic!("expected `{}` to fold to an object with no spread", source)
+      },
+      prop => match as_key_value(prop) {
+        Some(pair) => match prop_name(pair) {
+          PropName::Ident(name) => (name.name.to_string(), pair.value.clone_in(test_allocator())),
+          _ => panic!("expected `{}` to fold to identifier keys", source),
+        },
+        None => panic!(
+          "expected `{}` to fold to key-value props, got {:?}",
+          source, prop
+        ),
       },
     })
     .collect()
@@ -89,7 +99,7 @@ fn properties_of(value: EvaluateResultValue, source: &str) -> Vec<(String, Expr)
 #[track_caller]
 fn string_of(expr: &Expr, source: &str) -> String {
   match expr {
-    Expr::Lit(Lit::Str(text)) => convert_atom_to_string(&text.value),
+    Expr::StringLiteral(text) => convert_atom_to_string(&text.value),
     other => panic!("expected `{}` to hold a string, got {:?}", source, other),
   }
 }

@@ -11,7 +11,7 @@ use stylex_state::{
 
 const GROUP: &str = "colors";
 
-fn map_holding_a_group() -> FunctionMap {
+fn map_holding_a_group() -> FunctionMap<'static> {
   let theme = ThemeRef::new("vars.stylex.js", "vars", "x");
   let mut fns = FunctionMap::default();
 

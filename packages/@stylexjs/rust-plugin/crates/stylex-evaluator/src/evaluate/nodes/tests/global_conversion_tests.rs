@@ -4,11 +4,12 @@ use crate::evaluate::source_evaluation::*;
 use stylex_ast::ast::convertors::{
   convert_atom_to_string, convert_key_value_to_str, create_number_expr,
 };
+use stylex_ast::ast::views::as_key_value;
 use stylex_constants::constants::evaluation_errors::{
   NUMERIC_CONVERSION, SPREAD_ELEMENT, STRING_CONVERSION, uncoercible_value,
 };
+use stylex_oxc_ast::ast::Expression as Expr;
 use stylex_state::evaluate_result_value::EvaluateResultValue;
-use swc_core::ecma::ast::Expr;
 
 #[track_caller]
 fn assert_refuses_naming(source: &str, global: &str) {
@@ -20,7 +21,7 @@ fn assert_refuses_naming(source: &str, global: &str) {
 }
 
 #[track_caller]
-fn folded_value(source: &str) -> EvaluateResultValue {
+fn folded_value(source: &str) -> EvaluateResultValue<'static> {
   folded_value_of(evaluated_against_a_function_fold(source), source)
 }
 
@@ -43,10 +44,10 @@ fn the_number_conversion_answers_not_a_number_for_a_function() {
 fn the_namespace_coerces_as_the_object_it_is() {
   match folded_value("String(sx)") {
     EvaluateResultValue::Expr(expr) => assert_eq!(
-      expr
-        .as_lit()
-        .and_then(|lit| lit.as_str())
-        .map(|text| convert_atom_to_string(&text.value)),
+      match expr {
+        Expr::StringLiteral(text) => Some(convert_atom_to_string(&text.value)),
+        _ => None,
+      },
       Some(String::from("[object Object]"))
     ),
     other => panic!("expected the object default, got {:?}", other),
@@ -112,16 +113,16 @@ fn the_array_conversion_bounds_an_evaluated_namespace_length() {
   let value = result.value.expect("bounded array value");
   let data = crate::evaluate::materialize_result(
     &value,
-    &stylex_state::state_manager::StateManager::default(),
+    &stylex_state::state_manager::StateManager::leaked_default(),
   )
   .expect("pure data boundary")
   .expect("materializable array");
-  let Expr::Array(array) = data else {
+  let Expr::ArrayExpression(array) = data else {
     panic!("expected array data")
   };
-  assert_eq!(array.elems.len(), 15);
+  assert_eq!(array.elements.len(), 15);
   assert!(
-    array.elems.iter().all(Option::is_none),
+    array.elements.iter().all(|element| element.is_elision()),
     "constructor slots stay sparse"
   );
   assert!(!evaluated_against_a_function_fold("Array(10001)").confident);
@@ -163,16 +164,15 @@ fn the_number_conversion_refuses_a_text_past_the_ceiling() {
 fn the_conversions_answer_an_ordinary_value_on_this_path_too() {
   assert_eq!(
     folded_value("Number(1, own)"),
-    EvaluateResultValue::Expr(create_number_expr(1.0))
+    EvaluateResultValue::Expr(leak(create_number_expr(&test_builder(), 1.0)))
   );
 
   match folded_value("Object({ a: 1 }, own)") {
-    EvaluateResultValue::Expr(Expr::Object(object)) => assert_eq!(
+    EvaluateResultValue::Expr(Expr::ObjectExpression(object)) => assert_eq!(
       object
-        .props
+        .properties
         .iter()
-        .filter_map(|prop| prop.as_prop())
-        .filter_map(|prop| prop.as_key_value())
+        .filter_map(as_key_value)
         .map(convert_key_value_to_str)
         .collect::<Vec<String>>(),
       vec![String::from("a")]

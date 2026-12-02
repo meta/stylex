@@ -44,16 +44,18 @@ fn quota_array_runtime_string_guard_names_the_actual_amplifier() {
 fn quota_array_counted_holes_stay_absent_in_the_public_data_boundary() {
   let result = evaluate_source("Array(2)");
   assert!(result.confident, "{:?}", result.reason);
-  let data =
-    crate::evaluate::materialize_result(result.value.as_ref().unwrap(), &StateManager::default())
-      .unwrap()
-      .expect("array data");
-  let Expr::Array(array) = data else {
+  let data = crate::evaluate::materialize_result(
+    result.value.as_ref().unwrap(),
+    &StateManager::leaked_default(),
+  )
+  .unwrap()
+  .expect("array data");
+  let Expr::ArrayExpression(array) = data else {
     panic!("array result")
   };
-  assert_eq!(array.elems.len(), 2);
+  assert_eq!(array.elements.len(), 2);
   assert!(
-    array.elems.iter().all(Option::is_none),
+    array.elements.iter().all(|element| element.is_elision()),
     "absent slots must not become dense undefined values"
   );
 }
