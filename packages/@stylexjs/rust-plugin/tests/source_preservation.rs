@@ -1241,3 +1241,11 @@ fn statement_boundaries_stay_put_after_unbraced_bodies_and_removed_statements() 
         }
     }
 }
+
+#[test]
+fn a_removed_statement_does_not_join_its_neighbors_after_an_unbraced_body() {
+    let source = "import * as stylex from '@stylexjs/stylex';\nif (cond) touch()\nconst unused = stylex.create({a: {color: 'red'}});\n[1].forEach(use);\n";
+    for code in transform_checked(source, "/x/removed.js") {
+        assert!(!code.contains("touch()\n["), "{code}");
+    }
+}

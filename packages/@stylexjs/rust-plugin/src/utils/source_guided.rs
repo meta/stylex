@@ -289,7 +289,7 @@ impl AsiGuard<'_, '_> {
                     None => {
                         let source = &self.planner.file.src[range.clone()];
                         if !source.trim_end().ends_with(';')
-                            && ends_with_expression(list[previous])
+                            && list[previous].expression_ending()
                             && starts_risky(text)
                         {
                             self.terminators.push(range.end);
@@ -335,7 +335,7 @@ fn is_trivia(text: &str) -> bool {
 /// Whether a statement's last token can be continued by `(`, `[`, a template,
 /// a regex or a sign on the next line: it ends in an expression, directly or
 /// through an unbraced body (`if (a) b()`, `for (;;) c()`, `x: d()`).
-fn ends_with_expression(root: Root<'_>) -> bool {
+pub(super) fn ends_with_expression(root: Root<'_>) -> bool {
     fn statement(stmt: &Stmt) -> bool {
         match stmt {
             Stmt::Expr(_) | Stmt::Throw(_) | Stmt::Decl(Decl::Var(_)) => true,

@@ -59,18 +59,10 @@ impl<'a> Root<'a> {
             ),
         }
     }
+    /// Whether the item's last token can be continued by `(`, `[`, a
+    /// template, a regex or a sign on the next line (`guided::ends_with_expression`).
     fn expression_ending(self) -> bool {
-        match self {
-            Self::Module(ModuleItem::ModuleDecl(ModuleDecl::ExportDefaultExpr(_))) => true,
-            Self::Module(ModuleItem::ModuleDecl(ModuleDecl::ExportDecl(export))) => {
-                matches!(export.decl, Decl::Var(_))
-            }
-            _ => match self.stmt() {
-                Some(Stmt::Decl(Decl::Var(_)) | Stmt::Expr(_) | Stmt::Throw(_)) => true,
-                Some(Stmt::Return(returned)) => returned.arg.is_some(),
-                _ => false,
-            },
-        }
+        guided::ends_with_expression(self)
     }
     fn same(self, other: Self) -> bool {
         match (self, other) {
