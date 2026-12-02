@@ -38,6 +38,14 @@ pub(super) fn emit_module_with_options(
     original: &Module,
     options: EmitOptions<'_>,
 ) -> Result<SourcePreservingOutput> {
+    // A Flow `match` from the oxc front end is a `%match` call standing for
+    // authored text the emitter can copy only once. A transform that copies
+    // one (a dynamic style's value) would print the call.
+    if parsed.file.src.contains("match") && flow_matches(&parsed.module) > flow_matches(original) {
+        return Err(anyhow::anyhow!(
+            "a Flow `match` the compiler would copy is not supported by the oxc front end"
+        ));
+    }
     let emit = || {
         source_edits::emit_source_preserving_with_options(
             &parsed.file,
@@ -82,3 +90,19 @@ pub(super) fn compose_input_source_map(
 #[cfg(all(test, feature = "frontend-swc"))]
 #[path = "render_tests.rs"]
 mod tests;
+
+/// The Flow `match` calls (`%match`, unbound) the oxc front end put in `module`.
+fn flow_matches(module: &Module) -> usize {
+    use swc_core::ecma::visit::{Visit, VisitWith};
+    struct Count(usize);
+    impl Visit for Count {
+        fn visit_ident(&mut self, ident: &swc_core::ecma::ast::Ident) {
+            if &*ident.sym == "%match" {
+                self.0 += 1;
+            }
+        }
+    }
+    let mut count = Count(0);
+    module.visit_with(&mut count);
+    count.0
+}

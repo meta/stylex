@@ -205,4 +205,21 @@ fn flow_rewrites_survive_copies() {
     }))
     .unwrap();
     transform_source(copied_prologue, "/app/a.js", &options).unwrap();
+
+    // Without the output check too.
+    let unchecked: StyleXTransformOptions = serde_json::from_value(serde_json::json!({
+        "parser": "oxc",
+        "__verifyOutput": false,
+    }))
+    .unwrap();
+    assert!(transform_source(&copied_match, "/app/a.js", &unchecked).is_err());
+    let copied_expression = format!(
+        "{STYLES}export const s = stylex.create({{a: (x: T) => ({{width: match (x) {{ _ => 1 }}}})}});\n"
+    );
+    assert!(transform_source(&copied_expression, "/app/a.js", &unchecked).is_err());
+
+    // `declare` as a property name is not a Flow keyword, even when Flow's
+    // parser rejects the file (`using`).
+    let property = "using r = get();\nobj.declare\nclass C {}\n";
+    transform_source(property, "/app/a.js", &unchecked).unwrap();
 }

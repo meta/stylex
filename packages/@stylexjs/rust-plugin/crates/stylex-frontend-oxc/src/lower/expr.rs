@@ -176,7 +176,7 @@ impl Lowerer<'_> {
           && matches!(&bin.left, E::BinaryExpression(left) if left.operator == BinaryOperator::LessThan) =>
       {
         return Err(ParseError {
-          message: "Flow type arguments read as comparisons in JavaScript".into(),
+          message: crate::GUARD_TYPE_ARGUMENTS.into(),
           start: bin.span.start as usize,
           end: bin.span.end as usize,
         });

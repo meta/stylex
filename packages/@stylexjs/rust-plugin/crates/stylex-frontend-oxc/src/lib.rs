@@ -213,6 +213,7 @@ fn parse(
       source_type,
       bind,
       checks,
+      true,
       phases,
     )
   };
@@ -292,13 +293,28 @@ fn parse_flow(
         source_type,
         bind,
         checks,
+        true,
         phases,
       )
     },
     // Input Flow's parser rejects may still be JavaScript it does not know
     // (newer syntax). oxc reads it as JavaScript, refusing what Flow would
-    // read as call type arguments; its error is the file's error.
+    // read as call type arguments; its error is the file's error. When oxc
+    // read it and only a guard (which errs on the side of Flow) refused it,
+    // the JavaScript reading stands.
     Err(flow::FlowError::Parse { .. }) => match fast_error {
+      Some(error) if is_guard_error(&error) => parse_text(
+        file,
+        &file.src,
+        None,
+        comments,
+        dialect,
+        source_type,
+        bind,
+        checks,
+        false,
+        phases,
+      ),
       Some(error) => Err(error),
       None => parse_text(
         file,
@@ -309,6 +325,7 @@ fn parse_flow(
         source_type,
         bind,
         checks,
+        true,
         phases,
       ),
     },
@@ -326,6 +343,16 @@ fn parse_flow(
   }
 }
 
+/// The guards' errors: oxc read Flow input as JavaScript, but Flow may read
+/// it otherwise (see `flow_type_argument_tokens` and
+/// `flow_keyword_before_line_break`).
+const GUARD_TYPE_ARGUMENTS: &str = "Flow type arguments read as comparisons in JavaScript";
+const GUARD_KEYWORD: &str = "a Flow declaration keyword reads as an identifier in JavaScript";
+
+fn is_guard_error(error: &ParseError) -> bool {
+  error.message == GUARD_TYPE_ARGUMENTS || error.message == GUARD_KEYWORD
+}
+
 /// Parses `source` (the file's text, or Flow input rewritten as JavaScript
 /// with `flow`) with oxc and lowers it with spans in `file`.
 #[allow(clippy::too_many_arguments)]
@@ -338,6 +365,7 @@ fn parse_text(
   source_type: SourceType,
   bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
   checks: bool,
+  guard: bool,
   mut phases: Option<&mut Phases>,
 ) -> Result<(ir::Module, SourceType, bool), ParseError> {
   let mut clock = phases.as_ref().map(|_| std::time::Instant::now());
@@ -360,7 +388,7 @@ fn parse_text(
   };
   // Flow input oxc reads as is gets the call type argument guard; rewritten
   // Flow input has no type arguments left.
-  let flow_guard = dialect == Dialect::Flow && flow.is_none();
+  let flow_guard = guard && dialect == Dialect::Flow && flow.is_none();
   let allocator = Allocator::default();
   if checks {
     limits::scan(source, has_jsx(dialect))
@@ -376,14 +404,14 @@ fn parse_text(
   if flow_guard {
     if let Some(span) = flow_keyword_before_line_break(&ret.tokens, source) {
       return Err(ParseError {
-        message: "a Flow declaration keyword reads as an identifier in JavaScript".into(),
+        message: GUARD_KEYWORD.into(),
         start: span.start as usize,
         end: span.end as usize,
       });
     }
     if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
       return Err(ParseError {
-        message: "Flow type arguments read as comparisons in JavaScript".into(),
+        message: GUARD_TYPE_ARGUMENTS.into(),
         start: span.start as usize,
         end: span.end as usize,
       });
@@ -538,7 +566,7 @@ pub fn parse_expr(
   if dialect == Dialect::Flow {
     if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
       return Err(shift(ParseError {
-        message: "Flow type arguments read as comparisons in JavaScript".into(),
+        message: GUARD_TYPE_ARGUMENTS.into(),
         start: span.start as usize,
         end: span.end as usize,
       }));
@@ -680,9 +708,19 @@ fn flow_keyword_before_line_break(
   tokens: &[oxc_parser::Token],
   source: &str,
 ) -> Option<oxc_span::Span> {
-  tokens.windows(2).find_map(|pair| {
-    let (a, b) = (pair[0], pair[1]);
-    (a.kind().is_identifier_name()
+  use oxc_parser::Kind;
+  (0..tokens.len().saturating_sub(1)).find_map(|i| {
+    let (a, b) = (tokens[i], tokens[i + 1]);
+    // At the start of a statement: first, on a new line, or after `;`, `{`
+    // or `}` (not a property name after `.`).
+    let statement_start = match i.checked_sub(1).map(|p| tokens[p].kind()) {
+      None => true,
+      Some(Kind::Dot | Kind::QuestionDot) => false,
+      Some(Kind::Semicolon | Kind::LCurly | Kind::RCurly) => true,
+      Some(_) => a.is_on_new_line(),
+    };
+    (statement_start
+      && a.kind().is_identifier_name()
       && b.is_on_new_line()
       && b.kind().is_identifier_name()
       && matches!(
