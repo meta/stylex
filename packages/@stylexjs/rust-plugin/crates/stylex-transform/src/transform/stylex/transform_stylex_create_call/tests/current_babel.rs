@@ -4,22 +4,17 @@ use std::{
   io::Write,
   path::PathBuf,
   process::{Command, Stdio},
-  sync::Arc,
 };
 
 use serde_json::{Value, json};
+use stylex_oxc_ast::{
+  FileName, SourceFile,
+  codegen::Codegen,
+  testing::{bind, parse_program_in, test_allocator, ts, tsx},
+};
 use stylex_structures::{plugin_pass::PluginPass, stylex_options::StyleXOptionsParams};
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleBaseKind;
-use swc_compiler_base::{PrintArgs, print};
-use swc_core::{
-  common::{FileName, GLOBALS, Globals, Mark, SourceMap, comments::SingleThreadedComments},
-  ecma::{
-    ast::EsVersion,
-    transforms::base::{fixer::fixer, hygiene::hygiene, resolver},
-    visit::visit_mut_pass,
-  },
-};
-use swc_ecma_parser::{Parser, StringInput, lexer::Lexer};
+use stylex_utils::node_kind::admits_jsx;
 
 use crate::StyleXTransform;
 
@@ -95,45 +90,40 @@ fn oracle(requests: &[Value]) -> Vec<Value> {
   serde_json::from_slice(&output.stdout).expect("oracle JSON")
 }
 
+/// The compiler's answer: the module read as TypeScript (with JSX unless the extension forbids
+/// it) and bound, run through the transform, and printed back.
 fn native(code: &str, filename: &str, options: Value) -> Value {
-  let source_map: Arc<SourceMap> = Default::default();
+  let allocator = test_allocator();
   let path = PathBuf::from(filename);
   let name = FileName::Real(path.clone());
-  let file = source_map.new_source_file(name.clone().into(), code.to_owned());
   let mut options: StyleXOptionsParams = serde_json::from_value(options).unwrap();
-  let comments = SingleThreadedComments::default();
-  let lexer = Lexer::new(
-    stylex_utils::swc::syntax_for_file(&path),
-    EsVersion::latest(),
-    StringInput::from(&*file),
-    Some(&comments),
-  );
-  let mut parser = Parser::new_from(lexer);
-  let program = parser.parse_program().expect("valid native fixture");
-  assert!(
-    parser.take_errors().is_empty(),
-    "fixture contained recovered parser errors"
-  );
-  GLOBALS.set(&Globals::default(), || {
-    let pass = PluginPass { cwd: Some(std::env::current_dir().unwrap()), filename:name };
-    let mut transform = StyleXTransform::new(&comments, pass, &mut options);
-    transform.state.set_input_source_file(file);
-    let unresolved = Mark::new();
-    let top_level = Mark::new();
-    let program = program.apply(resolver(unresolved,top_level,true))
-      .apply(&mut visit_mut_pass(&mut transform)).apply(hygiene()).apply(&mut fixer(None));
-    let mut metadata = Vec::new();
-    for rule in transform.state.reported_rules() {
-      let fields = match rule.get_style() {
-        InjectableStyleBaseKind::Regular(style) => json!({"ltr":style.ltr,"rtl":style.rtl}),
-        InjectableStyleBaseKind::Const(style) => json!({"constKey":style.const_key,"constVal":serde_json::from_str::<Value>(&style.const_value).unwrap_or_else(|_|json!(style.const_value)),"ltr":style.ltr,"rtl":style.rtl}),
-      };
-      metadata.push(json!([rule.get_class_name(),fields,rule.get_priority()]));
-    }
-    drop(transform);
-    let generated = print(source_map,&program,PrintArgs {comments:Some(&comments),..Default::default()}).unwrap();
-    json!({"code":generated.code,"metadata":metadata,"filename":filename,"native":true})
-  })
+  let source_type = if admits_jsx(&path) { tsx() } else { ts() };
+  let mut program = parse_program_in(allocator, code, source_type);
+  bind(&program);
+
+  let pass = PluginPass {
+    cwd: Some(std::env::current_dir().unwrap()),
+    filename: name.clone(),
+  };
+  let mut transform = StyleXTransform::new(allocator, pass, &mut options);
+  transform
+    .state
+    .set_input_source_file(SourceFile::new(name, code));
+  transform.transform_program(&mut program);
+  transform.state.replay_queued_evaluation_effects();
+  let mut metadata = Vec::new();
+  for rule in transform.state.reported_rules() {
+    let fields = match rule.get_style() {
+      InjectableStyleBaseKind::Regular(style) => json!({"ltr":style.ltr,"rtl":style.rtl}),
+      InjectableStyleBaseKind::Const(style) => {
+        json!({"constKey":style.const_key,"constVal":serde_json::from_str::<Value>(&style.const_value).unwrap_or_else(|_|json!(style.const_value)),"ltr":style.ltr,"rtl":style.rtl})
+      },
+    };
+    metadata.push(json!([rule.get_class_name(), fields, rule.get_priority()]));
+  }
+  drop(transform);
+  let generated = Codegen::new().build(&program).code;
+  json!({"code":generated,"metadata":metadata,"filename":filename,"native":true})
 }
 
 fn differential(code: &str, filename: &str, settings: Value) {
