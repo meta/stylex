@@ -566,6 +566,33 @@ mod file_syntax {
     }
   }
 
+  fn parses_as_module(file: &str, source: &str) -> bool {
+    let cm: Lrc<SourceMap> = Default::default();
+    let fm = cm.new_source_file(
+      Lrc::new(FileName::Custom(file.to_string())),
+      source.to_string(),
+    );
+    let mut parser = Parser::new_from(Lexer::new(
+      crate::swc::module_syntax_for_file(file),
+      Default::default(),
+      StringInput::from(&*fm),
+      None,
+    ));
+
+    parser.parse_module().is_ok() && parser.take_errors().is_empty()
+  }
+
+  #[test]
+  fn the_compiler_syntax_reads_flow_runtime_syntax_in_javascript() {
+    let flow = "import typeof T from 'x';\ncomponent C(x: number) { return <div />; }\nconst s = match (x) { 1 => 'a', _ => 'b' };\n";
+    for file in ["App.js", "App.jsx", "App.mjs", "App.cjs"] {
+      assert!(parses_as_module(file, flow), "{file} must read Flow");
+    }
+    assert!(parses_as_module("styles.ts", TYPESCRIPT_WITHOUT_JSX));
+    assert!(parses_as_module("App.tsx", JSX));
+    assert!(!parses_as_module("styles.ts", flow));
+  }
+
   #[test]
   fn every_answer_is_typescript() {
     for file in [

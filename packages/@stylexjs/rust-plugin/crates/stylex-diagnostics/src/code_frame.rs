@@ -29,13 +29,11 @@ use swc_core::{
 };
 
 use crate::{declaration_span::find_declaration_span, state::DiagnosticState};
-#[cfg(feature = "swc")]
-use std::path::Path;
 use stylex_regex::regex::URL_REGEX;
 use stylex_state_index::key_span_index::{CallLookup, NamespaceKeyQuery};
 pub use stylex_utils::front_end::PrintStyle;
 #[cfg(feature = "swc")]
-use stylex_utils::swc::syntax_for_file;
+use stylex_utils::swc::module_syntax_for_file;
 use stylex_utils::{front_end, hash::stable_hash_wide};
 
 /// One diagnostic's view of a file: the source map that the frame quotes from,
@@ -925,7 +923,7 @@ fn parse_and_normalize_program_swc(
     source_file.clone(),
     &code_frame.handler,
     EsVersion::EsNext,
-    syntax_for_file(Path::new(filename)),
+    module_syntax_for_file(filename),
     IsModule::Bool(true),
     None,
   );

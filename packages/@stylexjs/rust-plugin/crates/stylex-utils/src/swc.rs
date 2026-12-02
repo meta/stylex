@@ -2,7 +2,7 @@ use std::path::Path;
 
 use swc_core::ecma::ast::{BinaryOp, Decl, Expr, Lit, OptChainBase, Stmt};
 #[cfg(feature = "swc")]
-use swc_ecma_parser::{Syntax, TsSyntax};
+use swc_ecma_parser::{FlowSyntax, Syntax, TsSyntax};
 
 /// Returns the ESTree node kind of an expression for diagnostics, e.g. `"CallExpression"`.
 /// Logical operators, optional chains and `super.x` follow ESTree rather than SWC's node shapes.
@@ -109,6 +109,34 @@ pub fn syntax_for_file(path: &Path) -> Syntax {
     tsx: admits_jsx(path),
     ..Default::default()
   })
+}
+
+/// Returns the syntax the compiler's SWC front end parses a module named `filename` with:
+/// TypeScript for `.ts`, `.tsx`, `.mts` and `.cts`, Flow with JSX and Flow's runtime syntax for
+/// anything else. A pass that parses the module again, such as a code frame, uses this so a
+/// module that compiled also parses there.
+#[cfg(feature = "swc")]
+pub fn module_syntax_for_file(filename: &str) -> Syntax {
+  if [".ts", ".tsx", ".mts", ".cts"]
+    .iter()
+    .any(|extension| filename.ends_with(extension))
+  {
+    Syntax::Typescript(TsSyntax {
+      tsx: filename.ends_with(".tsx"),
+      decorators: true,
+      ..Default::default()
+    })
+  } else {
+    Syntax::Flow(FlowSyntax {
+      jsx: true,
+      all: true,
+      decorators: true,
+      enums: true,
+      components: true,
+      pattern_matching: true,
+      ..Default::default()
+    })
+  }
 }
 
 /// Whether an angle bracket in a module at `path` may open a JSX element.
