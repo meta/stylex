@@ -1,9 +1,11 @@
 #[path = "../src/utils/diagnostics.rs"]
 pub(crate) mod diagnostics;
+#[path = "../src/utils/frontend.rs"]
+pub(crate) mod frontend;
 #[path = "../src/utils/parser.rs"]
 pub(crate) mod parser;
 mod utils {
-    pub(crate) use crate::{diagnostics, parser};
+    pub(crate) use crate::{diagnostics, frontend, parser};
     pub(crate) use stylex_swc_plugin::transform_source;
 }
 mod shared {

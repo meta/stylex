@@ -1,10 +1,12 @@
 //! JavaScript and Flow grammar, checked against out-of-process parsers.
 #[path = "../src/utils/diagnostics.rs"]
 pub(crate) mod diagnostics;
+#[path = "../src/utils/frontend.rs"]
+pub(crate) mod frontend;
 #[path = "../src/utils/parser.rs"]
 pub(crate) mod parser;
 mod utils {
-    pub(crate) use crate::diagnostics;
+    pub(crate) use crate::{diagnostics, frontend};
 }
 
 use parser::parser_modes::ParseOptions;
