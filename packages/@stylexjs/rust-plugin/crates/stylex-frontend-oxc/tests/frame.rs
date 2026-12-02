@@ -236,3 +236,38 @@ fn accessors_walk_like_swc() {
     );
   }
 }
+
+#[test]
+fn only_ir_expressions_are_candidates() {
+  // Review 4: shorthand names and non-computed keys are not expressions in
+  // the IR; intermediate optional links are (`OptChain`).
+  let alloc = Allocator::default();
+  let find = |source: &'static str, target: &'static str| {
+    let module =
+      FrameModule::parse(&alloc, source, Dialect::JavaScript, SourceType::Module).unwrap();
+    let target = oxc_parser::Parser::new(&alloc, target, oxc_span::SourceType::mjs())
+      .with_options(oxc_parser::ParseOptions {
+        preserve_parens: true,
+        ..oxc_parser::ParseOptions::default()
+      })
+      .parse_expression()
+      .unwrap();
+    module
+      .find_expression(&alloc, &target)
+      .map(|s| (s.start, s.end))
+  };
+  assert_eq!(
+    find("const obj = { bad };\nconst x = bad;", "bad"),
+    Some((31, 34))
+  );
+  assert_eq!(
+    find("const obj = { 'bad': 1 };\nconst x = 'bad';", "'bad'"),
+    Some((36, 41))
+  );
+  assert_eq!(
+    find("class K { 'bad' = 1; m() { return 'bad'; } }", "'bad'"),
+    Some((34, 39))
+  );
+  assert_eq!(find("const x = a?.b.c;", "a?.b"), Some((10, 14)));
+  assert_eq!(find("const x = a?.b().c;", "a?.b()"), Some((10, 16)));
+}

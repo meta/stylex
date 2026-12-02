@@ -267,6 +267,7 @@ fn source_recovers_assignment_target_parentheses_and_empty_members() {
   let with = PrintOptions {
     source: Some(source),
     reuse: None,
+    comments: None,
   };
   let printed: Vec<String> = ret
     .program

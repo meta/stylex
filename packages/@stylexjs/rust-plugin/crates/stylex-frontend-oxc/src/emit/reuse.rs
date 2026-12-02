@@ -71,15 +71,16 @@ fn range(span: Span) -> Range<usize> {
   span.start as usize..span.end as usize
 }
 
-/// Whether `e` is part of an optional chain that continues past it.
+/// Whether `e` is part of an optional chain that continues past it: a
+/// chain, or a link at or past a `?.` (the IR's `OptChain`).
 fn continues_optional_chain(e: &Expression<'_>) -> bool {
   match e {
     Expression::ChainExpression(_) => true,
-    Expression::StaticMemberExpression(m) => continues_optional_chain(&m.object),
-    Expression::ComputedMemberExpression(m) => continues_optional_chain(&m.object),
-    Expression::PrivateFieldExpression(m) => continues_optional_chain(&m.object),
+    Expression::StaticMemberExpression(m) => m.optional || continues_optional_chain(&m.object),
+    Expression::ComputedMemberExpression(m) => m.optional || continues_optional_chain(&m.object),
+    Expression::PrivateFieldExpression(m) => m.optional || continues_optional_chain(&m.object),
     Expression::TSNonNullExpression(n) => continues_optional_chain(&n.expression),
-    Expression::CallExpression(c) => continues_optional_chain(&c.callee),
+    Expression::CallExpression(c) => c.optional || continues_optional_chain(&c.callee),
     _ => false,
   }
 }
@@ -289,11 +290,43 @@ impl<'a> Visit<'a> for Finder<'_, '_, '_, '_> {
   }
 
   fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
-    // A shorthand's name is not an expression in the IR (`Prop::Shorthand`).
+    // A shorthand's name and a non-computed key are not expressions in the
+    // IR (`Prop::Shorthand`, `PropName`).
     if it.shorthand {
       return;
     }
-    walk::walk_object_property(self, it);
+    if it.computed {
+      self.visit_property_key(&it.key);
+    }
+    self.visit_expression(&it.value);
+  }
+
+  fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+    self.visit_decorators(&it.decorators);
+    if it.computed {
+      self.visit_property_key(&it.key);
+    }
+    if let Some(value) = &it.value {
+      self.visit_expression(value);
+    }
+  }
+
+  fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
+    self.visit_decorators(&it.decorators);
+    if it.computed {
+      self.visit_property_key(&it.key);
+    }
+    self.visit_function(&it.value, oxc_syntax::scope::ScopeFlags::empty());
+  }
+
+  fn visit_accessor_property(&mut self, it: &AccessorProperty<'a>) {
+    self.visit_decorators(&it.decorators);
+    if it.computed {
+      self.visit_property_key(&it.key);
+    }
+    if let Some(value) = &it.value {
+      self.visit_expression(value);
+    }
   }
 
   fn visit_formal_parameter(&mut self, it: &FormalParameter<'a>) {

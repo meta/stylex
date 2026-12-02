@@ -9,10 +9,15 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_span::{ContentEq, Span};
 
-/// Spans of every node and the context cell of every identifier, in visit
-/// order.
+/// Spans of every node, the context cell of every identifier and the `raw`
+/// of every literal (which `ContentEq` skips and SWC's `==` compares), in
+/// visit order.
 #[derive(Default, PartialEq, Eq)]
-pub(crate) struct Spans(pub(crate) Vec<Span>, pub(crate) Vec<Option<u32>>);
+pub(crate) struct Spans(
+  pub(crate) Vec<Span>,
+  pub(crate) Vec<Option<u32>>,
+  pub(crate) Vec<Option<String>>,
+);
 
 impl<'a> Visit<'a> for Spans {
   fn visit_span(&mut self, span: &Span) {
@@ -28,6 +33,31 @@ impl<'a> Visit<'a> for Spans {
 
   fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
     self.1.push(it.symbol_id.get().map(|id| id.index() as u32));
+    self.0.push(it.span);
+  }
+
+  fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+    self.2.push(it.raw.map(|raw| raw.to_string()));
+    self.0.push(it.span);
+  }
+
+  fn visit_numeric_literal(&mut self, it: &NumericLiteral<'a>) {
+    self.2.push(it.raw.map(|raw| raw.to_string()));
+    self.0.push(it.span);
+  }
+
+  fn visit_big_int_literal(&mut self, it: &BigIntLiteral<'a>) {
+    self.2.push(it.raw.map(|raw| raw.to_string()));
+    self.0.push(it.span);
+  }
+
+  fn visit_reg_exp_literal(&mut self, it: &RegExpLiteral<'a>) {
+    self.2.push(it.raw.map(|raw| raw.to_string()));
+    self.0.push(it.span);
+  }
+
+  fn visit_jsx_text(&mut self, it: &JSXText<'a>) {
+    self.2.push(it.raw.map(|raw| raw.to_string()));
     self.0.push(it.span);
   }
 }
@@ -191,3 +221,4 @@ pub(crate) fn same_function_header(a: &Function<'_>, b: &Function<'_>) -> bool {
     )
     && same_annotation(a.return_type.as_deref(), b.return_type.as_deref())
 }
+spans_of!(key_spans, PropertyKey, visit_property_key);

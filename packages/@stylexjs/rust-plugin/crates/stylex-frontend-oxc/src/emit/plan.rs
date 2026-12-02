@@ -93,7 +93,7 @@ fn argument_expr<'b, 'a>(a: &'b Argument<'a>) -> &'b Expression<'a> {
 
 fn same_key(a: &PropertyKey<'_>, b: &PropertyKey<'_>) -> bool {
   use oxc_span::ContentEq;
-  a.content_eq(b) && a.span() == b.span()
+  a.content_eq(b) && same::key_spans(a) == same::key_spans(b)
 }
 
 /// Whether `text` holds only whitespace and comments.
@@ -183,6 +183,7 @@ impl<'s, 'a> Planner<'s, 'a> {
     PrintOptions {
       source: Some(self.source),
       reuse,
+      comments: Some(self.comments),
     }
   }
 

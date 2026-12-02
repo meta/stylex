@@ -810,3 +810,55 @@ fn a_changed_this_parameter_is_refused() {
     .is_err()
   );
 }
+
+#[test]
+fn optional_links_are_not_copied_as_prefixes() {
+  // Review 4: `obj?.foo` inside a chain is an optional link (the IR's
+  // `OptChain`); copying it as `(obj?.foo)` would stop short-circuiting.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let source = "const x = obj?.foo.bar;";
+  let program = parse(&alloc, source);
+  let old = find(&program, "obj?.foo.bar");
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::ChainExpression(chain) = &mut new else {
+    panic!()
+  };
+  let ChainElement::StaticMemberExpression(member) = &mut chain.expression else {
+    panic!()
+  };
+  member.property.name = "baz".into();
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = ((obj)?.foo.baz);");
+}
+
+#[test]
+fn a_raw_only_change_is_printed() {
+  // Review 4: the IR compares `raw`; a new spelling is printed.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let source = "const x = 'a';";
+  let program = parse(&alloc, source);
+  let old = find(&program, "'a'");
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::StringLiteral(s) = &mut new else {
+    panic!()
+  };
+  s.raw = Some("\"a\"".into());
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = (\"a\");");
+}

@@ -314,19 +314,93 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
   struct Finder<'t, 'a> {
     target: &'t Expression<'a>,
     found: Option<Span>,
+    /// On an optional chain's spine, where a link at or past a `?.` is an
+    /// expression of its own in the IR (`OptChain`).
+    spine: bool,
+  }
+  /// `node`, a link inside a chain, equals the chain `target` wraps.
+  fn same_link(target: &ChainElement<'_>, node: &Expression<'_>) -> bool {
+    match (target, node) {
+      (ChainElement::CallExpression(t), Expression::CallExpression(n)) => (**t).content_eq(&**n),
+      (ChainElement::StaticMemberExpression(t), Expression::StaticMemberExpression(n)) => {
+        (**t).content_eq(&**n)
+      },
+      (ChainElement::ComputedMemberExpression(t), Expression::ComputedMemberExpression(n)) => {
+        (**t).content_eq(&**n)
+      },
+      (ChainElement::PrivateFieldExpression(t), Expression::PrivateFieldExpression(n)) => {
+        (**t).content_eq(&**n)
+      },
+      (ChainElement::TSNonNullExpression(t), Expression::TSNonNullExpression(n)) => {
+        (**t).content_eq(&**n)
+      },
+      _ => false,
+    }
   }
   impl<'a> Visit<'a> for Finder<'_, '_> {
     fn visit_expression(&mut self, it: &Expression<'a>) {
       if self.found.is_some() {
         return;
       }
-      if std::mem::discriminant(it) == std::mem::discriminant(self.target)
-        && it.content_eq(self.target)
-      {
+      let saved = self.spine;
+      let link = matches!(
+        it,
+        Expression::CallExpression(_)
+          | Expression::StaticMemberExpression(_)
+          | Expression::ComputedMemberExpression(_)
+          | Expression::PrivateFieldExpression(_)
+          | Expression::TSNonNullExpression(_)
+      );
+      if !link {
+        self.spine = false;
+      }
+      let found = if std::mem::discriminant(it) == std::mem::discriminant(self.target) {
+        it.content_eq(self.target)
+      } else if let Expression::ChainExpression(chain) = self.target {
+        self.spine && crate::print_oxc::chain_has_optional(it) && same_link(&chain.expression, it)
+      } else {
+        false
+      };
+      if found {
         self.found = Some(it.span());
+      } else {
+        walk::walk_expression(self, it);
+      }
+      self.spine = saved;
+    }
+
+    fn visit_chain_expression(&mut self, it: &ChainExpression<'a>) {
+      let saved = std::mem::replace(&mut self.spine, true);
+      walk::walk_chain_expression(self, it);
+      self.spine = saved;
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+      let saved = self.spine;
+      self.visit_expression(&it.callee);
+      self.spine = false;
+      self.visit_arguments(&it.arguments);
+      self.spine = saved;
+    }
+
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+      let saved = self.spine;
+      self.visit_expression(&it.object);
+      self.spine = false;
+      self.visit_expression(&it.expression);
+      self.spine = saved;
+    }
+
+    // A shorthand's name and a non-computed key are not expressions in the
+    // IR (`Prop::Shorthand`, `PropName`).
+    fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
+      if it.shorthand {
         return;
       }
-      walk::walk_expression(self, it);
+      if it.computed {
+        self.visit_property_key(&it.key);
+      }
+      self.visit_expression(&it.value);
     }
 
     // SWC's order: a class body before its heritage, a field's key and
@@ -342,7 +416,9 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
     }
 
     fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
-      self.visit_property_key(&it.key);
+      if it.computed {
+        self.visit_property_key(&it.key);
+      }
       if let Some(value) = &it.value {
         self.visit_expression(value);
       }
@@ -352,7 +428,9 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
     }
 
     fn visit_accessor_property(&mut self, it: &AccessorProperty<'a>) {
-      self.visit_property_key(&it.key);
+      if it.computed {
+        self.visit_property_key(&it.key);
+      }
       if let Some(value) = &it.value {
         self.visit_expression(value);
       }
@@ -364,7 +442,9 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
     // A method's decorators are its function's in the IR, visited after
     // the key and the parameters.
     fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
-      self.visit_property_key(&it.key);
+      if it.computed {
+        self.visit_property_key(&it.key);
+      }
       self.visit_formal_parameters(&it.value.params);
       for decorator in &it.decorators {
         self.visit_decorator(decorator);
@@ -389,6 +469,7 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
   let mut finder = Finder {
     target,
     found: None,
+    spine: false,
   };
   finder.visit_program(program);
   finder.found

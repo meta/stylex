@@ -55,6 +55,10 @@ pub struct PrintOptions<'s> {
   /// Source text to copy instead of printing some subtrees (the emitter's
   /// reuse of authored code inside a printed node, see `emit`).
   pub reuse: Option<&'s Reuse>,
+  /// The source's comments (sorted byte ranges), so the trivia around
+  /// parenthesized targets and empty class members is read exactly.
+  /// Without them, block comments are recognized by their delimiters.
+  pub comments: Option<&'s [std::ops::Range<usize>]>,
 }
 
 /// The kind of subtree a [`Reuse`] entry stands for.
@@ -175,6 +179,7 @@ fn run(options: PrintOptions<'_>, print: impl FnOnce(&mut P<'_>) -> R) -> Result
     w: Writer::new(0, true),
     src: options.source,
     reuse: options.reuse,
+    comments: options.comments,
   };
   print(&mut printer)?;
   Ok(printer.w.out)
@@ -184,6 +189,7 @@ pub(crate) struct P<'s> {
   pub(crate) w: Writer,
   pub(crate) src: Option<&'s str>,
   pub(crate) reuse: Option<&'s Reuse>,
+  pub(crate) comments: Option<&'s [std::ops::Range<usize>]>,
 }
 
 /// SWC's `ExprPrecedence` (only non-finite numbers read it).
@@ -878,7 +884,17 @@ impl P<'_> {
         self.p("}");
       }
       if tagged {
-        self.p(quasi.value.raw.as_str());
+        // oxc normalizes CR and CRLF in `raw`; the IR keeps the authored
+        // text of a tagged template's quasis.
+        let raw = quasi.value.raw.as_str();
+        let authored = self
+          .src
+          .filter(|_| !is_dummy(quasi.span))
+          .and_then(|src| src.get(quasi.span.start as usize..quasi.span.end as usize))
+          .filter(|text| {
+            text.contains('\r') && text.replace("\r\n", "\n").replace('\r', "\n") == raw
+          });
+        self.p(authored.unwrap_or(raw));
       } else {
         self.tpl_element(quasi);
       }
@@ -911,10 +927,10 @@ impl P<'_> {
     let (mut start, mut end) = (span.start as usize, span.end as usize);
     let mut layers = 0;
     loop {
-      let Some(open) = trivia_before(bytes, start) else {
+      let Some(open) = trivia_before(src, start, self.comments) else {
         return layers;
       };
-      let Some(close) = trivia_after(bytes, end) else {
+      let Some(close) = trivia_after(src, end, self.comments) else {
         return layers;
       };
       if bytes[open] != b'(' || bytes[close] != b')' {
@@ -1288,51 +1304,92 @@ enum ArrPatItem<'b, 'a> {
   Rest(&'b BindingRestElement<'a>),
 }
 
-/// The offset of the first byte before `at` that is not whitespace or a
-/// block comment.
-fn trivia_before(bytes: &[u8], mut at: usize) -> Option<usize> {
+/// ECMAScript white space and line terminators.
+fn is_js_space(c: char) -> bool {
+  matches!(
+    c,
+    '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+      ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+  )
+}
+
+/// The offset of the first character before `at` that is not white space
+/// or a comment. With `comments` (sorted ranges) comments are skipped
+/// exactly; without, a block comment is recognized by its delimiters (its
+/// text must not hold `/*`) and line comments are not.
+pub(crate) fn trivia_before(
+  src: &str,
+  mut at: usize,
+  comments: Option<&[std::ops::Range<usize>]>,
+) -> Option<usize> {
   loop {
-    while at > 0 && is_space(bytes[at - 1]) {
-      at -= 1;
-    }
-    if at >= 2 && bytes[at - 1] == b'/' && bytes[at - 2] == b'*' {
-      let text = std::str::from_utf8(&bytes[..at - 2]).ok()?;
-      at = text.rfind("/*")?;
+    if let Some(c) = src[..at].chars().next_back()
+      && is_js_space(c)
+    {
+      at -= c.len_utf8();
       continue;
     }
-    return at.checked_sub(1);
+    match comments {
+      Some(comments) => {
+        let i = comments.partition_point(|r| r.end < at);
+        if let Some(r) = comments.get(i)
+          && r.end == at
+          && r.start < at
+        {
+          at = r.start;
+          continue;
+        }
+      },
+      None => {
+        if at >= 2 && src[..at].ends_with("*/") {
+          at = src[..at - 2].rfind("/*")?;
+          continue;
+        }
+      },
+    }
+    return src[..at].char_indices().next_back().map(|(i, _)| i);
   }
 }
 
-/// The offset of the first byte at or after `at` that is not whitespace or a
-/// comment.
-pub(crate) fn trivia_after(bytes: &[u8], mut at: usize) -> Option<usize> {
+/// The offset of the first character at or after `at` that is not white
+/// space or a comment (see [`trivia_before`] for `comments`).
+pub(crate) fn trivia_after(
+  src: &str,
+  mut at: usize,
+  comments: Option<&[std::ops::Range<usize>]>,
+) -> Option<usize> {
   loop {
-    while at < bytes.len() && is_space(bytes[at]) {
-      at += 1;
+    if let Some(c) = src[at..].chars().next()
+      && is_js_space(c)
+    {
+      at += c.len_utf8();
+      continue;
     }
-    if bytes.get(at) == Some(&b'/') {
-      match bytes.get(at + 1) {
-        Some(b'*') => {
-          let rest = std::str::from_utf8(&bytes[at + 2..]).ok()?;
-          at = at + 2 + rest.find("*/")? + 2;
+    match comments {
+      Some(comments) => {
+        let i = comments.partition_point(|r| r.start < at);
+        if let Some(r) = comments.get(i)
+          && r.start == at
+        {
+          at = r.end;
           continue;
-        },
-        Some(b'/') => {
-          while at < bytes.len() && bytes[at] != b'\n' && bytes[at] != b'\r' {
-            at += 1;
-          }
+        }
+      },
+      None => {
+        if src[at..].starts_with("/*") {
+          at = at + 2 + src[at + 2..].find("*/")? + 2;
           continue;
-        },
-        _ => {},
-      }
+        }
+        if src[at..].starts_with("//") {
+          at += src[at..]
+            .find(['\n', '\r', '\u{2028}', '\u{2029}'])
+            .unwrap_or(src.len() - at);
+          continue;
+        }
+      },
     }
-    return (at < bytes.len()).then_some(at);
+    return (at < src.len()).then_some(at);
   }
-}
-
-fn is_space(b: u8) -> bool {
-  matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
 
 pub(crate) use trivia_after as next_non_trivia;

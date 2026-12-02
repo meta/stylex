@@ -133,6 +133,8 @@ fn dialect_for(path: &str) -> Dialect {
 
 struct Checker<'s, 't> {
   source: &'s str,
+  /// The file's comments, for exact trivia (`PrintOptions::comments`).
+  comments: Option<&'s [std::ops::Range<usize>]>,
   tokens: &'s [oxc_parser::Token],
   dialect: Dialect,
   tally: &'t mut Tally,
@@ -144,6 +146,7 @@ impl Checker<'_, '_> {
     PrintOptions {
       source: Some(self.source),
       reuse: None,
+      comments: self.comments,
     }
   }
 }
@@ -242,8 +245,15 @@ fn corpus(list: &str, tally: &mut Tally) -> (usize, usize) {
     .with_config(oxc_parser::config::TokensParserConfig)
     .parse();
     files += 1;
+    let comments: Vec<_> = ret
+      .program
+      .comments
+      .iter()
+      .map(|c| c.span.start as usize..c.span.end as usize)
+      .collect();
     let mut checker = Checker {
       source: &source,
+      comments: Some(&comments),
       tokens: &ret.tokens,
       dialect,
       tally,
@@ -278,6 +288,7 @@ fn reparse_print(kind: &str, code: &str) -> Option<anyhow::Result<String>> {
     let options = PrintOptions {
       source: Some(&wrapped),
       reuse: None,
+      comments: None,
     };
     let [stmt] = ret.program.body.as_slice() else {
       continue;
