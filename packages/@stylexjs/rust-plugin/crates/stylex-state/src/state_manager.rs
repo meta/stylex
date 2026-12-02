@@ -1465,7 +1465,7 @@ impl<'a> StateManager<'a> {
         name.push_str(&suffix.to_string());
       }
       if self.bound_names.insert(name.clone()) {
-        return stylex_ast::ast::factories::create_ident(&*self.builder.0, &name);
+        return stylex_ast::ast::factories::create_ident(&self.builder.0, &name);
       }
     }
   }
@@ -2421,7 +2421,7 @@ impl<'a> StateManager<'a> {
 
     for metadata in metadatas {
       if let Some(inject_var_ident) = inject_var_ident {
-        let item = build_atom_inject_item(&*self.builder.0, &metadata, inject_var_ident);
+        let item = build_atom_inject_item(&self.builder.0, &metadata, inject_var_ident);
         self.queue_at_current_statement(item);
       }
 
