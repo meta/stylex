@@ -20,7 +20,7 @@ pub fn evaluate_function_in_scope_observed<'a>(
 ) -> Result<EvaluateResultValue<'a>, EvaluationFailure> {
   let operation = || {
     let invoke = || {
-      stylex_js::native::with_callsite(span.start, || {
+      stylex_js::native::with_callsite(span, || {
         (function.invoke_with_overlays)(args, state, overlays)
       })
     };

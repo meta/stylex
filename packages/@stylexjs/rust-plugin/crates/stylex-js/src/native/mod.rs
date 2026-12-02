@@ -387,11 +387,12 @@ pub fn with_execution_position<T>(position: Option<u32>, operation: impl FnOnce(
     operation()
   })
 }
-pub fn with_callsite<T>(position: u32, operation: impl FnOnce() -> T) -> T {
-  with_execution_position(
-    execution_position().or((position != 0).then_some(position)),
-    operation,
-  )
+/// Runs `operation` with the call at `callsite` as the execution position, unless one is set.
+/// A dummy span names no position. SWC spans were 1-based, so a zero there meant "none";
+/// oxc offsets are 0-based and a call at offset 0 is a real position.
+pub fn with_callsite<T>(callsite: Span, operation: impl FnOnce() -> T) -> T {
+  let position = (!(callsite.start == 0 && callsite.end == 0)).then_some(callsite.start);
+  with_execution_position(execution_position().or(position), operation)
 }
 pub struct DepthGuard {
   budget: Rc<Budget>,

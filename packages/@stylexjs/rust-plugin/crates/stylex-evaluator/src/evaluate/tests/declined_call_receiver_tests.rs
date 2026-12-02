@@ -45,7 +45,6 @@ fn a_name_bound_to_one_of_the_compilers_functions_is_applied_where_it_is_named()
 }
 
 #[test]
-#[ignore = "library bug: the receiver memo lookup runs outside the call's execution position, so a refused memo entry replays PATH_WITHOUT_NODE instead of its reason"]
 fn a_receiver_the_memo_refused_replays_its_reason() {
   let source = "((() => 1) + 1).foo(unknownName)";
 
@@ -57,7 +56,6 @@ fn a_receiver_the_memo_refused_replays_its_reason() {
 }
 
 #[test]
-#[ignore = "library bug: the receiver memo lookup runs outside the call's execution position, so a refused memo entry replays PATH_WITHOUT_NODE instead of its reason"]
 fn a_computed_call_over_such_a_receiver_replays_its_reason() {
   let source = "((() => 1) + 1)['foo'](unknownName)";
 

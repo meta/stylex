@@ -11,7 +11,7 @@ pub(in super::super) fn evaluate<'a>(
   traversal_state: &mut StateManager<'a>,
   fns: &FunctionMap<'a>,
 ) -> Option<EvaluateResultValue<'a>> {
-  stylex_js::native::with_callsite(call.span.start, || {
+  stylex_js::native::with_callsite(call.span, || {
     evaluate_inner(call, path, state, traversal_state, fns)
   })
 }
