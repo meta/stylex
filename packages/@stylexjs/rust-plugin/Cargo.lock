@@ -2854,6 +2854,7 @@ name = "stylex_frontend_oxc"
 version = "0.19.2"
 dependencies = [
  "anyhow",
+ "dragonbox_ecma",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",

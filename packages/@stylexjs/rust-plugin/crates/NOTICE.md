@@ -34,6 +34,17 @@ merger the StyleX runtime uses.
 [`crates/postcss-value-parser`](./crates/postcss-value-parser) carries this CSS
 value scanner as its own dependency-free crate.
 
+## SWC
+
+- **Upstream:** <https://github.com/swc-project/swc>
+- **Copyright (c) the SWC authors**
+- **Licence:** Apache-2.0
+
+The oxc front end's printer
+([`crates/stylex-frontend-oxc/src/print/emit`](./crates/stylex-frontend-oxc/src/print/emit))
+reproduces `swc_ecma_codegen` 33.0.0's output byte for byte, so its layout rules
+follow that crate's emitter.
+
 ## Everything else
 
 Registry dependencies carry their own licence files; `Cargo.lock` records their
