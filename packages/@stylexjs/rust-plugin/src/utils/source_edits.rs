@@ -311,6 +311,9 @@ where
 {
     // No original comments or source map, so generated spans pull no original text.
     node.visit_mut_with(&mut GeneratedStrings);
+    if let Some(code) = source_print::print_with_front_end(&node) {
+        return Ok(code);
+    }
     let source_map = Lrc::new(SourceMap::default());
     let mut output = Vec::new();
     {
