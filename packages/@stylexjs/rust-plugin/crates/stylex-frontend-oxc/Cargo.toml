@@ -15,14 +15,17 @@ oxc_ast = "=0.158.0"
 oxc_ast_visit = "=0.158.0"
 oxc_span = "=0.158.0"
 oxc_syntax = "=0.158.0"
+oxc_str = "=0.158.0"
 oxc_semantic = "=0.158.0"
 oxc_codegen = "=0.158.0"
 oxc_diagnostics = "=0.158.0"
+dragonbox_ecma = "0.1.12"
 rustc-hash = { workspace = true }
 swc_core = { workspace = true, features = ["common", "ecma_ast"] }
 
 [dev-dependencies]
-swc_core = { workspace = true, features = ["common", "ecma_ast", "ecma_visit", "ecma_transforms"] }
+swc_core = { workspace = true, features = ["common", "ecma_ast", "ecma_ast_serde", "ecma_codegen", "ecma_visit", "ecma_transforms"] }
+serde_json = { workspace = true }
 swc_ecma_parser = { workspace = true, features = ["flow", "unstable", "typescript"] }
 pretty_assertions = "1.4.1"
 

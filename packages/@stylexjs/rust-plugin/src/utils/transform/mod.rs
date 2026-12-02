@@ -118,6 +118,26 @@ pub fn transform_source_with_host(
     )
 }
 
+/// The transform with theme imports, canonical file names and `rewriteAliases`
+/// answered by `resolver` (an embedder's module resolution, such as a
+/// bundler's view of the filesystem) and no host environment.
+pub fn transform_source_with_resolver(
+    source: &str,
+    filename: &str,
+    options: &StyleXTransformOptions,
+    resolver: Rc<dyn ImportResolver>,
+) -> Result<TransformOutput> {
+    transform_on_large_stack(
+        source,
+        filename,
+        options,
+        Host {
+            resolver: Some(resolver),
+            ..Host::default()
+        },
+    )
+}
+
 /// Runs `work` with the compiler's per-thread state of its own, restoring the
 /// caller's afterwards. A host callback can start a transform, or call back
 /// into compiled code, while another transform is running on the same thread;

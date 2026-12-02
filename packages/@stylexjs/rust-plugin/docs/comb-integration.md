@@ -1,0 +1,71 @@
+# comb integration
+
+`comb-integration.patch` adds a `stylex-rust` cargo feature to comb's StyleX plugin
+(facebookexperimental/cometjs `packages/comb/crates/comb_plugin_stylex`, against
+`c605c112`). With it, comb compiles StyleX modules with this compiler
+(`stylex_swc_plugin::transform_source_with_resolver`) on the oxc front end instead of
+`oj_stylex`. `oj_stylex` stays the default, and its `assemble` still writes the stylesheet.
+
+## What maps
+
+- Options. The plugin's babel-plugin options (with `@stylexjs/unplugin`'s defaults, paths
+  joined to the app root, `dev` from the build) go to this compiler as they are, plus
+  `sourceMaps` and `__frontEnd`. `__frontEnd` is `oxc` unless the plugin's compiler options set
+  it (`"swc"` while the oxc lowering is incomplete). The plugin takes it out of the options
+  `oj_stylex` sees, since `oj_stylex` refuses unknown options.
+- Module resolution. comb compiles in a virtual namespace (`/r0/…/r31/<module id>`) and reads
+  files through an `FsProvider`. The feature implements `ImportResolver` with `oj_stylex`'s
+  resolution over that provider (`import_path_resolver`, `canonical_file_path`,
+  `rewritten_import_source`), so both compilers name theme files the same way and read the
+  same declared inputs. This compiler first tries relative and absolute candidates on the real
+  disk; no namespace path exists there, so every import reaches the provider.
+- Rules. `RuleEntry` maps field for field to `StylexRule`.
+- Source maps. The map keeps its mappings and drops `sourcesContent`, as `oj_stylex`'s
+  `MapMode::Mappings` does. comb then names the module id as the map's source.
+- Errors. Transform errors, `errors` entries and panics become the module's compile error.
+- "Nothing for StyleX". A module whose code is unchanged and has no rules returns `None`, as
+  `oj_stylex`'s `modified || !rules.is_empty()` does.
+
+What does not map:
+
+- `oj_stylex`'s `cwd` has no counterpart. `rootDir` and the absolute file name carry it.
+- The compiler's warnings (`TransformOutput::warnings`) are dropped; comb has no channel for
+  them on this path.
+- The compile is not cached per module beyond what comb caches.
+- `oj_stylex` stays linked: the stylesheet, resolution and the default compiler use it.
+
+This needs `transform_source_with_resolver` and the exported `ImportResolver` (commit
+"take an import resolver without a host environment").
+
+## Building
+
+The patch depends on this package by path (`/tmp/work/stylex/...` in the patch: change it to
+your checkout). comb's git dependencies must be reachable, or redirected with `[patch]`.
+
+```sh
+cargo build --release -p comb_cli                        # oj_stylex
+cargo build --release -p comb_cli --features stylex-rust # this compiler
+```
+
+On Linux x86_64 (Rust 1.99.1, comb's release profile) the `comb` binary grows from
+57.5 MB to 77.8 MB stripped (77.2 MB to 104.6 MB unstripped), +35%. The new crates are
+SWC's AST, parser, codegen and transforms, this compiler's core and ICU collation.
+
+## Parity
+
+`examples/stylex_parity.rs` (in the patch) compiles every listed module of an app through
+the plugin's `Compiler::compile` with both compilers and compares the code, the rules and the
+sheet `assemble` writes from each compiler's rules. It also reprints both outputs with
+`oxc_codegen` (no comments, no redundant parentheses) to separate layout from content.
+
+```sh
+cargo run --release -p comb_plugin_stylex --features stylex-rust --example stylex_parity -- \
+  --root <app> --list <files> --options '<babel-plugin options>' \
+  --layers '{"prefix":"stylex.atomic"}' --out <dir> --front-end swc
+```
+
+Results of this comparison on real app code are tracked outside this repository. In short:
+the rules and the stylesheet matched for every module both compilers compiled; most code
+differences are layout (this compiler keeps authored text, `oj_stylex` reprints the module);
+this compiler wraps replaced arrows in parentheses; and the source-preserving emitter refuses
+a few edits (comments between JSX attributes next to a rewritten `sx` prop).

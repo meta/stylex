@@ -101,6 +101,7 @@ pub fn parse_module(
   let source: &str = &file.src;
   let ret = oxc_parser::Parser::new(&allocator, source, oxc_source_type(dialect, source_type))
     .with_options(parse_options())
+    .with_config(oxc_parser::config::TokensParserConfig)
     .parse();
   if let Some(error) = ret.diagnostics.first() {
     return Err(lower::parse_error(error, source.len()));
@@ -117,15 +118,33 @@ pub fn parse_module(
     })
     .filter(|binder| !binder.needs_swc_resolver());
   let mut lowerer = match &binder {
-    Some(binder) => lower::Lowerer::with_binder(file, dialect, binder),
-    None => lower::Lowerer::new(file, dialect),
+    Some(binder) => {
+      lower::Lowerer::with_binder(source, file.start_pos.0, dialect, &ret.tokens, binder)
+    },
+    None => lower::Lowerer::new(source, file.start_pos.0, dialect, &ret.tokens),
   };
   let module = lowerer.lower_program(&ret.program)?;
-  comments::attach(file, &ret.program, comments);
+  let jsx_string_ends = lowerer.jsx_string_ends.take();
+  comments::attach(
+    &comments::Input {
+      source,
+      base: file.start_pos.0,
+      comments: &ret.program.comments,
+      tokens: &ret.tokens,
+      jsx_string_ends: &jsx_string_ends,
+      shebang_end: ret.program.hashbang.as_ref().map(|h| h.span.end),
+      start: 0,
+    },
+    comments,
+  );
   Ok((module, resolved, binder.is_some()))
 }
 
 /// Parses `file` as one expression (the whole input) and lowers it.
+///
+/// oxc's expression parser does not report tokens, so the text is parsed as
+/// `(<text>\n)` and the parenthesized expression is unwrapped. Offsets are
+/// shifted back by one.
 pub fn parse_expr(
   file: &SourceFile,
   comments: &SingleThreadedComments,
@@ -133,16 +152,57 @@ pub fn parse_expr(
 ) -> Result<Box<ir::Expr>, ParseError> {
   let allocator = Allocator::default();
   let source: &str = &file.src;
-  let expr = oxc_parser::Parser::new(
+  let wrapped = format!("({source}\n)");
+  let shift = |error: ParseError| ParseError {
+    start: error.start.saturating_sub(1).min(source.len()),
+    end: error.end.saturating_sub(1).min(source.len()),
+    ..error
+  };
+  let ret = oxc_parser::Parser::new(
     &allocator,
-    source,
+    &wrapped,
     oxc_source_type(dialect, SourceType::Module),
   )
   .with_options(parse_options())
-  .parse_expression()
-  .map_err(|errors| lower::parse_error(&errors[0], source.len()))?;
-  let mut lowerer = lower::Lowerer::new(file, dialect);
-  let lowered = lowerer.lower_expr(&expr)?;
-  comments::attach_source(file, source, comments);
+  .with_config(oxc_parser::config::TokensParserConfig)
+  .parse();
+  if let Some(error) = ret.diagnostics.first() {
+    return Err(shift(lower::parse_error(error, wrapped.len())));
+  }
+  let not_one_expr = || ParseError {
+    message: "Expected one expression".into(),
+    start: 0,
+    end: source.len(),
+  };
+  let [oxc_ast::ast::Statement::ExpressionStatement(stmt)] = ret.program.body.as_slice() else {
+    return Err(not_one_expr());
+  };
+  let oxc_ast::ast::Expression::ParenthesizedExpression(paren) = &stmt.expression else {
+    return Err(not_one_expr());
+  };
+  if !ret.program.directives.is_empty()
+    || paren.span.start != 0
+    || paren.span.end as usize != wrapped.len()
+  {
+    return Err(not_one_expr());
+  }
+  // Drop the wrapper's `(` and `)` tokens.
+  let tokens = &ret.tokens[1..ret.tokens.len().saturating_sub(1).max(1)];
+  let base = file.start_pos.0 - 1;
+  let mut lowerer = lower::Lowerer::new(&wrapped, base, dialect, tokens);
+  let lowered = lowerer.lower_expr(&paren.expression).map_err(shift)?;
+  let jsx_string_ends = lowerer.jsx_string_ends.take();
+  comments::attach(
+    &comments::Input {
+      source: &wrapped,
+      base,
+      comments: &ret.program.comments,
+      tokens,
+      jsx_string_ends: &jsx_string_ends,
+      shebang_end: None,
+      start: 1,
+    },
+    comments,
+  );
   Ok(Box::new(lowered))
 }

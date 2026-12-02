@@ -79,8 +79,12 @@ fn main() {
                 oxc_only += 1;
                 continue;
             }
-            (Err(_), Err(_)) => {
+            (Err(e), Err(_)) => {
                 neither += 1;
+                if std::env::var_os("BENCH_VERBOSE").is_some() {
+                    let msg = e.to_string();
+                    eprintln!("both-fail {path}: {}", msg.lines().next().unwrap_or(""));
+                }
                 continue;
             }
         }
