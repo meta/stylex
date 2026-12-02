@@ -377,11 +377,25 @@ impl Lowerer<'_> {
   fn lower_import_type(&mut self, import: &ast::TSImportType<'_>) -> LResult<ir::TsImportType> {
     let attributes = match &import.options {
       Some(options) => {
-        let open = self.expect_token_before(options.span.start + 1, "{", options.span)?;
-        let _ = open;
+        // The IR keeps the object under `with`, spanned by the whole
+        // options object.
+        let with = options.properties.iter().find_map(|prop| match prop {
+          ast::ObjectPropertyKind::ObjectProperty(prop)
+            if !prop.computed && prop.key.static_name().is_some_and(|name| name == "with") =>
+          {
+            match &prop.value {
+              ast::Expression::ObjectExpression(object) => Some(object),
+              _ => None,
+            }
+          },
+          _ => None,
+        });
+        let Some(with) = with else {
+          return Err(self.unsupported("import type options", options.span));
+        };
         Some(ir::TsImportCallOptions {
           span: self.span(options.span),
-          with: Box::new(self.lower_object(options)?),
+          with: Box::new(self.lower_object(with)?),
         })
       },
       None => None,

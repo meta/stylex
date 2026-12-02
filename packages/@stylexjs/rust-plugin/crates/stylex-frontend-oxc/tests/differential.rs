@@ -543,6 +543,7 @@ fn more_ts_shapes() {
     "export declare namespace N { const x: number; }",
     "type A = { a?: string, b: number, }",
     "function f(a?: string, b: number = 1) {}",
+    "type A = import('./mod', { with: { 'resolution-mode': 'import' } }).T;",
   ] {
     same_ts(src);
   }
@@ -760,4 +761,43 @@ fn very_deep_nesting_lowers() {
       assert!(common::oxc_module_ok(&src, Dialect::TypeScript));
     }
   });
+}
+
+#[test]
+fn odds_and_ends() {
+  for src in [
+    "export { x as 'string name' }; var x;",
+    "x = /(?<name>a)\\k<name>/v; y = /[\\]/]+/;",
+    "x = [0.0000001, 1e21, .1e-10, 0B1, 0O7, 0XAB, 123456789012345678901234567890n];",
+    "x = '\\0\\v\\b\\f'; y = \"\\u2028\\u2029\";",
+    "export default async () => {};",
+    "x = ({ m() { return super.x; } });",
+    "do x(); while (y) z();",
+    "x = <div>{'{'}<a b=\"&#x27;\" /><svg:rect /></div>;",
+    "x = <A b={<C />} c={() => <D />} />;",
+    "async function f() { await (a, b); }",
+    "x = a ? b : c => d;",
+    "x = (a, b) => (c, d);",
+    "function f(a, b = a, [c] = [b], { d } = { d: c }) {}",
+  ] {
+    same_js(src);
+  }
+  for src in [
+    "enum E { A = -1, B = ~2, C = 'x'.length }",
+    "export declare type T = string; declare module 'a' { module 'b' {} }",
+    "type A = [...B, ...C]; type D = [first: string, ...rest: number[]];",
+    "let x: typeof a.b.c;",
+    "x = f < T > (y); z = a < b > c;",
+    "x = a ? (b) : c => d;",
+    "x = a ? (b): c => d : e;",
+    "class A { m(this: A, @dec x: number) {} }",
+    "x = a?.b!(); y = (a?.b)!.c;",
+    "let f = <T, U extends T = T>(a: T, b: U): [T, U] => [a, b];",
+    "function f<T>(this: T, ...args: T[]): asserts this is NonNullable<T> {}",
+    "type A = { [K in 'a' | 'b']: K }[keyof B];",
+    "type A = abstract new (...args: any[]) => object;",
+    "export const x = <const T,>(a: T) => a;",
+  ] {
+    same_ts(src);
+  }
 }
