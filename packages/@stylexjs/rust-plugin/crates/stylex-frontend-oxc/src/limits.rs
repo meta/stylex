@@ -290,8 +290,28 @@ impl Scanner<'_> {
     self.close(|k| matches!(k, FrameKind::Jsx { .. }));
   }
 
+  /// A non-ASCII whitespace or line terminator (ECMAScript `WhiteSpace`,
+  /// `LineTerminator`) at `at`: its length, and whether it ends a line.
+  fn unicode_space(&self, at: usize) -> Option<(usize, bool)> {
+    let first = *self.src.get(at)?;
+    let len = match first {
+      0xC0..=0xDF => 2,
+      0xE0..=0xEF => 3,
+      0xF0..=0xF7 => 4,
+      _ => return None,
+    };
+    let c = std::str::from_utf8(self.src.get(at..at + len)?)
+      .ok()?
+      .chars()
+      .next()?;
+    (c.is_whitespace() || c == '\u{feff}').then_some((len, matches!(c, '\u{2028}' | '\u{2029}')))
+  }
+
   fn word_end(&self, mut at: usize) -> usize {
     while let Some(&c) = self.src.get(at) {
+      if c >= 0x80 && self.unicode_space(at).is_some() {
+        break;
+      }
       if c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80 {
         at += 1;
       } else if c == b'\\' {
@@ -304,9 +324,17 @@ impl Scanner<'_> {
   }
 
   fn skip_line_comment(&mut self) {
-    while self.pos < self.src.len() && !matches!(self.src[self.pos], b'\n' | b'\r') {
+    while self.pos < self.src.len()
+      && !matches!(self.src[self.pos], b'\n' | b'\r')
+      && !self.at_unicode_line_end(self.pos)
+    {
       self.pos += 1;
     }
+  }
+
+  /// U+2028 or U+2029 at `at`, which end a line comment as `\n` does.
+  fn at_unicode_line_end(&self, at: usize) -> bool {
+    self.src[at] == 0xE2 && self.unicode_space(at).is_some_and(|(_, line)| line)
   }
 
   fn skip_block_comment(&mut self) {
@@ -316,7 +344,7 @@ impl Scanner<'_> {
         self.pos += 2;
         return;
       }
-      if matches!(self.src[self.pos], b'\n' | b'\r') {
+      if matches!(self.src[self.pos], b'\n' | b'\r') || self.at_unicode_line_end(self.pos) {
         self.line_break = true;
       }
       self.pos += 1;
@@ -433,8 +461,15 @@ impl Scanner<'_> {
     loop {
       match (self.src.get(at), self.src.get(at + 1)) {
         (Some(c), _) if c.is_ascii_whitespace() => at += 1,
+        (Some(c), _) if *c >= 0x80 && self.unicode_space(at).is_some() => {
+          at += self.unicode_space(at).map_or(1, |(len, _)| len);
+        },
         (Some(b'/'), Some(b'/')) => {
-          while self.src.get(at).is_some_and(|&c| c != b'\n') {
+          while self
+            .src
+            .get(at)
+            .is_some_and(|&c| !matches!(c, b'\n' | b'\r') && !self.at_unicode_line_end(at))
+          {
             at += 1;
           }
         },
@@ -720,6 +755,13 @@ impl Scanner<'_> {
           if c.is_ascii_whitespace() {
             self.pos += 1;
             continue;
+          }
+          if c >= 0x80 {
+            if let Some((len, line)) = self.unicode_space(self.pos) {
+              self.pos += len;
+              self.line_break |= line;
+              continue;
+            }
           }
           self.code_step();
         },
