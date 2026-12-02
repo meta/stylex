@@ -347,6 +347,28 @@ impl<'a> StyleXTransform<'a> {
 
   /// A builder over the transform's arena. Builders are a pointer to the arena, so one is made
   /// where needed instead of borrowing the state's.
+  /// [`StyleXTransform::new`] taking the parameters by value.
+  pub fn with_params(
+    allocator: &'a Allocator,
+    plugin_pass: PluginPass,
+    config: StyleXOptionsParams,
+  ) -> Self {
+    let stylex_imports = fill_stylex_imports_from_params(&config);
+
+    let mut state = StateManager::new(allocator, config.into());
+
+    state.options.import_sources = stylex_imports.into_iter().collect();
+
+    state.set_plugin_pass(plugin_pass);
+
+    StyleXTransform {
+      state,
+      emit_log: EmitLog::default(),
+      kept_empty_statements: Default::default(),
+      when_map: std::cell::OnceCell::new(),
+    }
+  }
+
   #[inline]
   pub(crate) fn ast(&self) -> AstBuilder<'a> {
     AstBuilder::new(self.state.allocator())

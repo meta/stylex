@@ -130,15 +130,20 @@ pub(crate) fn check_parser(options: &serde_json::Map<String, serde_json::Value>)
             _ => Err(anyhow!("options.parser must be \"oxc\", got {name}")),
         };
     }
-    if let Some((key, value)) = ["STYLEX_PARSER", "STYLEX_FRONT_END"]
-        .into_iter()
-        .find_map(|key| {
-            std::env::var(key)
-                .ok()
-                .filter(|value| !value.is_empty())
-                .map(|value| (key, value))
-        })
-    {
+    // Read once per process.
+    static FROM_ENV: std::sync::OnceLock<Option<(&str, String)>> = std::sync::OnceLock::new();
+    let from_env = FROM_ENV.get_or_init(|| {
+        ["STYLEX_PARSER", "STYLEX_FRONT_END"]
+            .into_iter()
+            .find_map(|key| {
+                std::env::var(key)
+                    .ok()
+                    .filter(|value| !value.is_empty())
+                    .map(|value| (key, value))
+            })
+    });
+    if let Some((key, value)) = from_env {
+        let key = *key;
         return match value.as_str() {
             "oxc" => Ok(()),
             "swc" => Err(removed(key)),

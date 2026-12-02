@@ -42,6 +42,10 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
 1. Options are checked (`parser` must be `oxc`, see Selection) and the file's
    grammar comes from its name: `.tsx` is TSX, `.ts`/`.mts`/`.cts`
    TypeScript, anything else JavaScript with JSX (`Dialect::Flow`).
+   Validation, Babel's defaults and the core's parameters are prepared once
+   per options object (`prepared.rs`, a per-thread cache keyed by the options
+   without the per-file keys the integrations set), and environment variables
+   are read once per process.
 2. `stylex_frontend_oxc::parse_program` parses into the thread's arena with
    the compiler's checks (see Parsing), then `src/utils/nesting.rs` applies
    the nesting budgets.

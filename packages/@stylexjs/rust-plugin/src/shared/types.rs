@@ -43,10 +43,9 @@ pub struct StyleXTransformOptions {
 impl<'de> Deserialize<'de> for StyleXTransformOptions {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(deserializer)?;
-        let mut raw = value
-            .as_object()
-            .cloned()
-            .ok_or_else(|| serde::de::Error::custom("StyleX options must be an object"))?;
+        let serde_json::Value::Object(mut raw) = value else {
+            return Err(serde::de::Error::custom("StyleX options must be an object"));
+        };
         let mut invalid = serde_json::Map::new();
         let sources = raw
             .remove("importSources")

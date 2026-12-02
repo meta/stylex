@@ -5,6 +5,7 @@ mod core_options;
 mod edits;
 mod fast_path;
 mod options;
+mod prepared;
 mod render;
 
 use anyhow::{anyhow, Result};
@@ -33,7 +34,7 @@ use crate::shared::{StyleXTransformOptions, TransformOutput};
 use crate::stylesheet::{process_stylex_rules, ProcessStylexRulesConfig, RuleEntry, RuleFields};
 use crate::utils::parser::{dialect_for_file, SourceType};
 
-use options::{normalize_options, TransformState};
+use prepared::Prepared;
 use render::Verify;
 
 pub(crate) use render::print_program;
@@ -258,15 +259,66 @@ fn transform_on_large_stack(
     // marshals JavaScript calls to the JS thread, so no JS frame ever runs on
     // this stack.
     crate::utils::parser::check_parser(&options.additional_options)?;
+    let prepared = prepared::prepared(options);
+    let (dialect, source_type) = parse_options(options, filename)?;
+    let params = prepared.params.clone().map_err(|error| anyhow!(error))?;
     render::install_core_hooks();
+    let file = File {
+        source,
+        filename,
+        options,
+        prepared: &prepared,
+        dialect,
+        source_type,
+    };
     stacker::maybe_grow(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, || {
         isolated(|| {
             with_arena(|arena| {
                 stylex_state::callback_scope::with_callback_scope(arena, |allocator, scope| {
-                    transform_on_stack(allocator, scope, source, filename, options, host)
+                    transform_on_stack(allocator, scope, file, params, host)
                 })
             })
         })
+    })
+}
+
+/// One transform's input: the caller's options (read for the per-file keys)
+/// and their prepared form.
+#[derive(Clone, Copy)]
+struct File<'s> {
+    source: &'s str,
+    filename: &'s str,
+    options: &'s StyleXTransformOptions,
+    prepared: &'s Prepared,
+    dialect: Dialect,
+    source_type: SourceType,
+}
+
+/// Whether the caller asked for a source map, and the input map to compose.
+fn maps_asked(options: &StyleXTransformOptions) -> (bool, Option<&serde_json::Value>) {
+    let input_map = options
+        .additional_options
+        .get("inputSourceMap")
+        .filter(|map| map.is_object());
+    (options.bool_option("sourceMaps", false), input_map)
+}
+
+/// The output for a module the compiler leaves as it is.
+fn unchanged(
+    source: &str,
+    filename: &str,
+    options: &StyleXTransformOptions,
+    prepared: &Prepared,
+) -> Result<TransformOutput> {
+    let (maps, input_map) = maps_asked(options);
+    let emitted = render::emit_verbatim(source, filename, maps || input_map.is_some())?;
+    let emitted = render::compose_input_source_map(emitted, input_map)?;
+    Ok(TransformOutput {
+        code: emitted.code,
+        metadata_stylex: Vec::new(),
+        source_map: maps.then_some(emitted.map),
+        errors: prepared.errors.clone(),
+        warnings: Vec::new(),
     })
 }
 
@@ -534,16 +586,22 @@ fn core_error(
 fn transform_on_stack<'a>(
     allocator: &'a Allocator,
     scope: stylex_state::callback_scope::CallbackScope<'a>,
-    source: &str,
-    filename: &str,
-    options: &StyleXTransformOptions,
+    file: File<'_>,
+    mut params: stylex_structures::stylex_options::StyleXOptionsParams,
     host: Host,
 ) -> Result<TransformOutput> {
+    let File {
+        source,
+        filename,
+        options: raw_options,
+        prepared,
+        dialect,
+        source_type,
+    } = file;
     let ordinary_pipeline = host.ordinary_pipeline;
-    let mut state = TransformState { errors: Vec::new() };
-    let options = normalize_options(options, &mut state);
-    let (dialect, source_type) = parse_options(&options, filename)?;
-    let mut params = core_options::core_params(&options, host.environment, host.env)?;
+    let options = &prepared.options;
+    params.env = Some(host.env);
+    params.host_environment = host.environment;
     let rewriter = options
         .rewrite_aliases
         .then(|| host.resolver.clone())
@@ -551,11 +609,7 @@ fn transform_on_stack<'a>(
     params.import_resolver = host.resolver;
     params.debug_file_namer = host.debug_file_namer;
 
-    let input_map = options
-        .additional_options
-        .get("inputSourceMap")
-        .filter(|map| map.is_object());
-    let maps = options.bool_option("sourceMaps", false);
+    let (maps, input_map) = maps_asked(raw_options);
 
     let started = std::time::Instant::now();
     let text: &str = allocator.alloc_str(source);
@@ -570,16 +624,8 @@ fn transform_on_stack<'a>(
     // Parsing (including grammar errors/resource bounds) and option validation
     // are never skipped. Only a conservative no-change proof bypasses the core
     // and the emitter; matching/unused/type-only imports stay slow.
-    if !ordinary_pipeline && !fast_path::may_transform(&program, &options) {
-        let emitted = render::emit_verbatim(source, filename, maps || input_map.is_some())?;
-        let emitted = render::compose_input_source_map(emitted, input_map)?;
-        return Ok(TransformOutput {
-            code: emitted.code,
-            metadata_stylex: Vec::new(),
-            source_map: maps.then_some(emitted.map),
-            errors: state.errors,
-            warnings: Vec::new(),
-        });
+    if !ordinary_pipeline && !fast_path::may_transform(&program, options) {
+        return unchanged(source, filename, raw_options, prepared);
     }
 
     let started = std::time::Instant::now();
@@ -619,13 +665,14 @@ fn transform_on_stack<'a>(
     // The Babel adapter passes `__sourceFileName: ''` for a file Babel has
     // no name for; the core then sees the empty name the Babel plugin
     // works with (`currentFile.opts.filename || ''`).
-    let unnamed = options
+    let unnamed = raw_options
         .additional_options
         .get("__sourceFileName")
         .and_then(|value| value.as_str())
         == Some("");
     let plugin_pass = PluginPass {
-        cwd: std::env::current_dir().ok(),
+        // The core asks for the working directory only when it needs it.
+        cwd: None,
         filename: FileName::Real(PathBuf::from(if unnamed { "" } else { filename })),
     };
     // The core reports a StyleX error by panicking with its message; the
@@ -640,7 +687,7 @@ fn transform_on_stack<'a>(
     let (compiled, core_warnings) = warnings::collect(|| {
         let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut core = StyleXTransform::new(allocator, plugin_pass, &mut params);
+            let mut core = StyleXTransform::with_params(allocator, plugin_pass, params);
             core.state.set_callback_scope(scope);
             core.state.set_input_source_file(Arc::clone(&source_file));
             core.kept_empty_statements = kept_empty_statements.clone();
@@ -678,7 +725,7 @@ fn transform_on_stack<'a>(
     let started = std::time::Instant::now();
     let emit_options = render::EmitOptions {
         source_map: maps || input_map.is_some(),
-        verify: verify_output(&options),
+        verify: prepared.verify,
         file_name: filename,
         dialect,
         source_type: resolved_source_type,
@@ -701,7 +748,7 @@ fn transform_on_stack<'a>(
     Ok(TransformOutput {
         code: emitted.code,
         metadata_stylex,
-        errors: state.errors,
+        errors: prepared.errors.clone(),
         warnings: core_warnings,
         source_map,
     })
@@ -721,7 +768,9 @@ fn verify_output(options: &StyleXTransformOptions) -> Verify {
     {
         return always(value);
     }
-    match std::env::var_os("STYLEX_VERIFY_OUTPUT") {
+    // Read once per process.
+    static FROM_ENV: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+    match FROM_ENV.get_or_init(|| std::env::var_os("STYLEX_VERIFY_OUTPUT")) {
         Some(value) if value == "auto" => Verify::Unguided,
         Some(value) => always(value != "0"),
         None => Verify::Unguided,
