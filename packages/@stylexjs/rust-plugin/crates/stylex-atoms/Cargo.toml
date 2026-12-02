@@ -14,17 +14,13 @@ doctest = false
 
 [dependencies]
 rustc-hash.workspace = true
-swc_core = { workspace = true, features = [
-  "common",
-  "ecma_ast",
-  "ecma_utils",
-  "ecma_visit",
-] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
 
 stylex_ast = { path = "../stylex-ast" }
 stylex_constants = { path = "../stylex-constants" }
 
 [dev-dependencies]
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
 ctor.workspace = true
 pretty_env_logger.workspace = true
 
