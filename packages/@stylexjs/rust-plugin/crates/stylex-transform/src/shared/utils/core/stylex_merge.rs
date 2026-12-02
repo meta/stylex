@@ -54,7 +54,7 @@ fn argument_expr<'b, 'a>(argument: &'b Argument<'a>) -> &'b Expr<'a> {
 /// may be rewritten in place (hoisted compiled objects), and `None` is returned.
 pub(crate) fn stylex_merge<'a>(
   call: &mut CallExpr<'a>,
-  transform: fn(&[ResolvedArg<'a>]) -> FnResult<'a>,
+  transform: fn(&[ResolvedArg<'a>]) -> FnResult,
   hoist_expression: HoistExpression<'a>,
   flatten_array_arguments: bool,
   state: &mut StateManager<'a>,

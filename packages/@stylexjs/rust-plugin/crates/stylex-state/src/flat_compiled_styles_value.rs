@@ -9,55 +9,31 @@ use stylex_utils::number::to_js_string;
 
 use std::rc::Rc;
 
-use stylex_oxc_ast::ast::Expression as Expr;
-
 use stylex_styleq::StyleqValue;
 
-use stylex_structures::base_css_type::BaseCSSType;
 use stylex_types::structures::injectable_style::InjectableStyle;
 
 use crate::types::FlatCompiledStyles;
 
 /// One value a compiled style map holds.
-#[derive(Debug, Clone)]
-pub enum FlatCompiledStylesValue<'a> {
+#[derive(Debug, PartialEq, Clone)]
+pub enum FlatCompiledStylesValue {
   String(String),
   /// A number an inline declaration holds.
   Number(f64),
   /// An object an inline declaration holds, such as the body of `:hover`, and the inline style itself once a merge has written it under `style`.
-  Object(FlatCompiledStyles<'a>),
+  Object(FlatCompiledStyles),
   /// A list an inline declaration holds, such as the fallbacks an author gives one property.
-  List(Vec<Rc<FlatCompiledStylesValue<'a>>>),
+  List(Vec<Rc<FlatCompiledStylesValue>>),
   Null,
   /// A declaration the author wrote with no value.
   Undefined,
   InjectableStyle(InjectableStyle),
   Bool(bool),
-  /// The expression is an arena clone owned by no tree.
-  Tuple(String, &'a Expr<'a>, Option<BaseCSSType>),
-}
-
-/// SWC's derived `PartialEq`; the tuple's expression compares as a node, spans and contexts included.
-impl PartialEq for FlatCompiledStylesValue<'_> {
-  fn eq(&self, other: &Self) -> bool {
-    match (self, other) {
-      (Self::String(a), Self::String(b)) => a == b,
-      (Self::Number(a), Self::Number(b)) => a == b,
-      (Self::Object(a), Self::Object(b)) => a == b,
-      (Self::List(a), Self::List(b)) => a == b,
-      (Self::Null, Self::Null) | (Self::Undefined, Self::Undefined) => true,
-      (Self::InjectableStyle(a), Self::InjectableStyle(b)) => a == b,
-      (Self::Bool(a), Self::Bool(b)) => a == b,
-      (Self::Tuple(k1, e1, t1), Self::Tuple(k2, e2, t2)) => {
-        k1 == k2 && t1 == t2 && stylex_utils::hash::expr_eq(e1, e2)
-      },
-      _ => false,
-    }
-  }
 }
 
 /// `NaN` is the one value left where the two disagree, and it disagrees the other way -- two `NaN`s are never equal and always hash alike.
-impl Hash for FlatCompiledStylesValue<'_> {
+impl Hash for FlatCompiledStylesValue {
   fn hash<H: Hasher>(&self, state: &mut H) {
     discriminant(self).hash(state);
 
@@ -89,11 +65,6 @@ impl Hash for FlatCompiledStylesValue<'_> {
       FlatCompiledStylesValue::Null | FlatCompiledStylesValue::Undefined => {},
       FlatCompiledStylesValue::InjectableStyle(value) => value.hash(state),
       FlatCompiledStylesValue::Bool(value) => value.hash(state),
-      FlatCompiledStylesValue::Tuple(key, value, css_type) => {
-        key.hash(state);
-        stylex_utils::hash::stable_hash_spanned(value).hash(state);
-        css_type.hash(state);
-      },
     }
   }
 }
@@ -105,7 +76,7 @@ const OBJECT_AS_TEXT: &str = "[object Object]";
 const UNDEFINED_AS_TEXT: &str = "undefined";
 
 /// The text a list spells: every element in turn, with a comma between.
-fn list_text(elements: &[Rc<FlatCompiledStylesValue<'_>>]) -> String {
+fn list_text(elements: &[Rc<FlatCompiledStylesValue>]) -> String {
   let mut text = String::new();
 
   for (index, element) in elements.iter().enumerate() {
@@ -121,7 +92,7 @@ fn list_text(elements: &[Rc<FlatCompiledStylesValue<'_>>]) -> String {
 
 /// The value one JSON number holds.
 #[cfg_attr(coverage_nightly, coverage(off))]
-fn number_from_json<'a>(number: &serde_json::Number) -> FlatCompiledStylesValue<'a> {
+fn number_from_json(number: &serde_json::Number) -> FlatCompiledStylesValue {
   match number.as_f64() {
     Some(number) => FlatCompiledStylesValue::Number(number),
     None => FlatCompiledStylesValue::String(number.to_string()),
@@ -148,14 +119,7 @@ fn zero_without_a_sign(value: f64) -> f64 {
   }
 }
 
-impl<'a> FlatCompiledStylesValue<'a> {
-  pub fn as_tuple(&self) -> Option<(&String, &'a Expr<'a>, &Option<BaseCSSType>)> {
-    match self {
-      FlatCompiledStylesValue::Tuple(key, value, css_type) => Some((key, value, css_type)),
-      _ => None,
-    }
-  }
-
+impl FlatCompiledStylesValue {
   /// Whether this value is the number kind, and the number it holds.
   pub fn as_number(&self) -> Option<f64> {
     match self {
@@ -195,7 +159,7 @@ impl<'a> FlatCompiledStylesValue<'a> {
   }
 }
 
-impl<'a> FlatCompiledStylesValue<'a> {
+impl FlatCompiledStylesValue {
   /// The JSON this value spells.
   pub fn to_json_text(&self) -> String {
     match self {
@@ -289,7 +253,7 @@ impl<'a> FlatCompiledStylesValue<'a> {
   }
 }
 
-impl StyleqValue for FlatCompiledStylesValue<'_> {
+impl StyleqValue for FlatCompiledStylesValue {
   fn as_class_name(&self) -> Option<&str> {
     match self {
       FlatCompiledStylesValue::String(value) => Some(value.as_str()),

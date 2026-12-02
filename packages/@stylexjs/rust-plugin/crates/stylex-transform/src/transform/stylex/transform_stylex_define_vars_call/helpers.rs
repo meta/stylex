@@ -28,6 +28,7 @@ use stylex_ast::ast::keys::named_key_value;
 use crate::shared::utils::{
   ast::helpers::expr_contains_arrow, core::define_vars_utils::any_level_needs_a_default,
 };
+use stylex_ast::ast::values::Numbering;
 use stylex_diagnostics::code_frame::build_code_frame_error;
 use stylex_evaluator::{evaluate::evaluate, evaluate_result::refusal_site};
 use stylex_state::{
@@ -269,7 +270,7 @@ pub(super) fn normalize_define_vars_functions<'a>(
         },
         other => {
           // Matches upstream: an object without `default` is refused before its values are checked.
-          if any_level_needs_a_default(b, other) {
+          if any_level_needs_a_default(&Numbering::default().node(other)) {
             stylex_panic!("{}", missing_default_value(&variable.name));
           }
 

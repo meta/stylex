@@ -2669,6 +2669,7 @@ dependencies = [
  "stylex_macros",
  "stylex_oxc_ast",
  "stylex_utils",
+ "stylex_values",
  "unicode-id-start",
 ]
 
@@ -2726,8 +2727,8 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "stylex_macros",
- "stylex_oxc_ast",
  "stylex_utils",
+ "stylex_values",
  "swc_malloc",
  "thiserror 2.0.21",
 ]
@@ -2846,6 +2847,7 @@ dependencies = [
  "stylex_macros",
  "stylex_oxc_ast",
  "stylex_structures",
+ "stylex_values",
 ]
 
 [[package]]
@@ -2926,6 +2928,7 @@ dependencies = [
  "stylex_transform",
  "stylex_types",
  "stylex_utils",
+ "stylex_values",
  "swc_ecma_parser",
  "swc_malloc",
 ]
@@ -2958,6 +2961,7 @@ dependencies = [
  "stylex_styleq",
  "stylex_types",
  "stylex_utils",
+ "stylex_values",
  "unicode-id-start",
 ]
 
@@ -2987,6 +2991,7 @@ dependencies = [
  "stylex_macros",
  "stylex_oxc_ast",
  "stylex_utils",
+ "stylex_values",
 ]
 
 [[package]]
@@ -3050,6 +3055,7 @@ dependencies = [
  "stylex_styleq",
  "stylex_types",
  "stylex_utils",
+ "stylex_values",
 ]
 
 [[package]]
@@ -3081,6 +3087,10 @@ dependencies = [
  "stylex_oxc_ast",
  "xxhash-rust",
 ]
+
+[[package]]
+name = "stylex_values"
+version = "0.19.2"
 
 [[package]]
 name = "swc_allocator"

@@ -1,5 +1,26 @@
 //! Data-boundary tests for evaluated object carriers, not carrier-specific validation.
-use super::{assert_valid_keyframes, folded_style_object_lit, validate_theme_variables};
+use super::folded_style_object_lit;
+use crate::shared::enums::data_structures::theme_vars::ThemeVars;
+use crate::shared::utils::style_validators as plain;
+use crate::transform::value_host::{AstHost, materialized_node, theme_vars_input};
+
+// The validators are called as the transform calls them: the evaluated value is
+// materialized and converted at the value boundary first.
+
+fn assert_valid_keyframes(value: &EvaluateResultValue, state: &mut StateManager) {
+  let mut host = AstHost::without_functions(state);
+  let node = materialized_node(value, &mut host);
+  plain::assert_valid_keyframes(node.as_ref(), &mut host);
+}
+
+fn validate_theme_variables(
+  value: &EvaluateResultValue,
+  state: &StateManager,
+) -> (String, ThemeVars) {
+  let mut state = state.clone();
+  let mut host = AstHost::without_functions(&mut state);
+  plain::validate_theme_variables(theme_vars_input(value, &mut host))
+}
 use std::rc::Rc;
 use stylex_evaluator::evaluate_result::EvaluateResult;
 use stylex_state::{

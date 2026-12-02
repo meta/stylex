@@ -1,30 +1,24 @@
 use std::rc::Rc;
 
 use indexmap::IndexMap;
-use stylex_ast::ast::factories::{
-  create_key_value_prop, create_object_expression, create_string_key_value_prop,
-};
 use stylex_constants::constants::common::{COMPILED_KEY, VAR_GROUP_HASH_KEY};
 use stylex_macros::stylex_unreachable;
-use stylex_oxc_ast::{AstBuilder, ast::Expression as Expr};
 use stylex_structures::nested::SEPARATOR;
 
-use crate::{ast_ext::BuilderExt, shared::utils::core::js_to_ast::compiled_value_to_ast};
-
 use stylex_state::{
-  evaluate_result_value::EvaluateResultValue, flat_compiled_styles_value::FlatCompiledStylesValue,
-  types::FlatCompiledStyles,
+  flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles,
 };
+use stylex_values::{Node, Object, Value};
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum UnflattenedCompiledStylesValue<'a> {
-  Leaf(Rc<FlatCompiledStylesValue<'a>>),
-  Object(IndexMap<String, UnflattenedCompiledStylesValue<'a>>),
+pub(crate) enum UnflattenedCompiledStylesValue {
+  Leaf(Rc<FlatCompiledStylesValue>),
+  Object(IndexMap<String, UnflattenedCompiledStylesValue>),
 }
 
-pub(crate) fn unflatten_object<'a>(
-  flat_obj: &FlatCompiledStyles<'a>,
-) -> IndexMap<String, UnflattenedCompiledStylesValue<'a>> {
+pub(crate) fn unflatten_object(
+  flat_obj: &FlatCompiledStyles,
+) -> IndexMap<String, UnflattenedCompiledStylesValue> {
   let mut result = IndexMap::new();
 
   for (key, value) in flat_obj {
@@ -62,70 +56,31 @@ pub(crate) fn unflatten_object<'a>(
   result
 }
 
-pub(crate) fn expr_map_to_evaluate_result<'a>(
-  b: &AstBuilder<'a>,
-  map: IndexMap<String, Expr<'a>>,
-) -> EvaluateResultValue<'a> {
-  EvaluateResultValue::Expr(
-    b.arena().alloc(create_object_expression(
-      b,
-      map
-        .into_iter()
-        .map(|(key, value)| create_key_value_prop(b, &key, value))
-        .collect(),
-    )),
-  )
+/// The object a flattened map of values is written as.
+pub(crate) fn node_map_to_object(map: IndexMap<String, Node>) -> Node {
+  Node::made(Value::Object(Object::from_pairs(map)))
 }
 
-pub(crate) fn string_map_to_evaluate_result<'a>(
-  b: &AstBuilder<'a>,
-  map: IndexMap<String, String>,
-) -> EvaluateResultValue<'a> {
-  EvaluateResultValue::Expr(
-    b.arena().alloc(create_object_expression(
-      b,
-      map
-        .into_iter()
-        .map(|(key, value)| create_string_key_value_prop(b, &key, &value))
-        .collect(),
-    )),
-  )
-}
-
-pub(crate) fn convert_unflattened_object_to_ast<'a>(
-  b: &AstBuilder<'a>,
-  obj: &IndexMap<String, UnflattenedCompiledStylesValue<'a>>,
-) -> Expr<'a> {
-  create_object_expression(
-    b,
-    obj
-      .iter()
-      .map(|(key, value)| create_key_value_prop(b, key, unflattened_value_to_ast(b, value)))
+/// The object a flattened map of strings is written as.
+pub(crate) fn string_map_to_object(map: IndexMap<String, String>) -> Node {
+  node_map_to_object(
+    map
+      .into_iter()
+      .map(|(key, value)| (key, Node::string(value)))
       .collect(),
   )
 }
 
 /// The object `value` holds; the caller guarantees it is an object.
 #[cfg_attr(coverage_nightly, coverage(off))]
-fn object_under<'b, 'a>(
-  value: &'b mut UnflattenedCompiledStylesValue<'a>,
-) -> &'b mut IndexMap<String, UnflattenedCompiledStylesValue<'a>> {
+fn object_under(
+  value: &mut UnflattenedCompiledStylesValue,
+) -> &mut IndexMap<String, UnflattenedCompiledStylesValue> {
   match value {
     UnflattenedCompiledStylesValue::Object(map) => map,
     UnflattenedCompiledStylesValue::Leaf(_) => {
       stylex_unreachable!("Expected unflattened intermediate object.")
     },
-  }
-}
-
-/// The expression one unflattened value is written back as.
-fn unflattened_value_to_ast<'a>(
-  b: &AstBuilder<'a>,
-  value: &UnflattenedCompiledStylesValue<'a>,
-) -> Expr<'a> {
-  match value {
-    UnflattenedCompiledStylesValue::Object(map) => convert_unflattened_object_to_ast(b, map),
-    UnflattenedCompiledStylesValue::Leaf(value) => compiled_value_to_ast(b, value),
   }
 }
 

@@ -14,12 +14,14 @@ use crate::{
   StyleXTransform,
   shared::{
     transformers::stylex_position_try::stylex_position_try,
+    utils::style_validators::{assert_valid_position_try, assert_valid_properties},
     utils::validators::{
-      argument_at, assert_valid_position_try, assert_valid_properties, folded_producer_object,
-      is_position_try_call, reported_at, validate_stylex_position_try_indent,
+      argument_at, folded_producer_object, is_position_try_call, reported_at,
+      validate_stylex_position_try_indent,
     },
   },
   transform::stylex::visitor_utils::rule_call_eval_config,
+  transform::value_host::{AstHost, folded_object},
 };
 use stylex_ast::ast::convertors::init_call;
 use stylex_constants::constants::{
@@ -58,22 +60,25 @@ impl<'a> StyleXTransform<'a> {
         &mut self.state,
       );
 
+      let mut host = AstHost::without_functions(&mut self.state);
+      let plain_node = folded_object(&plain_object, &mut host);
+
       // Matches Babel: the folded value is refused at the argument.
       let argument = first_arg.span();
       reported_at(argument, || {
-        assert_valid_position_try(&plain_object, &mut self.state)
+        assert_valid_position_try(Some(&plain_node), &mut host)
       });
       reported_at(argument, || {
         assert_valid_properties(
-          &plain_object,
+          Some(&plain_node),
           &*VALID_POSITION_TRY_PROPERTIES,
           POSITION_TRY_INVALID_PROPERTY,
-          &mut self.state,
+          &mut host,
         )
       });
 
-      let (position_try_name, injectable_style) =
-        stylex_position_try(&plain_object, &mut self.state);
+      let (position_try_name, injectable_style) = stylex_position_try(&plain_node, &mut host);
+      drop(host);
 
       let mut injected_styles = IndexMap::new();
 

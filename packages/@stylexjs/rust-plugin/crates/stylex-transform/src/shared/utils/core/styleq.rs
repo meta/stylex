@@ -8,14 +8,14 @@ use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles,
 };
 
-pub(crate) struct StyleQResult<'a> {
+pub(crate) struct StyleQResult {
   pub(crate) class_name: String,
-  pub(crate) inline_style: Option<FlatCompiledStyles<'a>>,
+  pub(crate) inline_style: Option<FlatCompiledStyles>,
   pub(crate) data_style_src: Option<String>,
 }
 
-impl<'a> StyleqArgument<Rc<FlatCompiledStylesValue<'a>>> for ResolvedArg<'a> {
-  fn as_style(&self) -> Option<&StyleMap<Rc<FlatCompiledStylesValue<'a>>>> {
+impl<'a> StyleqArgument<Rc<FlatCompiledStylesValue>> for ResolvedArg<'a> {
+  fn as_style(&self) -> Option<&StyleMap<Rc<FlatCompiledStylesValue>>> {
     match self {
       ResolvedArg::StyleObject(style_object) => style_object_as_style(style_object),
       ResolvedArg::ConditionalStyle(_, Some(style_object), _) => {
@@ -40,7 +40,7 @@ impl<'a> StyleqArgument<Rc<FlatCompiledStylesValue<'a>>> for ResolvedArg<'a> {
   }
 }
 
-pub(crate) fn styleq<'a>(arguments: &[ResolvedArg<'a>]) -> StyleQResult<'a> {
+pub(crate) fn styleq<'a>(arguments: &[ResolvedArg<'a>]) -> StyleQResult {
   if arguments.is_empty() {
     return StyleQResult {
       class_name: String::new(),
@@ -65,9 +65,7 @@ pub(crate) fn styleq<'a>(arguments: &[ResolvedArg<'a>]) -> StyleQResult<'a> {
   }
 }
 
-fn style_object_as_style<'b, 'a>(
-  style_object: &'b StyleObject<'a>,
-) -> Option<&'b FlatCompiledStyles<'a>> {
+fn style_object_as_style<'b, 'a>(style_object: &'b StyleObject) -> Option<&'b FlatCompiledStyles> {
   match style_object {
     StyleObject::Style(style) => Some(style),
     StyleObject::Nullable => None,

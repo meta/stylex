@@ -3,13 +3,13 @@
 use stylex_structures::order_pair::OrderPair;
 
 use crate::shared::utils::object::{obj_entries, obj_from_entries};
-use crate::tests::support::expr;
+use crate::tests::support::value;
 
 /// A non-object is a caller fault, refused rather than answered with nothing.
 #[test]
 #[should_panic(expected = "Object expected")]
 fn refuses_to_read_the_entries_of_something_that_is_not_an_object() {
-  obj_entries(&expr("[1, 2]"));
+  obj_entries(&value("[1, 2]"));
 }
 
 #[test]

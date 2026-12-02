@@ -29,6 +29,7 @@ stylex_diagnostics = { path = "../stylex-diagnostics" }
 stylex_enums = { path = "../stylex-enums" }
 stylex_js = { path = "../stylex-js" }
 stylex_macros = { path = "../stylex-macros" }
+stylex_values = { path = "../stylex-values" }
 stylex_path_resolver = { path = "../stylex-path-resolver" }
 stylex_state_index = { path = "../stylex-state-index" }
 stylex_structures = { path = "../stylex-structures" }

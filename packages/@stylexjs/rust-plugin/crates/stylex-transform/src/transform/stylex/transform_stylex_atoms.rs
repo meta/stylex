@@ -19,6 +19,7 @@ use crate::{
       evaluate_stylex_create_arg::evaluate_stylex_create_arg, js_to_ast::convert_values_to_ast,
     },
   },
+  transform::value_host::{AstHost, create_namespaces},
 };
 use stylex_ast::ast::factories::{
   create_key_value_prop, create_object_expression, create_string_key_value_prop,
@@ -26,7 +27,6 @@ use stylex_ast::ast::factories::{
 use stylex_atoms::transform::{
   AtomCompileResult, AtomFlatValue, Compile, InjectedAtomStyle, create_utility_styles_visitor,
 };
-use stylex_evaluator::state::EvaluationState;
 use stylex_macros::stylex_panic;
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue,
@@ -43,8 +43,8 @@ pub(crate) const INLINE_NAMESPACE: &str = "__inline__";
 /// Excluded from coverage: only picks between precomputed answers (`guidelines/stack/RUST.md`).
 #[cfg_attr(coverage_nightly, coverage(off))]
 fn or_refuse_missing_atom_namespace<'b, 'a>(
-  namespace: Option<&'b Rc<FlatCompiledStyles<'a>>>,
-) -> &'b FlatCompiledStyles<'a> {
+  namespace: Option<&'b Rc<FlatCompiledStyles>>,
+) -> &'b FlatCompiledStyles {
   match namespace {
     Some(namespace) => namespace,
     None => stylex_panic!("An inline style compiled to no namespace."),
@@ -102,12 +102,11 @@ impl<'a> Compile<'a> for StyleXTransform<'a> {
       return None;
     };
 
-    let (mut compiled, injected, _class_paths) = stylex_create_set(
-      &value_result,
-      &mut EvaluationState::new(self.state.allocator()),
-      &mut self.state,
-      &function_map,
-    );
+    let (mut compiled, injected, _class_paths) = {
+      let mut host = AstHost::new(&mut self.state, &function_map);
+      let namespaces = create_namespaces(&value_result, &mut host);
+      stylex_create_set(namespaces, &mut host)
+    };
 
     if self.state.is_dev() && self.state.options.enable_dev_class_names {
       compiled = inject_dev_class_names(compiled, &None, &self.state);

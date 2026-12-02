@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use crate::shared::style_host::StyleState;
 use stylex_css::css::common::generate_css_rule;
 use stylex_macros::stylex_panic;
 use stylex_structures::pre_rule_value::PreRuleValue;
@@ -8,7 +9,6 @@ use stylex_types::structures::style_key::{ClassName, RuleKey};
 use crate::shared::utils::css::common::transform_value_cached;
 use stylex_constants::constants::messages::{ILLEGAL_PROP_VALUE, NON_CONTIGUOUS_VARS};
 use stylex_css::utils::pre_rule::{sort_at_rules, sort_pseudos};
-use stylex_state::state_manager::StateManager;
 use stylex_types::structures::injectable_style::InjectableStyle;
 use stylex_utils::{
   hash::create_hash,
@@ -17,12 +17,12 @@ use stylex_utils::{
 
 /// Compiles a resolved property/value pair into its class name and injected rule.
 /// `None` when the *transformed* value is blank (e.g. `color:`); a blank `content` becomes `""`.
-pub(crate) fn convert_style_to_class_name<'a>(
-  obj_entry: (&str, &PreRuleValue<'a>),
+pub(crate) fn convert_style_to_class_name(
+  obj_entry: (&str, &PreRuleValue),
   pseudos: &mut [String],
   at_rules: &mut [String],
   const_rules: &mut [String],
-  state: &mut StateManager<'a>,
+  state: &mut dyn StyleState,
 ) -> Option<(RuleKey, ClassName, InjectableStyle)> {
   let (key, raw_value) = obj_entry;
 
@@ -74,7 +74,7 @@ pub(crate) fn convert_style_to_class_name<'a>(
         None => values,
       }
     },
-    PreRuleValue::Expr(_) | PreRuleValue::Null => stylex_panic!("{}", ILLEGAL_PROP_VALUE),
+    PreRuleValue::Value(_) | PreRuleValue::Null => stylex_panic!("{}", ILLEGAL_PROP_VALUE),
   };
 
   // Fallback arrays arrive without blanks, so an emptied array is also all-blank.
@@ -96,7 +96,7 @@ pub(crate) fn convert_style_to_class_name<'a>(
   }
   string_to_hash.push_str(&modifier_hash_string);
 
-  let prefix = &state.options.class_name_prefix;
+  let prefix = &state.options().class_name_prefix;
   let hash = create_hash(string_to_hash.as_str());
 
   let mut class_name_hashed = String::with_capacity(prefix.len() + hash.len());
@@ -110,7 +110,7 @@ pub(crate) fn convert_style_to_class_name<'a>(
     pseudos,
     at_rules,
     const_rules,
-    &state.options,
+    state.options(),
   );
 
   Some((

@@ -26,6 +26,7 @@ use crate::{
     },
   },
   transform::stylex::visitor_utils::build_eval_config,
+  transform::value_host::{AstHost, folded_object},
 };
 use stylex_evaluator::evaluate::evaluate;
 use stylex_state::{
@@ -137,8 +138,11 @@ impl<'a> StyleXTransform<'a> {
         }
       };
 
-      let (variables_obj, injected_styles_sans_keyframes) =
-        stylex_define_vars(&value, &mut self.state);
+      let (variables_obj, injected_styles_sans_keyframes) = {
+        let mut host = AstHost::without_functions(&mut self.state);
+        let variables = folded_object(&value, &mut host);
+        stylex_define_vars(&variables, host.state())
+      };
 
       let injected_styles = self
         .state

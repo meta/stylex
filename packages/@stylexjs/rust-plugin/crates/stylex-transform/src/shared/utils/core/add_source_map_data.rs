@@ -36,14 +36,14 @@ static NEXTJS_HYDRATION_WARNING: LazyLock<String> = LazyLock::new(|| {
 
 /// Adds each namespace's `$$css` entry carrying its `file:line`; consumes the styles.
 pub(crate) fn add_source_map_data<'a>(
-  obj: StylesObjectMap<'a>,
+  obj: StylesObjectMap,
   call_expr: &CallExpr<'a>,
   state: &mut StateManager<'a>,
   package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
   functions: &FunctionMap<'a>,
-) -> StylesObjectMap<'a> {
+) -> StylesObjectMap {
   let b = &AstBuilder::new(state.allocator());
-  let mut result: StylesObjectMap<'a> = IndexMap::with_capacity(obj.len());
+  let mut result: StylesObjectMap = IndexMap::with_capacity(obj.len());
   let mut style_node_paths: FxHashMap<String, &'a KeyValueProp<'a>> = FxHashMap::default();
 
   match call_expr.arguments.first() {
@@ -159,7 +159,7 @@ pub(crate) fn add_source_map_data<'a>(
 
 /// Inserts `$$css` as `file:line`, or `true` when no usable short filename exists.
 fn insert_compiled_entry<'a>(
-  inner_map: &mut IndexMap<String, Rc<FlatCompiledStylesValue<'a>>>,
+  inner_map: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
   filename: &str,
   original_line_number: usize,
   state: &mut StateManager<'a>,

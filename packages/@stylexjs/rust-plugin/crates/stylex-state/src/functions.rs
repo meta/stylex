@@ -132,7 +132,7 @@ pub enum FunctionConfigType<'a> {
   Regular(FunctionConfig<'a>),
   Map(FunctionConfigMap<'a>),
   /// A compiled style object registered under a name, shared rather than copied.
-  IndexMap(Rc<FlatCompiledStyles<'a>>),
+  IndexMap(Rc<FlatCompiledStyles>),
   /// An env object from the `env` config option.
   EnvObject(Rc<IndexMap<String, stylex_structures::stylex_env::EnvEntry>>),
 }

@@ -1,42 +1,32 @@
 use rustc_hash::FxHashSet;
 use stylex_macros::{stylex_panic, stylex_unimplemented};
 use stylex_oxc_ast::{
-  AstBuilder, Atom,
+  Atom,
   allocator::Box as ArenaBox,
   ast::{
-    Argument as ExprOrSpread, ArrayExpression as ArrayLit, ArrayExpressionElement,
-    ArrowFunctionExpression as ArrowExpr, BindingPattern as Pat, CallExpression as CallExpr,
-    Expression as Expr, FormalParameter, ObjectExpression as ObjectLit,
-    ObjectProperty as KeyValueProp, ObjectPropertyKind as PropOrSpread,
-    VariableDeclarator as VarDeclarator,
+    Argument as ExprOrSpread, ArrowFunctionExpression as ArrowExpr, BindingPattern as Pat,
+    CallExpression as CallExpr, Expression as Expr, FormalParameter, ObjectExpression as ObjectLit,
+    ObjectPropertyKind as PropOrSpread, VariableDeclarator as VarDeclarator,
   },
   clone_keep,
   ctxt::is_dummy,
   span::{GetSpan, Span},
 };
 
-use crate::shared::enums::data_structures::theme_vars::ThemeVars;
 use crate::shared::utils::ast::helpers::named_export_name;
-use stylex_ast::ast::convertors::{
-  convert_key_value_to_str, convert_lit_to_string, get_key_values_from_object, init_call,
-  key_value_name, normalize_expr,
-};
+use stylex_ast::ast::convertors::{init_call, normalize_expr};
 use stylex_constants::constants::{
   api_names::{
     STYLEX_ATTRS, STYLEX_CREATE, STYLEX_CREATE_THEME, STYLEX_DEFAULT_MARKER, STYLEX_DEFINE_CONSTS,
     STYLEX_DEFINE_MARKER, STYLEX_DEFINE_VARS, STYLEX_KEYFRAMES, STYLEX_POSITION_TRY, STYLEX_PROPS,
     STYLEX_VIEW_TRANSITION_CLASS,
   },
-  common::VAR_GROUP_HASH_KEY,
   messages::{
-    DUPLICATE_CONDITIONAL, EXPECTED_CSS_VAR, ILLEGAL_PROP_ARRAY_VALUE, ILLEGAL_PROP_VALUE,
-    INVALID_PSEUDO_OR_AT_RULE, NO_OBJECT_SPREADS, NON_OBJECT_KEYFRAME,
-    ONLY_NAMED_PARAMETERS_IN_DYNAMIC_STYLE_FUNCTIONS, ONLY_OVERRIDE_DEFINE_VARS,
-    SPREAD_NOT_SUPPORTED, illegal_argument_length, non_export_named_declaration, non_static_value,
-    non_style_object, type_asserted_call_value, unbound_call_value,
+    NO_OBJECT_SPREADS, ONLY_NAMED_PARAMETERS_IN_DYNAMIC_STYLE_FUNCTIONS, SPREAD_NOT_SUPPORTED,
+    illegal_argument_length, non_export_named_declaration, non_static_value, non_style_object,
+    type_asserted_call_value, unbound_call_value,
   },
 };
-use stylex_css::utils::condition::is_conditional_key;
 use stylex_diagnostics::code_frame::{
   build_code_frame_error, build_code_frame_error_and_panic, build_code_frame_error_and_panic_at,
   build_code_frame_error_and_panic_reported_at,
@@ -725,15 +715,6 @@ fn or_refuse_unexported<'a>(
   }
 }
 
-/// Whether a literal may be a style value: string, number or `null` (dropped later), matching
-/// the reference's `val === null || typeof val === 'string' || typeof val === 'number'`.
-fn is_style_value_literal(lit: &Expr<'_>) -> bool {
-  matches!(
-    lit,
-    Expr::StringLiteral(_) | Expr::NullLiteral(_) | Expr::NumericLiteral(_)
-  )
-}
-
 /// SWC's `Expr::Lit`.
 fn is_lit(expr: &Expr<'_>) -> bool {
   matches!(
@@ -745,76 +726,6 @@ fn is_lit(expr: &Expr<'_>) -> bool {
       | Expr::NullLiteral(_)
       | Expr::RegExpLiteral(_)
   )
-}
-
-/// Refuses a non-style-value literal, reported at the literal.
-fn reject_unless_style_value_literal<'a>(lit: &Expr<'a>, state: &mut StateManager<'a>) {
-  if !is_style_value_literal(lit) {
-    build_code_frame_error_and_panic_at(lit, ILLEGAL_PROP_VALUE, state);
-  }
-}
-
-/// Refuses a fallback array with a non-style-value entry, reported at the array. Upstream
-/// picks the message by position (`basic-validation.js:31` and `:86`).
-fn reject_unless_style_value_array<'a>(
-  array: &ArrayLit<'a>,
-  message: &str,
-  state: &mut StateManager<'a>,
-) {
-  for elem in &array.elements {
-    // SWC skipped holes and read a spread by its argument.
-    let elem = match elem {
-      ArrayExpressionElement::Elision(_) => continue,
-      ArrayExpressionElement::SpreadElement(spread) => &spread.argument,
-      elem => elem.to_expression(),
-    };
-    if !is_style_value_literal(elem) {
-      let array_expr = Expr::ArrayExpression(ArenaBox::new_in(
-        clone_keep(array, state.allocator()),
-        &state.allocator(),
-      ));
-      build_code_frame_error_and_panic_at(&array_expr, message, state);
-    }
-  }
-}
-
-pub(crate) fn validate_namespace<'a>(
-  namespaces: &[&'a KeyValueProp<'a>],
-  conditions: &[String],
-  state: &mut StateManager<'a>,
-) {
-  let b = &AstBuilder::new(state.allocator());
-  for namespace in namespaces {
-    match &namespace.value {
-      lit if is_lit(lit) => reject_unless_style_value_literal(lit, state),
-      Expr::ArrayExpression(array) => {
-        reject_unless_style_value_array(array, ILLEGAL_PROP_ARRAY_VALUE, state);
-      },
-      Expr::ObjectExpression(object) => {
-        let key = convert_key_value_to_str(namespace);
-
-        if is_conditional_key(&key) {
-          if conditions.contains(&key) {
-            build_code_frame_error_and_panic_at(&namespace.value, DUPLICATE_CONDITIONAL, state);
-          }
-
-          let nested_key_values = get_key_values_from_object(b, object);
-
-          let mut extended_conditions = conditions.to_vec();
-          extended_conditions.push(key);
-
-          validate_namespace(&nested_key_values, &extended_conditions, state);
-        } else {
-          let conditional_styles_key_values = get_key_values_from_object(b, object);
-
-          for conditional_style in &conditional_styles_key_values {
-            validate_conditional_styles(conditional_style, &[], state);
-          }
-        }
-      },
-      _ => {},
-    }
-  }
 }
 
 /// Refuses a dynamic style function whose parameters are not all plain names. SWC held a
@@ -838,165 +749,6 @@ pub(crate) fn validate_dynamic_style_params<'a>(
       ONLY_NAMED_PARAMETERS_IN_DYNAMIC_STYLE_FUNCTIONS,
       state,
     )
-  }
-}
-
-pub(crate) fn validate_conditional_styles<'a>(
-  inner_key_value: &KeyValueProp<'a>,
-  conditions: &[String],
-  state: &mut StateManager<'a>,
-) {
-  let b = &AstBuilder::new(state.allocator());
-  let inner_key = convert_key_value_to_str(inner_key_value);
-  let inner_value = &inner_key_value.value;
-
-  if !(is_conditional_key(&inner_key)
-      // This is a placeholder for `defineConsts` values that are later inlined
-      || inner_key.starts_with("var(--")
-      || inner_key == "default")
-  {
-    {
-      stylex_panic!("{}", INVALID_PSEUDO_OR_AT_RULE);
-    }
-  }
-
-  if conditions.contains(&inner_key) {
-    {
-      stylex_panic!("{}", DUPLICATE_CONDITIONAL);
-    }
-  }
-
-  // Conditional values are held to the same literal set.
-  match inner_value {
-    lit if is_lit(lit) => reject_unless_style_value_literal(lit, state),
-    Expr::ArrayExpression(array) => {
-      reject_unless_style_value_array(array, ILLEGAL_PROP_VALUE, state);
-    },
-    Expr::ObjectExpression(object) => {
-      let nested_key_values = get_key_values_from_object(b, object);
-
-      let mut extended_conditions = conditions.to_vec();
-      extended_conditions.push(inner_key);
-
-      for nested_key_value in nested_key_values.iter() {
-        validate_conditional_styles(nested_key_value, &extended_conditions, state);
-      }
-    },
-    Expr::Identifier(_) => {},
-    _ => build_code_frame_error_and_panic_at(inner_value, ILLEGAL_PROP_VALUE, state),
-  }
-}
-
-pub(crate) fn assert_valid_keyframes<'a>(
-  obj: &EvaluateResultValue<'a>,
-  state: &mut StateManager<'a>,
-) {
-  let b = &AstBuilder::new(state.allocator());
-  match materialized_data(obj, state) {
-    Some(expr) => match &expr {
-      Expr::ObjectExpression(object) => {
-        let key_values = get_key_values_from_object(b, object);
-
-        for key_value in key_values.iter() {
-          match &key_value.value {
-            Expr::ObjectExpression(_) => {},
-            _ => {
-              build_code_frame_error_and_panic_at(&expr, NON_OBJECT_KEYFRAME, state);
-            },
-          }
-        }
-      },
-      _ => {
-        build_code_frame_error_and_panic_at(&expr, &non_style_object(STYLEX_KEYFRAMES), state);
-      },
-    },
-    _ => stylex_panic!("{}", non_static_value(STYLEX_KEYFRAMES)),
-  }
-}
-
-pub(crate) fn assert_valid_properties<'a>(
-  obj: &EvaluateResultValue<'a>,
-  valid_keys: &[&str],
-  error_message: &str,
-  state: &mut StateManager<'a>,
-) {
-  let b = &AstBuilder::new(state.allocator());
-  if let Some(expr) = materialized_data(obj, state)
-    && let Expr::ObjectExpression(object) = &expr
-  {
-    let key_values = get_key_values_from_object(b, object);
-
-    for key_value in key_values.iter() {
-      let key = key_value_name(key_value);
-      if !valid_keys.contains(&key.as_ref()) {
-        build_code_frame_error_and_panic_at(&expr, error_message, state);
-      }
-    }
-  }
-}
-
-fn assert_stylex_arg<'a>(
-  value: &EvaluateResultValue<'a>,
-  state: &mut StateManager<'a>,
-  fn_name: &str,
-) {
-  if let Some(expr) = materialized_data(value, state) {
-    if !matches!(expr, Expr::ObjectExpression(_)) {
-      build_code_frame_error_and_panic_at(&expr, &non_style_object(fn_name), state);
-    }
-  } else {
-    {
-      stylex_panic!("{}", non_static_value(fn_name));
-    }
-  }
-}
-
-pub(crate) fn assert_valid_position_try<'a>(
-  obj: &EvaluateResultValue<'a>,
-  state: &mut StateManager<'a>,
-) {
-  assert_stylex_arg(obj, state, STYLEX_POSITION_TRY);
-}
-
-pub(crate) fn assert_valid_view_transition_class<'a>(
-  obj: &EvaluateResultValue<'a>,
-  state: &mut StateManager<'a>,
-) {
-  assert_stylex_arg(obj, state, STYLEX_VIEW_TRANSITION_CLASS);
-}
-
-/// The variable group a theme overrides and where its variable names come from; refuses
-/// anything else.
-pub(crate) fn validate_theme_variables<'a>(
-  variables: &EvaluateResultValue<'a>,
-  state: &StateManager<'a>,
-) -> (String, ThemeVars<'a>) {
-  if let Some(theme_ref) = variables.as_theme_ref() {
-    let mut theme_ref = theme_ref.clone();
-
-    let value = theme_ref.get(VAR_GROUP_HASH_KEY);
-    let group_name = or_refuse_nameless_group(value.as_css_var()).to_owned();
-
-    return (group_name, ThemeVars::Group(theme_ref));
-  }
-
-  let Some(Expr::ObjectExpression(object)) = materialized_data(variables, state) else {
-    stylex_panic!("{}", ONLY_OVERRIDE_DEFINE_VARS)
-  };
-
-  let b = &AstBuilder::new(state.allocator());
-  let key_values = get_key_values_from_object(b, &object);
-
-  let group_name = key_values
-    .iter()
-    .filter(|key_value| key_value_name(key_value) == VAR_GROUP_HASH_KEY)
-    .find_map(|key_value| {
-      convert_lit_to_string(&key_value.value).filter(|value| !value.is_empty())
-    });
-
-  match group_name {
-    Some(group_name) => (group_name, ThemeVars::Object(key_values)),
-    None => stylex_panic!("{}", ONLY_OVERRIDE_DEFINE_VARS),
   }
 }
 
@@ -1044,16 +796,6 @@ fn theme_init_call_of<'b, 'a>(
   });
 
   or_refuse_theme(read, init_expr, call, state)
-}
-
-/// `value`, or the refusal for a group hash naming no variable (unreachable; excluded from
-/// coverage).
-#[cfg_attr(coverage_nightly, coverage(off))]
-pub(crate) fn or_refuse_nameless_group(value: Option<&str>) -> &str {
-  match value {
-    Some(value) => value,
-    None => stylex_panic!("{}", EXPECTED_CSS_VAR),
-  }
 }
 
 #[cfg(test)]

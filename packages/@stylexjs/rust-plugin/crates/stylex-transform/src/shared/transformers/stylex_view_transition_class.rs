@@ -1,43 +1,42 @@
 use std::fmt::Write;
 
-use crate::ast_ext::ExprExt;
+use crate::shared::style_host::StyleState;
 use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
 
 use crate::shared::utils::object::{
   obj_transform_values_then_map_keys, preprocess_object_properties,
 };
-use stylex_ast::ast::convertors::{convert_key_value_to_str, get_key_values_from_object};
 use stylex_constants::constants::messages::VALUES_MUST_BE_OBJECT;
-use stylex_state::{evaluate_result_value::EvaluateResultValue, state_manager::StateManager};
 use stylex_structures::pair::Pair;
+use stylex_structures::value_read::{key_name, key_values};
 use stylex_types::{
   enums::data_structures::injectable_style::InjectableStyleKind,
   structures::injectable_style::InjectableStyle,
 };
 use stylex_utils::{hash::create_hash, string::dashify};
+use stylex_values::Node;
 
 /// Animation parts: selector to declarations CSS text.
 type ViewTransitionParts = IndexMap<String, String>;
 
-pub(crate) fn stylex_view_transition_class<'a>(
-  styles: &EvaluateResultValue<'a>,
-  state: &mut StateManager<'a>,
+pub(crate) fn stylex_view_transition_class(
+  styles: &Node,
+  state: &mut dyn StyleState,
 ) -> (String, InjectableStyleKind) {
-  let b = &stylex_oxc_ast::AstBuilder::new(state.allocator());
   // `classNamePrefix` is already defaulted to `x`; an empty one is honoured as empty.
-  let class_name_prefix = state.options.class_name_prefix.clone();
+  let class_name_prefix = state.options().class_name_prefix.clone();
 
-  let Some(styles) = styles.as_expr().and_then(|expr| expr.as_object()) else {
+  let Some(styles) = styles.value.as_object() else {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
   };
 
-  let key_values = get_key_values_from_object(b, styles);
+  let key_values = key_values(styles);
 
   let mut parts = ViewTransitionParts::with_capacity(key_values.len());
 
   for key_value in key_values.iter() {
-    let part = convert_key_value_to_str(key_value);
+    let part = key_name(&key_value.key).into_owned();
 
     let entries = preprocess_object_properties(&key_value.value, state);
     let declarations =

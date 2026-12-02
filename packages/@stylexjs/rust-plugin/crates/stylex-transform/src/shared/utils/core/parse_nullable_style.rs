@@ -3,9 +3,11 @@ use std::rc::Rc;
 
 use indexmap::IndexMap;
 use stylex_ast::ast::convertors::{convert_lit_to_string, is_js_undefined, normalize_expr};
+use stylex_ast::ast::values::Numbering;
 use stylex_ast::ast::views::{MemberProp, member_prop};
 use stylex_macros::stylex_unimplemented;
-use stylex_oxc_ast::ast::{ArrayExpression, Expression as Expr, ObjectExpression as ObjectLit};
+use stylex_oxc_ast::ast::Expression as Expr;
+use stylex_values::{Element, Node, Object, Value};
 
 use stylex_evaluator::evaluate::evaluate_with_functions;
 
@@ -21,17 +23,17 @@ use stylex_state::{
 /// What one `stylex.props`-family argument was read as: a compiled style, an authored null, or
 /// something left to the runtime.
 #[derive(Debug, PartialEq, Clone)]
-pub(crate) enum StyleObject<'a> {
+pub(crate) enum StyleObject {
   /// A compiled style, shared with the state or owned by this merge.
-  Style(Rc<FlatCompiledStyles<'a>>),
+  Style(Rc<FlatCompiledStyles>),
   Nullable,
   Other,
 }
 
-impl<'a> StyleObject<'a> {
+impl<'a> StyleObject {
   /// Wraps a state-held or freshly built style.
   #[inline]
-  pub(crate) fn style(style: impl Into<Rc<FlatCompiledStyles<'a>>>) -> Self {
+  pub(crate) fn style(style: impl Into<Rc<FlatCompiledStyles>>) -> Self {
     StyleObject::Style(style.into())
   }
 }
@@ -40,12 +42,8 @@ impl<'a> StyleObject<'a> {
 /// derived `PartialEq` did (spans and contexts included).
 #[derive(Debug, Clone)]
 pub(crate) enum ResolvedArg<'a> {
-  StyleObject(StyleObject<'a>),
-  ConditionalStyle(
-    &'a Expr<'a>,
-    Option<StyleObject<'a>>,
-    Option<StyleObject<'a>>,
-  ),
+  StyleObject(StyleObject),
+  ConditionalStyle(&'a Expr<'a>, Option<StyleObject>, Option<StyleObject>),
 }
 
 impl PartialEq for ResolvedArg<'_> {
@@ -73,7 +71,7 @@ impl<'a> ResolvedArg<'a> {
   /// let arg = ResolvedArg::style_object(StyleObject::style(...));
   /// ```
   #[inline]
-  pub(crate) fn style_object(style_obj: StyleObject<'a>) -> Self {
+  pub(crate) fn style_object(style_obj: StyleObject) -> Self {
     ResolvedArg::StyleObject(style_obj)
   }
 
@@ -86,8 +84,8 @@ impl<'a> ResolvedArg<'a> {
   #[inline]
   pub(crate) fn conditional(
     test: &'a Expr<'a>,
-    primary: Option<StyleObject<'a>>,
-    fallback: Option<StyleObject<'a>>,
+    primary: Option<StyleObject>,
+    fallback: Option<StyleObject>,
   ) -> Self {
     ResolvedArg::ConditionalStyle(test, primary, fallback)
   }
@@ -97,7 +95,7 @@ pub(crate) fn parse_nullable_style<'a>(
   path: &Expr<'a>,
   state: &mut StateManager<'a>,
   evaluate_path_fn_config: &Rc<FunctionMap<'a>>,
-) -> StyleObject<'a> {
+) -> StyleObject {
   // Read through parentheses: `stylex.props((styles.root))`.
   let path = normalize_expr(path);
 
@@ -180,7 +178,7 @@ pub(crate) fn parse_nullable_style<'a>(
     if parsed_obj.confident
       && let Some(result) = parsed_obj.value.as_ref()
     {
-      let mut compiled_styles: IndexMap<String, Rc<FlatCompiledStylesValue<'a>>> = IndexMap::new();
+      let mut compiled_styles: IndexMap<String, Rc<FlatCompiledStylesValue>> = IndexMap::new();
 
       if let Some(value) = parse_compiled_styles(&mut compiled_styles, result, state) {
         return value;
@@ -192,10 +190,10 @@ pub(crate) fn parse_nullable_style<'a>(
 }
 
 fn parse_compiled_styles<'a>(
-  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue<'a>>>,
+  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
   result: &EvaluateResultValue<'a>,
   state: &StateManager<'a>,
-) -> Option<StyleObject<'a>> {
+) -> Option<StyleObject> {
   if matches!(result, EvaluateResultValue::ThemeRef(_)) {
     return Some(StyleObject::Other);
   }
@@ -214,13 +212,23 @@ fn parse_compiled_styles<'a>(
     Ok(None) => stylex_unimplemented!("Encountered a style argument the compiler cannot read."),
     Err(error) => stylex_macros::stylex_panic!("{}", error.message),
   };
-  match normalize_expr(&value) {
-    Expr::ObjectExpression(_) => {
-      parse_nullable_object(compiled_styles, &value);
+  // The data is read as plain values from here on.
+  read_compiled_styles(compiled_styles, &Numbering::default().node(&value))
+}
+
+/// The compiled style one materialized style argument holds: an object of
+/// declarations, or a list of them; `None` for anything else.
+fn read_compiled_styles(
+  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
+  value: &Node,
+) -> Option<StyleObject> {
+  match &value.unparenthesized().value {
+    Value::Object(_) => {
+      parse_nullable_object(compiled_styles, value);
       Some(StyleObject::style(std::mem::take(compiled_styles)))
     },
-    Expr::ArrayExpression(array) => {
-      read_array(compiled_styles, array);
+    Value::Array(items) => {
+      read_array(compiled_styles, items);
       if compiled_styles.is_empty() {
         Some(StyleObject::Other)
       } else {
@@ -230,23 +238,21 @@ fn parse_compiled_styles<'a>(
     _ => None,
   }
 }
+
 /// Flattens materialized data once in authored order; null slots stay nullable.
-fn read_array<'a>(
-  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue<'a>>>,
-  array: &ArrayExpression<'a>,
+fn read_array(
+  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
+  items: &[Option<Element>],
 ) {
-  for element in &array.elements {
-    // A hole (SWC's `None`) is skipped; a spread is read by its argument, as SWC read `expr`.
-    let element = match element {
-      stylex_oxc_ast::ast::ArrayExpressionElement::Elision(_) => continue,
-      stylex_oxc_ast::ast::ArrayExpressionElement::SpreadElement(spread) => &spread.argument,
-      element => element.to_expression(),
+  for element in items {
+    let Some(element) = element else {
+      continue;
     };
-    match normalize_expr(element) {
-      Expr::ObjectExpression(_) => parse_nullable_object(compiled_styles, element),
-      Expr::ArrayExpression(array) => read_array(compiled_styles, array),
-      Expr::NullLiteral(_) => {},
-      Expr::Identifier(id) if is_js_undefined(id) => {},
+    match &element.node.unparenthesized().value {
+      Value::Object(_) => parse_nullable_object(compiled_styles, &element.node),
+      Value::Array(items) => read_array(compiled_styles, items),
+      Value::Null | Value::Undefined => {},
+      value if value.as_ident() == Some("undefined") => {},
       _ => {
         stylex_unimplemented!("Encountered an element of a style list the compiler cannot read.")
       },
@@ -254,12 +260,12 @@ fn read_array<'a>(
   }
 }
 
-fn parse_nullable_object<'a>(
-  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue<'a>>>,
-  expr: &Expr<'a>,
+fn parse_nullable_object(
+  compiled_styles: &mut IndexMap<String, Rc<FlatCompiledStylesValue>>,
+  value: &Node,
 ) {
-  match expr {
-    Expr::ObjectExpression(object) => {
+  match &value.value {
+    Value::Object(object) => {
       for (key, value) in declarations_of(object) {
         compiled_styles.insert(key, value);
       }
@@ -272,16 +278,14 @@ fn parse_nullable_object<'a>(
 
 /// Every declaration one style argument makes: own names (last write wins), then inherited
 /// prototype names it doesn't shadow.
-fn declarations_of<'a>(
-  object: &ObjectLit<'a>,
-) -> IndexMap<String, Rc<FlatCompiledStylesValue<'a>>> {
-  let mut declarations: IndexMap<String, Rc<FlatCompiledStylesValue<'a>>> =
-    IndexMap::with_capacity(object.properties.len());
+fn declarations_of(object: &Object) -> IndexMap<String, Rc<FlatCompiledStylesValue>> {
+  let mut declarations: IndexMap<String, Rc<FlatCompiledStylesValue>> =
+    IndexMap::with_capacity(object.props.len());
   let mut prototype = read_declarations(&mut declarations, object);
 
   while let Some(object) = prototype {
-    let mut inherited: IndexMap<String, Rc<FlatCompiledStylesValue<'a>>> =
-      IndexMap::with_capacity(object.properties.len());
+    let mut inherited: IndexMap<String, Rc<FlatCompiledStylesValue>> =
+      IndexMap::with_capacity(object.props.len());
 
     prototype = read_declarations(&mut inherited, object);
 

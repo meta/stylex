@@ -21,7 +21,7 @@ use crate::{functions::FunctionConfigType, state_manager::StateManager};
 use stylex_state_index::key_span_index::KeySpanIndex;
 use stylex_structures::{inline_style::InlineStyle, named_import_source::ImportSources};
 
-pub type FlatCompiledStyles<'a> = IndexMap<String, Rc<FlatCompiledStylesValue<'a>>>;
+pub type FlatCompiledStyles = IndexMap<String, Rc<FlatCompiledStylesValue>>;
 /// A dynamic style retains the complete authored arrow (including TS/Flow annotations), with only its returned body rewritten by creation.
 /// The arrow is an arena clone owned by no tree.
 #[derive(Clone, Debug)]
@@ -81,7 +81,7 @@ pub type FunctionMapIdentifiers<'a> = FxHashMap<Atom, Box<FunctionConfigType<'a>
 /// The entries a single function-map name carries, standing for a plain JS object on the reference implementation's side.
 pub type FunctionConfigMap<'a> = FxIndexMap<Atom, FunctionConfigType<'a>>;
 
-pub type StylesObjectMap<'a> = IndexMap<String, Rc<FlatCompiledStyles<'a>>>;
+pub type StylesObjectMap = IndexMap<String, Rc<FlatCompiledStyles>>;
 pub type InjectableStylesMap = IndexMap<RuleKey, Rc<InjectableStyleKind>>;
 pub type ClassPathsMap = IndexMap<String, Rc<ClassPathsInNamespace>>;
 pub(crate) type ClassesToOriginalPaths = IndexMap<String, Vec<String>>;

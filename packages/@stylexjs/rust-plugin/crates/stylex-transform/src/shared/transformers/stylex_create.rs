@@ -6,59 +6,51 @@ use stylex_types::structures::style_key::RuleKey;
 
 use crate::shared::{
   structures::pre_rule::{CompiledResult, ComputedStyle, PreRule, PreRules},
+  style_host::StyleHost,
   utils::{
-    core::flatten_raw_style_object::flatten_raw_style_object, validators::validate_namespace,
+    core::flatten_raw_style_object::flatten_raw_style_object, style_validators::validate_namespace,
+    values::node_to_str,
   },
 };
-use stylex_constants::constants::{
-  common::COMPILED_KEY,
-  messages::{EXPRESSION_IS_NOT_A_STRING, VALUES_MUST_BE_OBJECT},
-};
-use stylex_evaluator::state::EvaluationState;
-use stylex_state::resolution::convertors::convert_expr_to_str;
+use stylex_constants::constants::{common::COMPILED_KEY, messages::EXPRESSION_IS_NOT_A_STRING};
 use stylex_state::{
-  evaluate_result_value::EvaluateResultValue,
   flat_compiled_styles_value::FlatCompiledStylesValue,
-  functions::FunctionMap,
-  state_manager::StateManager,
   types::{
     ClassPathsInNamespace, ClassPathsMap, FlatCompiledStyles, InjectableStylesMap, StylesObjectMap,
   },
 };
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
 use stylex_utils::hash::create_short_hash;
+use stylex_values::{KeyValue, Node};
 
-pub(crate) fn stylex_create_set<'a>(
-  namespaces: &EvaluateResultValue<'a>,
-  state: &mut EvaluationState<'a>,
-  traversal_state: &mut StateManager<'a>,
-  functions: &FunctionMap<'a>,
-) -> (StylesObjectMap<'a>, InjectableStylesMap, ClassPathsMap) {
-  let namespaces = match namespaces.as_map() {
-    Some(map) => map,
-    None => stylex_panic!("{}", VALUES_MUST_BE_OBJECT),
-  };
+/// One namespace of a `stylex.create` argument: the key it was written under
+/// and its style properties, in order.
+pub(crate) type CreateNamespace = (Node, Vec<KeyValue>);
 
+pub(crate) fn stylex_create_set(
+  namespaces: Vec<CreateNamespace>,
+  host: &mut dyn StyleHost,
+) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
   let mut resolved_namespaces = IndexMap::with_capacity(namespaces.len());
   let mut injected_styles_map = IndexMap::new();
   let mut namespace_to_class_paths = IndexMap::with_capacity(namespaces.len());
 
   for (namespace_name, namespace) in namespaces {
-    validate_namespace(namespace, &[], traversal_state);
+    validate_namespace(&namespace.iter().collect::<Vec<_>>(), &[], host);
 
     // Flattened map: a repeated property keeps its first position.
-    let mut flattened_namespace =
-      flatten_raw_style_object(namespace, state, traversal_state, functions);
+    let mut flattened_namespace = flatten_raw_style_object(namespace, host);
+    let traversal_state = host.state();
 
     let compiled_namespace_tuples = flattened_namespace
       .iter_mut()
       .map(|(key, value)| {
-        let key = if traversal_state.options.enable_minified_keys && !key.starts_with("--") {
+        let key = if traversal_state.options().enable_minified_keys && !key.starts_with("--") {
           let mut hash_input = String::with_capacity(2 + key.len());
           hash_input.push_str("<>");
           hash_input.push_str(key);
           let hashed_key = create_short_hash(&hash_input);
-          let debug = traversal_state.options.debug;
+          let debug = traversal_state.options().debug;
           let mut minified =
             String::with_capacity(if debug { key.len() + 2 } else { 1 } + hashed_key.len());
           if debug {
@@ -82,7 +74,7 @@ pub(crate) fn stylex_create_set<'a>(
       })
       .collect::<Vec<(String, CompiledResult)>>();
 
-    let mut namespace_obj: FlatCompiledStyles<'a> =
+    let mut namespace_obj: FlatCompiledStyles =
       IndexMap::with_capacity(compiled_namespace_tuples.len() + 1);
     let mut class_paths_in_namespace: ClassPathsInNamespace =
       IndexMap::with_capacity(compiled_namespace_tuples.len());
@@ -131,11 +123,10 @@ pub(crate) fn stylex_create_set<'a>(
       }
     }
 
-    let resolved_namespace_name =
-      match convert_expr_to_str(namespace_name.expr, traversal_state, functions) {
-        Some(s) => s,
-        None => stylex_panic!("{}", EXPRESSION_IS_NOT_A_STRING),
-      };
+    let resolved_namespace_name = match node_to_str(&namespace_name, host) {
+      Some(s) => s,
+      None => stylex_panic!("{}", EXPRESSION_IS_NOT_A_STRING),
+    };
 
     namespace_obj.insert(
       COMPILED_KEY.to_owned(),

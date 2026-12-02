@@ -1,3 +1,4 @@
+pub(crate) mod style_fns;
 pub(crate) mod transform_default_marker_call;
 pub(crate) mod transform_define_marker_call;
 pub(crate) mod transform_stylex_atoms;

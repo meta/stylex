@@ -10,6 +10,7 @@ use stylex_oxc_ast::{
   ast::{Expression as Expr, ObjectPropertyKind as PropOrSpread},
 };
 
+use crate::shared::utils::core::stylex_nested_utils::UnflattenedCompiledStylesValue;
 use stylex_ast::ast::factories::{create_key_value_prop, create_object_expression};
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue,
@@ -28,7 +29,7 @@ pub(crate) type CompiledValues<'k, 'a> = Vec<NamedProp<'k, Expr<'a>>>;
 /// The namespaces of a compiled style object, each holding its own properties.
 pub(crate) type CompiledNamespaces<'k, 'a> = Vec<NamedProp<'k, CompiledValues<'k, 'a>>>;
 
-pub(crate) fn remove_objects_with_spreads<'a>(obj: &StylesObjectMap<'a>) -> StylesObjectMap<'a> {
+pub(crate) fn remove_objects_with_spreads<'a>(obj: &StylesObjectMap) -> StylesObjectMap {
   let mut new_obj = IndexMap::with_capacity(obj.len());
 
   for (key, value) in obj.iter() {
@@ -41,7 +42,7 @@ pub(crate) fn remove_objects_with_spreads<'a>(obj: &StylesObjectMap<'a>) -> Styl
 /// The properties one flat map of compiled values spells, each value keeping its kind.
 fn compiled_value_props<'k, 'a>(
   b: &AstBuilder<'a>,
-  values: &'k FlatCompiledStyles<'a>,
+  values: &'k FlatCompiledStyles,
 ) -> impl Iterator<Item = NamedProp<'k, Expr<'a>>> {
   values.iter().map(move |(key, value)| NamedProp {
     key: key.as_str(),
@@ -74,7 +75,7 @@ pub(crate) fn named_props_to_object<'a>(
 /// The object literal one flat map of compiled values spells.
 pub(crate) fn convert_values_to_ast<'a>(
   b: &AstBuilder<'a>,
-  values: &FlatCompiledStyles<'a>,
+  values: &FlatCompiledStyles,
 ) -> Expr<'a> {
   create_object_expression(
     b,
@@ -85,7 +86,7 @@ pub(crate) fn convert_values_to_ast<'a>(
 }
 
 /// The object literal an inline style spells; names keep their authored (camelCase) spelling.
-fn convert_inline_style_to_ast<'a>(b: &AstBuilder<'a>, style: &FlatCompiledStyles<'a>) -> Expr<'a> {
+fn convert_inline_style_to_ast<'a>(b: &AstBuilder<'a>, style: &FlatCompiledStyles) -> Expr<'a> {
   let props = style
     .iter()
     .map(|(key, value)| create_key_value_prop(b, key, compiled_value_to_ast(b, value)))
@@ -97,7 +98,7 @@ fn convert_inline_style_to_ast<'a>(b: &AstBuilder<'a>, style: &FlatCompiledStyle
 /// The expression one compiled value is written back as, keeping the kind it was read with.
 pub(crate) fn compiled_value_to_ast<'a>(
   b: &AstBuilder<'a>,
-  value: &FlatCompiledStylesValue<'a>,
+  value: &FlatCompiledStylesValue,
 ) -> Expr<'a> {
   match value {
     FlatCompiledStylesValue::String(text) => create_string_expr(b, text.as_str()),
@@ -117,7 +118,7 @@ pub(crate) fn compiled_value_to_ast<'a>(
 /// A list written as `{ "0": ..., "1": ... }`, as the reference does.
 fn convert_list_to_ast<'a>(
   b: &AstBuilder<'a>,
-  elements: &[Rc<FlatCompiledStylesValue<'a>>],
+  elements: &[Rc<FlatCompiledStylesValue>],
 ) -> Expr<'a> {
   let props = elements
     .iter()
@@ -133,7 +134,7 @@ fn convert_list_to_ast<'a>(
 /// A whole compiled style object as named namespaces of named properties.
 pub(crate) fn compiled_namespaces<'k, 'a>(
   b: &AstBuilder<'a>,
-  namespaces: &'k StylesObjectMap<'a>,
+  namespaces: &'k StylesObjectMap,
 ) -> CompiledNamespaces<'k, 'a> {
   namespaces
     .iter()
@@ -163,3 +164,27 @@ pub(crate) fn namespaces_to_object<'a>(
 #[cfg(test)]
 #[path = "tests/js_to_ast_tests.rs"]
 mod tests;
+
+pub(crate) fn convert_unflattened_object_to_ast<'a>(
+  b: &AstBuilder<'a>,
+  obj: &IndexMap<String, UnflattenedCompiledStylesValue>,
+) -> Expr<'a> {
+  create_object_expression(
+    b,
+    obj
+      .iter()
+      .map(|(key, value)| create_key_value_prop(b, key, unflattened_value_to_ast(b, value)))
+      .collect(),
+  )
+}
+
+/// The expression one unflattened value is written back as.
+fn unflattened_value_to_ast<'a>(
+  b: &AstBuilder<'a>,
+  value: &UnflattenedCompiledStylesValue,
+) -> Expr<'a> {
+  match value {
+    UnflattenedCompiledStylesValue::Object(map) => convert_unflattened_object_to_ast(b, map),
+    UnflattenedCompiledStylesValue::Leaf(value) => compiled_value_to_ast(b, value),
+  }
+}

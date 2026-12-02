@@ -10,6 +10,7 @@ transformation.
 ```rust,ignore
 use stylex_css_parser::{tokenParser, properties, last_media_query_wins_transform};
 use stylex_css_parser::css_types::{Color, Length, Calc};
+use stylex_values::{Key, KeyValue, Node};
 
 // Parse CSS values
 let color = Color::parse(); // CSS color parser
@@ -21,8 +22,9 @@ let transform = properties::Transform::parser();
 let box_shadow = properties::BoxShadow::parser();
 let border_radius = properties::BorderRadiusShorthand::parser();
 
-// Media query transformation over oxc object properties held in an arena
-let transformed = last_media_query_wins_transform(&builder, &properties);
+// Media query transformation
+let queries = vec![KeyValue::new(Key::Ident("key".into()), Node::string("value"))];
+let transformed = last_media_query_wins_transform(queries);
 ```
 
 */
@@ -34,7 +36,9 @@ pub mod css_types;
 pub mod token_parser;
 pub mod token_types;
 
+
 pub use at_queries::last_media_query_wins_transform;
+
 
 /// Error type for CSS parsing operations.
 #[derive(Debug, Clone, thiserror::Error)]

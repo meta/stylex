@@ -3,41 +3,25 @@ use std::borrow::Cow;
 use indexmap::{IndexMap, IndexSet};
 use log::warn;
 use rustc_hash::FxHashSet;
-use stylex_ast::ast::views::{Prop, prop_of};
 use stylex_css_parser::at_queries::media_query_transform::last_media_query_wins_transform;
 use stylex_macros::stylex_panic;
-use stylex_oxc_ast::allocator::GetAllocator;
-use stylex_oxc_ast::{
-  AstBuilder, DUMMY_SP,
-  allocator::Box as ArenaBox,
-  ast::{
-    ArrayExpressionElement, Expression as Expr, ObjectProperty as KeyValueProp,
-    ObjectPropertyKind as PropOrSpread, PropertyKey as PropName, PropertyKind, StringLiteral,
-    TemplateLiteral as Tpl,
-  },
-  clone_keep,
-};
 use stylex_structures::pre_rule_value::PreRuleValue;
+use stylex_structures::value_read::{key_name, key_values, raw_value};
+use stylex_values::{KeyValue, Node, OpaqueKind, Prop, Value};
 
-use crate::shared::structures::{
-  null_pre_rule::NullPreRule,
-  pre_rule::{PreRules, StylesPreRule},
-  pre_rule_set::PreRuleSet,
-};
-use stylex_ast::ast::convertors::{
-  convert_key_value_to_str, create_number_expr, get_expr_from_var_decl, get_key_values_from_object,
-  is_js_undefined,
+use crate::shared::{
+  structures::{
+    null_pre_rule::NullPreRule,
+    pre_rule::{PreRules, StylesPreRule},
+    pre_rule_set::PreRuleSet,
+  },
+  style_host::StyleHost,
 };
 use stylex_constants::constants::messages::{
   ILLEGAL_PROP_ARRAY_VALUE, ILLEGAL_PROP_VALUE, INVALID_MEDIA_QUERY_SYNTAX, non_static_value,
 };
 use stylex_css::utils::condition::is_conditional_key;
-use stylex_evaluator::convertors::{expr_tpl_to_string, transform_bin_expr_to_number};
-use stylex_evaluator::state::EvaluationState;
 use stylex_regex::regex::CSS_VAR_REFERENCE;
-use stylex_state::resolution::convertors::{convert_lit_to_raw_value, handle_tpl_to_expression};
-use stylex_state::resolution::lookup::get_var_decl_by_ident;
-use stylex_state::{functions::FunctionMap, state_manager::StateManager};
 use stylex_structures::{order_pair::OrderPair, raw_value::TRawValue};
 
 use super::flat_map_expanded_shorthands::flat_map_expanded_shorthands;
@@ -64,40 +48,26 @@ fn normalize_key_path(key_path: Vec<String>, key: &str, property: &str) -> Vec<S
   }
 }
 
-pub(crate) fn flatten_raw_style_object<'a>(
-  style: &[&'a KeyValueProp<'a>],
-  state: &mut EvaluationState<'a>,
-  traversal_state: &mut StateManager<'a>,
-  fns: &FunctionMap<'a>,
-) -> IndexMap<String, PreRules<'a>> {
-  let b = &AstBuilder::new(traversal_state.allocator());
-  let mut processed_style = style.to_vec();
-
-  if traversal_state.options.enable_media_query_order {
+pub(crate) fn flatten_raw_style_object(
+  style: Vec<KeyValue>,
+  host: &mut dyn StyleHost,
+) -> IndexMap<String, PreRules> {
+  let processed_style = if host.state().options().enable_media_query_order {
     let transform_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-      last_media_query_wins_transform(b, style)
+      last_media_query_wins_transform(style)
     }));
 
     match transform_result {
-      Ok(transformed) => {
-        processed_style = transformed;
-      },
+      Ok(transformed) => transformed,
       Err(_) => {
         stylex_panic!("{}", INVALID_MEDIA_QUERY_SYNTAX);
       },
     }
-  }
+  } else {
+    style
+  };
 
-  flatten_raw_style_object_logic(&processed_style, &mut vec![], state, traversal_state, fns)
-}
-
-/// `tpl`, or the refusal for a handled non-template (unreachable; excluded from coverage).
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn or_refuse_handled_template<'b, 'a>(tpl: Option<&'b Tpl<'a>>) -> &'b Tpl<'a> {
-  match tpl {
-    Some(tpl) => tpl,
-    None => stylex_panic!("Expected a template literal expression."),
-  }
+  flatten_raw_style_object_logic(&processed_style, &mut vec![], host)
 }
 
 /// Warns about a key the variable-reference regex gave up on and treats it as no match
@@ -131,32 +101,49 @@ fn var_reference_name(key: &str) -> String {
   name
 }
 
-pub(crate) fn flatten_raw_style_object_logic<'a>(
-  style: &[&'a KeyValueProp<'a>],
+pub(crate) fn flatten_raw_style_object_logic(
+  style: &[KeyValue],
   key_path: &mut Vec<String>,
-  state: &mut EvaluationState<'a>,
-  traversal_state: &mut StateManager<'a>,
-  fns: &FunctionMap<'a>,
-) -> IndexMap<String, PreRules<'a>> {
-  flatten_raw_style_object_recording_order(style, key_path, state, traversal_state, fns, None)
+  host: &mut dyn StyleHost,
+) -> IndexMap<String, PreRules> {
+  flatten_entries(
+    &mut style
+      .iter()
+      .map(|property| (key_name(&property.key), &property.value)),
+    key_path,
+    host,
+    None,
+  )
+}
+
+/// One property, written under `key`.
+fn flatten_entry(
+  key: Cow<'_, str>,
+  value: &Node,
+  key_path: &mut Vec<String>,
+  host: &mut dyn StyleHost,
+  first_order: Option<&mut IndexSet<String>>,
+) -> IndexMap<String, PreRules> {
+  flatten_entries(
+    &mut std::iter::once((key, value)),
+    key_path,
+    host,
+    first_order,
+  )
 }
 
 // Babel's inner flatten keeps duplicates; most callers need only the keep-last map. Also
 // records first appearance for conditional-property aggregation.
-fn flatten_raw_style_object_recording_order<'a>(
-  style: &[&'a KeyValueProp<'a>],
+fn flatten_entries<'n>(
+  style: &mut dyn Iterator<Item = (Cow<'n, str>, &'n Node)>,
   key_path: &mut Vec<String>,
-  state: &mut EvaluationState<'a>,
-  traversal_state: &mut StateManager<'a>,
-  fns: &FunctionMap<'a>,
+  host: &mut dyn StyleHost,
   mut first_order: Option<&mut IndexSet<String>>,
-) -> IndexMap<String, PreRules<'a>> {
-  let allocator = traversal_state.allocator();
-  let b = &AstBuilder::new(allocator);
-  let mut flattened: IndexMap<String, PreRules<'a>> = IndexMap::new();
+) -> IndexMap<String, PreRules> {
+  let mut flattened: IndexMap<String, PreRules> = IndexMap::new();
 
-  for property in style.iter() {
-    let key = convert_key_value_to_str(property);
+  for (key, value) in style {
+    let key = key.into_owned();
 
     // A `var(--name)` key is named by what the brackets wrap; others keep the authored name.
     // `flat_map_expanded_shorthands.rs` asks a second, wider question of the same key.
@@ -169,35 +156,30 @@ fn flatten_raw_style_object_recording_order<'a>(
       Cow::Borrowed(key.as_str())
     };
 
-    match &property.value {
-      Expr::ArrayExpression(property_array) => {
+    match &value.value {
+      Value::Array(property_array) => {
         // Expand each array value and collect values per property.
 
         let mut equivalent_pairs: IndexMap<String, Vec<TRawValue>> = IndexMap::new();
 
-        property_array.elements.iter().for_each(|each_val| {
-          // A hole is skipped; a spread is read by its argument (SWC's `ExprOrSpread.expr`).
-          let element = match each_val {
-            ArrayExpressionElement::Elision(_) => None,
-            ArrayExpressionElement::SpreadElement(spread) => Some(&spread.argument),
-            other => other.as_expression(),
-          };
-          if let Some(element) = element {
-            match element {
+        property_array.iter().for_each(|each_val| {
+          if let Some(element) = each_val {
+            match &element.node.value {
               // `null` adds no value but still registers its properties, so an all-`null`
               // array yields a `NullPreRule` per property. Validators refuse other literals.
-              property_lit @ (Expr::StringLiteral(_)
-              | Expr::NumericLiteral(_)
-              | Expr::NullLiteral(_)) => {
+              property_lit @ (Value::String(_)
+              | Value::IllFormedString(_)
+              | Value::Number(_)
+              | Value::Null) => {
                 let pairs = flat_map_expanded_shorthands(
                   (
                     Cow::Borrowed(css_property_key.as_ref()),
-                    match convert_lit_to_raw_value(property_lit) {
+                    match raw_value(property_lit) {
                       Some(val) => PreRuleValue::Raw(val),
                       None => PreRuleValue::Null,
                     },
                   ),
-                  &traversal_state.options,
+                  host.state().options(),
                 );
 
                 for OrderPair(property, val) in pairs.iter() {
@@ -260,15 +242,9 @@ fn flatten_raw_style_object_recording_order<'a>(
           }
         }
       },
-      // SWC's `Expr::Lit` (JSX text never reaches a style value).
-      property_lit @ (Expr::StringLiteral(_)
-      | Expr::NumericLiteral(_)
-      | Expr::NullLiteral(_)
-      | Expr::BooleanLiteral(_)
-      | Expr::BigIntLiteral(_)
-      | Expr::RegExpLiteral(_)) => {
+      property_lit if property_lit.is_literal() => {
         if !is_conditional_key(&css_property_key) {
-          let value = convert_lit_to_raw_value(property_lit);
+          let value = raw_value(property_lit);
 
           let pairs = flat_map_expanded_shorthands(
             (
@@ -278,7 +254,7 @@ fn flatten_raw_style_object_recording_order<'a>(
                 None => PreRuleValue::Null,
               },
             ),
-            &traversal_state.options,
+            host.state().options(),
           );
 
           for OrderPair(property, pre_rule) in pairs.iter() {
@@ -315,144 +291,104 @@ fn flatten_raw_style_object_recording_order<'a>(
           }
         }
       },
-      Expr::TemplateLiteral(tpl) => {
-        let handled_tpl = handle_tpl_to_expression(tpl, traversal_state, fns);
-        let handled_tpl = match &handled_tpl {
-          Expr::TemplateLiteral(tpl) => Some(&**tpl),
-          _ => None,
-        };
-        let result = expr_tpl_to_string(
-          or_refuse_handled_template(handled_tpl),
-          state,
-          traversal_state,
-          fns,
-        );
+      Value::Opaque(opaque) => match &opaque.kind {
+        OpaqueKind::Template(_) => {
+          let result = host.template_text(value);
 
-        let normalized_key_path = normalize_key_path(
-          key_path.clone(),
-          css_property_key.as_ref(),
-          css_property_key.as_ref(),
-        );
+          let normalized_key_path = normalize_key_path(
+            key_path.clone(),
+            css_property_key.as_ref(),
+            css_property_key.as_ref(),
+          );
 
-        let pre_rule = PreRules::StylesPreRule(StylesPreRule::new(
-          css_property_key.as_ref(),
-          PreRuleValue::string(result),
-          Some(normalized_key_path),
-        ));
+          let pre_rule = PreRules::StylesPreRule(StylesPreRule::new(
+            css_property_key.as_ref(),
+            PreRuleValue::string(result),
+            Some(normalized_key_path),
+          ));
 
-        if let Some(order) = &mut first_order {
-          order.insert(css_property_key.to_string());
-        }
-        flattened.insert(css_property_key.into_owned(), pre_rule);
-      },
-      Expr::Identifier(ident) => match get_var_decl_by_ident(&**ident, traversal_state, fns) {
-        Some(var_decl) => {
-          let var_decl_expr = get_expr_from_var_decl(var_decl);
+          if let Some(order) = &mut first_order {
+            order.insert(css_property_key.to_string());
+          }
+          flattened.insert(css_property_key.into_owned(), pre_rule);
+        },
+        OpaqueKind::Ident(name) => match host.resolve_ident(value) {
+          Some(initializer) => {
+            let inner_flattened = flatten_entry(
+              Cow::Borrowed(key.as_str()),
+              &initializer,
+              key_path,
+              host,
+              first_order.as_deref_mut(),
+            );
 
-          let property_cloned = with_value(b, property, clone_keep(var_decl_expr, allocator));
+            flattened.extend(inner_flattened);
+          },
+          // `undefined` is a confident value: refuse it as a non-style value, as the reference
+          // does.
+          None if name == "undefined" => refuse_undefined(),
+          None => {
+            stylex_panic!("{}", non_static_value("stylex"));
+          },
+        },
+        OpaqueKind::Binary { .. } => {
+          let result = host.binary_number(value);
 
-          let inner_flattened = flatten_raw_style_object_recording_order(
-            &[property_cloned],
+          let inner_flattened = flatten_entry(
+            Cow::Borrowed(key.as_str()),
+            &Node::number(result),
             key_path,
-            state,
-            traversal_state,
-            fns,
+            host,
             first_order.as_deref_mut(),
           );
 
-          flattened.extend(inner_flattened);
+          flattened.extend(inner_flattened)
         },
-        // `undefined` is a confident value: refuse it as a non-style value, as the reference does.
-        _ if is_js_undefined(&**ident) => {
-          stylex_macros::stylex_error::mark_panic_plain();
+        OpaqueKind::Call => stylex_panic!("{}", non_static_value("stylex")),
+        _ => {
           stylex_panic!("{}", ILLEGAL_PROP_VALUE)
         },
-        _ => {
-          stylex_panic!("{}", non_static_value("stylex"));
-        },
       },
-      Expr::BinaryExpression(bin) => {
-        let result = transform_bin_expr_to_number(bin, state, traversal_state, fns);
-
-        let property_cloned = with_value(b, property, create_number_expr(b, result));
-
-        let inner_flattened = flatten_raw_style_object_recording_order(
-          &[property_cloned],
-          key_path,
-          state,
-          traversal_state,
-          fns,
-          first_order.as_deref_mut(),
-        );
-
-        flattened.extend(inner_flattened)
-      },
-      Expr::CallExpression(_) => stylex_panic!("{}", non_static_value("stylex")),
-      Expr::ObjectExpression(obj) => {
+      // A plain `undefined`, as an evaluator without bindings folds it.
+      Value::Undefined => refuse_undefined(),
+      Value::Object(obj) => {
         if !is_conditional_key(&css_property_key) {
-          if obj.properties.is_empty() {
+          if obj.props.is_empty() {
             return flattened;
           }
-          let mut equivalent_pairs: IndexMap<String, IndexMap<String, PreRules<'a>>> =
-            IndexMap::new();
+          let mut equivalent_pairs: IndexMap<String, IndexMap<String, PreRules>> = IndexMap::new();
 
-          for prop in &obj.properties {
-            if let PropOrSpread::ObjectProperty(prop) = prop {
-              // SWC's `expand_shorthand_prop` then `Prop::KeyValue`: a shorthand reads as its
-              // key-value pair.
-              if matches!(prop_of(prop), Prop::KeyValue(_) | Prop::Shorthand(_)) {
-                let condition = convert_key_value_to_str(prop);
+          for prop in &obj.props {
+            if let Prop::KeyValue(inner_key_value) = prop {
+              let condition = key_name(&inner_key_value.key).into_owned();
 
-                let renamed_key = PropName::StringLiteral(ArenaBox::new_in(
-                  StringLiteral::new(
-                    DUMMY_SP,
-                    stylex_oxc_ast::str::JSStr::from_str_in(css_property_key.as_ref(), b),
-                    None,
-                    b,
-                  ),
-                  b,
-                ));
-                let inner_key_value: &'a KeyValueProp<'a> = allocator.alloc(KeyValueProp::new(
-                  DUMMY_SP,
-                  PropertyKind::Init,
-                  renamed_key,
-                  clone_keep(&prop.value, allocator),
-                  false,
-                  false,
-                  false,
-                  b,
-                ));
-
-                let mut key_path = if !key_path.is_empty() {
-                  let mut new_key_path = key_path.clone();
-                  new_key_path.push(condition.clone());
-                  new_key_path
-                } else {
-                  vec![css_property_key.to_string(), condition.clone()]
-                };
-
-                let mut first_properties = IndexSet::new();
-                let mut pairs = flatten_raw_style_object_recording_order(
-                  &[inner_key_value],
-                  &mut key_path,
-                  state,
-                  traversal_state,
-                  fns,
-                  Some(&mut first_properties),
-                );
-
-                // Aggregate by each property's first appearance in Babel's appended list.
-                for property in first_properties {
-                  let pre_rule = pairs
-                    .swap_remove(&property)
-                    .expect("recorded flattened property has its final rule");
-                  equivalent_pairs
-                    .entry(property)
-                    .or_default()
-                    .insert(condition.clone(), pre_rule);
-                }
+              let mut key_path = if !key_path.is_empty() {
+                let mut new_key_path = key_path.clone();
+                new_key_path.push(condition.clone());
+                new_key_path
               } else {
-                stylex_panic!("{}", non_static_value("stylex"));
+                vec![css_property_key.to_string(), condition.clone()]
+              };
+
+              let mut first_properties = IndexSet::new();
+              // The value is read under the property's own name.
+              let mut pairs = flatten_entry(
+                Cow::Borrowed(css_property_key.as_ref()),
+                &inner_key_value.value,
+                &mut key_path,
+                host,
+                Some(&mut first_properties),
+              );
+
+              // Aggregate by each property's first appearance in Babel's appended list.
+              for property in first_properties {
+                let pre_rule = pairs
+                  .swap_remove(&property)
+                  .expect("recorded flattened property has its final rule");
+                equivalent_pairs
+                  .entry(property)
+                  .or_default()
+                  .insert(condition.clone(), pre_rule);
               }
             } else {
               stylex_panic!("{}", non_static_value("stylex"));
@@ -462,7 +398,7 @@ fn flatten_raw_style_object_recording_order<'a>(
           for (property, obj) in equivalent_pairs.iter() {
             let sorted_keys: Vec<&String> = obj.keys().collect();
 
-            let rules: Vec<PreRules<'a>> = sorted_keys
+            let rules: Vec<PreRules> = sorted_keys
               .iter()
               .map(|condition| obj[*condition].clone())
               .collect();
@@ -478,18 +414,18 @@ fn flatten_raw_style_object_recording_order<'a>(
             );
           }
         } else {
-          let inner_key_value = get_key_values_from_object(b, obj);
+          let inner_key_values = key_values(obj);
 
           let mut key_path = key_path.clone();
           key_path.push(key.clone());
 
           let mut first_properties = IndexSet::new();
-          let mut pairs = flatten_raw_style_object_recording_order(
-            &inner_key_value,
+          let mut pairs = flatten_entries(
+            &mut inner_key_values
+              .into_iter()
+              .map(|key_value| (key_name(&key_value.key), &key_value.value)),
             &mut key_path,
-            state,
-            traversal_state,
-            fns,
+            host,
             first_order.as_ref().map(|_| &mut first_properties),
           );
 
@@ -515,29 +451,17 @@ fn flatten_raw_style_object_recording_order<'a>(
   flattened
 }
 
-/// `property` with `value` in place of its own (SWC cloned the property and set its value).
-fn with_value<'a>(
-  b: &AstBuilder<'a>,
-  property: &KeyValueProp<'a>,
-  value: Expr<'a>,
-) -> &'a KeyValueProp<'a> {
-  b.allocator().alloc(KeyValueProp::new(
-    property.span,
-    property.kind,
-    clone_keep(&property.key, b.allocator()),
-    value,
-    property.method,
-    false,
-    property.computed,
-    b,
-  ))
+/// The refusal for an `undefined` style value: a plain error, as the reference throws.
+fn refuse_undefined() -> ! {
+  stylex_macros::stylex_error::mark_panic_plain();
+  stylex_panic!("{}", ILLEGAL_PROP_VALUE)
 }
 
-fn insert_prefixed_rules<'a>(
-  flattened: &mut IndexMap<String, PreRules<'a>>,
+fn insert_prefixed_rules(
+  flattened: &mut IndexMap<String, PreRules>,
   first_order: &mut Option<&mut IndexSet<String>>,
   prefix: &str,
-  pairs: impl IntoIterator<Item = (String, PreRules<'a>)>,
+  pairs: impl IntoIterator<Item = (String, PreRules)>,
 ) {
   for (property, rule) in pairs {
     insert_or_update_rule_with_shifting_index(
@@ -549,11 +473,11 @@ fn insert_prefixed_rules<'a>(
   }
 }
 
-fn insert_or_update_rule_with_shifting_index<'a>(
-  flattened: &mut IndexMap<String, PreRules<'a>>,
+fn insert_or_update_rule_with_shifting_index(
+  flattened: &mut IndexMap<String, PreRules>,
   first_order: &mut Option<&mut IndexSet<String>>,
   property: &str,
-  pre_rule: PreRules<'a>,
+  pre_rule: PreRules,
 ) {
   if let Some(order) = first_order {
     order.insert(property.to_owned());

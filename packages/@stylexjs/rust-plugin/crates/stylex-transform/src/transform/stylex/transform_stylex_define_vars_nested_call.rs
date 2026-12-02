@@ -15,11 +15,12 @@ use crate::{
   shared::{
     transformers::stylex_define_vars_nested::stylex_define_vars_nested,
     utils::{
-      core::stylex_nested_utils::convert_unflattened_object_to_ast,
+      core::js_to_ast::convert_unflattened_object_to_ast,
       validators::{argument_at, folded_style_object, validate_exported_define_call},
     },
   },
   transform::stylex::visitor_utils::{build_eval_config, is_call_to},
+  transform::value_host::{AstHost, folded_object},
 };
 use stylex_evaluator::evaluate::evaluate_with_functions;
 use stylex_state::state_manager::ImportKind;
@@ -67,8 +68,11 @@ impl<'a> StyleXTransform<'a> {
 
     self.state.export_id = Some(gen_file_based_identifier(&file_name, &export_name, None));
 
-    let (variables_obj, injected_styles_sans_keyframes) =
-      stylex_define_vars_nested(&value, &mut self.state);
+    let (variables_obj, injected_styles_sans_keyframes) = {
+      let mut host = AstHost::without_functions(&mut self.state);
+      let variables = folded_object(&value, &mut host);
+      stylex_define_vars_nested(&variables, host.state())
+    };
 
     let injected_styles = self
       .state

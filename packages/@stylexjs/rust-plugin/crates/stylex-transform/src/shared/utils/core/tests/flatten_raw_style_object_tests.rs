@@ -1,12 +1,12 @@
 //! Flattening one authored style object into the rules it stands for.
 
 use indexmap::IndexMap;
-use stylex_evaluator::state::EvaluationState;
 use stylex_state::{functions::FunctionMap, state_manager::StateManager};
 use swc_core::ecma::ast::{KeyValueProp, ModuleItem, Stmt};
 
 use super::{PreRules, flatten_raw_style_object_logic};
 use crate::tests::support::{module, object};
+use crate::transform::value_host::AstHost;
 
 fn pairs(code: &str) -> Vec<KeyValueProp> {
   object(code)
@@ -22,13 +22,11 @@ fn flatten(code: &str) -> IndexMap<String, PreRules> {
 }
 
 fn flatten_in(code: &str, traversal_state: &mut StateManager) -> IndexMap<String, PreRules> {
-  flatten_raw_style_object_logic(
-    &pairs(code),
-    &mut vec![],
-    &mut EvaluationState::default(),
-    traversal_state,
-    &FunctionMap::default(),
-  )
+  let pairs = pairs(code);
+  let functions = FunctionMap::default();
+  let mut host = AstHost::new(traversal_state, &functions);
+  let style = host.key_values(&pairs);
+  flatten_raw_style_object_logic(&style, &mut vec![], &mut host)
 }
 
 fn state_declaring(code: &str) -> StateManager {

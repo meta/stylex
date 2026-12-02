@@ -15,7 +15,7 @@ use stylex_ast::ast::factories::{
 
 use super::{js_to_ast::convert_values_to_ast, parse_nullable_style::ResolvedArg};
 
-fn fn_result_to_expression<'a>(b: &AstBuilder<'a>, fn_result: FnResult<'a>) -> Expr<'a> {
+fn fn_result_to_expression<'a>(b: &AstBuilder<'a>, fn_result: FnResult) -> Expr<'a> {
   match fn_result {
     FnResult::ClassName(class_name) => create_string_expr(b, &class_name),
     FnResult::Values(values) => convert_values_to_ast(b, &values),
@@ -25,7 +25,7 @@ fn fn_result_to_expression<'a>(b: &AstBuilder<'a>, fn_result: FnResult<'a>) -> E
 pub(crate) fn make_string_expression<'a>(
   b: &AstBuilder<'a>,
   values: &[ResolvedArg<'a>],
-  props_like_fn: fn(&[ResolvedArg<'a>]) -> FnResult<'a>,
+  props_like_fn: fn(&[ResolvedArg<'a>]) -> FnResult,
 ) -> Expr<'a> {
   let conditions = values
     .iter()

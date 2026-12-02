@@ -591,17 +591,17 @@ mod callee_span_prefilter_tests;
 pub(crate) struct CacheState<'a> {
   css_property_seen: FxHashMap<String, String>,
   short_filename_cache: FxHashMap<String, String>,
-  default_marker_values: Option<Rc<FlatCompiledStyles<'a>>>,
+  default_marker_values: Option<Rc<FlatCompiledStyles>>,
   /// The function maps the `keyframes`, `positionTry` and `viewTransitionClass` calls evaluate their argument with, built on the first call of the module that asks for one.
   rule_call_function_maps: RuleCallFunctionMaps<'a>,
 }
 
 impl<'a> CacheState<'a> {
-  fn cached_default_marker_values(&self) -> Option<&Rc<FlatCompiledStyles<'a>>> {
+  fn cached_default_marker_values(&self) -> Option<&Rc<FlatCompiledStyles>> {
     self.default_marker_values.as_ref()
   }
 
-  fn insert_default_marker_values(&mut self, values: Rc<FlatCompiledStyles<'a>>) {
+  fn insert_default_marker_values(&mut self, values: Rc<FlatCompiledStyles>) {
     self.default_marker_values = Some(values);
   }
 
@@ -825,7 +825,7 @@ pub struct StateManager<'a> {
   pub(crate) jsx_spread_attr_exprs_map:
     FxHashMap<u128, Vec<(&'a Expr<'a>, Vec<&'a JSXAttributeItem<'a>>)>>,
 
-  pub style_map: FxHashMap<String, Rc<StylesObjectMap<'a>>>,
+  pub style_map: FxHashMap<String, Rc<StylesObjectMap>>,
   pub(crate) style_vars: FxHashMap<String, &'a VarDeclarator<'a>>,
   /// Names in [`Self::style_vars`] whose declarator is initialised by a given call.
   style_var_call_index: Rc<CandidateIndex<u128, String>>,
@@ -1382,12 +1382,12 @@ impl<'a> StateManager<'a> {
   }
 
   /// The default marker's compiled values, if a previous call in this file already asked for them.
-  pub fn cached_default_marker_values(&self) -> Option<&Rc<FlatCompiledStyles<'a>>> {
+  pub fn cached_default_marker_values(&self) -> Option<&Rc<FlatCompiledStyles>> {
     self.cache.cached_default_marker_values()
   }
 
   /// Keeps `values` as this file's default marker.
-  pub fn insert_cached_default_marker_values(&mut self, values: Rc<FlatCompiledStyles<'a>>) {
+  pub fn insert_cached_default_marker_values(&mut self, values: Rc<FlatCompiledStyles>) {
     self.cache.insert_default_marker_values(values);
   }
 
@@ -1590,7 +1590,7 @@ impl<'a> StateManager<'a> {
   pub fn style_var_namespaces(
     &self,
     ident: &impl IdentLike<'a>,
-  ) -> Option<&Rc<StylesObjectMap<'a>>> {
+  ) -> Option<&Rc<StylesObjectMap>> {
     let namespaces = self.style_map.get(ident.sym().as_str())?;
 
     self

@@ -16,8 +16,8 @@ use stylex_oxc_ast::{
     ObjectExpression, ObjectPropertyKind, PropertyKey, PropertyKind, SequenceExpression,
     SpreadElement, Statement, StringLiteral, UnaryExpression, VariableDeclarator,
   },
-  span::Span,
   clone_keep,
+  span::Span,
   str::{Ident, JSStr, Str},
 };
 

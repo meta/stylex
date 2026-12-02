@@ -27,10 +27,7 @@ use stylex_structures::pre_rule_value::PreRuleValue;
 use crate::{
   ast_ext::BuilderExt,
   shared::{
-    transformers::{
-      stylex_create::stylex_create_set, stylex_default_marker, stylex_keyframes::get_keyframes_fn,
-      stylex_position_try::get_position_try_fn,
-    },
+    transformers::{stylex_create::stylex_create_set, stylex_default_marker},
     utils::{
       core::{
         add_source_map_data::add_source_map_data,
@@ -43,6 +40,8 @@ use crate::{
     },
   },
   transform::StyleXTransform,
+  transform::stylex::style_fns::{get_keyframes_fn, get_position_try_fn},
+  transform::value_host::{AstHost, create_namespaces},
 };
 use stylex_ast::ast::factories::{
   create_array_expression, create_bin_expr, create_cond_expr, create_key_value_prop,
@@ -60,7 +59,7 @@ use stylex_css::utils::{pseudo::is_pseudo_element, when as stylex_when};
 use stylex_diagnostics::code_frame::build_code_frame_error;
 use stylex_enums::style_resolution::StyleResolution;
 use stylex_evaluator::{
-  evaluate::evaluate_result_is_nullish, evaluate_result::refusal_site, state::EvaluationState,
+  evaluate::evaluate_result_is_nullish, evaluate_result::refusal_site,
   stylex_first_that_works::stylex_first_that_works,
 };
 use stylex_regex::regex::VAR_EXTRACTION_REGEX;
@@ -167,7 +166,7 @@ impl<'a> StyleXTransform<'a> {
       // The only producer that rewrites its argument, so the only one that copies it.
       let mut first_arg = clone_keep(argument_at(call, 0, STYLEX_CREATE), b.arena());
 
-      let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles<'a>>> = IndexMap::new();
+      let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::new();
       let function_map = build_runtime_function_map(self);
 
       let evaluated_arg =
@@ -212,13 +211,11 @@ impl<'a> StyleXTransform<'a> {
         }
       }
 
-      let (mut compiled_styles, injected_styles_sans_keyframes, class_paths_per_namespace) =
-        stylex_create_set(
-          &value,
-          &mut EvaluationState::new(b.arena()),
-          &mut self.state,
-          &function_map,
-        );
+      let (mut compiled_styles, injected_styles_sans_keyframes, class_paths_per_namespace) = {
+        let mut host = AstHost::new(&mut self.state, &function_map);
+        let namespaces = create_namespaces(&value, &mut host);
+        stylex_create_set(namespaces, &mut host)
+      };
 
       for (namespace, properties) in compiled_styles.iter() {
         resolved_namespaces

@@ -10,7 +10,7 @@ mod class_methods {
   fn assert_type_factory(syntax: &str, value: ValueWithDefault, expected_value: &str) {
     let angle = FN_MAP.get(syntax).unwrap();
 
-    let result = angle(value);
+    let result: Expr = angle(value).into();
 
     assert_eq!(result, type_factory(syntax, expected_value));
   }

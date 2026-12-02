@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 
 use log::warn;
-use stylex_ast::ast::convertors::convert_lit_to_string;
 use stylex_css::order::structures::{
   application_order::ApplicationOrder, legacy_expand_shorthands_order::LegacyExpandShorthandsOrder,
   property_specificity_order::PropertySpecificityOrder,
@@ -10,16 +9,17 @@ use stylex_enums::{
   property_validation_mode::PropertyValidationMode, style_resolution::StyleResolution,
 };
 use stylex_macros::stylex_panic;
-use stylex_oxc_ast::ast::Expression as Expr;
 use stylex_structures::pre_rule_value::PreRuleValue;
+use stylex_structures::value_read::literal_text;
 use stylex_structures::{
   order::Order, order_pair::OrderPair, raw_value::TRawValue,
   stylex_state_options::StyleXStateOptions,
 };
+use stylex_values::Value;
 
 /// The declarations one authored property stands for.
-pub(crate) fn flat_map_expanded_shorthands<'a>(
-  obj_entry: (Cow<'_, str>, PreRuleValue<'a>),
+pub(crate) fn flat_map_expanded_shorthands(
+  obj_entry: (Cow<'_, str>, PreRuleValue),
   options: &StyleXStateOptions,
 ) -> Vec<OrderPair> {
   let (key, raw_value) = obj_entry;
@@ -41,21 +41,17 @@ pub(crate) fn flat_map_expanded_shorthands<'a>(
         },
       }
     },
-    PreRuleValue::Expr(expr) => match expr {
+    PreRuleValue::Value(value) => match value {
       // Numbers stay numbers; `transform_value` picks the unit per expanded property.
-      Expr::NumericLiteral(num) => Some(TRawValue::Number(num.value)),
+      Value::Number(number) => Some(TRawValue::Number(number)),
       // `null` declares nothing but keeps the property, so a later declaration is unset.
       // Booleans only get here from `keyframes`, `positionTry` and `viewTransitionClass` (no
       // validator) and are dropped. Other non-string literals (e.g. regex) are errors below.
-      Expr::NullLiteral(_) | Expr::BooleanLiteral(_) => None,
-      lit @ (Expr::StringLiteral(_) | Expr::BigIntLiteral(_) | Expr::RegExpLiteral(_)) => {
-        Some(TRawValue::String(match convert_lit_to_string(lit) {
-          Some(s) => s,
-          None => {
-            stylex_panic!("Failed to convert literal value to string in shorthand expansion.")
-          },
-        }))
-      },
+      Value::Null | Value::Bool(_) => None,
+      literal if literal.is_literal() => Some(TRawValue::String(match literal_text(&literal) {
+        Some(s) => s,
+        None => stylex_panic!("Failed to convert literal value to string in shorthand expansion."),
+      })),
       _ => {
         let msg = "Cannot use expressions for shorthands. Use the expansion instead.";
         match options.property_validation_mode {

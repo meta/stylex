@@ -32,6 +32,7 @@ use stylex_structures::{
 pub(crate) mod stylex;
 #[cfg(test)]
 mod tests;
+pub(crate) mod value_host;
 mod visit_mut;
 
 /// The StyleX pass over one program. It rewrites the program in place, in the arena the

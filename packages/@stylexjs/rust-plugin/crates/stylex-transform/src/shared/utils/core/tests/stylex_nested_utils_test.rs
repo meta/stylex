@@ -1,14 +1,15 @@
 use std::rc::Rc;
 
 use indexmap::IndexMap;
+use stylex_ast::ast::convertors::convert_lit_to_number;
 use stylex_ast::ast::convertors::get_key_values_from_object;
-use stylex_ast::ast::convertors::{convert_lit_to_number, convert_lit_to_string};
 use stylex_nested_config::nested::{NestedVarsValue, flatten_nested_vars_config};
 use stylex_structures::nested::{NestedStringValue, flatten_nested_string_config};
 use swc_core::ecma::ast::{Expr, Lit};
 
-use crate::shared::utils::core::stylex_nested_utils::{
-  UnflattenedCompiledStylesValue, convert_unflattened_object_to_ast, unflatten_object,
+use crate::shared::utils::core::{
+  js_to_ast::convert_unflattened_object_to_ast,
+  stylex_nested_utils::{UnflattenedCompiledStylesValue, unflatten_object},
 };
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles,
@@ -30,9 +31,9 @@ fn flat_styles(entries: Vec<(&str, FlatCompiledStylesValue)>) -> FlatCompiledSty
     .collect()
 }
 
-fn lit_string(expr: &Expr) -> String {
-  match expr.as_lit().and_then(convert_lit_to_string) {
-    Some(value) => value,
+fn lit_string(node: &stylex_values::Node) -> String {
+  match node.value.as_str() {
+    Some(value) => value.to_owned(),
     None => panic!("expected string literal"),
   }
 }
