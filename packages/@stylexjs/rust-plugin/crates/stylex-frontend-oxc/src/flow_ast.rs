@@ -349,7 +349,10 @@ impl<'a> Types<'a, '_> {
       .restored
       .borrow_mut()
       .push(fact.span.start..fact.id.end);
-    self.restored.borrow_mut().push(body_start..fact.span.end);
+    // Unknown members (`...`) are not kept either.
+    if !self.original[body_start as usize..fact.span.end as usize].contains("...") {
+      self.restored.borrow_mut().push(body_start..fact.span.end);
+    }
     let body = TSEnumBody::new(Self::span(&fact.span), members, &self.b);
     Some(ArenaBox::new_in(
       TSEnumDeclaration::new(Self::span(&fact.span), id, body, false, false, &self.b),
@@ -636,6 +639,7 @@ mod unrestorable_tests {
     assert!(!ranges("class K extends B<T> implements I {}").is_empty());
     assert!(!ranges("class K extends B<T> {}").is_empty());
     assert!(!ranges("enum E of symbol { A, B }").is_empty());
+    assert!(!ranges("enum E { A, ... }").is_empty());
     // With a length-changing rewrite (`hook`): the keyword is not kept.
     assert_eq!(
       ranges("hook useV(x: number): number { return x; }"),
