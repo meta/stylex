@@ -34,6 +34,16 @@ merger the StyleX runtime uses.
 [`crates/postcss-value-parser`](./crates/postcss-value-parser) carries this CSS
 value scanner as its own dependency-free crate.
 
+## oj_stylex
+
+- **Upstream:** oj_stylex, part of oj (Lovable Labs)
+- **Copyright (c) 2026 Lovable Labs**
+- **Licence:** MIT
+
+The pre-parse gate (`src/utils/transform/gate.rs`), a substring scan that
+returns files that cannot reference StyleX without parsing them, follows
+oj_stylex's `gate.rs`.
+
 ## SWC
 
 - **Upstream:** <https://github.com/swc-project/swc>

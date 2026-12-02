@@ -8,6 +8,10 @@ use stylex_swc_plugin::{transform_source, StyleXTransformOptions};
 
 fn compile(dialect: &str, source: &str) -> Result<(), String> {
     let mut options = StyleXTransformOptions::default();
+    // Parse every file: these test the parser.
+    options
+        .additional_options
+        .insert("__preParseGate".into(), false.into());
     let extension = match dialect.strip_prefix('s') {
         Some(extension) => {
             options

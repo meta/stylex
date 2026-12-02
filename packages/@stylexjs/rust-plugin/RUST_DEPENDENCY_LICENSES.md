@@ -193,30 +193,30 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 | stacker 0.1.25 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | static_assertions 1.1.0 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | strsim 0.11.1 | MIT | fe2a9817 |
-| stylex_ast 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_atoms 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_constants 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_css 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_css_parser 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_diagnostics 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_enums 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_evaluator 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_js 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_macros 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_nested_config 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_oxc_ast 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_path_resolver 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_regex 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_ast 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_atoms 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_constants 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_css 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_css_parser 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_diagnostics 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_enums 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_evaluator 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_js 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_macros 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_nested_config 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_oxc_ast 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_path_resolver 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_regex 0.19.2 | MIT | fe2a9817, f48988cf |
 | stylex_rust_compiler 0.19.1 | MIT | fe2a9817 |
-| stylex_state 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_state_index 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_structures 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_state 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_state_index 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_structures 0.19.2 | MIT | fe2a9817, f48988cf |
 | stylex_styleq 0.19.2 | MIT | fe2a9817 |
-| stylex_transform 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_types 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_utils 0.19.2 | MIT | fe2a9817, 7712113a |
-| stylex_values 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_transform 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_types 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_utils 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_values 0.19.2 | MIT | fe2a9817, f48988cf |
 | swc_malloc 1.2.5 | Apache-2.0 | 59d8f0ba |
 | syn 2.0.119 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | syn 3.0.9 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
@@ -720,7 +720,7 @@ windows 0.62.2, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, win
       Copyright (c) Microsoft Corporation.
 ```
 
-## Text 7712113a
+## Text f48988cf
 
 Packages: stylex_ast 0.19.2, stylex_atoms 0.19.2, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_diagnostics 0.19.2, stylex_enums 0.19.2, stylex_evaluator 0.19.2, stylex_frontend_oxc 0.19.2, stylex_js 0.19.2, stylex_macros 0.19.2, stylex_nested_config 0.19.2, stylex_oxc_ast 0.19.2, stylex_path_resolver 0.19.2, stylex_regex 0.19.2, stylex_state 0.19.2, stylex_state_index 0.19.2, stylex_structures 0.19.2, stylex_transform 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, stylex_values 0.19.2
 
@@ -759,6 +759,16 @@ merger the StyleX runtime uses.
 
 [`crates/postcss-value-parser`](./crates/postcss-value-parser) carries this CSS
 value scanner as its own dependency-free crate.
+
+## oj_stylex
+
+- **Upstream:** oj_stylex, part of oj (Lovable Labs)
+- **Copyright (c) 2026 Lovable Labs**
+- **Licence:** MIT
+
+The pre-parse gate (`src/utils/transform/gate.rs`), a substring scan that
+returns files that cannot reference StyleX without parsing them, follows
+oj_stylex's `gate.rs`.
 
 ## SWC
 

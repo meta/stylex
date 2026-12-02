@@ -2488,6 +2488,7 @@ dependencies = [
  "icu_locale_core",
  "indexmap",
  "log",
+ "memchr",
  "napi",
  "napi-build",
  "napi-derive",

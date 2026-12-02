@@ -46,7 +46,16 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
    per options object (`prepared.rs`, a per-thread cache keyed by the options
    without the per-file keys the integrations set), and environment variables
    are read once per process.
-2. `stylex_frontend_oxc::parse_program` parses into the thread's arena with
+2. The pre-parse gate (`gate.rs`) returns a file as it is, unparsed, when its
+   text holds no import source, `sx` name or runtime path the options name
+   (`stylex` covers every built-in one) and no escape or character reference
+   that could spell one. Such a file reports no grammar error (the bundler
+   that parses it does); option errors are reported as before. The direct
+   Node API (`index.js` `transformSync`) parses every file, as Babel does, by
+   passing `__preParseGate: false`; through the Babel plugin Babel has parsed
+   the file already, and Rust callers get the gate unless they pass that
+   option. Otherwise
+   `stylex_frontend_oxc::parse_program` parses into the thread's arena with
    the compiler's checks (see Parsing), then `src/utils/nesting.rs` applies
    the nesting budgets.
 3. A conservative no-change proof (`fast_path.rs`) returns the source as is

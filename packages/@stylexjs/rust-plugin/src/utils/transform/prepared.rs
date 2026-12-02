@@ -1,6 +1,6 @@
 //! Per-options preparation, done once per options object instead of once per
 //! file: validation and Babel's defaults (`options::normalize_options`), the
-//! core's parameters (`core_options::core_params`).
+//! core's parameters (`core_options::core_params`) and the pre-parse gate.
 //!
 //! Prepared options are cached per thread, keyed by the options' content
 //! without the keys that change from file to file ([`PER_FILE`]), which are
@@ -11,6 +11,7 @@ use std::rc::Rc;
 use serde_json::Value;
 use stylex_structures::stylex_options::StyleXOptionsParams;
 
+use super::gate::Gate;
 use super::options::{normalize_options, TransformState};
 use super::render::Verify;
 use crate::shared::StyleXTransformOptions;
@@ -37,6 +38,8 @@ pub(super) struct Prepared {
     /// The core's parameters without the host's (`env`, the host environment,
     /// the resolver and the debug file namer), or the error building them.
     pub params: Result<StyleXOptionsParams, String>,
+    /// `None` when `__preParseGate: false` asks for every file to be parsed.
+    pub gate: Option<Gate>,
     pub verify: Verify,
 }
 
@@ -80,6 +83,8 @@ fn prepare(options: &StyleXTransformOptions) -> Prepared {
     let params = super::core_options::core_params(&options, None, Default::default())
         .map_err(|error| error.to_string());
     Prepared {
+        gate: (options.additional_options.get("__preParseGate") != Some(&Value::Bool(false)))
+            .then(|| Gate::new(&options)),
         verify: super::verify_output(&options),
         options,
         errors: state.errors,

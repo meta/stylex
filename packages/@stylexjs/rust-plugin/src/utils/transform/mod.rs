@@ -4,6 +4,7 @@
 mod core_options;
 mod edits;
 mod fast_path;
+mod gate;
 mod options;
 mod prepared;
 mod render;
@@ -262,6 +263,15 @@ fn transform_on_large_stack(
     let prepared = prepared::prepared(options);
     let (dialect, source_type) = parse_options(options, filename)?;
     let params = prepared.params.clone().map_err(|error| anyhow!(error))?;
+    // A file the compiler cannot act on is returned as it is, unparsed.
+    if !host.ordinary_pipeline
+        && prepared
+            .gate
+            .as_ref()
+            .is_some_and(|gate| !gate.may_match(source))
+    {
+        return unchanged(source, filename, options, &prepared);
+    }
     render::install_core_hooks();
     let file = File {
         source,
@@ -621,9 +631,10 @@ fn transform_on_stack<'a>(
         _ => SourceType::Module,
     };
     phase_timing::add(phase_timing::PARSE, started);
-    // Parsing (including grammar errors/resource bounds) and option validation
-    // are never skipped. Only a conservative no-change proof bypasses the core
-    // and the emitter; matching/unused/type-only imports stay slow.
+    // Option validation is never skipped, and a file that passed the pre-parse
+    // gate is always parsed (grammar errors and resource bounds included). Only a
+    // conservative no-change proof bypasses the core and the emitter;
+    // matching/unused/type-only imports stay slow.
     if !ordinary_pipeline && !fast_path::may_transform(&program, options) {
         return unchanged(source, filename, raw_options, prepared);
     }

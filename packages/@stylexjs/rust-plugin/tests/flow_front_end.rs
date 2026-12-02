@@ -10,6 +10,8 @@ fn options() -> StyleXTransformOptions {
         "sourceMaps": true,
         "runtimeInjection": true,
         "__verifyOutput": true,
+        // Parse every file: these test the front end.
+        "__preParseGate": false,
     }))
     .unwrap()
 }
@@ -106,6 +108,7 @@ fn flow_match_compiles() {
 fn verified(source: &str, filename: &str) -> String {
     let options: StyleXTransformOptions = serde_json::from_value(serde_json::json!({
         "__verifyOutput": true,
+        "__preParseGate": false,
     }))
     .unwrap();
     transform_source(source, filename, &options)
@@ -207,7 +210,7 @@ fn removing_an_empty_statement_in_a_namespace_emits() {
 }
 
 fn options_with(extra: serde_json::Value) -> StyleXTransformOptions {
-    let mut value = serde_json::json!({"__verifyOutput": true});
+    let mut value = serde_json::json!({"__verifyOutput": true, "__preParseGate": false});
     for (key, item) in extra.as_object().unwrap() {
         value[key] = item.clone();
     }

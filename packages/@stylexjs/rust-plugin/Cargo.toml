@@ -27,6 +27,7 @@ serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.140", features = ["preserve_order"] }
 ryu-js = "1.0.2"
 stacker = "0.1.23"
+memchr = "2.8.3"
 icu_collator = { workspace = true }
 icu_locale_core = "2.3.0"
 stylex_structures = { path = "crates/stylex-structures" }

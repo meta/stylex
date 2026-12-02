@@ -140,6 +140,12 @@ function transformSync(source, options = {}) {
   const pluginOptions = unnamed
     ? { ...rest, __sourceFileName: '' }
     : { ...rest };
+  // Called directly, the compiler parses every file, as Babel does, so a
+  // grammar error is reported even in a file without StyleX. Through the
+  // Babel plugin, Babel has parsed the file already.
+  if (handledByBabel == null && !('__preParseGate' in pluginOptions)) {
+    pluginOptions.__preParseGate = false;
+  }
   // Babel resolves `filename` against the working directory.
   const file =
     typeof givenFilename === 'string' ? path.resolve(givenFilename) : undefined;

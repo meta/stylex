@@ -127,6 +127,10 @@ fn child() {
     options
         .additional_options
         .insert("__frontEnd".into(), front_end.into());
+    // Parse every file: these test the parser's bounds.
+    options
+        .additional_options
+        .insert("__preParseGate".into(), false.into());
     let outcome = match transform_source(&source, &format!("input.{extension}"), &options) {
         Ok(_) => "ok".to_owned(),
         Err(error) => format!(
