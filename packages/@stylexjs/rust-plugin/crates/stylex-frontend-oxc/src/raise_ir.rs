@@ -285,7 +285,7 @@ impl<'a> Raise<'a> {
           },
           ir::ArrowFunctionBody::Expr(e) => o::ArrowFunctionBody::from(self.expr(e)?),
         };
-        E::ArrowFunctionExpression(o::ArrowFunctionExpression::boxed(
+        let arrow = o::ArrowFunctionExpression::boxed(
           self.span(a.span),
           a.is_async,
           None,
@@ -293,7 +293,9 @@ impl<'a> Raise<'a> {
           None,
           body,
           ast,
-        ))
+        );
+        arrow.scope_id.set(self.scope(a.ctxt));
+        E::ArrowFunctionExpression(arrow)
       },
       ir::Expr::Paren(p) => E::ParenthesizedExpression(o::ParenthesizedExpression::boxed(
         self.span(p.span),
@@ -545,7 +547,7 @@ impl<'a> Raise<'a> {
       Some(b) => Some(self.bx(self.body(&b.stmts, b.span)?)),
       None => None,
     };
-    Some(o::Function::new(
+    let function = o::Function::new(
       self.span(f.span),
       kind,
       id.map(|i| self.binding_ident(i)),
@@ -558,7 +560,15 @@ impl<'a> Raise<'a> {
       None,
       body,
       &self.ast,
-    ))
+    );
+    function.scope_id.set(self.scope(f.ctxt));
+    Some(function)
+  }
+
+  /// A scope's IR context as the node's scope cell (`None` when empty), so
+  /// comparisons that include scope contexts can still see them.
+  fn scope(&self, ctxt: swc_core::common::SyntaxContext) -> Option<oxc_syntax::scope::ScopeId> {
+    (ctxt.as_u32() != 0).then(|| oxc_syntax::scope::ScopeId::from_usize(ctxt.as_u32() as usize))
   }
 
   fn params<'p>(
@@ -830,11 +840,15 @@ impl<'a> Raise<'a> {
         },
         ast,
       )),
-      ir::Stmt::Block(b) => S::BlockStatement(o::BlockStatement::boxed(
-        self.span(b.span),
-        self.vec(self.all(&b.stmts, |r, s| r.stmt(s))?),
-        ast,
-      )),
+      ir::Stmt::Block(b) => {
+        let block = o::BlockStatement::boxed(
+          self.span(b.span),
+          self.vec(self.all(&b.stmts, |r, s| r.stmt(s))?),
+          ast,
+        );
+        block.scope_id.set(self.scope(b.ctxt));
+        S::BlockStatement(block)
+      },
       ir::Stmt::If(i) => S::IfStatement(o::IfStatement::boxed(
         self.span(i.span),
         self.expr(&i.test)?,
