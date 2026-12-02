@@ -13,3 +13,14 @@ pub fn expression_text(expr: &Expression<'_>) -> String {
   codegen.print_expression(expr);
   codegen.into_source_text()
 }
+
+/// Any expression node (a call, a member expression) as JavaScript text.
+pub fn expression_node_text<T: oxc_codegen::GenExpr>(node: &T) -> String {
+  let mut codegen = Codegen::new();
+  node.print_expr(
+    &mut codegen,
+    oxc_syntax::precedence::Precedence::Lowest,
+    oxc_codegen::Context::empty(),
+  );
+  codegen.into_source_text()
+}

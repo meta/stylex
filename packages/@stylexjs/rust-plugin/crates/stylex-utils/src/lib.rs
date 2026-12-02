@@ -5,9 +5,9 @@ pub mod hash;
 pub mod identifier;
 pub mod math;
 pub mod nesting;
+pub mod node_kind;
 pub mod number;
 pub mod string;
-pub mod swc;
 
 #[cfg(test)]
 #[path = "tests/support.rs"]

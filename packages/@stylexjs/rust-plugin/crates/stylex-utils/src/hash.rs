@@ -1,25 +1,25 @@
 use std::{
   collections::hash_map::DefaultHasher,
   hash::{Hash, Hasher},
-  mem::{Discriminant, discriminant},
-  sync::LazyLock,
+  mem::discriminant,
 };
 
 use xxhash_rust::xxh3::Xxh3Default;
 
-use swc_core::{
-  common::{DUMMY_SP, SyntaxContext},
-  ecma::{
-    ast::{
-      ArrayLit, ArrowExpr, ArrowFunctionBody, AwaitExpr, BigInt, BinExpr, Bool, CallExpr, Callee,
-      ComputedPropName, CondExpr, Expr, ExprOrSpread, Ident, IdentName, Import, Invalid, Lit,
-      MemberExpr, MemberProp, MetaPropExpr, NewExpr, Null, Number, ObjectLit, OptCall,
-      OptChainBase, OptChainExpr, ParenExpr, Pat, PrivateName, Prop, PropName, PropOrSpread, Regex,
-      SeqExpr, Str, Super, SuperProp, SuperPropExpr, TaggedTpl, ThisExpr, Tpl, TplElement,
-      UnaryExpr, UpdateExpr, YieldExpr,
-    },
-    utils::drop_span,
+use stylex_oxc_ast::{
+  ast::{
+    Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, ArrowFunctionExpression,
+    BigIntLiteral, BinaryExpression, BindingIdentifier, BindingPattern, CallExpression,
+    ChainElement, ChainExpression, ComputedMemberExpression, ConditionalExpression, Expression,
+    Function, IdentifierName, IdentifierReference, LogicalExpression, MemberExpression,
+    NewExpression, NumericLiteral, ObjectExpression, ObjectPropertyKind, PrivateFieldExpression,
+    PropertyKey, PropertyKind, RegExpLiteral, SequenceExpression, SimpleAssignmentTarget,
+    StaticMemberExpression, StringLiteral, TaggedTemplateExpression, TemplateElement,
+    TemplateLiteral, UnaryExpression, UpdateExpression, YieldExpression,
   },
+  ctxt::CtxtCarrier,
+  print::expression_text,
+  visit::{Visit, walk},
 };
 
 const MAX_UNSPANNED_HASH_COLLECTION_LEN: usize = 128;
@@ -165,64 +165,107 @@ pub fn stable_hash_wide<T: Hash>(t: &T) -> u128 {
 }
 
 /// Hashes an expression into a 128-bit structural key that ignores spans.
+///
+/// Two expressions get one key exactly when they are the same code with the
+/// same binding contexts, wherever they are written. The shapes the walk
+/// below covers are hashed in place; anything else (functions, classes, JSX,
+/// TypeScript, assignments) is hashed through [`hash_expression_fallback`].
 #[inline]
-pub fn stable_hash_unspanned(path: &Expr) -> u128 {
+pub fn stable_hash_unspanned(path: &Expression<'_>) -> u128 {
   let mut hasher = WideHasher::new();
 
   if hash_expr_unspanned(path, &mut hasher) {
     hasher.finish_wide()
   } else {
-    stable_hash_wide(&drop_span(path.clone()))
+    fallback_key(path)
   }
 }
 
-/// Same as `stable_hash_unspanned(&Expr::Call(call.clone()))`, without the clone.
+/// Same as `stable_hash_unspanned` of the call as an expression, without building one.
 #[inline]
-pub fn stable_hash_unspanned_call(call: &CallExpr) -> u128 {
+pub fn stable_hash_unspanned_call(call: &CallExpression<'_>) -> u128 {
   let mut hasher = WideHasher::new();
 
-  // The discriminant ignores contents, so an allocation-free placeholder call suffices.
-  let call_variant = Expr::Call(CallExpr {
-    span: DUMMY_SP,
-    ctxt: SyntaxContext::empty(),
-    callee: Callee::Super(Super { span: DUMMY_SP }),
-    args: Vec::new(),
-    type_args: None,
-  });
-  discriminant(&call_variant).hash(&mut hasher);
+  CALL_TAG.hash(&mut hasher);
 
   if hash_call_expr_unspanned(call, &mut hasher) {
     hasher.finish_wide()
   } else {
-    stable_hash_wide(&drop_span(Expr::Call(call.clone())))
+    call_fallback_key(call)
   }
 }
 
-/// Same as `stable_hash_unspanned(&Expr::Member(member.clone()))`, without the clone.
+/// Same as `stable_hash_unspanned` of the member expression as an expression, without building one.
 #[inline]
-pub fn stable_hash_unspanned_member(member: &MemberExpr) -> u128 {
-  // Computed once, because a placeholder `MemberExpr` would allocate its boxed `obj`.
-  static MEMBER_DISCRIMINANT: LazyLock<Discriminant<Expr>> = LazyLock::new(|| {
-    discriminant(&Expr::Member(MemberExpr {
-      span: DUMMY_SP,
-      obj: Box::new(Expr::Invalid(Invalid { span: DUMMY_SP })),
-      prop: MemberProp::PrivateName(PrivateName {
-        span: DUMMY_SP,
-        name: "".into(),
-      }),
-    }))
-  });
-
+pub fn stable_hash_unspanned_member(member: &MemberExpression<'_>) -> u128 {
   let mut hasher = WideHasher::new();
-
-  MEMBER_DISCRIMINANT.hash(&mut hasher);
 
   if hash_member_expr_unspanned(member, &mut hasher) {
     hasher.finish_wide()
   } else {
-    stable_hash_wide(&drop_span(Expr::Member(member.clone())))
+    fallback_key(member.as_expression())
   }
 }
+
+/// The key of an expression the in-place walk does not cover: its printed
+/// text, then the context of every identifier and function scope in it, in
+/// source order. Replaces SWC's `stable_hash_wide(&drop_span(expr))`, which
+/// hashed the whole node through its derived `Hash`.
+fn fallback_key(expr: &Expression<'_>) -> u128 {
+  let mut hasher = WideHasher::new();
+  hash_expression_fallback(expr, &mut hasher);
+  hasher.finish_wide()
+}
+
+/// [`fallback_key`] for a call, written as the expression it is.
+fn call_fallback_key(call: &CallExpression<'_>) -> u128 {
+  let mut hasher = WideHasher::new();
+  FALLBACK_TAG.hash(&mut hasher);
+  stylex_oxc_ast::print::expression_node_text(call).hash(&mut hasher);
+  let mut contexts = ContextHasher { state: &mut hasher };
+  contexts.visit_call_expression(call);
+  hasher.finish_wide()
+}
+
+/// Hashes `expr` by its printed text and the contexts it carries; see [`fallback_key`].
+pub fn hash_expression_fallback<H: Hasher>(expr: &Expression<'_>, state: &mut H) {
+  FALLBACK_TAG.hash(state);
+  expression_text(expr).hash(state);
+  let mut contexts = ContextHasher { state };
+  contexts.visit_expression(expr);
+}
+
+/// Feeds every context of a subtree to a hasher, in source order.
+struct ContextHasher<'h, H: Hasher> {
+  state: &'h mut H,
+}
+
+impl<'a, H: Hasher> Visit<'a> for ContextHasher<'_, H> {
+  fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+    it.ctxt().hash(self.state);
+  }
+
+  fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+    it.ctxt().hash(self.state);
+  }
+
+  fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+    it.ctxt().hash(self.state);
+    walk::walk_arrow_function_expression(self, it);
+  }
+
+  fn visit_function(&mut self, it: &Function<'a>, flags: stylex_oxc_ast::syntax::scope::ScopeFlags) {
+    it.ctxt().hash(self.state);
+    walk::walk_function(self, it, flags);
+  }
+}
+
+/// Tags for the nodes whose hash must not depend on which enum holds them.
+const CALL_TAG: u8 = 0xC0;
+const STATIC_MEMBER_TAG: u8 = 0xC1;
+const COMPUTED_MEMBER_TAG: u8 = 0xC2;
+const PRIVATE_MEMBER_TAG: u8 = 0xC3;
+const FALLBACK_TAG: u8 = 0xCF;
 
 /// Creates a short base-62 hash of a string using murmur2.
 pub fn create_short_hash(value: &str) -> String {
@@ -230,418 +273,411 @@ pub fn create_short_hash(value: &str) -> String {
   to_base62(hash)
 }
 
-fn hash_expr_unspanned<H: Hasher>(expr: &Expr, state: &mut H) -> bool {
+fn hash_expr_unspanned<H: Hasher>(expr: &Expression<'_>, state: &mut H) -> bool {
+  match expr {
+    Expression::StaticMemberExpression(member) => return hash_static_member_unspanned(member, state),
+    Expression::ComputedMemberExpression(member) => {
+      return hash_computed_member_unspanned(member, state);
+    },
+    Expression::PrivateFieldExpression(member) => {
+      return hash_private_member_unspanned(member, state);
+    },
+    Expression::CallExpression(call) => {
+      CALL_TAG.hash(state);
+      return hash_call_expr_unspanned(call, state);
+    },
+    _ => {},
+  }
+
   discriminant(expr).hash(state);
 
   match expr {
-    Expr::This(this_expr) => hash_this_expr_unspanned(this_expr, state),
-    Expr::Array(array) => hash_array_lit_unspanned(array, state),
-    Expr::Object(object) => hash_object_lit_unspanned(object, state),
-    Expr::Unary(unary) => hash_unary_expr_unspanned(unary, state),
-    Expr::Update(update) => hash_update_expr_unspanned(update, state),
-    Expr::Bin(bin) => hash_bin_expr_unspanned(bin, state),
-    Expr::Member(member) => hash_member_expr_unspanned(member, state),
-    Expr::SuperProp(super_prop) => hash_super_prop_expr_unspanned(super_prop, state),
-    Expr::Cond(cond) => hash_cond_expr_unspanned(cond, state),
-    Expr::Call(call) => hash_call_expr_unspanned(call, state),
-    Expr::New(new_expr) => hash_new_expr_unspanned(new_expr, state),
-    Expr::Seq(seq) => hash_seq_expr_unspanned(seq, state),
-    Expr::Ident(ident) => hash_ident_unspanned(ident, state),
-    Expr::Lit(lit) => hash_lit_unspanned(lit, state),
-    Expr::Tpl(tpl) => hash_tpl_unspanned(tpl, state),
-    Expr::TaggedTpl(tagged_tpl) => hash_tagged_tpl_unspanned(tagged_tpl, state),
-    Expr::Arrow(arrow) => hash_arrow_expr_unspanned(arrow, state),
-    Expr::Yield(yield_expr) => hash_yield_expr_unspanned(yield_expr, state),
-    Expr::MetaProp(meta_prop) => hash_meta_prop_expr_unspanned(meta_prop, state),
-    Expr::Await(await_expr) => hash_await_expr_unspanned(await_expr, state),
-    Expr::Paren(paren) => hash_paren_expr_unspanned(paren, state),
-    Expr::OptChain(opt_chain) => hash_opt_chain_expr_unspanned(opt_chain, state),
-    Expr::Assign(_)
-    | Expr::Fn(_)
-    | Expr::Class(_)
-    | Expr::JSXMember(_)
-    | Expr::JSXNamespacedName(_)
-    | Expr::JSXEmpty(_)
-    | Expr::JSXElement(_)
-    | Expr::JSXFragment(_)
-    | Expr::TsTypeAssertion(_)
-    | Expr::TsConstAssertion(_)
-    | Expr::TsNonNull(_)
-    | Expr::TsAs(_)
-    | Expr::TsInstantiation(_)
-    | Expr::TsSatisfies(_)
-    | Expr::PrivateName(_)
-    | Expr::Invalid(_) => false,
+    Expression::ThisExpression(_) | Expression::Super(_) => true,
+    Expression::ArrayExpression(array) => hash_array_lit_unspanned(array, state),
+    Expression::ObjectExpression(object) => hash_object_lit_unspanned(object, state),
+    Expression::UnaryExpression(unary) => hash_unary_expr_unspanned(unary, state),
+    Expression::UpdateExpression(update) => hash_update_expr_unspanned(update, state),
+    Expression::BinaryExpression(bin) => hash_bin_expr_unspanned(bin, state),
+    Expression::LogicalExpression(logical) => hash_logical_expr_unspanned(logical, state),
+    Expression::ConditionalExpression(cond) => hash_cond_expr_unspanned(cond, state),
+    Expression::NewExpression(new_expr) => hash_new_expr_unspanned(new_expr, state),
+    Expression::SequenceExpression(seq) => hash_seq_expr_unspanned(seq, state),
+    Expression::Identifier(ident) => hash_ident_unspanned(ident, state),
+    Expression::StringLiteral(str_lit) => hash_str_unspanned(str_lit, state),
+    Expression::BooleanLiteral(bool_lit) => {
+      bool_lit.value.hash(state);
+      true
+    },
+    Expression::NullLiteral(_) => true,
+    Expression::NumericLiteral(number) => hash_number_unspanned(number, state),
+    Expression::BigIntLiteral(big_int) => hash_big_int_unspanned(big_int, state),
+    Expression::RegExpLiteral(regex) => hash_regex_unspanned(regex, state),
+    Expression::TemplateLiteral(tpl) => hash_tpl_unspanned(tpl, state),
+    Expression::TaggedTemplateExpression(tagged_tpl) => {
+      hash_tagged_tpl_unspanned(tagged_tpl, state)
+    },
+    Expression::ArrowFunctionExpression(arrow) => hash_arrow_expr_unspanned(arrow, state),
+    Expression::YieldExpression(yield_expr) => hash_yield_expr_unspanned(yield_expr, state),
+    Expression::ImportMeta(_) | Expression::NewTarget(_) => true,
+    Expression::AwaitExpression(await_expr) => hash_expr_unspanned(&await_expr.argument, state),
+    Expression::ParenthesizedExpression(paren) => hash_expr_unspanned(&paren.expression, state),
+    Expression::ChainExpression(chain) => hash_chain_expr_unspanned(chain, state),
+    Expression::StaticMemberExpression(_)
+    | Expression::ComputedMemberExpression(_)
+    | Expression::PrivateFieldExpression(_)
+    | Expression::CallExpression(_) => true,
+    Expression::AssignmentExpression(_)
+    | Expression::FunctionExpression(_)
+    | Expression::ClassExpression(_)
+    | Expression::ImportExpression(_)
+    | Expression::PrivateInExpression(_)
+    | Expression::JSXElement(_)
+    | Expression::JSXFragment(_)
+    | Expression::TSAsExpression(_)
+    | Expression::TSSatisfiesExpression(_)
+    | Expression::TSTypeAssertion(_)
+    | Expression::TSNonNullExpression(_)
+    | Expression::TSInstantiationExpression(_)
+    | Expression::V8IntrinsicExpression(_) => false,
   }
 }
 
-fn hash_this_expr_unspanned<H: Hasher>(_this_expr: &ThisExpr, _state: &mut H) -> bool {
-  true
-}
-
-fn hash_array_lit_unspanned<H: Hasher>(array: &ArrayLit, state: &mut H) -> bool {
-  if array.elems.len() > MAX_UNSPANNED_HASH_COLLECTION_LEN {
+fn hash_array_lit_unspanned<H: Hasher>(array: &ArrayExpression<'_>, state: &mut H) -> bool {
+  if array.elements.len() > MAX_UNSPANNED_HASH_COLLECTION_LEN {
     return false;
   }
 
-  hash_slice_option_with(&array.elems, state, hash_expr_or_spread_unspanned)
+  array.elements.len().hash(state);
+
+  array.elements.iter().all(|element| match element {
+    // A hole is SWC's `None` element.
+    ArrayExpressionElement::Elision(_) => {
+      false.hash(state);
+      true
+    },
+    ArrayExpressionElement::SpreadElement(spread) => {
+      true.hash(state);
+      true.hash(state);
+      hash_expr_unspanned(&spread.argument, state)
+    },
+    element => {
+      true.hash(state);
+      false.hash(state);
+      hash_expr_unspanned(element.to_expression(), state)
+    },
+  })
 }
 
-fn hash_object_lit_unspanned<H: Hasher>(object: &ObjectLit, state: &mut H) -> bool {
-  if object.props.len() > MAX_UNSPANNED_HASH_COLLECTION_LEN {
+fn hash_object_lit_unspanned<H: Hasher>(object: &ObjectExpression<'_>, state: &mut H) -> bool {
+  if object.properties.len() > MAX_UNSPANNED_HASH_COLLECTION_LEN {
     return false;
   }
 
-  hash_slice_with(&object.props, state, hash_prop_or_spread_unspanned)
+  object.properties.len().hash(state);
+
+  object
+    .properties
+    .iter()
+    .all(|prop| hash_prop_or_spread_unspanned(prop, state))
 }
 
-fn hash_unary_expr_unspanned<H: Hasher>(unary: &UnaryExpr, state: &mut H) -> bool {
-  unary.op.hash(state);
-  hash_expr_unspanned(&unary.arg, state)
+fn hash_unary_expr_unspanned<H: Hasher>(unary: &UnaryExpression<'_>, state: &mut H) -> bool {
+  unary.operator.hash(state);
+  hash_expr_unspanned(&unary.argument, state)
 }
 
-fn hash_update_expr_unspanned<H: Hasher>(update: &UpdateExpr, state: &mut H) -> bool {
-  update.op.hash(state);
+fn hash_update_expr_unspanned<H: Hasher>(update: &UpdateExpression<'_>, state: &mut H) -> bool {
+  update.operator.hash(state);
   update.prefix.hash(state);
-  hash_expr_unspanned(&update.arg, state)
+
+  match &update.argument {
+    SimpleAssignmentTarget::AssignmentTargetIdentifier(ident) => {
+      discriminant(&update.argument).hash(state);
+      hash_ident_unspanned(ident, state)
+    },
+    SimpleAssignmentTarget::StaticMemberExpression(member) => {
+      hash_static_member_unspanned(member, state)
+    },
+    SimpleAssignmentTarget::ComputedMemberExpression(member) => {
+      hash_computed_member_unspanned(member, state)
+    },
+    SimpleAssignmentTarget::PrivateFieldExpression(member) => {
+      hash_private_member_unspanned(member, state)
+    },
+    _ => false,
+  }
 }
 
-fn hash_bin_expr_unspanned<H: Hasher>(bin: &BinExpr, state: &mut H) -> bool {
-  bin.op.hash(state);
+fn hash_bin_expr_unspanned<H: Hasher>(bin: &BinaryExpression<'_>, state: &mut H) -> bool {
+  bin.operator.hash(state);
   hash_expr_unspanned(&bin.left, state) && hash_expr_unspanned(&bin.right, state)
 }
 
-fn hash_member_expr_unspanned<H: Hasher>(member: &MemberExpr, state: &mut H) -> bool {
-  hash_expr_unspanned(&member.obj, state) && hash_member_prop_unspanned(&member.prop, state)
+fn hash_logical_expr_unspanned<H: Hasher>(logical: &LogicalExpression<'_>, state: &mut H) -> bool {
+  (logical.operator as u8).hash(state);
+  hash_expr_unspanned(&logical.left, state) && hash_expr_unspanned(&logical.right, state)
 }
 
-fn hash_super_prop_expr_unspanned<H: Hasher>(super_prop: &SuperPropExpr, state: &mut H) -> bool {
-  hash_super_unspanned(&super_prop.obj, state) && hash_super_prop_unspanned(&super_prop.prop, state)
-}
-
-fn hash_cond_expr_unspanned<H: Hasher>(cond: &CondExpr, state: &mut H) -> bool {
-  hash_expr_unspanned(&cond.test, state)
-    && hash_expr_unspanned(&cond.cons, state)
-    && hash_expr_unspanned(&cond.alt, state)
-}
-
-fn hash_call_expr_unspanned<H: Hasher>(call: &CallExpr, state: &mut H) -> bool {
-  call.ctxt.hash(state);
-
-  hash_callee_unspanned(&call.callee, state)
-    && hash_slice_with(&call.args, state, hash_expr_or_spread_unspanned)
-    && hash_none(&call.type_args, state)
-}
-
-fn hash_new_expr_unspanned<H: Hasher>(new_expr: &NewExpr, state: &mut H) -> bool {
-  new_expr.ctxt.hash(state);
-
-  hash_expr_unspanned(&new_expr.callee, state)
-    && hash_option_slice_with(&new_expr.args, state, hash_expr_or_spread_unspanned)
-    && hash_none(&new_expr.type_args, state)
-}
-
-fn hash_seq_expr_unspanned<H: Hasher>(seq: &SeqExpr, state: &mut H) -> bool {
-  hash_slice_with(&seq.exprs, state, |expr, state| {
-    hash_expr_unspanned(expr, state)
-  })
-}
-
-fn hash_lit_unspanned<H: Hasher>(lit: &Lit, state: &mut H) -> bool {
-  discriminant(lit).hash(state);
-
-  match lit {
-    Lit::Str(str_lit) => hash_str_unspanned(str_lit, state),
-    Lit::Bool(bool_lit) => hash_bool_unspanned(bool_lit, state),
-    Lit::Null(null_lit) => hash_null_unspanned(null_lit, state),
-    Lit::Num(number) => hash_number_unspanned(number, state),
-    Lit::BigInt(big_int) => hash_big_int_unspanned(big_int, state),
-    Lit::Regex(regex) => hash_regex_unspanned(regex, state),
-    Lit::JSXText(_) => false,
+fn hash_member_expr_unspanned<H: Hasher>(member: &MemberExpression<'_>, state: &mut H) -> bool {
+  match member {
+    MemberExpression::StaticMemberExpression(member) => hash_static_member_unspanned(member, state),
+    MemberExpression::ComputedMemberExpression(member) => {
+      hash_computed_member_unspanned(member, state)
+    },
+    MemberExpression::PrivateFieldExpression(member) => {
+      hash_private_member_unspanned(member, state)
+    },
   }
 }
 
-fn hash_tpl_unspanned<H: Hasher>(tpl: &Tpl, state: &mut H) -> bool {
-  hash_slice_with(&tpl.exprs, state, |expr, state| {
-    hash_expr_unspanned(expr, state)
-  }) && hash_slice_with(&tpl.quasis, state, hash_tpl_element_unspanned)
+fn hash_static_member_unspanned<H: Hasher>(
+  member: &StaticMemberExpression<'_>,
+  state: &mut H,
+) -> bool {
+  STATIC_MEMBER_TAG.hash(state);
+  member.optional.hash(state);
+  hash_expr_unspanned(&member.object, state) && hash_ident_name_unspanned(&member.property, state)
 }
 
-fn hash_tagged_tpl_unspanned<H: Hasher>(tagged_tpl: &TaggedTpl, state: &mut H) -> bool {
-  tagged_tpl.ctxt.hash(state);
+fn hash_computed_member_unspanned<H: Hasher>(
+  member: &ComputedMemberExpression<'_>,
+  state: &mut H,
+) -> bool {
+  COMPUTED_MEMBER_TAG.hash(state);
+  member.optional.hash(state);
+  hash_expr_unspanned(&member.object, state) && hash_expr_unspanned(&member.expression, state)
+}
 
+fn hash_private_member_unspanned<H: Hasher>(
+  member: &PrivateFieldExpression<'_>,
+  state: &mut H,
+) -> bool {
+  PRIVATE_MEMBER_TAG.hash(state);
+  member.optional.hash(state);
+  member.field.name.as_str().hash(state);
+  hash_expr_unspanned(&member.object, state)
+}
+
+fn hash_cond_expr_unspanned<H: Hasher>(cond: &ConditionalExpression<'_>, state: &mut H) -> bool {
+  hash_expr_unspanned(&cond.test, state)
+    && hash_expr_unspanned(&cond.consequent, state)
+    && hash_expr_unspanned(&cond.alternate, state)
+}
+
+fn hash_call_expr_unspanned<H: Hasher>(call: &CallExpression<'_>, state: &mut H) -> bool {
+  call.optional.hash(state);
+
+  hash_expr_unspanned(&call.callee, state)
+    && hash_arguments_unspanned(&call.arguments, state)
+    && hash_none(&call.type_arguments, state)
+}
+
+fn hash_new_expr_unspanned<H: Hasher>(new_expr: &NewExpression<'_>, state: &mut H) -> bool {
+  hash_expr_unspanned(&new_expr.callee, state)
+    && hash_arguments_unspanned(&new_expr.arguments, state)
+    && hash_none(&new_expr.type_arguments, state)
+}
+
+fn hash_arguments_unspanned<H: Hasher>(arguments: &[Argument<'_>], state: &mut H) -> bool {
+  arguments.len().hash(state);
+
+  arguments.iter().all(|argument| match argument {
+    Argument::SpreadElement(spread) => {
+      true.hash(state);
+      hash_expr_unspanned(&spread.argument, state)
+    },
+    argument => {
+      false.hash(state);
+      hash_expr_unspanned(argument.to_expression(), state)
+    },
+  })
+}
+
+fn hash_seq_expr_unspanned<H: Hasher>(seq: &SequenceExpression<'_>, state: &mut H) -> bool {
+  seq.expressions.len().hash(state);
+
+  seq
+    .expressions
+    .iter()
+    .all(|expr| hash_expr_unspanned(expr, state))
+}
+
+fn hash_tpl_unspanned<H: Hasher>(tpl: &TemplateLiteral<'_>, state: &mut H) -> bool {
+  tpl.expressions.len().hash(state);
+
+  tpl
+    .expressions
+    .iter()
+    .all(|expr| hash_expr_unspanned(expr, state))
+    && {
+      tpl.quasis.len().hash(state);
+      tpl
+        .quasis
+        .iter()
+        .all(|quasi| hash_tpl_element_unspanned(quasi, state))
+    }
+}
+
+fn hash_tagged_tpl_unspanned<H: Hasher>(
+  tagged_tpl: &TaggedTemplateExpression<'_>,
+  state: &mut H,
+) -> bool {
   hash_expr_unspanned(&tagged_tpl.tag, state)
-    && hash_none(&tagged_tpl.type_params, state)
-    && hash_tpl_unspanned(&tagged_tpl.tpl, state)
+    && hash_none(&tagged_tpl.type_arguments, state)
+    && hash_tpl_unspanned(&tagged_tpl.quasi, state)
 }
 
-fn hash_arrow_expr_unspanned<H: Hasher>(arrow: &ArrowExpr, state: &mut H) -> bool {
-  arrow.ctxt.hash(state);
-  arrow.is_async.hash(state);
-  arrow.is_generator.hash(state);
+fn hash_arrow_expr_unspanned<H: Hasher>(
+  arrow: &ArrowFunctionExpression<'_>,
+  state: &mut H,
+) -> bool {
+  arrow.ctxt().hash(state);
+  arrow.r#async.hash(state);
 
-  hash_slice_with(&arrow.params, state, hash_pat_unspanned)
-    && hash_arrow_function_body_unspanned(&arrow.body, state)
-    && hash_none(&arrow.type_params, state)
+  let params = &arrow.params;
+
+  if params.rest.is_some() {
+    return false;
+  }
+
+  params.items.len().hash(state);
+
+  params.items.iter().all(|param| {
+    // SWC's `Pat::Ident` with no annotation; any other pattern is left to the fallback.
+    let BindingPattern::BindingIdentifier(ident) = &param.pattern else {
+      return false;
+    };
+    ident.name.as_str().hash(state);
+    ident.ctxt().hash(state);
+    param.optional.hash(state);
+    param.decorators.is_empty()
+      && param.initializer.is_none()
+      && hash_none(&param.type_annotation, state)
+  }) && match &arrow.body {
+    ArrowFunctionBody::FunctionBody(_) => false,
+    body => hash_expr_unspanned(body.to_expression(), state),
+  } && hash_none(&arrow.type_parameters, state)
     && hash_none(&arrow.return_type, state)
 }
 
-fn hash_yield_expr_unspanned<H: Hasher>(yield_expr: &YieldExpr, state: &mut H) -> bool {
+fn hash_yield_expr_unspanned<H: Hasher>(yield_expr: &YieldExpression<'_>, state: &mut H) -> bool {
   yield_expr.delegate.hash(state);
-  hash_option_with(&yield_expr.arg, state, |expr, state| {
-    hash_expr_unspanned(expr, state)
-  })
+  yield_expr.argument.is_some().hash(state);
+
+  match &yield_expr.argument {
+    Some(argument) => hash_expr_unspanned(argument, state),
+    None => true,
+  }
 }
 
-fn hash_meta_prop_expr_unspanned<H: Hasher>(meta_prop: &MetaPropExpr, state: &mut H) -> bool {
-  meta_prop.kind.hash(state);
+fn hash_chain_expr_unspanned<H: Hasher>(chain: &ChainExpression<'_>, state: &mut H) -> bool {
+  match &chain.expression {
+    ChainElement::CallExpression(call) => {
+      CALL_TAG.hash(state);
+      hash_call_expr_unspanned(call, state)
+    },
+    ChainElement::TSNonNullExpression(_) => false,
+    element => hash_member_expr_unspanned(element.to_member_expression(), state),
+  }
+}
+
+fn hash_ident_unspanned<H: Hasher>(ident: &IdentifierReference<'_>, state: &mut H) -> bool {
+  ident.ctxt().hash(state);
+  ident.name.as_str().hash(state);
   true
 }
 
-fn hash_await_expr_unspanned<H: Hasher>(await_expr: &AwaitExpr, state: &mut H) -> bool {
-  hash_expr_unspanned(&await_expr.arg, state)
-}
-
-fn hash_paren_expr_unspanned<H: Hasher>(paren: &ParenExpr, state: &mut H) -> bool {
-  hash_expr_unspanned(&paren.expr, state)
-}
-
-fn hash_opt_chain_expr_unspanned<H: Hasher>(opt_chain: &OptChainExpr, state: &mut H) -> bool {
-  opt_chain.optional.hash(state);
-  hash_opt_chain_base_unspanned(&opt_chain.base, state)
-}
-
-fn hash_ident_unspanned<H: Hasher>(ident: &Ident, state: &mut H) -> bool {
-  ident.ctxt.hash(state);
-  ident.sym.hash(state);
-  ident.optional.hash(state);
+fn hash_ident_name_unspanned<H: Hasher>(ident: &IdentifierName<'_>, state: &mut H) -> bool {
+  ident.name.as_str().hash(state);
   true
 }
 
-fn hash_ident_name_unspanned<H: Hasher>(ident: &IdentName, state: &mut H) -> bool {
-  ident.sym.hash(state);
+fn hash_str_unspanned<H: Hasher>(str_lit: &StringLiteral<'_>, state: &mut H) -> bool {
+  str_lit.value.as_bytes().hash(state);
+  str_lit.raw.map(|raw| raw.as_str()).hash(state);
   true
 }
 
-fn hash_private_name_unspanned<H: Hasher>(private_name: &PrivateName, state: &mut H) -> bool {
-  private_name.name.hash(state);
-  true
-}
-
-fn hash_str_unspanned<H: Hasher>(str_lit: &Str, state: &mut H) -> bool {
-  str_lit.value.hash(state);
-  str_lit.raw.hash(state);
-  true
-}
-
-fn hash_bool_unspanned<H: Hasher>(bool_lit: &Bool, state: &mut H) -> bool {
-  bool_lit.value.hash(state);
-  true
-}
-
-fn hash_null_unspanned<H: Hasher>(_null_lit: &Null, _state: &mut H) -> bool {
-  true
-}
-
-fn hash_number_unspanned<H: Hasher>(number: &Number, state: &mut H) -> bool {
+fn hash_number_unspanned<H: Hasher>(number: &NumericLiteral<'_>, state: &mut H) -> bool {
   number.value.to_bits().hash(state);
-  number.raw.hash(state);
+  number.raw.map(|raw| raw.as_str()).hash(state);
   true
 }
 
-fn hash_big_int_unspanned<H: Hasher>(big_int: &BigInt, state: &mut H) -> bool {
-  big_int.value.hash(state);
-  big_int.raw.hash(state);
+fn hash_big_int_unspanned<H: Hasher>(big_int: &BigIntLiteral<'_>, state: &mut H) -> bool {
+  big_int.value.as_str().hash(state);
+  big_int.raw.map(|raw| raw.as_str()).hash(state);
   true
 }
 
-fn hash_regex_unspanned<H: Hasher>(regex: &Regex, state: &mut H) -> bool {
-  regex.exp.hash(state);
-  regex.flags.hash(state);
+fn hash_regex_unspanned<H: Hasher>(regex: &RegExpLiteral<'_>, state: &mut H) -> bool {
+  regex.regex.pattern.text.as_str().hash(state);
+  regex.regex.flags.bits().hash(state);
   true
 }
 
-fn hash_tpl_element_unspanned<H: Hasher>(tpl_element: &TplElement, state: &mut H) -> bool {
-  tpl_element.tail.hash(state);
-  tpl_element.cooked.hash(state);
-  tpl_element.raw.hash(state);
+fn hash_tpl_element_unspanned<H: Hasher>(element: &TemplateElement<'_>, state: &mut H) -> bool {
+  element.tail.hash(state);
+  element
+    .value
+    .cooked
+    .map(|cooked| cooked.as_bytes())
+    .hash(state);
+  element.value.raw.as_str().hash(state);
   true
 }
 
-fn hash_expr_or_spread_unspanned<H: Hasher>(expr_or_spread: &ExprOrSpread, state: &mut H) -> bool {
-  expr_or_spread.spread.is_some().hash(state);
-  hash_expr_unspanned(&expr_or_spread.expr, state)
-}
-
-fn hash_prop_or_spread_unspanned<H: Hasher>(prop_or_spread: &PropOrSpread, state: &mut H) -> bool {
+fn hash_prop_or_spread_unspanned<H: Hasher>(
+  prop_or_spread: &ObjectPropertyKind<'_>,
+  state: &mut H,
+) -> bool {
   discriminant(prop_or_spread).hash(state);
 
   match prop_or_spread {
-    PropOrSpread::Spread(spread) => hash_expr_unspanned(&spread.expr, state),
-    PropOrSpread::Prop(prop) => hash_prop_unspanned(prop, state),
-  }
-}
+    ObjectPropertyKind::SpreadProperty(spread) => hash_expr_unspanned(&spread.argument, state),
+    ObjectPropertyKind::ObjectProperty(prop) => {
+      // Getters, setters and methods are SWC's `Prop::Getter`/`Setter`/`Method`.
+      if prop.kind != PropertyKind::Init || prop.method {
+        return false;
+      }
 
-fn hash_prop_unspanned<H: Hasher>(prop: &Prop, state: &mut H) -> bool {
-  discriminant(prop).hash(state);
+      prop.shorthand.hash(state);
 
-  match prop {
-    Prop::Shorthand(ident) => hash_ident_unspanned(ident, state),
-    Prop::KeyValue(key_value) => {
-      hash_prop_name_unspanned(&key_value.key, state)
-        && hash_expr_unspanned(&key_value.value, state)
+      if prop.shorthand {
+        return match &prop.value {
+          Expression::Identifier(ident) => hash_ident_unspanned(ident, state),
+          _ => false,
+        };
+      }
+
+      hash_prop_name_unspanned(&prop.key, prop.computed, state)
+        && hash_expr_unspanned(&prop.value, state)
     },
-    Prop::Assign(assign) => {
-      hash_ident_unspanned(&assign.key, state) && hash_expr_unspanned(&assign.value, state)
-    },
-    Prop::Getter(_) | Prop::Setter(_) | Prop::Method(_) => false,
   }
 }
 
-fn hash_prop_name_unspanned<H: Hasher>(prop_name: &PropName, state: &mut H) -> bool {
-  discriminant(prop_name).hash(state);
-
-  match prop_name {
-    PropName::Ident(ident) => hash_ident_name_unspanned(ident, state),
-    PropName::Str(str_lit) => hash_str_unspanned(str_lit, state),
-    PropName::Num(number) => hash_number_unspanned(number, state),
-    PropName::Computed(computed) => hash_computed_prop_name_unspanned(computed, state),
-    PropName::BigInt(big_int) => hash_big_int_unspanned(big_int, state),
-  }
-}
-
-fn hash_member_prop_unspanned<H: Hasher>(member_prop: &MemberProp, state: &mut H) -> bool {
-  discriminant(member_prop).hash(state);
-
-  match member_prop {
-    MemberProp::Ident(ident) => hash_ident_name_unspanned(ident, state),
-    MemberProp::PrivateName(private_name) => hash_private_name_unspanned(private_name, state),
-    MemberProp::Computed(computed) => hash_computed_prop_name_unspanned(computed, state),
-  }
-}
-
-fn hash_computed_prop_name_unspanned<H: Hasher>(
-  computed: &ComputedPropName,
+fn hash_prop_name_unspanned<H: Hasher>(
+  key: &PropertyKey<'_>,
+  computed: bool,
   state: &mut H,
 ) -> bool {
-  hash_expr_unspanned(&computed.expr, state)
-}
+  computed.hash(state);
 
-fn hash_super_prop_unspanned<H: Hasher>(super_prop: &SuperProp, state: &mut H) -> bool {
-  discriminant(super_prop).hash(state);
-
-  match super_prop {
-    SuperProp::Ident(ident) => hash_ident_name_unspanned(ident, state),
-    SuperProp::Computed(computed) => hash_computed_prop_name_unspanned(computed, state),
+  if computed {
+    return match key.as_expression() {
+      Some(expr) => hash_expr_unspanned(expr, state),
+      None => false,
+    };
   }
-}
 
-fn hash_callee_unspanned<H: Hasher>(callee: &Callee, state: &mut H) -> bool {
-  discriminant(callee).hash(state);
+  discriminant(key).hash(state);
 
-  match callee {
-    Callee::Super(super_expr) => hash_super_unspanned(super_expr, state),
-    Callee::Import(import) => hash_import_unspanned(import, state),
-    Callee::Expr(expr) => hash_expr_unspanned(expr, state),
-  }
-}
-
-fn hash_super_unspanned<H: Hasher>(_super_expr: &Super, _state: &mut H) -> bool {
-  true
-}
-
-fn hash_import_unspanned<H: Hasher>(import: &Import, state: &mut H) -> bool {
-  import.phase.hash(state);
-  true
-}
-
-fn hash_arrow_function_body_unspanned<H: Hasher>(
-  arrow_function_body: &ArrowFunctionBody,
-  state: &mut H,
-) -> bool {
-  discriminant(arrow_function_body).hash(state);
-
-  match arrow_function_body {
-    ArrowFunctionBody::Expr(expr) => hash_expr_unspanned(expr, state),
-    ArrowFunctionBody::FunctionBody(_) => false,
-  }
-}
-
-fn hash_pat_unspanned<H: Hasher>(pat: &Pat, state: &mut H) -> bool {
-  discriminant(pat).hash(state);
-
-  match pat {
-    Pat::Ident(ident) => {
-      hash_ident_unspanned(&ident.id, state) && hash_none(&ident.type_ann, state)
-    },
-    Pat::Expr(expr) => hash_expr_unspanned(expr, state),
-    Pat::Array(_) | Pat::Rest(_) | Pat::Object(_) | Pat::Assign(_) | Pat::Invalid(_) => false,
-  }
-}
-
-fn hash_opt_chain_base_unspanned<H: Hasher>(base: &OptChainBase, state: &mut H) -> bool {
-  discriminant(base).hash(state);
-
-  match base {
-    OptChainBase::Member(member) => hash_member_expr_unspanned(member, state),
-    OptChainBase::Call(call) => hash_opt_call_unspanned(call, state),
-  }
-}
-
-fn hash_opt_call_unspanned<H: Hasher>(call: &OptCall, state: &mut H) -> bool {
-  call.ctxt.hash(state);
-
-  hash_expr_unspanned(&call.callee, state)
-    && hash_slice_with(&call.args, state, hash_expr_or_spread_unspanned)
-    && hash_none(&call.type_args, state)
-}
-
-fn hash_slice_with<T, H: Hasher, F>(values: &[T], state: &mut H, mut hash_value: F) -> bool
-where
-  F: FnMut(&T, &mut H) -> bool,
-{
-  values.len().hash(state);
-
-  values.iter().all(|value| hash_value(value, state))
-}
-
-fn hash_slice_option_with<T, H: Hasher, F>(
-  values: &[Option<T>],
-  state: &mut H,
-  mut hash_value: F,
-) -> bool
-where
-  F: FnMut(&T, &mut H) -> bool,
-{
-  values.len().hash(state);
-
-  values
-    .iter()
-    .all(|value| hash_option_with(value, state, &mut hash_value))
-}
-
-fn hash_option_slice_with<T, H: Hasher, F>(
-  values: &Option<Vec<T>>,
-  state: &mut H,
-  mut hash_value: F,
-) -> bool
-where
-  F: FnMut(&T, &mut H) -> bool,
-{
-  hash_option_with(values, state, |values, state| {
-    hash_slice_with(values, state, &mut hash_value)
-  })
-}
-
-fn hash_option_with<T, H: Hasher, F>(value: &Option<T>, state: &mut H, mut hash_value: F) -> bool
-where
-  F: FnMut(&T, &mut H) -> bool,
-{
-  value.is_some().hash(state);
-
-  match value {
-    Some(value) => hash_value(value, state),
-    None => true,
+  match key {
+    PropertyKey::StaticIdentifier(ident) => hash_ident_name_unspanned(ident, state),
+    PropertyKey::StringLiteral(str_lit) => hash_str_unspanned(str_lit, state),
+    PropertyKey::NumericLiteral(number) => hash_number_unspanned(number, state),
+    PropertyKey::BigIntLiteral(big_int) => hash_big_int_unspanned(big_int, state),
+    _ => false,
   }
 }
 

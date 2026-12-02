@@ -1,21 +1,20 @@
-//! Parsing and printing the core needs from the front end.
+//! Printing the core needs from the front end.
 //!
-//! The core consumes the IR (`swc_ecma_ast`) and never needs a parser or a
-//! printer for its own work. Two diagnostics do: a code frame reparses the
-//! module's text to find an expression's position, and an evaluated value is
-//! serialized by printing it. A front end installs [`FrontEndHooks`] for
-//! those. Crates built with SWC (their `swc` feature) fall back to SWC's
-//! parser and codegen when nothing is installed; an oxc-only build installs
-//! the oxc front end's hooks before it transforms.
+//! The core reads oxc's AST and parses with oxc itself where a diagnostic
+//! needs to (a code frame reparses the module's text). Printing is different:
+//! an evaluated value is serialized by printing it, and the text must match
+//! what the compiler emits, which the front end's printer (SWC's layout)
+//! decides. A front end installs [`FrontEndHooks`] for that. Without hooks the
+//! core prints with `oxc_codegen`, which is right in content but not in layout.
 
 use std::sync::OnceLock;
 
-use swc_core::{
-  common::{SourceFile, sync::Lrc},
-  ecma::ast::Module,
+use stylex_oxc_ast::{
+  ast::{Expression, Program},
+  codegen::{Codegen, CodegenOptions},
 };
 
-/// How a module is printed.
+/// How a node is printed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrintStyle {
   /// The printer's defaults (a module synthesized to quote one expression).
@@ -27,16 +26,15 @@ pub enum PrintStyle {
   Minified,
 }
 
-/// The front end's parser and printer, as the core uses them.
+/// The front end's printer, as the core uses it.
 #[derive(Clone, Copy, Debug)]
 pub struct FrontEndHooks {
-  /// Parses `file`, already registered in the code frames' source map, as a
-  /// module with the TypeScript grammar `filename` implies (JSX unless the
-  /// extension is TypeScript-only). Spans are positions in `file`;
-  /// identifiers carry no contexts.
-  pub parse_module: fn(file: &Lrc<SourceFile>, filename: &str) -> Result<Module, String>,
-  /// Prints `module`; spans may belong to any source map and are ignored.
-  pub print_module: fn(module: &Module, style: PrintStyle) -> Result<String, String>,
+  /// Prints `program`; spans may belong to any source and are ignored.
+  pub print_program: for<'a> fn(program: &Program<'a>, style: PrintStyle) -> Result<String, String>,
+  /// Prints `expr` as the only statement of a module would print, without
+  /// the statement's semicolon.
+  pub print_expression:
+    for<'a> fn(expr: &Expression<'a>, style: PrintStyle) -> Result<String, String>,
 }
 
 static HOOKS: OnceLock<FrontEndHooks> = OnceLock::new();
@@ -50,4 +48,36 @@ pub fn install(hooks: FrontEndHooks) -> bool {
 /// The installed hooks, if any.
 pub fn hooks() -> Option<&'static FrontEndHooks> {
   HOOKS.get()
+}
+
+fn codegen_options(style: PrintStyle) -> CodegenOptions {
+  match style {
+    PrintStyle::Minified => CodegenOptions::minify(),
+    PrintStyle::Default | PrintStyle::Readable => CodegenOptions::default(),
+  }
+}
+
+/// Prints `program` with the installed printer, or with `oxc_codegen`.
+pub fn print_program(program: &Program<'_>, style: PrintStyle) -> Result<String, String> {
+  match hooks() {
+    Some(hooks) => (hooks.print_program)(program, style),
+    None => Ok(
+      Codegen::new()
+        .with_options(codegen_options(style))
+        .build(program)
+        .code,
+    ),
+  }
+}
+
+/// Prints `expr` with the installed printer, or with `oxc_codegen`.
+pub fn print_expression(expr: &Expression<'_>, style: PrintStyle) -> Result<String, String> {
+  match hooks() {
+    Some(hooks) => (hooks.print_expression)(expr, style),
+    None => {
+      let mut codegen = Codegen::new().with_options(codegen_options(style));
+      codegen.print_expression(expr);
+      Ok(codegen.into_source_text())
+    },
+  }
 }

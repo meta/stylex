@@ -1,5 +1,5 @@
 [package]
-description = "Common SWC utilities for the StyleX compiler plugin"
+description = "Common utilities for the StyleX compiler"
 edition.workspace = true
 license.workspace = true
 name = "stylex_utils"
@@ -13,8 +13,8 @@ crate-type = ["rlib"]
 doctest = false
 
 [features]
-# `swc::syntax_for_file` (SWC's parser `Syntax`).
-swc = ["dep:swc_ecma_parser"]
+# No-op. Kept so crates not yet ported (the transform, the root) still resolve.
+swc = []
 
 [dependencies]
 indexmap.workspace = true
@@ -22,12 +22,11 @@ murmur2.workspace = true
 radix_fmt.workspace = true
 rustc-hash.workspace = true
 serde_json.workspace = true
-swc_core = { workspace = true, features = ["common", "ecma_ast", "ecma_utils"] }
-swc_ecma_parser = { workspace = true, optional = true }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
 xxhash-rust.workspace = true
 
 [dev-dependencies]
-stylex_utils = { path = ".", features = ["swc"] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
 stacker.workspace = true
 
 [lints]

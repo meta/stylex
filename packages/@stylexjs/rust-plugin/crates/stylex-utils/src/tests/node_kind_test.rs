@@ -5,23 +5,27 @@ fn on_a_stack_for<R>(levels: usize, work: impl FnOnce() -> R) -> R {
 }
 
 mod node_kind {
-  use crate::swc::get_expr_node_kind;
-  use crate::test_support::{es_jsx, parse_expr};
-  use swc_core::{
-    common::DUMMY_SP,
-    ecma::ast::{
-      Expr, Ident, IdentName, Invalid, JSXEmptyExpr, JSXMemberExpr, JSXNamespacedName, JSXObject,
-      JSXText, Lit, PrivateName, Super, SuperProp, SuperPropExpr, YieldExpr,
-    },
+  use crate::node_kind::get_expr_node_kind;
+  use stylex_oxc_ast::{
+    ast::{Expression, Statement},
+    span::SourceType,
+    testing::{parse_expr_under, parse_program},
   };
-  use swc_ecma_parser::{Syntax, TsSyntax};
 
-  fn ts() -> Syntax {
-    Syntax::Typescript(TsSyntax::default())
+  fn es_jsx() -> SourceType {
+    stylex_oxc_ast::testing::es_jsx()
+  }
+
+  fn ts() -> SourceType {
+    stylex_oxc_ast::testing::ts()
+  }
+
+  fn parse_expr(source: &str, source_type: SourceType) -> Expression<'static> {
+    parse_expr_under(source, source_type)
   }
 
   #[track_caller]
-  fn assert_kind(source: &str, syntax: Syntax, expected: &str) {
+  fn assert_kind(source: &str, syntax: SourceType, expected: &str) {
     assert_eq!(
       get_expr_node_kind(&parse_expr(source, syntax)),
       expected,
@@ -96,6 +100,7 @@ mod node_kind {
 
   #[test]
   fn names_an_optional_chain_by_its_base() {
+    assert_kind("a?.b!", ts(), "TSNonNullExpression");
     assert_kind("a?.b.c", es_jsx(), "OptionalMemberExpression");
     assert_kind("a?.b.c()", es_jsx(), "OptionalCallExpression");
     assert_kind("a?.b().c", es_jsx(), "OptionalMemberExpression");
@@ -126,58 +131,45 @@ mod node_kind {
     }
   }
 
-  #[test]
-  fn names_the_kinds_that_only_appear_nested() {
-    let super_prop = Expr::SuperProp(SuperPropExpr {
-      span: DUMMY_SP,
-      obj: Super { span: DUMMY_SP },
-      prop: SuperProp::Ident(IdentName::new("x".into(), DUMMY_SP)),
-    });
-    assert_eq!(get_expr_node_kind(&super_prop), "MemberExpression");
-
-    let yield_expr = Expr::Yield(YieldExpr {
-      span: DUMMY_SP,
-      arg: None,
-      delegate: false,
-    });
-    assert_eq!(get_expr_node_kind(&yield_expr), "YieldExpression");
-
-    let private_name = Expr::PrivateName(PrivateName {
-      span: DUMMY_SP,
-      name: "x".into(),
-    });
-    assert_eq!(get_expr_node_kind(&private_name), "PrivateName");
-
-    let jsx_text = Expr::Lit(Lit::JSXText(JSXText {
-      span: DUMMY_SP,
-      value: "text".into(),
-      raw: "text".into(),
-    }));
-    assert_eq!(get_expr_node_kind(&jsx_text), "JSXText");
-
-    let jsx_member = Expr::JSXMember(JSXMemberExpr {
-      span: DUMMY_SP,
-      obj: JSXObject::Ident(Ident::new_no_ctxt("a".into(), DUMMY_SP)),
-      prop: IdentName::new("b".into(), DUMMY_SP),
-    });
-    assert_eq!(get_expr_node_kind(&jsx_member), "JSXMemberExpression");
-
-    let jsx_namespaced = Expr::JSXNamespacedName(JSXNamespacedName {
-      span: DUMMY_SP,
-      ns: IdentName::new("a".into(), DUMMY_SP),
-      name: IdentName::new("b".into(), DUMMY_SP),
-    });
-    assert_eq!(get_expr_node_kind(&jsx_namespaced), "JSXNamespacedName");
-
-    let jsx_empty = Expr::JSXEmpty(JSXEmptyExpr { span: DUMMY_SP });
-    assert_eq!(get_expr_node_kind(&jsx_empty), "JSXEmptyExpression");
+  /// The expression a fixture's last statement returns.
+  fn returned(source: &str) -> &'static Expression<'static> {
+    let program = Box::leak(Box::new(parse_program(source, es_jsx())));
+    let mut statements: &[Statement<'static>] = &program.body;
+    loop {
+      match statements.last() {
+        Some(Statement::FunctionDeclaration(function)) => {
+          statements = &function.body.as_ref().unwrap().statements;
+        },
+        Some(Statement::ClassDeclaration(class)) => match class.body.body.last() {
+          Some(stylex_oxc_ast::ast::ClassElement::MethodDefinition(method)) => {
+            statements = &method.value.body.as_ref().unwrap().statements;
+          },
+          other => panic!("no method in {other:?}"),
+        },
+        Some(Statement::ReturnStatement(ret)) => return ret.argument.as_ref().unwrap(),
+        Some(Statement::ExpressionStatement(statement)) => return &statement.expression,
+        other => panic!("nothing returned: {other:?}"),
+      }
+    }
   }
 
+  /// SWC built these by hand; oxc reaches them only from source, so they are parsed in context.
+  /// SWC-only nodes (`Lit::JSXText`, `JSXMember`, `JSXNamespacedName` and `JSXEmpty` as
+  /// expressions, `PrivateName`, `Invalid`) have no oxc expression form and are not tested.
   #[test]
-  fn names_a_node_that_failed_to_parse() {
-    let invalid = Expr::Invalid(Invalid { span: DUMMY_SP });
+  fn names_the_kinds_that_only_appear_nested() {
+    let super_prop = returned("class A extends B { m() { return super.x; } }");
+    assert_eq!(get_expr_node_kind(super_prop), "MemberExpression");
 
-    assert_eq!(get_expr_node_kind(&invalid), "Invalid");
+    let yield_expr = returned("function* g() { yield; }");
+    assert_eq!(get_expr_node_kind(yield_expr), "YieldExpression");
+
+    let private_in = returned("class A { #x; m(o) { return #x in o; } }");
+    assert_eq!(get_expr_node_kind(private_in), "BinaryExpression");
+
+    assert_kind("import(a)", es_jsx(), "CallExpression");
+    let new_target = returned("function f() { return new.target; }");
+    assert_eq!(get_expr_node_kind(new_target), "MetaProperty");
   }
 
   #[test]
@@ -195,7 +187,6 @@ mod node_kind {
     let second: &'static str = get_expr_node_kind(&expr);
 
     assert_eq!(first, second);
-    drop(expr);
     assert_eq!(first, "MemberExpression");
   }
 
@@ -230,64 +221,53 @@ mod node_kind {
 }
 
 mod stmt_kind {
-  use crate::swc::get_stmt_node_kind;
-  use swc_core::{
-    common::{FileName, SourceMap, sync::Lrc},
-    ecma::ast::{Decl, Stmt},
-  };
-  use swc_ecma_parser::{EsSyntax, Parser, StringInput, Syntax, TsSyntax, lexer::Lexer};
+  use crate::node_kind::get_stmt_node_kind;
+  use stylex_oxc_ast::{ast::Statement, span::SourceType, testing::parse_program};
 
   /// Parses the first statement as a script, because `with` is an error in a module.
-  fn parse_stmt(source: &str, syntax: Syntax) -> Stmt {
-    let source_map: Lrc<SourceMap> = Default::default();
-    let source_file = source_map.new_source_file(FileName::Anon.into(), source.to_string());
-
-    let lexer = Lexer::new(
-      syntax,
-      Default::default(),
-      StringInput::from(&*source_file),
-      None,
-    );
-
-    match Parser::new_from(lexer).parse_script() {
-      Ok(script) => match script.body.into_iter().next() {
-        Some(stmt) => stmt,
-        None => panic!("`{}` parsed to no statement at all", source),
-      },
-      Err(error) => panic!("failed to parse `{}`: {:?}", source, error),
+  fn parse_stmt(source: &str, source_type: SourceType) -> Statement<'static> {
+    let program = parse_program(source, source_type);
+    match program.body.into_iter().next() {
+      Some(stmt) => stmt,
+      None => panic!("`{}` parsed to no statement at all", source),
     }
   }
 
-  fn es() -> Syntax {
-    Syntax::Es(EsSyntax::default())
+  fn es() -> SourceType {
+    SourceType::cjs()
   }
 
-  fn ts() -> Syntax {
-    Syntax::Typescript(TsSyntax::default())
+  fn ts() -> SourceType {
+    SourceType::ts().with_script(true)
   }
 
-  /// The first statement in the body of a loop or function, for kinds that can't stand alone.
-  fn first_in_body(stmt: &Stmt) -> Stmt {
+  /// The first statement in the body of a loop, block or function, for kinds that can't stand alone.
+  fn first_in_body(stmt: &Statement<'static>) -> &'static Statement<'static> {
+    let stmt: &'static Statement<'static> = Box::leak(Box::new(stylex_oxc_ast::clone_keep(
+      stmt,
+      stylex_oxc_ast::testing::test_allocator(),
+    )));
     let body = match stmt {
-      Stmt::While(while_stmt) => match while_stmt.body.as_ref() {
-        Stmt::Block(block) => block.stmts.clone(),
+      Statement::WhileStatement(while_stmt) => match &while_stmt.body {
+        Statement::BlockStatement(block) => &block.body,
         other => panic!("expected a block body, got {:?}", other),
       },
-      Stmt::Decl(Decl::Fn(fn_decl)) => match &fn_decl.function.body {
-        Some(block) => block.stmts.clone(),
+      Statement::BlockStatement(block) => &block.body,
+      Statement::FunctionDeclaration(fn_decl) => match &fn_decl.body {
+        Some(block) => &block.statements,
         None => panic!("a function declaration always has a body"),
       },
       other => panic!("no body to read on {:?}", other),
     };
 
-    match body.into_iter().next() {
+    match body.first() {
       Some(inner) => inner,
       None => panic!("the body held no statement"),
     }
   }
 
   #[track_caller]
-  fn assert_kind(source: &str, syntax: Syntax, expected: &str) {
+  fn assert_kind(source: &str, syntax: SourceType, expected: &str) {
     assert_eq!(
       get_stmt_node_kind(&parse_stmt(source, syntax)),
       expected,
@@ -339,34 +319,46 @@ mod stmt_kind {
   fn names_the_kinds_only_a_loop_or_a_function_body_can_hold() {
     let in_loop = parse_stmt("while (a) { break; }", es());
     assert_eq!(
-      get_stmt_node_kind(&first_in_body(&in_loop)),
+      get_stmt_node_kind(first_in_body(&in_loop)),
       "BreakStatement"
     );
 
     let continuing = parse_stmt("while (a) { continue; }", es());
     assert_eq!(
-      get_stmt_node_kind(&first_in_body(&continuing)),
+      get_stmt_node_kind(first_in_body(&continuing)),
       "ContinueStatement"
     );
 
     let returning = parse_stmt("function f() { return 1; }", es());
     assert_eq!(
-      get_stmt_node_kind(&first_in_body(&returning)),
+      get_stmt_node_kind(first_in_body(&returning)),
       "ReturnStatement"
     );
 
     let bare = parse_stmt("function f() { return; }", es());
-    assert_eq!(get_stmt_node_kind(&first_in_body(&bare)), "ReturnStatement");
+    assert_eq!(get_stmt_node_kind(first_in_body(&bare)), "ReturnStatement");
   }
 
   /// ESTree spells SWC's separate `using` declaration as a `VariableDeclaration`.
   #[test]
   fn names_a_using_declaration_after_the_variable_form() {
-    assert_kind("using a = f();", es(), "VariableDeclaration");
+    // A script may only hold `using` inside a block.
+    let using = parse_stmt("{ using a = f(); }", es());
+    assert_eq!(get_stmt_node_kind(first_in_body(&using)), "VariableDeclaration");
     assert_eq!(
-      get_stmt_node_kind(&parse_stmt("using a = f();", es())),
+      get_stmt_node_kind(first_in_body(&using)),
       get_stmt_node_kind(&parse_stmt("const a = f();", es()))
     );
+  }
+
+  #[test]
+  fn names_module_declarations() {
+    let module = SourceType::mjs();
+    assert_kind("import a from 'a';", module, "ImportDeclaration");
+    assert_kind("export * from 'a';", module, "ExportAllDeclaration");
+    assert_kind("export default 1;", module, "ExportDefaultDeclaration");
+    assert_kind("export const a = 1;", module, "ExportNamedDeclaration");
+    assert_kind("export { a } from 'a';", module, "ExportNamedDeclaration");
   }
 
   #[test]
@@ -412,7 +404,6 @@ mod stmt_kind {
     let second: &'static str = get_stmt_node_kind(&stmt);
 
     assert_eq!(first, second);
-    drop(stmt);
     assert_eq!(first, "ForStatement");
   }
 
@@ -461,9 +452,8 @@ mod stmt_kind {
 mod file_syntax {
   use std::path::Path;
 
-  use crate::swc::syntax_for_file;
-  use swc_core::common::{FileName, SourceMap, sync::Lrc};
-  use swc_ecma_parser::{Parser, StringInput, Syntax, lexer::Lexer};
+  use crate::node_kind::source_type_for_file;
+  use stylex_oxc_ast::{allocator::Allocator, parser::Parser};
 
   /// A generic arrow and an angle-bracket assertion, which TSX would read as elements.
   const TYPESCRIPT_WITHOUT_JSX: &str =
@@ -472,29 +462,15 @@ mod file_syntax {
   const JSX: &str = "const element = <div>{value}</div>;\n";
 
   fn parses(file: &str, source: &str) -> bool {
-    let cm: Lrc<SourceMap> = Default::default();
-    let fm = cm.new_source_file(
-      Lrc::new(FileName::Custom(file.to_string())),
-      source.to_string(),
-    );
-    let mut parser = Parser::new_from(Lexer::new(
-      syntax_for_file(Path::new(file)),
-      Default::default(),
-      StringInput::from(&*fm),
-      None,
-    ));
-
-    parser.parse_module().is_ok() && parser.take_errors().is_empty()
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, source_type_for_file(Path::new(file))).parse();
+    parsed.diagnostics.is_empty()
   }
 
   fn admits_jsx(file: &str) -> bool {
-    match syntax_for_file(Path::new(file)) {
-      Syntax::Typescript(syntax) => syntax.tsx,
-      Syntax::Es(_) => panic!("{file} is parsed as plain ECMAScript"),
-      // Reachable only when the workspace enables the parser's `flow` feature.
-      #[allow(unreachable_patterns)]
-      _ => panic!("{file} is parsed with another grammar"),
-    }
+    let source_type = source_type_for_file(Path::new(file));
+    assert!(source_type.is_typescript(), "{file} is not parsed as TypeScript");
+    source_type.is_jsx()
   }
 
   #[test]
@@ -572,7 +548,7 @@ mod file_syntax {
       "a.ts", "a.tsx", "a.js", "a.jsx", "a.mjs", "a.cjs", "a.mts", "a.cts", "a",
     ] {
       assert!(
-        matches!(syntax_for_file(Path::new(file)), Syntax::Typescript(_)),
+        source_type_for_file(Path::new(file)).is_typescript(),
         "{file} must be parsed as TypeScript"
       );
     }

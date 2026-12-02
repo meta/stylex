@@ -41,7 +41,7 @@ mod get_hash_map_difference_tests {
 mod get_hash_map_value_difference_tests {
   use crate::collection::get_hash_map_value_difference;
   use rustc_hash::FxHashMap;
-  use swc_core::atoms::Atom;
+  type Atom = String;
 
   #[test]
   fn returns_difference_for_changed_values() {
@@ -67,7 +67,7 @@ mod get_hash_map_value_difference_tests {
 mod sum_hash_map_values_tests {
   use crate::collection::sum_hash_map_values;
   use rustc_hash::FxHashMap;
-  use swc_core::atoms::Atom;
+  type Atom = String;
 
   #[test]
   fn keeps_non_overlapping_keys() {

@@ -1,7 +1,6 @@
 use std::hash::Hash;
 
 use rustc_hash::FxHashMap;
-use swc_core::atoms::Atom;
 
 /// Swap-removes and returns the first element matching `predicate`; order is not preserved.
 pub fn find_and_swap_remove<T, F>(vec: &mut Vec<T>, predicate: F) -> Option<T>
@@ -46,10 +45,10 @@ where
 
 /// Returns `orig_map` entries that differ from `map2`, valued by their difference.
 /// Entries that exist only in `orig_map` keep their original value.
-pub fn get_hash_map_value_difference(
-  orig_map: &FxHashMap<Atom, i16>,
-  map2: &FxHashMap<Atom, i16>,
-) -> FxHashMap<Atom, i16> {
+pub fn get_hash_map_value_difference<K: Eq + Hash + Clone>(
+  orig_map: &FxHashMap<K, i16>,
+  map2: &FxHashMap<K, i16>,
+) -> FxHashMap<K, i16> {
   let mut diff = FxHashMap::default();
 
   for (key, value) in orig_map {
@@ -66,10 +65,10 @@ pub fn get_hash_map_value_difference(
 }
 
 /// Merges two hash maps by summing their values.
-pub fn sum_hash_map_values(
-  orig_map: &FxHashMap<Atom, i16>,
-  compare_map: &FxHashMap<Atom, i16>,
-) -> FxHashMap<Atom, i16> {
+pub fn sum_hash_map_values<K: Eq + Hash + Clone>(
+  orig_map: &FxHashMap<K, i16>,
+  compare_map: &FxHashMap<K, i16>,
+) -> FxHashMap<K, i16> {
   let mut sum_map = FxHashMap::default();
 
   for (key, value) in orig_map {
