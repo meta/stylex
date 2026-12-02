@@ -18,11 +18,21 @@ use swc_core::common::{SourceFile, comments::SingleThreadedComments};
 use swc_core::ecma::ast as ir;
 
 pub mod bind;
+pub mod comment_map;
 mod comments;
+pub mod ctxt;
 mod early_errors;
+pub mod emit;
+pub mod frame;
 mod limits;
+pub mod line_index;
 mod lower;
 pub mod print;
+pub mod print_oxc;
+#[doc(hidden)]
+pub mod raise_ir;
+#[doc(hidden)]
+pub mod shadow;
 
 /// The grammar a file is parsed with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,6 +319,71 @@ pub fn lower_bound(
     .lower_program(program)?;
   binder.complete_namespaces(&mut module, base);
   Ok(module)
+}
+
+/// Lowering of single oxc nodes, for the differential tests of the oxc
+/// printer (`examples/print_oxc_check.rs`). Not part of the API.
+#[doc(hidden)]
+pub mod testing {
+  use super::*;
+
+  fn lowerer<'s>(
+    source: &'s str,
+    tokens: &'s [oxc_parser::Token],
+    dialect: Dialect,
+  ) -> lower::Lowerer<'s> {
+    let mut lowerer = lower::Lowerer::new(source, 0, dialect, tokens);
+    lowerer.flow_guard = dialect == Dialect::Flow;
+    lowerer
+  }
+
+  pub fn lower_expression(
+    source: &str,
+    tokens: &[oxc_parser::Token],
+    dialect: Dialect,
+    node: &oxc_ast::ast::Expression<'_>,
+  ) -> Result<ir::Expr, ParseError> {
+    lowerer(source, tokens, dialect).lower_expr(node)
+  }
+
+  pub fn lower_statement(
+    source: &str,
+    tokens: &[oxc_parser::Token],
+    dialect: Dialect,
+    node: &oxc_ast::ast::Statement<'_>,
+  ) -> Result<ir::ModuleItem, ParseError> {
+    Ok(match lowerer(source, tokens, dialect).lower_item(node)? {
+      lower::Item::Stmt(stmt) => ir::ModuleItem::Stmt(stmt),
+      lower::Item::ModuleDecl(decl) => ir::ModuleItem::ModuleDecl(decl),
+    })
+  }
+
+  pub fn lower_object(
+    source: &str,
+    tokens: &[oxc_parser::Token],
+    dialect: Dialect,
+    node: &oxc_ast::ast::ObjectExpression<'_>,
+  ) -> Result<ir::ObjectLit, ParseError> {
+    lowerer(source, tokens, dialect).lower_object(node)
+  }
+
+  pub fn lower_jsx_element(
+    source: &str,
+    tokens: &[oxc_parser::Token],
+    dialect: Dialect,
+    node: &oxc_ast::ast::JSXElement<'_>,
+  ) -> Result<ir::JSXElement, ParseError> {
+    lowerer(source, tokens, dialect).lower_jsx_element(node)
+  }
+
+  /// The parse options the front end uses (parentheses kept).
+  pub fn parse_options() -> oxc_parser::ParseOptions {
+    super::parse_options(false)
+  }
+
+  pub fn source_type(dialect: Dialect, source_type: SourceType) -> oxc_span::SourceType {
+    super::oxc_source_type(dialect, source_type)
+  }
 }
 
 /// Parses `file` as one expression (the whole input) and lowers it.

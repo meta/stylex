@@ -202,7 +202,7 @@ pub(crate) fn flow_needs_swc(syntax: Syntax, message: String) -> String {
 }
 
 #[cfg(feature = "frontend-oxc")]
-fn dialect(syntax: Syntax) -> stylex_frontend_oxc::Dialect {
+pub(crate) fn dialect(syntax: Syntax) -> stylex_frontend_oxc::Dialect {
     match syntax {
         Syntax::Es(_) => stylex_frontend_oxc::Dialect::JavaScript,
         Syntax::Flow(_) => stylex_frontend_oxc::Dialect::Flow,
@@ -212,7 +212,7 @@ fn dialect(syntax: Syntax) -> stylex_frontend_oxc::Dialect {
 }
 
 #[cfg(feature = "frontend-oxc")]
-fn source_type(source_type: SourceType) -> stylex_frontend_oxc::SourceType {
+pub(crate) fn source_type(source_type: SourceType) -> stylex_frontend_oxc::SourceType {
     match source_type {
         SourceType::Module => stylex_frontend_oxc::SourceType::Module,
         SourceType::Script => stylex_frontend_oxc::SourceType::Script,

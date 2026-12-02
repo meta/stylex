@@ -2793,6 +2793,7 @@ version = "0.19.2"
 dependencies = [
  "anyhow",
  "dragonbox_ecma",
+ "indexmap",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -2810,6 +2811,7 @@ dependencies = [
  "stylex_swc_core",
  "swc_ecma_parser",
  "swc_malloc",
+ "unicode-width 0.2.3",
 ]
 
 [[package]]

@@ -486,3 +486,34 @@ fn oxc_semantic_differs_from_swc() {
     }
   }
 }
+
+#[test]
+fn plain_contexts_need_no_swc_marks() {
+  use oxc_ast_visit::Visit;
+  use stylex_frontend_oxc::bind::{Bindings, Ctxt};
+  let source = "const a = 1; function f(b) { return a + b + c; }";
+  let alloc = oxc_allocator::Allocator::default();
+  let ret = oxc_parser::Parser::new(&alloc, source, oxc_span::SourceType::mjs()).parse();
+  let bindings = Bindings::new(&ret.program, false);
+  struct Refs<'b>(&'b Bindings, Vec<(String, Ctxt)>);
+  impl<'a> Visit<'a> for Refs<'_> {
+    fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
+      self.1.push((it.name.to_string(), self.0.reference(it)));
+    }
+    fn visit_binding_identifier(&mut self, it: &oxc_ast::ast::BindingIdentifier<'a>) {
+      self.1.push((it.name.to_string(), self.0.binding(it)));
+    }
+  }
+  let mut refs = Refs(&bindings, Vec::new());
+  refs.visit_program(&ret.program);
+  let get = |name: &str, nth: usize| refs.1.iter().filter(|(n, _)| n == name).nth(nth).unwrap().1;
+  assert_eq!(get("a", 0), Ctxt::TOP_LEVEL);
+  assert_eq!(get("a", 1), Ctxt::TOP_LEVEL);
+  assert_eq!(get("f", 0), Ctxt::TOP_LEVEL);
+  assert_eq!(get("c", 0), Ctxt::UNRESOLVED);
+  let b = get("b", 0);
+  assert_eq!(get("b", 1), b);
+  assert!(b.as_u32() >= Ctxt::FIRST_FRESH);
+  assert!(bindings.fresh_counter().fresh().as_u32() > b.as_u32());
+  assert!(!bindings.namespace_pass());
+}

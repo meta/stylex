@@ -1,10 +1,14 @@
-//! Binding identity for the IR (stage A2).
+//! Binding identity.
 //!
-//! Assigns `SyntaxContext`s with the semantics of SWC's
+//! [`Bindings`] assigns plain contexts ([`Ctxt`]) with the semantics of SWC's
 //! `resolver(unresolved_mark, top_level_mark, typescript)` as the root runs it
-//! (always on a `Module`, so always strict), computed from the oxc AST while
-//! its arena is alive and read by the lowering as it creates each node. Must
-//! be built inside the caller's `GLOBALS`.
+//! (always on a `Module`, so always strict), computed from the oxc AST. It
+//! uses no SWC type: [`Ctxt::UNRESOLVED`] and [`Ctxt::TOP_LEVEL`] stand for
+//! the two marks' contexts, and every other scope gets a fresh number.
+//!
+//! [`Binder`] is the adapter for today's lowering: the same partition as
+//! SWC `SyntaxContext`s (one fresh mark per context), built inside the
+//! caller's `GLOBALS`.
 //!
 //! Equivalence, not equality, is the contract: two IR identifiers (or scoped
 //! nodes) share a context under this binder exactly when they do under SWC's
@@ -32,8 +36,9 @@
 //! SWC's resolver ends with a TypeScript namespace pass when its lexical walk
 //! found merged namespaces, string-named modules, exports by specifier inside
 //! a namespace, or `import x = ...` aliases next to namespaces. The binder
-//! collects the same facts and runs the same pass (`namespace`) on the
-//! lowered module: see `Binder::complete_namespaces`.
+//! collects the same facts and runs the same pass (`namespace`) on the oxc
+//! AST, over a declaration graph it builds from that AST (`ts_bindings`), so
+//! the contexts are final when `Bindings::new` returns.
 //!
 //! # Hooks for the lowering
 //!
@@ -58,11 +63,7 @@
 //! | `ArrowExpr.ctxt` | `ArrowFunctionExpression` | `arrow` |
 //! | `SwitchStmt.body_ctxt` | `SwitchStatement` | `switch_body` |
 //!
-//! When `needs_namespace_lookup` is true, call `complete_namespaces` on the
-//! lowered module: it changes the contexts of some identifiers in the module
-//! and in the binder.
-//!
-//! Everything else stays `SyntaxContext::empty()`, as SWC leaves it: labels,
+//! Everything else stays empty (`Ctxt::EMPTY`, `SyntaxContext::empty()`), as SWC leaves it: labels,
 //! enum member names, `imported` names, non-computed signature keys, import
 //! type qualifiers, tuple labels, a `Function`'s own `TsThisParam`, and the
 //! `ctxt` of `Class`, `PrivateProp`, `VarDecl`, `CallExpr`, `NewExpr`,
@@ -79,9 +80,12 @@ use rustc_hash::FxHashMap;
 use swc_core::common::{Mark, SyntaxContext};
 use swc_core::ecma::ast as ir;
 
+pub use crate::ctxt::{Ctxt, CtxtCounter};
+
 mod hoister;
 mod namespace;
 mod resolver;
+mod ts_bindings;
 
 /// A node whose IR form carries a scope context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,16 +102,130 @@ pub(crate) enum ScopeNode {
   StaticBlock,
 }
 
-/// Contexts for every identifier and scoped node of one program.
+/// Contexts for every identifier and scoped node of one program, as plain
+/// numbers (no SWC types). Identifiers are keyed by their oxc span start.
+pub struct Bindings {
+  idents: FxHashMap<u32, Ctxt>,
+  scopes: FxHashMap<(ScopeNode, u32), Ctxt>,
+  counter: CtxtCounter,
+  namespace_pass: bool,
+}
+
+impl Bindings {
+  /// Binds `program`, TypeScript namespace pass included. `typescript` is
+  /// the resolver's flag: true for TypeScript syntax.
+  pub fn new(program: &Program<'_>, typescript: bool) -> Self {
+    Self::bind(program, typescript, true)
+  }
+
+  /// `new` without SWC's TypeScript namespace pass, to show what the pass
+  /// changes. Not part of the API (the binder tests).
+  #[doc(hidden)]
+  pub fn without_namespace_pass(program: &Program<'_>, typescript: bool) -> Self {
+    Self::bind(program, typescript, false)
+  }
+
+  fn bind(program: &Program<'_>, typescript: bool, namespace_pass: bool) -> Self {
+    let out = resolver::resolve(program, typescript);
+    let mut idents = out.idents;
+    let needed = out.namespace_lookup.is_some();
+    if let Some(facts) = out.namespace_lookup.filter(|_| namespace_pass) {
+      namespace::resolve(program, &mut idents, facts);
+    }
+    Self {
+      idents,
+      scopes: out.scopes,
+      counter: out.counter,
+      namespace_pass: needed,
+    }
+  }
+
+  /// Whether SWC's resolver would run its TypeScript namespace pass on this
+  /// program (merged namespaces, string-named modules, exports by specifier
+  /// inside a namespace, or `import x = ...` next to a namespace).
+  pub fn namespace_pass(&self) -> bool {
+    self.namespace_pass
+  }
+
+  /// Context for a declared name.
+  #[inline]
+  pub fn binding(&self, ident: &BindingIdentifier<'_>) -> Ctxt {
+    self.name(ident.span)
+  }
+
+  /// Context for a referenced name.
+  #[inline]
+  pub fn reference(&self, ident: &IdentifierReference<'_>) -> Ctxt {
+    self.name(ident.span)
+  }
+
+  /// Context of the identifier at `span` (only the start is used): the IR
+  /// identifiers lowered from nodes that are not a `BindingIdentifier` or
+  /// `IdentifierReference` (see the table in the module docs). Anything never
+  /// recorded is `Ctxt::EMPTY`, as SWC leaves it.
+  #[inline]
+  pub fn name(&self, span: oxc_span::Span) -> Ctxt {
+    self.idents.get(&span.start).copied().unwrap_or_default()
+  }
+
+  /// `BlockStmt.ctxt` for a block statement (also catch and loop bodies).
+  #[inline]
+  pub fn block(&self, block: &BlockStatement<'_>) -> Ctxt {
+    self.scope(ScopeNode::Block, block.span)
+  }
+
+  /// `Function.ctxt`, or `Constructor.ctxt` for a constructor's value.
+  #[inline]
+  pub fn function(&self, function: &Function<'_>) -> Ctxt {
+    self.scope(ScopeNode::Function, function.span)
+  }
+
+  /// `ArrowExpr.ctxt`.
+  #[inline]
+  pub fn arrow(&self, arrow: &ArrowFunctionExpression<'_>) -> Ctxt {
+    self.scope(ScopeNode::Arrow, arrow.span)
+  }
+
+  /// `SwitchStmt.body_ctxt`.
+  #[inline]
+  pub fn switch_body(&self, switch: &SwitchStatement<'_>) -> Ctxt {
+    self.scope(ScopeNode::SwitchBody, switch.span)
+  }
+
+  /// `BlockStmt.ctxt` of the IR `StaticBlock.body`.
+  #[inline]
+  pub fn static_block(&self, block: &StaticBlock<'_>) -> Ctxt {
+    self.scope(ScopeNode::StaticBlock, block.span)
+  }
+
+  /// A counter for contexts no binding here uses (generated identifiers
+  /// that need their own context).
+  pub fn fresh_counter(&self) -> CtxtCounter {
+    self.counter.clone()
+  }
+
+  /// Every identifier context, by span start.
+  pub fn idents(&self) -> impl Iterator<Item = (u32, Ctxt)> + '_ {
+    self.idents.iter().map(|(start, ctxt)| (*start, *ctxt))
+  }
+
+  #[inline]
+  fn scope(&self, node: ScopeNode, span: oxc_span::Span) -> Ctxt {
+    self
+      .scopes
+      .get(&(node, span.start))
+      .copied()
+      .unwrap_or_default()
+  }
+}
+
+/// [`Bindings`] as SWC `SyntaxContext`s, for the lowering: `Ctxt::EMPTY` is
+/// `SyntaxContext::empty()`, the unresolved and top-level contexts are the
+/// marks' contexts, and every other context gets its own fresh mark (a child
+/// of the top-level mark, as SWC's resolver makes them). Same partition.
 pub struct Binder {
-  /// Keyed by the identifier's oxc span start.
-  idents: FxHashMap<u32, SyntaxContext>,
-  /// Keyed by node kind and oxc span start.
-  scopes: FxHashMap<(ScopeNode, u32), SyntaxContext>,
-  unresolved: SyntaxContext,
-  top_level: SyntaxContext,
-  /// Facts for SWC's namespace pass, while it has not run.
-  namespace_lookup: Option<resolver::NamespaceLookupFacts>,
+  bindings: Bindings,
+  contexts: Vec<SyntaxContext>,
 }
 
 impl Binder {
@@ -119,125 +237,107 @@ impl Binder {
     top_level_mark: Mark,
     typescript: bool,
   ) -> Self {
-    let out = resolver::resolve(program, unresolved_mark, top_level_mark, typescript);
-    Self {
-      idents: out.idents,
-      scopes: out.scopes,
-      unresolved: SyntaxContext::empty().apply_mark(unresolved_mark),
-      top_level: SyntaxContext::empty().apply_mark(top_level_mark),
-      namespace_lookup: out.namespace_lookup,
+    Self::from_bindings(
+      Bindings::new(program, typescript),
+      unresolved_mark,
+      top_level_mark,
+    )
+  }
+
+  /// The adapter for bindings already computed. Call inside the `GLOBALS`
+  /// that owns both marks.
+  pub fn from_bindings(bindings: Bindings, unresolved_mark: Mark, top_level_mark: Mark) -> Self {
+    assert_ne!(unresolved_mark, Mark::root());
+    let end = bindings.counter.end() as usize;
+    let mut contexts = Vec::with_capacity(end);
+    contexts.push(SyntaxContext::empty());
+    contexts.push(SyntaxContext::empty().apply_mark(unresolved_mark));
+    contexts.push(SyntaxContext::empty().apply_mark(top_level_mark));
+    for _ in Ctxt::FIRST_FRESH as usize..end {
+      contexts.push(SyntaxContext::empty().apply_mark(Mark::fresh(top_level_mark)));
     }
+    Self { bindings, contexts }
+  }
+
+  /// The plain contexts.
+  pub fn bindings(&self) -> &Bindings {
+    &self.bindings
+  }
+
+  #[inline]
+  fn swc(&self, ctxt: Ctxt) -> SyntaxContext {
+    self.contexts[ctxt.0 as usize]
   }
 
   /// Context for a declared name.
   #[inline]
   pub fn binding(&self, ident: &BindingIdentifier<'_>) -> SyntaxContext {
-    self.name(ident.span)
+    self.swc(self.bindings.binding(ident))
   }
 
   /// Context for a referenced name.
   #[inline]
   pub fn reference(&self, ident: &IdentifierReference<'_>) -> SyntaxContext {
-    self.name(ident.span)
+    self.swc(self.bindings.reference(ident))
   }
 
-  /// Context for an IR identifier lowered from a node that is not a
-  /// `BindingIdentifier` or `IdentifierReference`, by that node's span (only
-  /// the start is used):
-  ///
-  /// - `JSXIdentifier` and `ThisExpression` used as a JSX element name or JSX
-  ///   member object (`<div>`, `<this.x>`);
-  /// - `ThisExpression` as a `TSTypeName` (`typeof this.x`);
-  /// - the `IdentifierName` of `ExportSpecifier.exported` when it differs from
-  ///   `local` (`export { a as b }`);
-  /// - `TSTypePredicateName::Identifier` (`x is T`);
-  /// - `TSNamespaceExportDeclaration.id` (`export as namespace X`);
-  /// - `TSIndexSignatureName` (`[key: string]: T`);
-  /// - `TSThisParameter.this_span` in type signatures (`(this: T) => U`);
-  /// - `TSGlobalDeclaration.global_span` (`declare global`).
-  ///
-  /// Anything never recorded is `SyntaxContext::empty()`, as SWC leaves it.
+  /// See [`Bindings::name`].
   #[inline]
   pub fn name(&self, span: oxc_span::Span) -> SyntaxContext {
-    self
-      .idents
-      .get(&span.start)
-      .copied()
-      .unwrap_or_else(SyntaxContext::empty)
+    self.swc(self.bindings.name(span))
   }
 
   /// `BlockStmt.ctxt` for a block statement (also catch and loop bodies).
   #[inline]
   pub fn block(&self, block: &BlockStatement<'_>) -> SyntaxContext {
-    self.scope(ScopeNode::Block, block.span)
+    self.swc(self.bindings.block(block))
   }
 
   /// `Function.ctxt`, or `Constructor.ctxt` when `function` is a constructor's
   /// value.
   #[inline]
   pub fn function(&self, function: &Function<'_>) -> SyntaxContext {
-    self.scope(ScopeNode::Function, function.span)
+    self.swc(self.bindings.function(function))
   }
 
   /// `ArrowExpr.ctxt`.
   #[inline]
   pub fn arrow(&self, arrow: &ArrowFunctionExpression<'_>) -> SyntaxContext {
-    self.scope(ScopeNode::Arrow, arrow.span)
+    self.swc(self.bindings.arrow(arrow))
   }
 
   /// `SwitchStmt.body_ctxt`.
   #[inline]
   pub fn switch_body(&self, switch: &SwitchStatement<'_>) -> SyntaxContext {
-    self.scope(ScopeNode::SwitchBody, switch.span)
+    self.swc(self.bindings.switch_body(switch))
   }
 
   /// `BlockStmt.ctxt` of the IR `StaticBlock.body`.
   #[inline]
   pub fn static_block(&self, block: &StaticBlock<'_>) -> SyntaxContext {
-    self.scope(ScopeNode::StaticBlock, block.span)
+    self.swc(self.bindings.static_block(block))
   }
 
   /// `unresolved_mark`'s context.
   #[inline]
   pub fn unresolved(&self) -> SyntaxContext {
-    self.unresolved
+    self.contexts[Ctxt::UNRESOLVED.0 as usize]
   }
 
   /// `top_level_mark`'s context.
   #[inline]
   pub fn top_level(&self) -> SyntaxContext {
-    self.top_level
+    self.contexts[Ctxt::TOP_LEVEL.0 as usize]
   }
 
-  /// True when SWC's resolver would run its TypeScript namespace pass
-  /// (merged namespaces, string-named modules, exports by specifier inside a
-  /// namespace, or `import x = ...` next to a namespace) and it has not run
-  /// yet. Then the contexts are final only after `complete_namespaces`.
+  /// Always false: the namespace pass runs on the oxc AST when the binder is
+  /// built. Kept for callers of the earlier API.
   #[inline]
   pub fn needs_namespace_lookup(&self) -> bool {
-    self.namespace_lookup.is_some()
+    false
   }
 
-  /// Runs SWC's TypeScript namespace pass on `module`, the IR lowered with
-  /// this binder (`base` is its file's `start_pos`), when
-  /// `needs_namespace_lookup` is true; else does nothing. The contexts it
-  /// changes are changed in the binder too. Call inside the binder's
-  /// `GLOBALS`.
-  pub fn complete_namespaces(&mut self, module: &mut ir::Module, base: u32) {
-    let Some(facts) = self.namespace_lookup.take() else {
-      return;
-    };
-    for (lo, ctxt) in namespace::resolve(module, self.unresolved, facts) {
-      self.idents.insert(lo - base, ctxt);
-    }
-  }
-
-  #[inline]
-  fn scope(&self, node: ScopeNode, span: oxc_span::Span) -> SyntaxContext {
-    self
-      .scopes
-      .get(&(node, span.start))
-      .copied()
-      .unwrap_or_else(SyntaxContext::empty)
-  }
+  /// Does nothing: the namespace pass already ran (see
+  /// `needs_namespace_lookup`). Kept for callers of the earlier API.
+  pub fn complete_namespaces(&mut self, _module: &mut ir::Module, _base: u32) {}
 }

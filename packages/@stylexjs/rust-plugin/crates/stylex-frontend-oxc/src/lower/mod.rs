@@ -26,6 +26,7 @@ mod lit;
 mod module;
 mod pat;
 mod stmt;
+pub(crate) use stmt::Item;
 mod ts;
 
 pub(crate) type LResult<T> = Result<T, ParseError>;

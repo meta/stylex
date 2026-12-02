@@ -164,11 +164,19 @@ fn has_line_break(text: &str) -> bool {
     .any(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
 }
 
-pub(crate) fn attach(input: &Input<'_>, out: &SingleThreadedComments) {
-  let pos = |offset: u32| BytePos(input.base + offset);
-  // A local store, as SWC's lexer uses: comment text does not stay in the
-  // thread's global atom store.
-  let atoms = AtomStoreCell::default();
+/// Where a comment goes: before the token at `at` (leading) or after the
+/// token ending at `at` (trailing). Offsets are into `Input::source`.
+pub(crate) struct Placement<'c> {
+  pub comment: &'c Comment,
+  pub leading: bool,
+  pub at: u32,
+  pub line: bool,
+  /// The text between the delimiters.
+  pub text: std::ops::Range<usize>,
+}
+
+/// Places every comment of `input` with SWC's lexer rules, in order.
+pub(crate) fn place<'c>(input: &Input<'c>, mut sink: impl FnMut(Placement<'c>)) {
   for comment in input.comments {
     let start = comment.span.start;
     let end = comment.span.end;
@@ -186,41 +194,64 @@ pub(crate) fn attach(input: &Input<'_>, out: &SingleThreadedComments) {
     let had_line_break = has_line_break(&input.source[prev_hi as usize..start as usize]);
     let can_have_trailing = prev.is_some_and(|p| p.can_have_trailing);
     let is_bin_op = prev.is_some_and(|p| p.is_bin_op);
-    let (kind, text) = match comment.kind {
-      CommentKind::Line => (
-        comments::CommentKind::Line,
-        &input.source[start as usize + 2..end as usize],
-      ),
-      _ => (
-        comments::CommentKind::Block,
-        &input.source[start as usize + 2..(end as usize).saturating_sub(2).max(start as usize + 2)],
-      ),
+    let line = matches!(comment.kind, CommentKind::Line);
+    let text = if line {
+      start as usize + 2..end as usize
+    } else {
+      start as usize + 2..(end as usize).saturating_sub(2).max(start as usize + 2)
     };
     // Before the first token every comment leads.
     let is_for_next = prev.is_none()
-      || match kind {
-        comments::CommentKind::Line => had_line_break || is_bin_op,
-        comments::CommentKind::Block => {
-          let next_is_semi = input.source.as_bytes().get(end as usize) == Some(&b';');
-          (had_line_break || !can_have_trailing) && !(!had_line_break && next_is_semi)
-        },
+      || if line {
+        had_line_break || is_bin_op
+      } else {
+        let next_is_semi = input.source.as_bytes().get(end as usize) == Some(&b';');
+        (had_line_break || !can_have_trailing) && !(!had_line_break && next_is_semi)
       };
-    let swc_comment = comments::Comment {
-      kind,
-      span: Span::new(pos(start), pos(end)),
-      text: atoms.atom(text),
+    let (leading, at) = if !is_for_next {
+      (false, prev_hi)
+    } else {
+      match input
+        .tokens
+        .get(input.tokens.partition_point(|t| t.start() < end))
+      {
+        Some(next) => (true, next.start()),
+        None if prev.is_none() => (true, input.start),
+        None => (false, prev_hi),
+      }
     };
-    if !is_for_next {
-      out.add_trailing(pos(prev_hi), swc_comment);
-      continue;
-    }
-    match input
-      .tokens
-      .get(input.tokens.partition_point(|t| t.start() < end))
-    {
-      Some(next) => out.add_leading(pos(next.start()), swc_comment),
-      None if prev.is_none() => out.add_leading(pos(input.start), swc_comment),
-      None => out.add_trailing(pos(prev_hi), swc_comment),
-    }
+    sink(Placement {
+      comment,
+      leading,
+      at,
+      line,
+      text,
+    });
   }
+}
+
+pub(crate) fn attach(input: &Input<'_>, out: &SingleThreadedComments) {
+  let pos = |offset: u32| BytePos(input.base + offset);
+  // A local store, as SWC's lexer uses: comment text does not stay in the
+  // thread's global atom store.
+  let atoms = AtomStoreCell::default();
+  place(input, |placement| {
+    let swc_comment = comments::Comment {
+      kind: if placement.line {
+        comments::CommentKind::Line
+      } else {
+        comments::CommentKind::Block
+      },
+      span: Span::new(
+        pos(placement.comment.span.start),
+        pos(placement.comment.span.end),
+      ),
+      text: atoms.atom(&input.source[placement.text.clone()]),
+    };
+    if placement.leading {
+      out.add_leading(pos(placement.at), swc_comment);
+    } else {
+      out.add_trailing(pos(placement.at), swc_comment);
+    }
+  });
 }

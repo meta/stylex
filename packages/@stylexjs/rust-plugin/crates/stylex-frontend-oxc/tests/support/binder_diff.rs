@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 use oxc_allocator::Allocator;
 use oxc_ast::ast as oxc;
 use oxc_ast_visit::{Visit as OxcVisit, walk};
-use stylex_frontend_oxc::Dialect;
 use stylex_frontend_oxc::bind::Binder;
 use swc_core::common::{
   FileName, GLOBALS, Globals, Mark, SourceMap, Spanned, SyntaxContext, sync::Lrc,
@@ -415,13 +414,6 @@ pub fn compare(path: &str, src: &str, syntax: Syntax, opts: Options) -> Outcome 
     })
     .with_config(oxc_parser::config::TokensParserConfig)
     .parse();
-  let dialect = if !typescript {
-    Dialect::JavaScript
-  } else if source_type.is_jsx() {
-    Dialect::Tsx
-  } else {
-    Dialect::TypeScript
-  };
   if let Some(e) = ret.diagnostics.first() {
     return Outcome::OxcError(e.message.to_string());
   }
@@ -474,23 +466,16 @@ pub fn compare(path: &str, src: &str, syntax: Syntax, opts: Options) -> Outcome 
     // oxc.
     let o_unresolved = Mark::new();
     let o_top_level = Mark::new();
-    let (mut binder, binder_time) = time(opts.repeat, || {
-      Binder::new(
-        &program,
-        o_unresolved,
-        o_top_level,
-        opts.binder_typescript.unwrap_or(typescript),
-      )
+    let binder_typescript = opts.binder_typescript.unwrap_or(typescript);
+    let (binder, binder_time) = time(opts.repeat, || {
+      let bindings = if opts.skip_namespace_lookup {
+        stylex_frontend_oxc::bind::Bindings::without_namespace_pass(&program, binder_typescript)
+      } else {
+        stylex_frontend_oxc::bind::Bindings::new(&program, binder_typescript)
+      };
+      Binder::from_bindings(bindings, o_unresolved, o_top_level)
     });
-    let namespace_lookup = binder.needs_namespace_lookup();
-    if namespace_lookup && !opts.skip_namespace_lookup {
-      // Any nonzero base: `BytePos(0)` is the dummy position.
-      if let Err(e) =
-        stylex_frontend_oxc::lower_bound(&program, &ret.tokens, 1, dialect, &mut binder)
-      {
-        return Outcome::OxcError(e.message);
-      }
-    }
+    let namespace_lookup = binder.bindings().namespace_pass();
     if opts.repeat > 0 {
       timings.oxc_binder = binder_time;
       let (_, semantic_time) = time(opts.repeat, || {

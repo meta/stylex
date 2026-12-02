@@ -74,6 +74,7 @@ pub(crate) fn transform_with_host(
     resolver: Option<Rc<dyn ImportResolver>>,
     debug_file_namer: Option<Rc<dyn DebugFileNamer>>,
 ) -> Result<TransformOutput> {
+    crate::utils::frame_capture::install_from_env();
     let options: StyleXTransformOptions = serde_json::from_value(options.clone())
         .map_err(|error| anyhow!("invalid StyleX options: {error}"))?;
     transform_on_large_stack(
@@ -236,6 +237,7 @@ fn transform_on_large_stack(
     options: &StyleXTransformOptions,
     host: Host,
 ) -> Result<TransformOutput> {
+    crate::utils::frame_capture::install_from_env();
     // Embedders call this from threads of any size (a 512 KiB worker thread is
     // common), so the whole transform, including dropping its ASTs, runs on a
     // stack known to fit the deepest input the parser accepts. On a thread that

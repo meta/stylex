@@ -1,0 +1,197 @@
+//! Code frames on oxc (`stylex_frontend_oxc::frame`) against
+//! `swc_common`'s emitter and source map, and the type stripping and
+//! template conversion the frame search runs.
+
+use std::sync::{Arc, Mutex};
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::*;
+use swc_core::common::errors::Handler;
+use swc_core::common::{BytePos, FileName, SourceMap, Span as SwcSpan};
+
+use stylex_frontend_oxc::frame::{FrameModule, FrameSource, stylex_error};
+use stylex_frontend_oxc::line_index::LineIndex;
+use stylex_frontend_oxc::{Dialect, SourceType};
+
+#[derive(Clone, Default)]
+struct Shared(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Shared {
+  fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+    self.0.lock().unwrap().extend_from_slice(bytes);
+    Ok(bytes.len())
+  }
+  fn flush(&mut self) -> std::io::Result<()> {
+    Ok(())
+  }
+}
+
+/// What `CodeFrame::create_error(span, message).emit()` prints.
+fn swc_frame(
+  name: &str,
+  source: &str,
+  span: Option<(u32, u32)>,
+  message: &str,
+  urls: &[&str],
+) -> String {
+  let cm = Arc::new(SourceMap::default());
+  let file = cm.new_source_file(Arc::new(FileName::Custom(name.into())), source.to_owned());
+  let buffer = Shared::default();
+  let handler = Handler::with_emitter_writer(Box::new(buffer.clone()), Some(cm.clone()));
+  let span = span.map_or(swc_core::common::DUMMY_SP, |(lo, hi)| {
+    SwcSpan::new(file.start_pos + BytePos(lo), file.start_pos + BytePos(hi))
+  });
+  let mut diagnostic = handler.struct_span_err(span, &format!("[StyleX] {message}"));
+  diagnostic.warn(
+    "Line number isn't real, it's just a placeholder, Please check the actual line number in your editor.",
+  );
+  diagnostic.note(&format!("\n{}", urls.join("\n")));
+  diagnostic.emit();
+  String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap()
+}
+
+fn ours(
+  name: &str,
+  source: &str,
+  span: Option<(u32, u32)>,
+  message: &str,
+  urls: &[&str],
+) -> String {
+  let index = LineIndex::new(source);
+  stylex_error(
+    FrameSource {
+      name,
+      text: source,
+      index: &index,
+    },
+    span,
+    message,
+    urls,
+  )
+}
+
+#[test]
+fn frames_match_the_swc_emitter() {
+  let source = "import * as stylex from '@stylexjs/stylex';\n\nconst styles = stylex.create({\n  root: {\n    color: 'red',\n    margin: foo(),\n  },\n  other: {\n\tpadding: 1,\n    x: 1,\n    y: 2,\n    z: 3,\n    w: 4,\n  },\n});\n";
+  let at = |text: &str| {
+    let start = source.find(text).unwrap() as u32;
+    (start, start + text.len() as u32)
+  };
+  let cases = [
+    Some(at("foo()")),
+    Some(at("'red'")),
+    // Multi-line spans: short, and long enough for `...`.
+    Some(at("{\n    color: 'red',\n    margin: foo(),\n  }")),
+    Some(at(
+      "{\n\tpadding: 1,\n    x: 1,\n    y: 2,\n    z: 3,\n    w: 4,\n  }",
+    )),
+    Some(at("stylex.create({\n  root")),
+    // An empty span, and the start of a line.
+    Some((at("foo").0, at("foo").0)),
+    Some(at("const")),
+    None,
+  ];
+  for span in cases {
+    for urls in [
+      &[][..],
+      &["https://stylexjs.com/docs/a", "https://stylexjs.com/docs/b"][..],
+    ] {
+      assert_eq!(
+        ours("file.js", source, span, "A message", urls),
+        swc_frame("file.js", source, span, "A message", urls),
+        "span {span:?}"
+      );
+    }
+  }
+  // A ten-line file: the line-number column widens.
+  let long: String = (0..12).map(|i| format!("const a{i} = {i};\n")).collect();
+  let start = long.find("a10").unwrap() as u32;
+  let span = Some((start, start + 3));
+  assert_eq!(
+    ours("x.js", &long, span, "m", &[]),
+    swc_frame("x.js", &long, span, "m", &[])
+  );
+  // Wide and multi-byte characters before the span.
+  let wide = "const s = '漢字😀' + bad;\n";
+  let start = wide.find("bad").unwrap() as u32;
+  let span = Some((start, start + 3));
+  assert_eq!(
+    ours("w.js", wide, span, "m", &[]),
+    swc_frame("w.js", wide, span, "m", &[])
+  );
+}
+
+#[test]
+fn finds_the_fault_after_stripping_types() {
+  let alloc = Allocator::default();
+  let source = "const a = (x as any)!;\nconst b = 'a'.concat(c, d);\nclass K { constructor(private q: number) { super(); } r = 1 + 2; }\nconst e = `plain`;\n";
+  let module = FrameModule::parse(&alloc, source, Dialect::TypeScript, SourceType::Module).unwrap();
+  let parse_expr = |text: &'static str| {
+    let ret = oxc_parser::Parser::new(&alloc, text, oxc_span::SourceType::ts()).parse_expression();
+    ret.unwrap()
+  };
+  // `(x as any)!` is `(x)` once stripped.
+  let span = module.find_expression(&alloc, &parse_expr("(x)")).unwrap();
+  assert_eq!(
+    &source[span.start as usize..span.end as usize],
+    "(x as any)"
+  );
+  // `'a'.concat(c, d)` is the template `` `a${c}${d}` ``, a generated node
+  // with no span (as `TplConverter` leaves it).
+  let target = parse_expr("`a${c}${d}`");
+  let span = module.find_expression(&alloc, &target).unwrap();
+  assert!(span.is_empty() && span.start == 0);
+  // A field initializer moved into the constructor keeps its span.
+  let span = module
+    .find_expression(&alloc, &parse_expr("1 + 2"))
+    .unwrap();
+  assert_eq!(&source[span.start as usize..span.end as usize], "1 + 2");
+  assert_eq!(module.line(span), 3);
+  // A simple template became a generated string: found, without a span.
+  let span = module
+    .find_expression(&alloc, &parse_expr("'plain'"))
+    .unwrap();
+  assert!(span.is_empty() && span.start == 0);
+  // `this.q = q` was added after `super()`.
+  let mut found = false;
+  for stmt in &module.program.body {
+    if let Statement::ClassDeclaration(class) = stmt {
+      for element in &class.body.body {
+        if let ClassElement::MethodDefinition(m) = element {
+          let body = m.value.body.as_ref().unwrap();
+          assert_eq!(body.statements.len(), 3);
+          found = true;
+        }
+      }
+    }
+  }
+  assert!(found);
+}
+
+#[test]
+fn the_search_walks_like_swc() {
+  // Review: SWC's finder skips types and visits a class body before its
+  // heritage; the first match is the frame.
+  let alloc = Allocator::default();
+  let find = |source: &'static str, dialect: Dialect| {
+    let module = FrameModule::parse(&alloc, source, dialect, SourceType::Module).unwrap();
+    let target = oxc_parser::Parser::new(&alloc, "bad()", oxc_span::SourceType::mjs())
+      .parse_expression()
+      .unwrap();
+    module.find_expression(&alloc, &target).map(|s| s.start)
+  };
+  assert_eq!(
+    find(
+      "type T = { [bad()]: number }; const value = bad();",
+      Dialect::TypeScript
+    ),
+    Some(44)
+  );
+  assert_eq!(
+    find(
+      "class C extends base(bad()) { m() { bad(); } }",
+      Dialect::JavaScript
+    ),
+    Some(36)
+  );
+}

@@ -33,7 +33,7 @@ impl Emitter {
     Ok(())
   }
 
-  fn prop(&mut self, p: &Prop) -> R {
+  pub(crate) fn prop(&mut self, p: &Prop) -> R {
     match p {
       Prop::Shorthand(i) => {
         self.ident(i);

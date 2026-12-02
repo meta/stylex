@@ -289,16 +289,19 @@ merged namespace, a string-named module, an export by specifier inside a
 namespace, or an `import x = ...` next to a namespace. The pass finds members
 exported from another body of a merged namespace, exported names seen from
 nested bodies, and the value an alias with no value meaning falls back to.
-The binder collects the facts SWC collects for it (`NamespaceLookupState`:
-merges, each scope's enclosing namespace, alias fallbacks, and whether erased
-type syntax holds `infer` or a function), and `namespace.rs`, a port of SWC's
-`resolver/typescript.rs`, runs the same pass on the lowered IR
-(`Binder::complete_namespaces`). It runs on the IR because SWC builds its
-declaration graph there (`swc_ecma_utils::ts_bindings`, linked by every
-build). The pass compares contexts only for equality and treats only the
-empty and unresolved contexts specially, so the binder's contexts give SWC's
-partition. The default build no longer hands such modules to SWC's resolver,
-and the oxc-only build no longer refuses them.
+The binder collects the facts SWC collects for it (merges, each scope's
+enclosing namespace, alias fallbacks, and whether erased type syntax holds
+`infer` or a function), and `namespace.rs`, a port of SWC's
+`resolver/typescript.rs`, runs the same pass on the oxc AST over a
+declaration graph built from it (`bind/ts_bindings`, a port of
+`swc_ecma_utils::ts_bindings` keyed by `(name, Ctxt)`). The pass compares
+contexts only for equality and treats only the empty and unresolved
+contexts specially, so the binder's contexts give SWC's partition.
+
+Contexts are plain numbers (`bind::Ctxt(u32)`: `EMPTY`, `UNRESOLVED`,
+`TOP_LEVEL`, then one per scope) and final when `bind::Bindings::new`
+returns. `bind::Binder` is the adapter the lowering uses: the same
+partition as `SyntaxContext`s, one fresh mark per context.
 
 Checked by `tests/namespaces.rs` (41 files: nested and merged namespaces,
 exported members, `import x = N.y` and `export import`, `declare module "x"`,
@@ -335,6 +338,30 @@ The emitter edits the authored text; it never reprints untouched code.
   (`1`, `0`, `auto`) override that; the test scripts set `1`, so the parity
   suite and the Node suites always check. `__guidedEmit: false` (or
   `STYLEX_GUIDED_EMIT=0`) sends every change through the general planner.
+
+## Foundation for the core port
+
+Library pieces in `stylex-frontend-oxc` for running the core on oxc's AST,
+with no SWC types in their signatures. Each is checked against today's IR
+implementation.
+
+- `print_oxc`: prints oxc expressions, statements, JSX attributes and object
+  properties with the bytes of lowering then printing the IR
+  (`examples/print_oxc_check.rs`).
+- `bind::Bindings`: binder contexts as `Ctxt(u32)`, namespace pass included
+  (`tests/binder.rs`, `tests/namespaces.rs`, `frontend_diff --bind`).
+- `emit`: the splice emitter on an edit list (`Edit::ReplaceExpr`,
+  `ReplaceJsxOpening`, `InsertItems`, `RemoveItem`): the typed planner's
+  expression, JSX, template and call rules, source reuse, the statement
+  guard, maps from the edits, and `check_output`. Identifiers compare by the
+  context in their semantic-id cell. `STYLEX_SHADOW_OXC_EMIT=<file>` replays
+  every guided emission of a run through it and logs whether code and map
+  bytes match (`src/utils/source_shadow.rs`).
+- `frame`: code frames (type stripping, template conversion, the fault
+  search, SWC's emitter layout); `STYLEX_CAPTURE_FRAMES=<file>` captures the
+  frames a run locates for `examples/frame_check.rs`.
+- `line_index::LineIndex` and `comment_map::CommentMap`: SWC's line and
+  column lookup and comment placement (`examples/foundation_check.rs`).
 
 ## Parity gates
 

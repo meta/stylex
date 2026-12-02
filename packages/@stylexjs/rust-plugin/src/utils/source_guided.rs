@@ -81,6 +81,13 @@ impl<'a> Guide<'a> {
     }
 }
 
+fn rewrite_parts(rewrite: &Rewrite) -> super::shadow::Planned<'_> {
+    match rewrite {
+        Rewrite::Expr { old, new } => super::shadow::Planned::Expr(old.span(), new),
+        Rewrite::Opening { old, new } => super::shadow::Planned::Opening(old.span, new),
+    }
+}
+
 enum Rewrite {
     Expr { old: Expr, new: Expr },
     Opening { old: JSXOpeningElement, new: JSXOpeningElement },
@@ -226,7 +233,10 @@ impl TypedPlanner<'_> {
                 }
             };
             match planned {
-                Ok(planned) => edits.extend(planned),
+                Ok(planned) => {
+                    super::shadow::rewrite(self.file, rewrite_parts(rewrite));
+                    edits.extend(planned)
+                }
                 Err(_) => {
                     self.used_source_roots = reserved;
                     self.unguided = unguided;

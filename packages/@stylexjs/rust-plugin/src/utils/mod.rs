@@ -1,4 +1,5 @@
 pub(crate) mod diagnostics;
+pub(crate) mod frame_capture;
 pub(crate) mod frontend;
 #[cfg(feature = "node")]
 pub(crate) mod host;

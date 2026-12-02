@@ -1,0 +1,719 @@
+//! Planning the text edits of one rewrite (the root crate's
+//! `source_typed.rs` `TypedPlanner::expr` and its JSX, template and call
+//! helpers), on oxc nodes: the edits rewrite as little of the authored text
+//! as the old and new nodes allow, and print what changed.
+
+use std::ops::Range;
+
+use anyhow::{Context, Result, bail};
+use oxc_allocator::{Allocator, CloneIn};
+use oxc_ast::ast::*;
+use oxc_span::{GetSpan, Span};
+
+use super::TextEdit;
+use super::reuse::{self, New, Old};
+use super::same::{self, same_expr, same_jsx_attr};
+use crate::print_oxc::{self, PrintOptions, is_dummy};
+
+pub(crate) struct Planner<'s, 'a> {
+  pub(crate) source: &'s str,
+  pub(crate) comments: &'s [Range<usize>],
+  pub(crate) allocator: &'a Allocator,
+}
+
+fn range(span: Span) -> Range<usize> {
+  span.start as usize..span.end as usize
+}
+
+/// `keyword_operands`: a retained `(…)`, `yield …` or `await …` around an
+/// operand that is generated or the same authored node.
+fn keyword_operands<'b, 'a>(
+  before: &'b Expression<'a>,
+  after: &'b Expression<'a>,
+) -> Option<(&'b Expression<'a>, &'b Expression<'a>)> {
+  let pair = match (before, after) {
+    (Expression::ParenthesizedExpression(old), Expression::ParenthesizedExpression(new))
+      if !is_dummy(old.span) && old.span == new.span =>
+    {
+      return keyword_operands(&old.expression, &new.expression);
+    },
+    (Expression::YieldExpression(old), Expression::YieldExpression(new))
+      if !is_dummy(old.span) && old.span == new.span && old.delegate == new.delegate =>
+    {
+      (old.argument.as_ref()?, new.argument.as_ref()?)
+    },
+    (Expression::AwaitExpression(old), Expression::AwaitExpression(new))
+      if !is_dummy(old.span) && old.span == new.span =>
+    {
+      (&old.argument, &new.argument)
+    },
+    _ => return None,
+  };
+  (is_dummy(pair.1.span())
+    || pair.0.span() == pair.1.span()
+      && std::mem::discriminant(pair.0) == std::mem::discriminant(pair.1))
+  .then_some(pair)
+}
+
+fn same_type_args(
+  a: Option<&TSTypeParameterInstantiation<'_>>,
+  b: Option<&TSTypeParameterInstantiation<'_>>,
+) -> bool {
+  same::same_opt(a, b, |a, b| {
+    a.params.len() == b.params.len()
+      && a
+        .params
+        .iter()
+        .zip(&b.params)
+        .all(|(a, b)| same::same_type(a, b))
+      && a.span == b.span
+  })
+}
+
+fn same_argument(a: &Argument<'_>, b: &Argument<'_>) -> bool {
+  match (a, b) {
+    (Argument::SpreadElement(a), Argument::SpreadElement(b)) => {
+      a.span == b.span && same_expr(&a.argument, &b.argument)
+    },
+    (Argument::SpreadElement(_), _) | (_, Argument::SpreadElement(_)) => false,
+    _ => same_expr(a.to_expression(), b.to_expression()),
+  }
+}
+
+fn spread(a: &Argument<'_>) -> bool {
+  matches!(a, Argument::SpreadElement(_))
+}
+
+fn argument_expr<'b, 'a>(a: &'b Argument<'a>) -> &'b Expression<'a> {
+  match a {
+    Argument::SpreadElement(s) => &s.argument,
+    _ => a.to_expression(),
+  }
+}
+
+fn same_key(a: &PropertyKey<'_>, b: &PropertyKey<'_>) -> bool {
+  use oxc_span::ContentEq;
+  a.content_eq(b) && a.span() == b.span()
+}
+
+/// Whether `text` holds only whitespace and comments.
+pub(crate) fn is_trivia(text: &str) -> bool {
+  let mut rest = text.trim_start();
+  while !rest.is_empty() {
+    if let Some(line) = rest.strip_prefix("//") {
+      rest = line.find('\n').map_or("", |end| &line[end..]).trim_start();
+    } else if let Some(block) = rest.strip_prefix("/*") {
+      match block.find("*/") {
+        Some(end) => rest = block[end + 2..].trim_start(),
+        None => return false,
+      }
+    } else {
+      return false;
+    }
+  }
+  true
+}
+
+/// `retain_comments`: keeps comments inside `range` that `reused` does not
+/// already carry, in their original order, ahead of `text`.
+pub(crate) fn retain_comments(
+  source: &str,
+  comments: &[Range<usize>],
+  range: &Range<usize>,
+  reused: &[Range<usize>],
+  text: String,
+) -> Result<String> {
+  let contained: Vec<_> = comments
+    .iter()
+    .filter(|c| range.start <= c.start && c.end <= range.end)
+    .collect();
+  let orphaned: Vec<_> = contained
+    .iter()
+    .filter(|c| !reused.iter().any(|r| r.start <= c.start && c.end <= r.end))
+    .copied()
+    .collect();
+  let mut order: Vec<_> = orphaned.iter().map(|r| r.start).collect();
+  for r in reused {
+    order.extend(
+      contained
+        .iter()
+        .filter(|c| r.start <= c.start && c.end <= r.end)
+        .map(|c| c.start),
+    );
+  }
+  if order != contained.iter().map(|c| c.start).collect::<Vec<_>>() {
+    bail!("cannot preserve the relative order of comments inside this AST replacement");
+  }
+  let mut output = String::new();
+  for comment in orphaned {
+    output.push_str(&source[comment.clone()]);
+    output.push('\n');
+  }
+  output.push_str(&text);
+  Ok(output)
+}
+
+/// `retain_expression_comments`: a retained comment goes inside the
+/// expression (parenthesized), never after `return`/`throw`.
+pub(crate) fn retain_expression_comments(
+  source: &str,
+  comments: &[Range<usize>],
+  range: &Range<usize>,
+  reused: &[Range<usize>],
+  text: String,
+) -> Result<String> {
+  let has_orphan = comments.iter().any(|c| {
+    range.start <= c.start
+      && c.end <= range.end
+      && !reused.iter().any(|r| r.start <= c.start && c.end <= r.end)
+  });
+  let text = retain_comments(source, comments, range, reused, text)?;
+  Ok(if has_orphan {
+    format!("({text})")
+  } else {
+    text
+  })
+}
+
+impl<'s, 'a> Planner<'s, 'a> {
+  fn options<'r>(&self, reuse: Option<&'r print_oxc::Reuse>) -> PrintOptions<'r>
+  where
+    's: 'r,
+  {
+    PrintOptions {
+      source: Some(self.source),
+      reuse,
+    }
+  }
+
+  fn has_comments(&self, span: Span) -> bool {
+    let r = range(span);
+    !is_dummy(span)
+      && self
+        .comments
+        .iter()
+        .any(|c| r.start <= c.start && c.end <= r.end)
+  }
+
+  fn retain(&self, range: &Range<usize>, text: String) -> Result<String> {
+    retain_comments(self.source, self.comments, range, &[], text)
+  }
+
+  /// `emit_node` for a generated expression: prepared and printed, no reuse.
+  pub(crate) fn emit_expression(&self, e: &Expression<'a>) -> Result<String> {
+    let mut copy = e.clone_in(self.allocator);
+    print_oxc::prepare_generated_expression(self.allocator, &mut copy);
+    print_oxc::print_expression_with(&copy, self.options(None))
+  }
+
+  /// `emit_node` for a generated statement.
+  pub(crate) fn emit_statement(&self, s: &Statement<'a>) -> Result<String> {
+    let mut copy = s.clone_in(self.allocator);
+    print_oxc::prepare_generated_statement(self.allocator, &mut copy);
+    print_oxc::print_statement_with(&copy, self.options(None))
+  }
+
+  /// `emit_region_from_source_cached` for an expression.
+  fn region_expr(
+    &self,
+    old: Old<'_, 'a>,
+    new: &Expression<'a>,
+  ) -> Result<(String, Vec<Range<usize>>)> {
+    // Planned on the copy that is printed: reuse is keyed by node address.
+    // The copy keeps the identifiers' context cells.
+    let mut copy = new.clone_in_with_semantic_ids(self.allocator);
+    let planned = reuse::plan(self.source, old, New::Expr(&copy));
+    print_oxc::prepare_generated_expression_with(self.allocator, &mut copy, &planned.reuse);
+    let code = print_oxc::print_expression_with(&copy, self.options(Some(&planned.reuse)))?;
+    Ok((code, planned.reused))
+  }
+
+  /// `emit_region_from_source_cached` for a JSX attribute.
+  fn region_attr(
+    &self,
+    old: Old<'_, 'a>,
+    new: &JSXAttributeItem<'a>,
+  ) -> Result<(String, Vec<Range<usize>>)> {
+    let mut copy = new.clone_in_with_semantic_ids(self.allocator);
+    let planned = reuse::plan(self.source, old, New::Attr(&copy));
+    print_oxc::prepare_generated_jsx_attribute_item_with(self.allocator, &mut copy, &planned.reuse);
+    let code = print_oxc::print_jsx_attribute_item_with(&copy, self.options(Some(&planned.reuse)))?;
+    Ok((code, planned.reused))
+  }
+
+  pub(crate) fn expr(
+    &mut self,
+    before: &Expression<'a>,
+    after: &Expression<'a>,
+  ) -> Result<Vec<TextEdit>> {
+    use Expression as E;
+    if same_expr(before, after) {
+      return Ok(Vec::new());
+    }
+    if let Some((old, new)) = keyword_operands(before, after) {
+      return self.expr(old, new);
+    }
+    match (before, after) {
+      (E::ArrowFunctionExpression(old), E::ArrowFunctionExpression(new))
+        if !is_dummy(old.span)
+          && self.has_comments(old.span)
+          && same::same_arrow_header(old, new) =>
+      {
+        match (&old.body, &new.body) {
+          (ArrowFunctionBody::FunctionBody(ob), ArrowFunctionBody::FunctionBody(nb))
+            if ob.span == nb.span =>
+          {
+            bail!("the emitter does not plan the statements of an arrow body with comments")
+          },
+          (ArrowFunctionBody::FunctionBody(_), _) | (_, ArrowFunctionBody::FunctionBody(_)) => {
+            self.legacy_expr(before, after)
+          },
+          (o, n) => self.expr(o.to_expression(), n.to_expression()),
+        }
+      },
+      (E::FunctionExpression(old), E::FunctionExpression(new))
+        if self.has_comments(old.span)
+          && same::same_opt(old.id.as_ref(), new.id.as_ref(), |a, b| {
+            a.name == b.name && a.span == b.span
+          }) =>
+      {
+        bail!("the emitter does not plan the statements of a function with comments")
+      },
+      (E::JSXElement(old), E::JSXElement(new)) => self.jsx_element(old, new),
+      (E::JSXFragment(old), E::JSXFragment(new))
+        if old.opening_fragment.span == new.opening_fragment.span
+          && old.closing_fragment.span == new.closing_fragment.span =>
+      {
+        self.jsx_children(&old.children, &new.children)
+      },
+      (E::TemplateLiteral(old), E::TemplateLiteral(new)) => self.template(old, new),
+      (E::TaggedTemplateExpression(old), E::TaggedTemplateExpression(new))
+        if same_expr(&old.tag, &new.tag)
+          && same_type_args(old.type_arguments.as_deref(), new.type_arguments.as_deref()) =>
+      {
+        self.template(&old.quasi, &new.quasi)
+      },
+      (E::CallExpression(old), E::CallExpression(new))
+        if same_expr(&old.callee, &new.callee)
+          && same_type_args(old.type_arguments.as_deref(), new.type_arguments.as_deref())
+          && old.arguments.len() == new.arguments.len()
+          && old
+            .arguments
+            .iter()
+            .zip(&new.arguments)
+            .all(|(o, n)| spread(o) == spread(n)) =>
+      {
+        // Rewrites only the arguments, keeping separators and comments.
+        let mut edits = Vec::new();
+        for (o, n) in old.arguments.iter().zip(&new.arguments) {
+          edits.extend(self.expr(argument_expr(o), argument_expr(n))?);
+        }
+        Ok(edits)
+      },
+      (E::CallExpression(old), E::CallExpression(new))
+        if same_expr(&old.callee, &new.callee)
+          && same_type_args(old.type_arguments.as_deref(), new.type_arguments.as_deref())
+          && new.arguments.len() > old.arguments.len()
+          && old
+            .arguments
+            .iter()
+            .zip(&new.arguments)
+            .all(|(o, n)| same_argument(o, n)) =>
+      {
+        self.append_arguments(old.span, &old.arguments, &new.arguments)
+      },
+      (E::ChainExpression(old_chain), E::ChainExpression(new_chain)) => {
+        match (&old_chain.expression, &new_chain.expression) {
+          (ChainElement::CallExpression(old), ChainElement::CallExpression(new))
+            if old.optional == new.optional
+              && same_expr(&old.callee, &new.callee)
+              && same_type_args(old.type_arguments.as_deref(), new.type_arguments.as_deref())
+              && new.arguments.len() > old.arguments.len()
+              && old
+                .arguments
+                .iter()
+                .zip(&new.arguments)
+                .all(|(o, n)| same_argument(o, n)) =>
+          {
+            self.append_arguments(old.span, &old.arguments, &new.arguments)
+          },
+          _ => self.legacy_expr(before, after),
+        }
+      },
+      (E::ArrayExpression(old), E::ArrayExpression(new))
+        if old.elements.len() == new.elements.len() =>
+      {
+        let mut edits = Vec::new();
+        for (o, n) in old.elements.iter().zip(&new.elements) {
+          match (o, n) {
+            (ArrayExpressionElement::Elision(_), ArrayExpressionElement::Elision(_)) => {},
+            (
+              ArrayExpressionElement::SpreadElement(o),
+              ArrayExpressionElement::SpreadElement(n),
+            ) => edits.extend(self.expr(&o.argument, &n.argument)?),
+            (ArrayExpressionElement::Elision(_) | ArrayExpressionElement::SpreadElement(_), _)
+            | (_, ArrayExpressionElement::Elision(_) | ArrayExpressionElement::SpreadElement(_)) =>
+            {
+              return self.legacy_expr(before, after);
+            },
+            _ => edits.extend(self.expr(o.to_expression(), n.to_expression())?),
+          }
+        }
+        Ok(edits)
+      },
+      (E::ParenthesizedExpression(old), E::ParenthesizedExpression(new)) => {
+        self.expr(&old.expression, &new.expression)
+      },
+      (E::TSAsExpression(old), E::TSAsExpression(new))
+        if same::same_type(&old.type_annotation, &new.type_annotation) =>
+      {
+        self.expr(&old.expression, &new.expression)
+      },
+      (E::TSSatisfiesExpression(old), E::TSSatisfiesExpression(new))
+        if same::same_type(&old.type_annotation, &new.type_annotation) =>
+      {
+        self.expr(&old.expression, &new.expression)
+      },
+      (E::TSNonNullExpression(old), E::TSNonNullExpression(new)) => {
+        self.expr(&old.expression, &new.expression)
+      },
+      (E::ObjectExpression(old), E::ObjectExpression(new))
+        if old.properties.len() == new.properties.len() =>
+      {
+        let mut edits = Vec::new();
+        for (o, n) in old.properties.iter().zip(&new.properties) {
+          let same_member = |o: &ObjectPropertyKind<'_>, n: &ObjectPropertyKind<'_>| {
+            use oxc_span::ContentEq;
+            o.content_eq(n) && same::object_member_spans(o) == same::object_member_spans(n)
+          };
+          match (o, n) {
+            (ObjectPropertyKind::ObjectProperty(op), ObjectPropertyKind::ObjectProperty(np))
+              if is_key_value(op)
+                && is_key_value(np)
+                && op.computed == np.computed
+                && same_key(&op.key, &np.key) =>
+            {
+              edits.extend(self.expr(&op.value, &np.value)?)
+            },
+            _ if same_member(o, n) => {},
+            _ => return self.legacy_expr(before, after),
+          }
+        }
+        Ok(edits)
+      },
+      _ => self.legacy_expr(before, after),
+    }
+  }
+
+  fn legacy_expr(
+    &mut self,
+    before: &Expression<'a>,
+    after: &Expression<'a>,
+  ) -> Result<Vec<TextEdit>> {
+    let span = before.span();
+    if is_dummy(span) {
+      bail!("the replaced expression has no source span");
+    }
+    let r = range(span);
+    let (code, reused) = self.region_expr(Old::Expr(before), after)?;
+    let text = retain_expression_comments(
+      self.source,
+      self.comments,
+      &r,
+      &reused,
+      format!("({})", code.trim()),
+    )?;
+    Ok(vec![TextEdit {
+      start: r.start,
+      end: r.end,
+      new_text: text,
+    }])
+  }
+
+  fn append_arguments(
+    &mut self,
+    span: Span,
+    old: &[Argument<'a>],
+    new: &[Argument<'a>],
+  ) -> Result<Vec<TextEdit>> {
+    let r = range(span);
+    if !self.source[r.clone()].ends_with(')') {
+      bail!("call arguments have no owned closing parenthesis");
+    }
+    let end = r.end - 1;
+    let mut trailing_comma = false;
+    if let Some(last) = old.last() {
+      let mut cursor = argument_expr(last).span().end as usize;
+      while cursor < end {
+        if let Some(comment) = self
+          .comments
+          .iter()
+          .find(|c| c.start == cursor && c.end <= end)
+        {
+          cursor = comment.end;
+          continue;
+        }
+        let c = self.source[cursor..end]
+          .chars()
+          .next()
+          .context("call argument trivia")?;
+        if c.is_whitespace() {
+          cursor += c.len_utf8();
+          continue;
+        }
+        trailing_comma = c == ',';
+        break;
+      }
+    }
+    let mut values = Vec::new();
+    for argument in &new[old.len()..] {
+      let code = self.emit_expression(argument_expr(argument))?;
+      values.push(format!(
+        "{}({})",
+        if spread(argument) { "..." } else { "" },
+        code.trim()
+      ));
+    }
+    Ok(vec![TextEdit {
+      start: end,
+      end,
+      new_text: format!(
+        "{} {}",
+        if old.is_empty() || trailing_comma {
+          ""
+        } else {
+          ","
+        },
+        values.join(", ")
+      ),
+    }])
+  }
+
+  fn template(
+    &mut self,
+    before: &TemplateLiteral<'a>,
+    after: &TemplateLiteral<'a>,
+  ) -> Result<Vec<TextEdit>> {
+    if before.expressions.len() != after.expressions.len()
+      || before.quasis.len() != after.quasis.len()
+      || !before
+        .quasis
+        .iter()
+        .zip(&after.quasis)
+        .all(|(o, n)| o.tail == n.tail)
+    {
+      bail!("template interpolation shape requires an explicit source boundary");
+    }
+    let mut edits = Vec::new();
+    for (o, n) in before.expressions.iter().zip(&after.expressions) {
+      edits.extend(self.expr(o, n)?);
+    }
+    for (o, n) in before.quasis.iter().zip(&after.quasis) {
+      if o.value.raw != n.value.raw {
+        let r = range(o.span);
+        if self.source.get(r.clone()) != Some(o.value.raw.as_str()) {
+          bail!("template raw text has no owned original quasi span");
+        }
+        edits.push(TextEdit {
+          start: r.start,
+          end: r.end,
+          new_text: n.value.raw.to_string(),
+        });
+      } else if o.value.cooked != n.value.cooked {
+        bail!("template cooked value cannot change without its raw source");
+      }
+    }
+    Ok(edits)
+  }
+
+  fn jsx_attribute_range(&self, attribute: &JSXAttributeItem<'_>) -> Range<usize> {
+    range(attribute.span())
+  }
+
+  fn insert_jsx_attributes(
+    &self,
+    before: &JSXOpeningElement<'a>,
+    position: usize,
+    attributes: &[&JSXAttributeItem<'a>],
+  ) -> Result<TextEdit> {
+    let mut text = String::from(" ");
+    for attribute in attributes {
+      text.push_str(&self.region_attr(Old::Opening(before), attribute)?.0);
+      text.push(' ');
+    }
+    Ok(TextEdit {
+      start: position,
+      end: position,
+      new_text: text,
+    })
+  }
+
+  fn replace_attribute(
+    &self,
+    original: &JSXAttributeItem<'a>,
+    attribute: &JSXAttributeItem<'a>,
+  ) -> Result<TextEdit> {
+    let r = self.jsx_attribute_range(original);
+    let (code, reused) = self.region_attr(Old::Attr(original), attribute)?;
+    let text = retain_comments(self.source, self.comments, &r, &reused, code)?;
+    Ok(TextEdit {
+      start: r.start,
+      end: r.end,
+      new_text: text,
+    })
+  }
+
+  pub(crate) fn jsx_attributes(
+    &mut self,
+    before: &JSXOpeningElement<'a>,
+    after: &JSXOpeningElement<'a>,
+  ) -> Result<Vec<TextEdit>> {
+    let key = |attribute: &JSXAttributeItem<'_>| {
+      let spread = matches!(attribute, JSXAttributeItem::SpreadAttribute(_));
+      let span = attribute.span();
+      (span.start, span.end, spread)
+    };
+    let old: rustc_hash::FxHashMap<_, _> = before
+      .attributes
+      .iter()
+      .enumerate()
+      .map(|(index, attr)| (key(attr), index))
+      .collect();
+    if old.len() != before.attributes.len() {
+      bail!("duplicate source-owned JSX attribute anchor");
+    }
+    let mut matched = Vec::new();
+    let mut previous = None;
+    for attribute in &after.attributes {
+      if is_dummy(attribute.span()) {
+        matched.push(None);
+        continue;
+      }
+      let index = *old
+        .get(&key(attribute))
+        .context("new JSX attribute has an untrusted source span")?;
+      if previous.is_some_and(|old| index <= old) {
+        bail!("source attributes cannot be reordered or reused twice");
+      }
+      previous = Some(index);
+      matched.push(Some(index));
+    }
+    let kept: rustc_hash::FxHashSet<_> = matched.iter().flatten().copied().collect();
+    let mut edits = Vec::new();
+    for (index, attribute) in before.attributes.iter().enumerate() {
+      if !kept.contains(&index) {
+        let r = self.jsx_attribute_range(attribute);
+        edits.push(TextEdit {
+          start: r.start,
+          end: r.end,
+          new_text: self.retain(&r, String::new())?,
+        });
+      }
+    }
+    let bounds = range(before.span);
+    let self_closing = self.source[bounds.clone()].ends_with("/>");
+    let end = bounds.end - if self_closing { 2 } else { 1 };
+    let mut pending = Vec::new();
+    for (attribute, matched) in after.attributes.iter().zip(matched) {
+      let Some(index) = matched else {
+        pending.push(attribute);
+        continue;
+      };
+      if !pending.is_empty() {
+        let at = self.jsx_attribute_range(&before.attributes[index]).start;
+        edits.push(self.insert_jsx_attributes(before, at, &pending)?);
+        pending.clear();
+      }
+      let original = &before.attributes[index];
+      if same_jsx_attr(original, attribute) {
+        continue;
+      }
+      match (original, attribute) {
+        (JSXAttributeItem::SpreadAttribute(o), JSXAttributeItem::SpreadAttribute(n))
+          if o.span == n.span =>
+        {
+          edits.extend(self.expr(&o.argument, &n.argument)?)
+        },
+        (JSXAttributeItem::Attribute(o), JSXAttributeItem::Attribute(n))
+          if same::jsx_attr_name_eq(&o.name, &n.name) =>
+        {
+          match (&o.value, &n.value) {
+            (
+              Some(JSXAttributeValue::ExpressionContainer(oc)),
+              Some(JSXAttributeValue::ExpressionContainer(nc)),
+            ) => match (oc.expression.as_expression(), nc.expression.as_expression()) {
+              (Some(oe), Some(ne)) => edits.extend(self.expr(oe, ne)?),
+              _ => bail!("JSX expression kind changed without a source boundary"),
+            },
+            _ => edits.push(self.replace_attribute(original, attribute)?),
+          }
+        },
+        _ => edits.push(self.replace_attribute(original, attribute)?),
+      }
+    }
+    if !pending.is_empty() {
+      edits.push(self.insert_jsx_attributes(before, end, &pending)?);
+    }
+    Ok(edits)
+  }
+
+  fn jsx_children(
+    &mut self,
+    before: &[JSXChild<'a>],
+    after: &[JSXChild<'a>],
+  ) -> Result<Vec<TextEdit>> {
+    if before.len() != after.len() {
+      bail!("JSX child layout changes require explicit source boundaries");
+    }
+    let mut edits = Vec::new();
+    for (o, n) in before.iter().zip(after) {
+      if same::same_jsx_child(o, n) {
+        continue;
+      }
+      match (o, n) {
+        (JSXChild::Element(o), JSXChild::Element(n)) => edits.extend(self.jsx_element(o, n)?),
+        (JSXChild::Fragment(o), JSXChild::Fragment(n))
+          if o.opening_fragment.span == n.opening_fragment.span
+            && o.closing_fragment.span == n.closing_fragment.span =>
+        {
+          edits.extend(self.jsx_children(&o.children, &n.children)?)
+        },
+        (JSXChild::ExpressionContainer(o), JSXChild::ExpressionContainer(n))
+          if o.span == n.span =>
+        {
+          match (o.expression.as_expression(), n.expression.as_expression()) {
+            (Some(oe), Some(ne)) => edits.extend(self.expr(oe, ne)?),
+            _ => bail!("JSX child expression kind changed"),
+          }
+        },
+        (JSXChild::Spread(o), JSXChild::Spread(n)) if o.span == n.span => {
+          edits.extend(self.expr(&o.expression, &n.expression)?)
+        },
+        _ => bail!("JSX child changed without an owned matching lexical container"),
+      }
+    }
+    Ok(edits)
+  }
+
+  pub(crate) fn jsx_element(
+    &mut self,
+    before: &JSXElement<'a>,
+    after: &JSXElement<'a>,
+  ) -> Result<Vec<TextEdit>> {
+    if !same::same_opening_header(&before.opening_element, &after.opening_element)
+      || !same::same_closing(
+        before.closing_element.as_deref(),
+        after.closing_element.as_deref(),
+      )
+    {
+      bail!("JSX tag/header changed without an owned lexical edit");
+    }
+    let mut edits = self.jsx_attributes(&before.opening_element, &after.opening_element)?;
+    edits.extend(self.jsx_children(&before.children, &after.children)?);
+    Ok(edits)
+  }
+}
+
+fn is_key_value(p: &ObjectProperty<'_>) -> bool {
+  p.kind == PropertyKind::Init && !p.method && !p.shorthand
+}
