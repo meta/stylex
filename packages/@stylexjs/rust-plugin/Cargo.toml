@@ -64,6 +64,7 @@ stylex_structures = { path = "crates/stylex-structures" }
 stylex_state = { path = "crates/stylex-state" }
 stylex_transform = { path = "crates/stylex-transform" }
 stylex_types = { path = "crates/stylex-types" }
+stylex_values = { path = "crates/stylex-values" }
 stylex_enums = { path = "crates/stylex-enums" }
 stylex_macros = { path = "crates/stylex-macros" }
 stylex_constants = { path = "crates/stylex-constants" }

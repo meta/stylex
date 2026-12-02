@@ -2727,6 +2727,7 @@ dependencies = [
  "stylex_macros",
  "stylex_swc_core",
  "stylex_utils",
+ "stylex_values",
 ]
 
 [[package]]
@@ -2973,6 +2974,7 @@ dependencies = [
  "stylex_transform",
  "stylex_types",
  "stylex_utils",
+ "stylex_values",
  "swc_ecma_parser",
  "swc_malloc",
 ]
@@ -3034,6 +3036,7 @@ dependencies = [
  "stylex_macros",
  "stylex_swc_core",
  "stylex_utils",
+ "stylex_values",
 ]
 
 [[package]]
@@ -3135,6 +3138,10 @@ dependencies = [
  "swc_ecma_parser",
  "xxhash-rust",
 ]
+
+[[package]]
+name = "stylex_values"
+version = "0.19.2"
 
 [[package]]
 name = "swc_allocator"

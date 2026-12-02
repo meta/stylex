@@ -1,0 +1,19 @@
+[package]
+description = "The front-end neutral value model the StyleX style transformers read"
+edition.workspace = true
+license.workspace = true
+name = "stylex_values"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+# No SWC, no oxc: the style transformers read only these types, so they
+# survive a change of parser or evaluator unchanged.
+[dependencies]
+
+[lints]
+workspace = true
