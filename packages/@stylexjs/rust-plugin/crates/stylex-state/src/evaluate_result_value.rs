@@ -7,10 +7,7 @@ use serde::{
   ser::Serializer,
 };
 use stylex_macros::stylex_unimplemented;
-use swc_core::ecma::{
-  ast::{Expr, KeyValueProp, Lit, ObjectLit, Prop, PropName, PropOrSpread},
-  codegen::Config,
-};
+use swc_core::ecma::ast::{Expr, KeyValueProp, Lit, ObjectLit, Prop, PropName, PropOrSpread};
 
 use crate::{
   functions::FunctionConfig,
@@ -18,7 +15,7 @@ use crate::{
   types::{EvaluationCallback, FunctionConfigMap},
 };
 use stylex_constants::constants::common::COMPILED_KEY;
-use stylex_diagnostics::code_frame::{create_module, print_module};
+use stylex_diagnostics::code_frame::{PrintStyle, create_module, print_module};
 use stylex_js::coercions::to_js_string;
 use stylex_structures::stylex_env::EnvEntry;
 use stylex_types::traits::WhenMarkerValue;
@@ -74,15 +71,7 @@ impl Serialize for EvaluateResultValue {
       Self::Expr(expr) => {
         let module = create_module(expr);
 
-        let printed_module = print_module(
-          module,
-          Some(
-            Config::default()
-              .with_minify(true)
-              .with_omit_last_semi(true)
-              .with_reduce_escaped_newline(true),
-          ),
-        );
+        let printed_module = print_module(module, PrintStyle::Minified);
 
         serializer.serialize_str(&printed_module)
       },

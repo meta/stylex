@@ -24,7 +24,7 @@ pub use utils::transform_source_without_fast_path;
 #[cfg(feature = "node")]
 pub(crate) use utils::transform_with_host;
 #[doc(hidden)]
-pub use utils::{debug_parse, phase_timing};
+pub use utils::{debug_bind, debug_parse, phase_timing};
 pub use utils::{
     normalize_js, process_metadata_to_css, transform_file, transform_source,
     transform_source_with_host, transform_source_with_resolver,

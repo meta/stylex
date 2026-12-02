@@ -2725,8 +2725,8 @@ dependencies = [
  "rustc-hash",
  "stylex_constants",
  "stylex_macros",
+ "stylex_swc_core",
  "stylex_utils",
- "swc_core",
 ]
 
 [[package]]
@@ -2738,7 +2738,7 @@ dependencies = [
  "rustc-hash",
  "stylex_ast",
  "stylex_constants",
- "swc_core",
+ "stylex_swc_core",
 ]
 
 [[package]]
@@ -2783,8 +2783,8 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "stylex_macros",
+ "stylex_swc_core",
  "stylex_utils",
- "swc_core",
  "swc_malloc",
  "thiserror 2.0.21",
 ]
@@ -2800,13 +2800,14 @@ dependencies = [
  "smallvec",
  "stacker",
  "stylex_ast",
+ "stylex_diagnostics",
  "stylex_macros",
  "stylex_regex",
  "stylex_state_index",
+ "stylex_swc_core",
  "stylex_utils",
  "swc_compiler_base",
  "swc_config",
- "swc_core",
  "url",
 ]
 
@@ -2818,7 +2819,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "stylex_macros",
- "swc_core",
+ "stylex_swc_core",
 ]
 
 [[package]]
@@ -2843,8 +2844,8 @@ dependencies = [
  "stylex_regex",
  "stylex_state",
  "stylex_structures",
+ "stylex_swc_core",
  "stylex_utils",
- "swc_core",
  "swc_ecma_parser",
  "swc_malloc",
 ]
@@ -2868,7 +2869,7 @@ dependencies = [
  "pretty_assertions",
  "rustc-hash",
  "serde_json",
- "swc_core",
+ "stylex_swc_core",
  "swc_ecma_parser",
 ]
 
@@ -2881,8 +2882,8 @@ dependencies = [
  "ryu-js",
  "stylex_constants",
  "stylex_macros",
+ "stylex_swc_core",
  "stylex_utils",
- "swc_core",
 ]
 
 [[package]]
@@ -2905,7 +2906,7 @@ dependencies = [
  "stylex_enums",
  "stylex_macros",
  "stylex_structures",
- "swc_core",
+ "stylex_swc_core",
 ]
 
 [[package]]
@@ -2966,9 +2967,10 @@ dependencies = [
  "stylex_macros",
  "stylex_state",
  "stylex_structures",
+ "stylex_swc_core",
  "stylex_transform",
  "stylex_types",
- "swc_core",
+ "stylex_utils",
  "swc_ecma_parser",
  "swc_malloc",
 ]
@@ -2998,9 +3000,9 @@ dependencies = [
  "stylex_state_index",
  "stylex_structures",
  "stylex_styleq",
+ "stylex_swc_core",
  "stylex_types",
  "stylex_utils",
- "swc_core",
  "swc_malloc",
 ]
 
@@ -3012,8 +3014,8 @@ dependencies = [
  "pretty_env_logger",
  "rustc-hash",
  "stylex_ast",
+ "stylex_swc_core",
  "stylex_utils",
- "swc_core",
 ]
 
 [[package]]
@@ -3028,8 +3030,8 @@ dependencies = [
  "stylex_constants",
  "stylex_enums",
  "stylex_macros",
+ "stylex_swc_core",
  "stylex_utils",
- "swc_core",
 ]
 
 [[package]]
@@ -3044,6 +3046,18 @@ dependencies = [
  "stylex_constants",
  "swc_malloc",
  "xxhash-rust",
+]
+
+[[package]]
+name = "stylex_swc_core"
+version = "0.19.2"
+dependencies = [
+ "swc_atoms",
+ "swc_common",
+ "swc_core",
+ "swc_ecma_ast",
+ "swc_ecma_utils",
+ "swc_ecma_visit",
 ]
 
 [[package]]
@@ -3078,11 +3092,11 @@ dependencies = [
  "stylex_state_index",
  "stylex_structures",
  "stylex_styleq",
+ "stylex_swc_core",
+ "stylex_transform",
  "stylex_types",
  "stylex_utils",
  "swc_compiler_base",
- "swc_config",
- "swc_core",
  "swc_ecma_parser",
  "swc_malloc",
  "testing",
@@ -3114,7 +3128,8 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "stacker",
- "swc_core",
+ "stylex_swc_core",
+ "stylex_utils",
  "swc_ecma_parser",
  "xxhash-rust",
 ]
@@ -3245,7 +3260,6 @@ dependencies = [
  "swc_ecma_transforms_base",
  "swc_ecma_transforms_testing",
  "swc_ecma_transforms_typescript",
- "swc_ecma_utils",
  "swc_ecma_visit",
  "swc_plugin",
  "swc_plugin_macro",

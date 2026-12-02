@@ -1,12 +1,17 @@
 use indexmap::{IndexMap, IndexSet};
 use rustc_hash::FxHashMap;
+#[cfg(feature = "swc")]
 use swc_core::{
-  common::{Mark, SourceMap, Spanned, comments::Comments, sync::Lrc},
+  common::{Mark, Spanned},
   ecma::{
-    ast::{CallExpr, Callee, Expr, Id, MemberProp, Pass, Program, VarDeclarator},
+    ast::{Pass, Program},
     transforms::base::resolver,
     visit::VisitMutWith,
   },
+};
+use swc_core::{
+  common::{SourceMap, comments::Comments, sync::Lrc},
+  ecma::ast::{CallExpr, Callee, Expr, Id, MemberProp, VarDeclarator},
 };
 
 use stylex_ast::ast::convertors::normalize_expr;
@@ -61,6 +66,7 @@ where
   plugin_pass: PluginPass,
   config: Option<StyleXOptionsParams>,
   runtime_injection: bool,
+  #[cfg_attr(not(feature = "swc"), allow(dead_code))]
   source_map: Option<Lrc<SourceMap>>,
 }
 
@@ -237,6 +243,7 @@ where
 
   /// Builds the test pass; used only by the test harness and benches.
   #[doc(hidden)]
+  #[cfg(feature = "swc")]
   pub fn into_pass(self) -> impl Pass + use<C> {
     let unresolved_mark = Mark::new();
     let top_level_mark = Mark::new();
@@ -253,6 +260,7 @@ where
 }
 
 /// Test pass: supplies the module's source text to the transform, then runs it.
+#[cfg(feature = "swc")]
 struct InputSourcePass<C>
 where
   C: Comments,
@@ -261,6 +269,7 @@ where
   transform: StyleXTransform<C>,
 }
 
+#[cfg(feature = "swc")]
 impl<C> Pass for InputSourcePass<C>
 where
   C: Comments,
@@ -412,6 +421,7 @@ fn fill_stylex_imports_from_params(config: &StyleXOptionsParams) -> IndexSet<Imp
 }
 
 #[warn(clippy::extra_unused_type_parameters)]
+#[cfg(feature = "swc")]
 fn resolve_factory(unresolved_mark: Mark, top_level_mark: Mark) -> impl Pass {
   resolver(unresolved_mark, top_level_mark, true)
 }

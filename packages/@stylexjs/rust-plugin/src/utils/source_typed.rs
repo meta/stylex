@@ -1,11 +1,14 @@
 //! Typed lexical planning and emission of source-owned regions.
 use super::*;
+#[cfg(not(feature = "frontend-swc"))]
+use crate::utils::syntax::Syntax;
 use swc_core::common::{comments::SingleThreadedComments, EqIgnoreSpan, SourceFile, Span, Spanned};
 use swc_core::ecma::ast::{
     Decl, Expr, ExprStmt, Lit, Module, ModuleDecl, ModuleItem, Prop, PropOrSpread, Stmt, TsType,
 };
-use swc_core::ecma::parser::Syntax;
 use swc_core::ecma::visit::{Visit, VisitWith};
+#[cfg(feature = "frontend-swc")]
+use swc_ecma_parser::Syntax;
 
 #[derive(Clone, Copy)]
 enum Root<'a> {
@@ -1284,7 +1287,7 @@ impl TypedPlanner<'_> {
         })
     }
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "frontend-swc"))]
 mod tests {
     use super::*;
     use crate::utils::parser::{parse_expr, parse_module};

@@ -42,7 +42,7 @@ impl Lowerer<'_> {
       params,
       decorators: Vec::new(),
       span: self.span(span),
-      ctxt: self.ctxt(),
+      ctxt: self.function_ctxt(func),
       body,
       is_generator: func.generator,
       is_async: func.r#async,
@@ -221,7 +221,7 @@ impl Lowerer<'_> {
     };
     Ok(ir::ArrowExpr {
       span: self.span(arrow.span),
-      ctxt: self.ctxt(),
+      ctxt: self.arrow_ctxt(arrow),
       params,
       body: Box::new(body),
       is_async: arrow.r#async,

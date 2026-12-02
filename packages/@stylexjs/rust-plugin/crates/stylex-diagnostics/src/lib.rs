@@ -7,6 +7,7 @@ pub mod code_frame;
 pub mod declaration_span;
 pub mod memo;
 pub mod state;
+mod strip_types;
 
 /// The state manager stand-in the tests read diagnostics through.
 #[cfg(test)]

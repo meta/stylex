@@ -219,7 +219,7 @@ fn optional_identifiers_equivalent<T: VisitWith<OptionalIdentifiers>>(
     actual_flags.index == expected_flags.index && actual_flags.optional == expected_flags.optional
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "frontend-swc"))]
 mod tests {
     use super::*;
     use swc_core::common::{FileName, Globals, Mark, SourceMap, DUMMY_SP, GLOBALS};

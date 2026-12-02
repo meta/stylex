@@ -1,0 +1,49 @@
+[package]
+name = "stylex_swc_core"
+description = "The SWC crates the StyleX compiler uses, behind swc_core's paths: the IR always, the SWC parser, codegen and transforms only on request"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+# The workspace names this crate `swc_core`, so `swc_core::ecma::ast` and the
+# other paths stay as they are. The IR features (`common`, `ecma_ast`,
+# `ecma_visit`, `ecma_utils`) link only the IR crates. The real `swc_core`
+# turns on `swc_ecma_transforms_base`, and with it the SWC parser, for any
+# `ecma_*` feature; the library features below take it, so a build that asks
+# for none of them links no SWC parser, codegen or transform.
+[features]
+# Thread-safe `Lrc` (`Arc`), as the compiler shares source maps across threads.
+common = ["dep:swc_common", "swc_common/concurrent"]
+common_sourcemap = ["common", "swc_common/sourcemap"]
+common_tty = ["common", "swc_common/tty-emitter"]
+swc_atoms = ["dep:swc_atoms"]
+ecma_ast = ["common", "swc_atoms", "dep:swc_ecma_ast"]
+ecma_ast_serde = ["ecma_ast", "swc_ecma_ast/serde-impl"]
+ecma_visit = ["ecma_ast", "dep:swc_ecma_visit"]
+ecma_utils = ["ecma_visit", "dep:swc_ecma_utils"]
+
+# SWC library code, from the real `swc_core`.
+ecma_parser = ["ecma_ast", "dep:swc_core_lib", "swc_core_lib/ecma_parser"]
+ecma_parser_typescript = ["ecma_parser", "swc_core_lib/ecma_parser_typescript"]
+ecma_parser_unstable = ["ecma_parser", "swc_core_lib/ecma_parser_unstable"]
+ecma_codegen = ["ecma_ast", "dep:swc_core_lib", "swc_core_lib/ecma_codegen"]
+ecma_transforms = ["ecma_utils", "dep:swc_core_lib", "swc_core_lib/ecma_transforms"]
+ecma_transforms_typescript = [
+  "ecma_transforms",
+  "swc_core_lib/ecma_transforms_typescript",
+]
+ecma_plugin_transform = ["ecma_utils", "dep:swc_core_lib", "swc_core_lib/ecma_plugin_transform"]
+testing_transform = ["ecma_utils", "dep:swc_core_lib", "swc_core_lib/testing_transform"]
+
+[dependencies]
+swc_atoms = { version = "10.0.1", optional = true }
+swc_common = { version = "27.0.0", optional = true }
+swc_ecma_ast = { version = "30.0.2", optional = true }
+swc_ecma_utils = { version = "36.1.0", optional = true }
+swc_ecma_visit = { version = "30.0.0", optional = true }
+swc_core_lib = { package = "swc_core", version = "84.0.3", optional = true }
+
+[lints]
+workspace = true

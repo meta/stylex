@@ -1,5 +1,6 @@
 pub mod collection;
 pub mod collections;
+pub mod front_end;
 pub mod hash;
 pub mod identifier;
 pub mod math;

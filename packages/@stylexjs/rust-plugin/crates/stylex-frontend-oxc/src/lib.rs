@@ -9,8 +9,9 @@
 //! - `raw` text is filled in where the SWC parser fills it in;
 //! - comments land in `SingleThreadedComments` as leading or trailing at the
 //!   positions the SWC lexer uses;
-//! - identifiers carry `SyntaxContext::empty()`; binding identity is applied
-//!   afterwards by a binder (`bind`).
+//! - identifiers carry the contexts SWC's `resolver` would give them when the
+//!   caller passes marks to `parse_module` (`bind`), else
+//!   `SyntaxContext::empty()`.
 
 use oxc_allocator::Allocator;
 use swc_core::common::{SourceFile, comments::SingleThreadedComments};
@@ -81,13 +82,21 @@ fn parse_options() -> oxc_parser::ParseOptions {
 }
 
 /// Parses `file` as a module or script and lowers it to the IR. Returns the
-/// resolved source type (`Unambiguous` becomes `Module` or `Script`).
+/// resolved source type (`Unambiguous` becomes `Module` or `Script`) and
+/// whether identifiers carry binding contexts.
+///
+/// With `bind` (`unresolved_mark`, `top_level_mark`, created in the caller's
+/// `GLOBALS`, which must be set) identifiers get the contexts SWC's
+/// `resolver` would give them (see `bind`), unless the file needs SWC's
+/// TypeScript namespace pass: then, as without `bind`, contexts are empty and
+/// the third value is `false`, and the caller binds the IR itself.
 pub fn parse_module(
   file: &SourceFile,
   comments: &SingleThreadedComments,
   dialect: Dialect,
   source_type: SourceType,
-) -> Result<(ir::Module, SourceType), ParseError> {
+  bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
+) -> Result<(ir::Module, SourceType, bool), ParseError> {
   let allocator = Allocator::default();
   let source: &str = &file.src;
   let ret = oxc_parser::Parser::new(&allocator, source, oxc_source_type(dialect, source_type))
@@ -102,7 +111,18 @@ pub fn parse_module(
   } else {
     SourceType::Script
   };
-  let mut lowerer = lower::Lowerer::new(source, file.start_pos.0, dialect, &ret.tokens);
+  let typescript = matches!(dialect, Dialect::TypeScript | Dialect::Tsx);
+  let binder = bind
+    .map(|(unresolved, top_level)| {
+      bind::Binder::new(&ret.program, unresolved, top_level, typescript)
+    })
+    .filter(|binder| !binder.needs_swc_resolver());
+  let mut lowerer = match &binder {
+    Some(binder) => {
+      lower::Lowerer::with_binder(source, file.start_pos.0, dialect, &ret.tokens, binder)
+    },
+    None => lower::Lowerer::new(source, file.start_pos.0, dialect, &ret.tokens),
+  };
   let module = lowerer.lower_program(&ret.program)?;
   let jsx_string_ends = lowerer.jsx_string_ends.take();
   comments::attach(
@@ -117,7 +137,7 @@ pub fn parse_module(
     },
     comments,
   );
-  Ok((module, resolved))
+  Ok((module, resolved, binder.is_some()))
 }
 
 /// Parses `file` as one expression (the whole input) and lowers it.

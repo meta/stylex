@@ -1,3 +1,5 @@
+// Checks SWC's parser and the SWC-path emitter directly.
+#![cfg(feature = "frontend-swc")]
 #[path = "../src/utils/parser_limits.rs"]
 mod parser_limits;
 

@@ -5,7 +5,7 @@ pub(crate) use crate::tests::scaffolding::{
   LARGE_THREAD, SMALL_THREAD, nested_literal, on_a_thread_of, parse_expr, parse_ts_expr,
 };
 use crate::tests::scaffolding::{anonymous_file, parser_for};
-use stylex_diagnostics::code_frame::{create_module, print_module};
+use stylex_diagnostics::code_frame::{PrintStyle, create_module, print_module};
 use stylex_state::{
   functions::{FunctionConfig, FunctionConfigType, FunctionType},
   types::FunctionConfigMap,
@@ -737,7 +737,7 @@ pub(crate) fn assert_written_form(expr: &Expr, source: &str) {
 
 /// Prints an expression on one line without spaces.
 pub(crate) fn printed(expr: &Expr) -> String {
-  print_module(create_module(expr), None)
+  print_module(create_module(expr), PrintStyle::Default)
     .chars()
     .filter(|character| !character.is_whitespace())
     .collect::<String>()

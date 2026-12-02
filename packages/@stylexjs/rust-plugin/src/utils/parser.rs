@@ -1,21 +1,34 @@
 use anyhow::{anyhow, Result};
-use swc_core::common::{
-    comments::SingleThreadedComments, sync::Lrc, FileName, SourceFile, SourceMap, Spanned,
-};
-use swc_core::ecma::ast::{EsVersion, Module};
-#[cfg(test)]
+use swc_core::common::{comments::SingleThreadedComments, sync::Lrc, FileName, Mark, SourceMap};
+#[cfg(feature = "frontend-swc")]
+use swc_core::common::{SourceFile, Spanned};
+#[cfg(feature = "frontend-swc")]
+use swc_core::ecma::ast::EsVersion;
+use swc_core::ecma::ast::Module;
+#[cfg(all(test, feature = "frontend-swc"))]
 use swc_core::ecma::ast::{Expr, ModuleItem};
+#[cfg(feature = "frontend-swc")]
 use swc_core::ecma::codegen::{text_writer::JsWriter, Config as CodegenConfig, Emitter};
+#[cfg(all(test, feature = "frontend-swc"))]
+use swc_ecma_parser::with_file_parser;
+#[cfg(feature = "frontend-swc")]
 use swc_ecma_parser::{
     error::{Error, SyntaxError},
-    PResult, Parser, Syntax,
+    PResult, Parser,
 };
-#[cfg(test)]
-use swc_ecma_parser::{with_file_parser, FlowSyntax, TsSyntax};
+
+#[cfg(not(feature = "frontend-swc"))]
+use crate::utils::syntax::Syntax;
+#[cfg(feature = "frontend-swc")]
+use swc_ecma_parser::Syntax;
+#[cfg(all(test, feature = "frontend-swc"))]
+use swc_ecma_parser::{FlowSyntax, TsSyntax};
 
 #[path = "parser_limits.rs"]
 pub(crate) mod parser_limits;
+#[cfg(feature = "frontend-swc")]
 pub(crate) use parser_limits::with_bounded_file_parser;
+#[cfg(feature = "frontend-swc")]
 use parser_limits::BoundedLexer;
 
 #[path = "parser_modes.rs"]
@@ -27,14 +40,19 @@ pub(crate) fn syntax_for_file(filename: &str) -> Syntax {
 }
 
 pub(crate) struct ParsedModule {
+    #[cfg_attr(not(feature = "frontend-swc"), allow(dead_code))]
     pub source_map: Lrc<SourceMap>,
-    pub file: Lrc<SourceFile>,
+    pub file: Lrc<swc_core::common::SourceFile>,
     pub comments: SingleThreadedComments,
     pub syntax: Syntax,
     pub source_type: SourceType,
     pub module: Module,
+    /// Whether identifiers carry binding contexts already (the oxc front end
+    /// bound them); otherwise the caller runs SWC's resolver.
+    pub bound: bool,
 }
 
+#[cfg(feature = "frontend-swc")]
 fn parse_file<T: parser_limits::Parsed>(
     file: &SourceFile,
     comments: &SingleThreadedComments,
@@ -112,34 +130,57 @@ pub(crate) fn parse_module_with_options(
     syntax: Syntax,
     source_type: SourceType,
 ) -> Result<ParsedModule> {
+    parse_module_bound(source, filename, syntax, source_type, None)
+}
+
+/// Parses with the current front end. With `bind` (marks of the `GLOBALS`
+/// that is set) the oxc front end binds identifiers when it can; check
+/// [`ParsedModule::bound`].
+pub(crate) fn parse_module_bound(
+    source: &str,
+    filename: &str,
+    syntax: Syntax,
+    source_type: SourceType,
+    bind: Option<(Mark, Mark)>,
+) -> Result<ParsedModule> {
     let syntax = parser_modes::supported_syntax(syntax);
     let source_map = Lrc::new(SourceMap::default());
     let file =
         source_map.new_source_file(FileName::Real(filename.into()).into(), source.to_owned());
     let comments = SingleThreadedComments::default();
-    let (module, source_type) = match crate::utils::frontend::current() {
-        crate::utils::frontend::FrontEnd::Swc => parse_file(&file, &comments, syntax, |parser| {
-            parser_modes::parse_source(parser, source_type)
-        })?,
+    let front_end = crate::utils::frontend::current();
+    if !front_end.is_built() {
+        return Err(anyhow!(front_end.not_built()));
+    }
+    let (module, source_type, bound) = match front_end {
+        crate::utils::frontend::FrontEnd::Swc => {
+            let (module, source_type) = parse_swc(&file, &comments, syntax, source_type)?;
+            (module, source_type, false)
+        }
         crate::utils::frontend::FrontEnd::Oxc => {
-            match crate::utils::frontend::parse_module_oxc(&file, &comments, syntax, source_type) {
-                Ok(parsed) => parsed,
+            match crate::utils::frontend::parse_module_oxc(
+                &file,
+                &comments,
+                syntax,
+                source_type,
+                bind,
+            ) {
+                Ok(parsed) => (parsed.module, parsed.source_type, parsed.bound),
                 // Flow syntax oxc cannot read: the SWC Flow parser takes the file.
                 Err(_) if crate::utils::frontend::falls_back(syntax) => {
                     crate::utils::frontend::record_flow_fallback();
                     let comments_for_swc = SingleThreadedComments::default();
-                    let parsed = parse_file(&file, &comments_for_swc, syntax, |parser| {
-                        parser_modes::parse_source(parser, source_type)
-                    })?;
+                    let (module, source_type) =
+                        parse_swc(&file, &comments_for_swc, syntax, source_type)?;
                     let (leading, trailing) = comments_for_swc.take_all();
                     let (mut l, mut t) = comments.borrow_all_mut();
                     *l = leading.take();
                     *t = trailing.take();
-                    parsed
+                    (module, source_type, false)
                 }
                 Err(failure) => {
                     return Err(crate::utils::diagnostics::Diagnostic::parse(
-                        failure.message,
+                        crate::utils::frontend::flow_needs_swc(syntax, failure.message),
                         crate::utils::diagnostics::DiagnosticRange {
                             start: failure.start,
                             end: failure.end,
@@ -157,15 +198,39 @@ pub(crate) fn parse_module_with_options(
         syntax,
         source_type,
         module,
+        bound,
     })
 }
 
-#[cfg(test)]
+/// Parses with SWC's parser.
+#[cfg(feature = "frontend-swc")]
+fn parse_swc(
+    file: &SourceFile,
+    comments: &SingleThreadedComments,
+    syntax: Syntax,
+    source_type: SourceType,
+) -> Result<(Module, SourceType)> {
+    parse_file(file, comments, syntax, |parser| {
+        parser_modes::parse_source(parser, source_type)
+    })
+}
+
+#[cfg(not(feature = "frontend-swc"))]
+fn parse_swc(
+    _file: &swc_core::common::SourceFile,
+    _comments: &SingleThreadedComments,
+    _syntax: Syntax,
+    _source_type: SourceType,
+) -> Result<(Module, SourceType)> {
+    Err(anyhow!(crate::utils::frontend::FrontEnd::Swc.not_built()))
+}
+
+#[cfg(all(test, feature = "frontend-swc"))]
 pub(crate) fn parse_expr(source: &str, filename: &str) -> Result<Box<Expr>> {
     parse_expr_with_syntax(source, filename, syntax_for_file(filename))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "frontend-swc"))]
 pub(crate) fn parse_expr_with_syntax(
     source: &str,
     filename: &str,
@@ -183,9 +248,160 @@ pub(crate) fn parse_expr_with_syntax(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "frontend-swc"))]
 pub(crate) fn parse_module_items(source: &str, filename: &str) -> Result<Vec<ModuleItem>> {
     Ok(parse_module(source, filename)?.module.body)
+}
+
+/// Binds a module the front end left unbound with SWC's resolver. Call
+/// inside the `GLOBALS` that owns the marks.
+#[cfg(feature = "frontend-swc")]
+pub(crate) fn bind_with_resolver(
+    module: &mut Module,
+    unresolved_mark: Mark,
+    top_level_mark: Mark,
+    typescript: bool,
+) -> Result<()> {
+    use swc_core::ecma::transforms::base::resolver;
+    use swc_core::ecma::visit::VisitMutWith;
+    module.visit_mut_with(&mut resolver(unresolved_mark, top_level_mark, typescript));
+    Ok(())
+}
+
+#[cfg(not(feature = "frontend-swc"))]
+pub(crate) fn bind_with_resolver(
+    _module: &mut Module,
+    _unresolved_mark: Mark,
+    _top_level_mark: Mark,
+    _typescript: bool,
+) -> Result<()> {
+    Err(anyhow!(
+        "this module needs SWC's resolver (TypeScript namespaces that merge or are aliased), \
+         which is not part of this build (cargo feature `frontend-swc`)"
+    ))
+}
+
+/// Parses and binds `source` as a transform does with the named front end
+/// (`"swc"` or `"oxc"`): the oxc front end binds as it lowers, and SWC's
+/// resolver binds whatever it left unbound. Returns every binding-carrying
+/// node of the IR as `(key, role, class)`: `key` is the node kind, span and
+/// name; `role` is `empty`, `unresolved`, `top-level` or `scope`; `class`
+/// numbers the distinct contexts in order of first appearance. The second
+/// value says how the module was bound: `oxc` (the oxc front end bound it),
+/// `oxc+resolver` (oxc lowered it, SWC's resolver bound it), `flow-fallback`
+/// (the SWC Flow parser and resolver took it) or `swc`. Not part of the API
+/// (`examples/frontend_diff.rs --bind`).
+#[doc(hidden)]
+pub fn debug_bind(
+    source: &str,
+    filename: &str,
+    front_end: &str,
+) -> Result<(Vec<(String, &'static str, usize)>, &'static str)> {
+    use swc_core::common::{Globals, SyntaxContext, GLOBALS};
+    use swc_core::ecma::ast as ir;
+    use swc_core::ecma::visit::{Visit, VisitWith};
+
+    let front_end = crate::utils::frontend::FrontEnd::parse(front_end)
+        .ok_or_else(|| anyhow!("unknown front end {front_end}"))?;
+    let syntax = syntax_for_file(filename);
+    let typescript = matches!(syntax, Syntax::Typescript(_));
+    let globals = Globals::default();
+    GLOBALS.set(&globals, || {
+        let (unresolved, top_level) = (Mark::new(), Mark::new());
+        let fallbacks = crate::utils::frontend::flow_fallbacks();
+        let mut parsed = crate::utils::frontend::with_front_end(front_end, || {
+            parse_module_bound(
+                source,
+                filename,
+                syntax,
+                SourceType::Module,
+                Some((unresolved, top_level)),
+            )
+        })?;
+        let how = match front_end {
+            crate::utils::frontend::FrontEnd::Swc => "swc",
+            _ if parsed.bound => "oxc",
+            _ if crate::utils::frontend::flow_fallbacks() > fallbacks => "flow-fallback",
+            _ => "oxc+resolver",
+        };
+        if !parsed.bound {
+            bind_with_resolver(&mut parsed.module, unresolved, top_level, typescript)?;
+        }
+
+        struct Collect {
+            base: u32,
+            unresolved: SyntaxContext,
+            top_level: SyntaxContext,
+            classes: rustc_hash::FxHashMap<SyntaxContext, usize>,
+            out: Vec<(String, &'static str, usize)>,
+        }
+        impl Collect {
+            fn push(&mut self, key: String, ctxt: SyntaxContext) {
+                let role = if ctxt == SyntaxContext::empty() {
+                    "empty"
+                } else if ctxt == self.unresolved {
+                    "unresolved"
+                } else if ctxt == self.top_level {
+                    "top-level"
+                } else {
+                    "scope"
+                };
+                let next = self.classes.len();
+                let class = *self.classes.entry(ctxt).or_insert(next);
+                self.out.push((key, role, class));
+            }
+            fn node(&mut self, kind: &str, span: swc_core::common::Span, ctxt: SyntaxContext) {
+                let key = format!(
+                    "{kind}@{}..{}",
+                    span.lo.0.saturating_sub(self.base),
+                    span.hi.0.saturating_sub(self.base)
+                );
+                self.push(key, ctxt);
+            }
+        }
+        macro_rules! nodes {
+            ($($method:ident, $ty:ty, $kind:literal, $ctxt:ident;)*) => {
+                impl Visit for Collect {
+                    fn visit_ident(&mut self, n: &ir::Ident) {
+                        let key = format!(
+                            "Ident@{}..{}:{}",
+                            n.span.lo.0.saturating_sub(self.base),
+                            n.span.hi.0.saturating_sub(self.base),
+                            n.sym
+                        );
+                        self.push(key, n.ctxt);
+                    }
+                    $(fn $method(&mut self, n: &$ty) {
+                        self.node($kind, n.span, n.$ctxt);
+                        n.visit_children_with(self);
+                    })*
+                }
+            };
+        }
+        nodes! {
+            visit_block_stmt, ir::BlockStmt, "BlockStmt", ctxt;
+            visit_function, ir::Function, "Function", ctxt;
+            visit_constructor, ir::Constructor, "Constructor", ctxt;
+            visit_arrow_expr, ir::ArrowExpr, "ArrowExpr", ctxt;
+            visit_switch_stmt, ir::SwitchStmt, "SwitchStmt", body_ctxt;
+            visit_class, ir::Class, "Class", ctxt;
+            visit_private_prop, ir::PrivateProp, "PrivateProp", ctxt;
+            visit_var_decl, ir::VarDecl, "VarDecl", ctxt;
+            visit_call_expr, ir::CallExpr, "CallExpr", ctxt;
+            visit_new_expr, ir::NewExpr, "NewExpr", ctxt;
+            visit_opt_call, ir::OptCall, "OptCall", ctxt;
+            visit_tagged_tpl, ir::TaggedTpl, "TaggedTpl", ctxt;
+        }
+        let mut collect = Collect {
+            base: parsed.file.start_pos.0,
+            unresolved: SyntaxContext::empty().apply_mark(unresolved),
+            top_level: SyntaxContext::empty().apply_mark(top_level),
+            classes: Default::default(),
+            out: Vec::new(),
+        };
+        parsed.module.visit_with(&mut collect);
+        Ok((collect.out, how))
+    })
 }
 
 /// Parses `source` with the named front end (`"swc"` or `"oxc"`) and returns a
@@ -216,6 +432,16 @@ pub fn debug_parse(source: &str, filename: &str, front_end: &str) -> Result<Stri
     Ok(out)
 }
 
+/// Without SWC's codegen the module prints through the oxc printer, which
+/// prints no comments.
+#[cfg(not(feature = "frontend-swc"))]
+pub fn normalize_js(code: &str, filename: &str) -> Result<String> {
+    let parsed = parse_module(code, filename)?;
+    crate::utils::frontend::print_module_oxc(&parsed.module)
+        .map_err(|error| anyhow!("failed to emit {}: {}", filename, error))
+}
+
+#[cfg(feature = "frontend-swc")]
 pub fn normalize_js(code: &str, filename: &str) -> Result<String> {
     let parsed = parse_module(code, filename)?;
     let mut output = Vec::new();
@@ -233,8 +459,29 @@ pub fn normalize_js(code: &str, filename: &str) -> Result<String> {
     String::from_utf8(output).map_err(|error| anyhow!(error))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "frontend-swc"))]
 mod tests {
+    /// The oxc printer prints a module as SWC's codegen does (without
+    /// comments), which an oxc-only `normalize_js` and code frames rely on.
+    #[cfg(feature = "frontend-oxc")]
+    #[test]
+    fn oxc_module_print_matches_swc_codegen() {
+        for (source, filename) in [
+            ("const a = 1;\nfunction f(x) { return x + a; }\nexport default f;", "a.js"),
+            ("#!/usr/bin/env node\nimport x from 'x';\nx();", "b.js"),
+            ("export const s = stylex.create({ root: { color: 'red', ':hover': { color: 'blue' } } });", "c.js"),
+            ("type T = { a: number };\nexport function g<T>(t: T): T { return t as T; }", "d.ts"),
+            ("const C = () => <div className=\"a\">{b}</div>;", "e.tsx"),
+        ] {
+            let parsed = parse_module(source, filename).unwrap();
+            assert_eq!(
+                crate::utils::frontend::print_module_oxc(&parsed.module).unwrap(),
+                normalize_js(source, filename).unwrap(),
+                "{source}"
+            );
+        }
+    }
+
     use super::*;
     use swc_core::ecma::ast::{Decl, Lit, Pat, Stmt};
 

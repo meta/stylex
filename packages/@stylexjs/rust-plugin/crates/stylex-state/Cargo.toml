@@ -20,12 +20,7 @@ log.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
-swc_core = { workspace = true, features = [
-  "common",
-  "ecma_ast",
-  "ecma_codegen",
-  "ecma_visit",
-] }
+swc_core = { workspace = true, features = ["common", "ecma_visit"] }
 
 stylex_ast = { path = "../stylex-ast" }
 stylex_constants = { path = "../stylex-constants" }
@@ -41,6 +36,7 @@ stylex_types = { path = "../stylex-types" }
 stylex_utils = { path = "../stylex-utils" }
 
 [dev-dependencies]
+stylex_diagnostics = { path = "../stylex-diagnostics", features = ["swc"] }
 criterion.workspace = true
 ctor.workspace = true
 path-clean.workspace = true

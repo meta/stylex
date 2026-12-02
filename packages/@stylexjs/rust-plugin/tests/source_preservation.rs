@@ -1,3 +1,5 @@
+// Checks SWC's parser and the SWC-path emitter directly.
+#![cfg(feature = "frontend-swc")]
 #[path = "../src/utils/diagnostics.rs"]
 pub(crate) mod diagnostics;
 #[path = "../src/utils/frontend.rs"]
@@ -382,6 +384,7 @@ fn offset_module(source: &str) -> ParsedModule {
         syntax: syntax_for_file("offset.jsx"),
         source_type: parser::SourceType::Module,
         module,
+        bound: false,
     }
 }
 

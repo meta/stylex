@@ -213,7 +213,7 @@ fn print_module_ignores_foreign_spans_over_multibyte_sources() {
     shebang: None,
   };
 
-  let printed = print_module(module, None);
+  let printed = print_module(module, PrintStyle::Default);
 
   assert!(
     printed.contains("exampleExport"),

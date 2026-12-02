@@ -28,7 +28,7 @@ fn main() {
     let cm: Lrc<SourceMap> = Lrc::default();
     let file = cm.new_source_file(FileName::Real(path.into()).into(), source.clone());
     let comments = SingleThreadedComments::default();
-    match parse_module(&file, &comments, dialect(path), SourceType::Module) {
+    match parse_module(&file, &comments, dialect(path), SourceType::Module, None) {
       Ok(_) => ok += 1,
       Err(error) => {
         failed += 1;

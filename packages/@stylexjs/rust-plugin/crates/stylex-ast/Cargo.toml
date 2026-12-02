@@ -16,13 +16,7 @@ doctest = false
 anyhow.workspace = true
 indexmap.workspace = true
 rustc-hash.workspace = true
-swc_core = { workspace = true, features = [
-  "common",
-  "ecma_codegen",
-  "ecma_parser",
-  "ecma_plugin_transform",
-  "ecma_utils",
-] }
+swc_core = { workspace = true, features = ["common", "ecma_utils"] }
 
 stylex_constants = { path = "../stylex-constants" }
 stylex_macros = { path = "../stylex-macros" }

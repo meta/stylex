@@ -5,9 +5,10 @@ pub(crate) mod host;
 #[cfg(feature = "node")]
 pub(crate) mod js_host;
 mod parser;
+pub(crate) mod syntax;
 mod transform;
 
-pub use parser::{debug_parse, normalize_js};
+pub use parser::{debug_bind, debug_parse, normalize_js};
 #[doc(hidden)]
 pub use transform::phase_timing;
 #[cfg(feature = "node")]

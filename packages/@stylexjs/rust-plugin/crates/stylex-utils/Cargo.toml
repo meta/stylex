@@ -12,6 +12,10 @@ version.workspace = true
 crate-type = ["rlib"]
 doctest = false
 
+[features]
+# `swc::syntax_for_file` (SWC's parser `Syntax`).
+swc = ["dep:swc_ecma_parser"]
+
 [dependencies]
 indexmap.workspace = true
 murmur2.workspace = true
@@ -19,10 +23,11 @@ radix_fmt.workspace = true
 rustc-hash.workspace = true
 serde_json.workspace = true
 swc_core = { workspace = true, features = ["common", "ecma_ast", "ecma_utils"] }
-swc_ecma_parser.workspace = true
+swc_ecma_parser = { workspace = true, optional = true }
 xxhash-rust.workspace = true
 
 [dev-dependencies]
+stylex_utils = { path = ".", features = ["swc"] }
 stacker.workspace = true
 
 [lints]

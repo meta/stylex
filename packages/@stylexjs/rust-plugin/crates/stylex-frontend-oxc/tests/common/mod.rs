@@ -89,8 +89,8 @@ pub fn oxc_program(
 ) -> Result<(String, SourceType), String> {
   let (_cm, file) = file(src);
   let comments = SingleThreadedComments::default();
-  let (module, resolved) =
-    stylex_frontend_oxc::parse_module(&file, &comments, dialect, source_type)
+  let (module, resolved, _) =
+    stylex_frontend_oxc::parse_module(&file, &comments, dialect, source_type, None)
       .map_err(|e| e.message)?;
   Ok((
     format!("{module:#?}\n{}", dump_comments(&comments)),
@@ -254,8 +254,8 @@ pub fn modules(
   );
   let swc = parser.parse_module().expect("SWC parses");
   let oxc_comments = SingleThreadedComments::default();
-  let (oxc, _) =
-    stylex_frontend_oxc::parse_module(&file, &oxc_comments, dialect, SourceType::Module)
+  let (oxc, _, _) =
+    stylex_frontend_oxc::parse_module(&file, &oxc_comments, dialect, SourceType::Module, None)
       .expect("oxc parses");
   (swc, oxc)
 }
@@ -264,5 +264,5 @@ pub fn modules(
 pub fn oxc_module_ok(src: &str, dialect: Dialect) -> bool {
   let (_cm, file) = file(src);
   let comments = SingleThreadedComments::default();
-  stylex_frontend_oxc::parse_module(&file, &comments, dialect, SourceType::Module).is_ok()
+  stylex_frontend_oxc::parse_module(&file, &comments, dialect, SourceType::Module, None).is_ok()
 }

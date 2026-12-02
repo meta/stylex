@@ -4,20 +4,32 @@
 //! parsed tree is then checked against three nesting budgets before any other
 //! recursive pass walks it.
 
-use swc_core::common::{comments::Comments, BytePos, SourceFile, Span, Spanned};
+#[cfg(feature = "frontend-swc")]
+use swc_core::common::{comments::Comments, BytePos, SourceFile};
+use swc_core::common::{Span, Spanned};
+#[cfg(feature = "frontend-swc")]
+use swc_core::ecma::ast::EsVersion;
 use swc_core::ecma::ast::{
-    AwaitExpr, BlockStmt, Class, EsVersion, Expr, FunctionBody, JSXElement, JSXFragment,
-    JSXMemberExpr, Module, ModuleItem, Pat, Program, Script, Stmt, TsModuleBlock, TsNamespaceDecl,
+    AwaitExpr, BlockStmt, Class, Expr, FunctionBody, JSXElement, JSXFragment, JSXMemberExpr,
+    Module, ModuleItem, Pat, Program, Script, Stmt, TsModuleBlock, TsNamespaceDecl,
     TsQualifiedName, TsType, UnaryExpr, UpdateExpr,
 };
 use swc_core::ecma::visit::{Visit, VisitWith};
+#[cfg(feature = "frontend-swc")]
 use swc_ecma_parser::{
     error::{Error, SyntaxError},
     input::Tokens,
     unstable::{Token, TokenAndSpan, TokenFlags, TokenValue},
-    Context, FlowSyntax, Lexer, PResult, Parser, StringInput, Syntax, SyntaxFlags, TsSyntax,
+    Context, Lexer, PResult, Parser, StringInput, SyntaxFlags,
 };
 
+#[cfg(not(feature = "frontend-swc"))]
+use crate::utils::syntax::{FlowSyntax, Syntax, TsSyntax};
+#[cfg(feature = "frontend-swc")]
+use swc_ecma_parser::{FlowSyntax, Syntax, TsSyntax};
+
+// The oxc-only build's `Syntax` has only the fields set here.
+#[cfg_attr(not(feature = "frontend-swc"), allow(clippy::needless_update))]
 pub(crate) fn syntax_for_filename(filename: &str) -> Syntax {
     if [".ts", ".tsx", ".mts", ".cts"]
         .iter()
@@ -49,6 +61,7 @@ pub(crate) const MAX_STATEMENT_DEPTH: usize = 8192;
 // Stack the parser needs before entering recursive descent.
 pub(crate) const PARSER_STACK_RED_ZONE: usize = PARSER_STACK_SIZE;
 pub(crate) const PARSER_STACK_SIZE: usize = 256 * 1024 * 1024;
+#[cfg(feature = "frontend-swc")]
 /// Parser stack one file may use: about twice what the deepest file within the budgets needs,
 /// so an absurdly deep file stops early instead of filling the whole stack.
 const PARSER_STACK_BUDGET: usize = if cfg!(debug_assertions) {
@@ -57,19 +70,48 @@ const PARSER_STACK_BUDGET: usize = if cfg!(debug_assertions) {
     48 * 1024 * 1024
 };
 /// Parsing also stops when less than this much stack is left.
+#[cfg(feature = "frontend-swc")]
 const PARSER_STACK_RESERVE: usize = 16 * 1024 * 1024;
 
+/// The message of a nesting error (SWC's `SyntaxError::Unexpected` text).
+fn nesting_message(budget: &str, limit: &str) -> String {
+    format!("Unexpected token `compiler {budget} exceeds {limit}`. Expected {NESTING_EXPECTED}")
+}
+
+const NESTING_EXPECTED: &str =
+    "bounded syntax (split deeply nested statements or chained expressions)";
+
+/// A tree over one of the nesting budgets.
+pub(crate) struct NestingExceeded {
+    pub span: Span,
+    budget: &'static str,
+    limit: String,
+}
+
+impl NestingExceeded {
+    pub(crate) fn message(&self) -> String {
+        nesting_message(self.budget, &self.limit)
+    }
+
+    #[cfg(feature = "frontend-swc")]
+    fn into_error(self) -> Error {
+        nesting_error(self.span, self.budget, &self.limit)
+    }
+}
+
+#[cfg(feature = "frontend-swc")]
 fn nesting_error(span: Span, budget: &str, limit: &str) -> Error {
     Error::new(
         span,
         SyntaxError::Unexpected {
             got: format!("compiler {budget} exceeds {limit}"),
-            expected: "bounded syntax (split deeply nested statements or chained expressions)",
+            expected: NESTING_EXPECTED,
         },
     )
 }
 
 /// A lexer that stops the parse with an error once the parser stack runs low.
+#[cfg(feature = "frontend-swc")]
 #[derive(Clone)]
 pub(crate) struct BoundedLexer<'a> {
     lexer: Lexer<'a>,
@@ -81,12 +123,14 @@ pub(crate) struct BoundedLexer<'a> {
 }
 
 /// The current stack address. Stacks grow down on every target this builds for.
+#[cfg(feature = "frontend-swc")]
 #[inline(always)]
 fn stack_address() -> usize {
     let probe = 0u8;
     std::hint::black_box(std::ptr::addr_of!(probe)) as usize
 }
 
+#[cfg(feature = "frontend-swc")]
 impl<'a> BoundedLexer<'a> {
     fn new(lexer: Lexer<'a>) -> Self {
         // Computed once, so each token costs one comparison rather than a stack query.
@@ -127,6 +171,7 @@ impl<'a> BoundedLexer<'a> {
     }
 }
 
+#[cfg(feature = "frontend-swc")]
 impl<'a> Tokens for BoundedLexer<'a> {
     type Checkpoint = <Lexer<'a> as Tokens>::Checkpoint;
     fn set_ctx(&mut self, ctx: Context) {
@@ -267,7 +312,7 @@ pub(crate) struct NestingCheck {
     statements: usize,
     expressions: usize,
     complexity: usize,
-    pub(crate) exceeded: Option<Error>,
+    pub(crate) exceeded: Option<NestingExceeded>,
 }
 
 impl NestingCheck {
@@ -299,7 +344,11 @@ impl NestingCheck {
             None
         };
         if let Some((budget, limit)) = exceeded {
-            self.exceeded = Some(nesting_error(span, budget, &limit.to_string()));
+            self.exceeded = Some(NestingExceeded {
+                span,
+                budget,
+                limit: limit.to_string(),
+            });
             return None;
         }
         Some(saved)
@@ -448,6 +497,7 @@ impl<T: Parsed, U> Parsed for (T, U) {
     }
 }
 
+#[cfg(feature = "frontend-swc")]
 pub(crate) fn with_bounded_file_parser<T: Parsed>(
     file: &SourceFile,
     syntax: Syntax,
@@ -469,7 +519,7 @@ pub(crate) fn with_bounded_file_parser<T: Parsed>(
             let mut check = NestingCheck::default();
             value.check_nesting(&mut check);
             if let Some(error) = check.exceeded {
-                result = Err(error);
+                result = Err(error.into_error());
             }
         }
         result
@@ -477,6 +527,7 @@ pub(crate) fn with_bounded_file_parser<T: Parsed>(
 }
 
 /// Babel 7 accepts a raw `>` or `}` in JSX text, which SWC reports as a recovered error.
+#[cfg(feature = "frontend-swc")]
 fn babel_accepts(error: &Error) -> bool {
     matches!(
         error.kind(),
