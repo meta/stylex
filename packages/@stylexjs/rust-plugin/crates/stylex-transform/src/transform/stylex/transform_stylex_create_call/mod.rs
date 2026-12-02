@@ -322,15 +322,16 @@ impl<'a> StyleXTransform<'a> {
       );
 
       if let Some((var_name, declarator)) = style_var {
-        let declarator = VariableDeclarator::new(
+        // Built in the arena and owned by no tree, so the state keeps it without a second copy.
+        let declarator = b.arena().alloc(VariableDeclarator::new(
           declarator.span,
           clone_keep(&declarator.id, b.arena()),
           clone_keep(&declarator.type_annotation, b.arena()),
           Some(clone_keep(&result_ast, b.arena())),
           declarator.definite,
           b,
-        );
-        self.state.insert_style_var(var_name, &declarator);
+        ));
+        self.state.insert_style_var_node(var_name, declarator);
       }
 
       Some(result_ast)

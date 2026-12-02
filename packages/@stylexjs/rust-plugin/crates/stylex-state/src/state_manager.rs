@@ -142,6 +142,27 @@ fn call_eq_ignore_span(left: &CallExpr<'_>, right: &CallExpr<'_>) -> bool {
   stable_hash_unspanned_call(left) == stable_hash_unspanned_call(right)
 }
 
+/// A copy of `declarator` (contexts kept) initialised by `init`: what cloning the whole
+/// declarator and then replacing its initializer gives, without copying the initializer it drops.
+fn with_init<'a>(
+  declarator: &VarDeclarator<'a>,
+  init: Expr<'a>,
+  allocator: &'a Allocator,
+) -> VarDeclarator<'a> {
+  let rewritten = VarDeclarator::new(
+    declarator.span,
+    clone_keep(&declarator.id, allocator),
+    clone_keep(&declarator.type_annotation, allocator),
+    Some(init),
+    declarator.definite,
+    &AstBuilder::new(allocator),
+  );
+  rewritten
+    .node_id
+    .set(clone_keep(&declarator.node_id, allocator).get());
+  rewritten
+}
+
 /// Whether a call the call indexes hold under `call`'s key reads as `call`.
 ///
 /// Every candidate is recorded under its own call's `stable_hash_unspanned_call`, the indexes are
@@ -1230,15 +1251,14 @@ impl<'a> StateManager<'a> {
 
     let recorded = call_key_of_expr(&init);
     // Copy on write: a snapshot may still hold the replaced node.
-    let rewritten = allocator.alloc(clone_keep(*declarator, allocator));
-    let replaced = rewritten.init.replace(init);
-    *declarator = rewritten;
+    let replaced: &'a VarDeclarator<'a> = declarator;
+    *declarator = allocator.alloc(with_init(replaced, init, allocator));
     if let Some(keys) = self.declaration_keys.get_mut(position) {
       *keys = DeclarationKeys::new(declarator, recorded);
     }
 
     Rc::make_mut(&mut self.declaration_call_index).move_entry(
-      replaced_key.or_else(|| call_key_of(replaced.as_ref())),
+      replaced_key.or_else(|| call_key_of(replaced.init.as_ref())),
       recorded,
       position,
     );
@@ -1363,6 +1383,11 @@ impl<'a> StateManager<'a> {
   /// Records the declarator `name` is bound by, and the call it is initialised by.
   pub fn insert_style_var(&mut self, name: String, declarator: &VarDeclarator<'a>) {
     let declarator: &'a VarDeclarator<'a> = alloc_keep(declarator, self.allocator());
+    self.insert_style_var_node(name, declarator);
+  }
+
+  /// [`Self::insert_style_var`] for a node already in the arena and owned by no tree.
+  pub fn insert_style_var_node(&mut self, name: String, declarator: &'a VarDeclarator<'a>) {
     let recorded = call_key_of(declarator.init.as_ref());
     let replaced = self.style_vars.insert(name.clone(), declarator);
 
@@ -1387,12 +1412,11 @@ impl<'a> StateManager<'a> {
     };
 
     let recorded = call_key_of_expr(&init);
-    let rewritten = allocator.alloc(clone_keep(*declarator, allocator));
-    let replaced = rewritten.init.replace(init);
-    *declarator = rewritten;
+    let replaced: &'a VarDeclarator<'a> = declarator;
+    *declarator = allocator.alloc(with_init(replaced, init, allocator));
 
     Rc::make_mut(&mut self.style_var_call_index).move_entry(
-      replaced_key.or_else(|| call_key_of(replaced.as_ref())),
+      replaced_key.or_else(|| call_key_of(replaced.init.as_ref())),
       recorded,
       name,
     );
