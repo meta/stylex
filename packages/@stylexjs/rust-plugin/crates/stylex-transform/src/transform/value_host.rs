@@ -77,10 +77,15 @@ static NEXT_SOURCE: AtomicU64 = AtomicU64::new(2);
 
 /// A source no other host in this process has had or will have.
 fn next_source() -> NonZeroU64 {
-  let taken = NEXT_SOURCE.fetch_update(Relaxed, Relaxed, |source| source.checked_add(1));
-  match taken.ok().and_then(NonZeroU64::new) {
-    Some(source) => source,
-    None => stylex_panic!("The compiler has numbered more values than it can tell apart."),
+  let mut current = NEXT_SOURCE.load(Relaxed);
+  loop {
+    let (Some(source), Some(next)) = (NonZeroU64::new(current), current.checked_add(1)) else {
+      stylex_panic!("The compiler has numbered more values than it can tell apart.");
+    };
+    match NEXT_SOURCE.compare_exchange_weak(current, next, Relaxed, Relaxed) {
+      Ok(_) => return source,
+      Err(actual) => current = actual,
+    }
   }
 }
 
