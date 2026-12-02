@@ -1,0 +1,30 @@
+[package]
+name = "stylex_frontend_oxc"
+description = "oxc front end for the StyleX compiler: parses with oxc and lowers to the core IR"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+oxc_allocator = "=0.158.0"
+oxc_parser = "=0.158.0"
+oxc_ast = "=0.158.0"
+oxc_ast_visit = "=0.158.0"
+oxc_span = "=0.158.0"
+oxc_syntax = "=0.158.0"
+oxc_semantic = "=0.158.0"
+oxc_codegen = "=0.158.0"
+oxc_diagnostics = "=0.158.0"
+rustc-hash = { workspace = true }
+swc_core = { workspace = true, features = ["common", "ecma_ast"] }
+
+[dev-dependencies]
+swc_core = { workspace = true, features = ["common", "ecma_ast", "ecma_visit", "ecma_transforms"] }
+swc_ecma_parser = { workspace = true, features = ["flow", "unstable", "typescript"] }
+pretty_assertions = "1.4.1"
+
+[lints]
+workspace = true

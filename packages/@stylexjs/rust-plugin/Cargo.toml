@@ -52,6 +52,8 @@ stylex_css = { path = "crates/stylex-css" }
 stylex_css_parser = { path = "crates/stylex-css-parser" }
 stylex_evaluator = { path = "crates/stylex-evaluator" }
 stylex_diagnostics = { path = "crates/stylex-diagnostics" }
+# The oxc front end (docs/oxc-front-end.md); selected per transform.
+stylex_frontend_oxc = { path = "crates/stylex-frontend-oxc" }
 rustc-hash = { workspace = true }
 log = { workspace = true }
 napi = { version = "3.9.0", default-features = false, features = ["napi8", "serde-json"], optional = true }
@@ -90,7 +92,7 @@ members = [".", "crates/*"]
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/facebook/stylex"
-rust-version = "1.96"
+rust-version = "1.97"
 version = "0.19.2"
 
 [workspace.dependencies]

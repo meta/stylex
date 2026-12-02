@@ -117,9 +117,24 @@ pub(crate) fn parse_module_with_options(
     let file =
         source_map.new_source_file(FileName::Real(filename.into()).into(), source.to_owned());
     let comments = SingleThreadedComments::default();
-    let (module, source_type) = parse_file(&file, &comments, syntax, |parser| {
-        parser_modes::parse_source(parser, source_type)
-    })?;
+    let (module, source_type) = match crate::utils::frontend::current() {
+        crate::utils::frontend::FrontEnd::Swc => parse_file(&file, &comments, syntax, |parser| {
+            parser_modes::parse_source(parser, source_type)
+        })?,
+        crate::utils::frontend::FrontEnd::Oxc => {
+            crate::utils::frontend::parse_module_oxc(&file, &comments, syntax, source_type)
+                .map_err(|failure| {
+                    crate::utils::diagnostics::Diagnostic::parse(
+                        failure.message,
+                        crate::utils::diagnostics::DiagnosticRange {
+                            start: failure.start,
+                            end: failure.end,
+                        },
+                    )
+                    .into_error()
+                })?
+        }
+    };
     Ok(ParsedModule {
         source_map,
         file,

@@ -496,20 +496,35 @@ fn finish_source_output(
     );
     let comments = SingleThreadedComments::default();
     let mut errors = Vec::new();
-    with_bounded_file_parser(
-        &parsed_file,
-        grammar.syntax,
-        EsVersion::Es2022,
-        Some(&comments),
-        &mut errors,
-        |parser| parser_modes::parse_source(parser, grammar.source_type),
-    )
-    .map_err(|error| {
-        anyhow!(
-            "annotation preservation produced invalid syntax: {}",
-            error.kind().msg()
+    if crate::utils::frontend::current() == crate::utils::frontend::FrontEnd::Oxc {
+        crate::utils::frontend::parse_module_oxc(
+            &parsed_file,
+            &comments,
+            grammar.syntax,
+            grammar.source_type,
         )
-    })?;
+        .map_err(|failure| {
+            anyhow!(
+                "annotation preservation produced invalid syntax: {}",
+                failure.message
+            )
+        })?;
+    } else {
+        with_bounded_file_parser(
+            &parsed_file,
+            grammar.syntax,
+            EsVersion::Es2022,
+            Some(&comments),
+            &mut errors,
+            |parser| parser_modes::parse_source(parser, grammar.source_type),
+        )
+        .map_err(|error| {
+            anyhow!(
+                "annotation preservation produced invalid syntax: {}",
+                error.kind().msg()
+            )
+        })?;
+    }
     if !errors.is_empty() {
         bail!("annotation preservation produced recovered syntax errors");
     }
@@ -612,20 +627,32 @@ fn verify_output_typed(
     );
     let mut errors = Vec::new();
     let generated_comments = SingleThreadedComments::default();
-    let (mut parsed, actual_source_type) = with_bounded_file_parser(
-        &generated,
-        grammar.syntax,
-        EsVersion::Es2022,
-        Some(&generated_comments),
-        &mut errors,
-        |parser| parser_modes::parse_source(parser, grammar.source_type),
-    )
-    .map_err(|error| {
-        anyhow!(
-            "source edit produced invalid syntax: {}",
-            error.kind().msg()
+    let (mut parsed, actual_source_type) = if crate::utils::frontend::current()
+        == crate::utils::frontend::FrontEnd::Oxc
+    {
+        crate::utils::frontend::parse_module_oxc(
+            &generated,
+            &generated_comments,
+            grammar.syntax,
+            grammar.source_type,
         )
-    })?;
+        .map_err(|failure| anyhow!("source edit produced invalid syntax: {}", failure.message))?
+    } else {
+        with_bounded_file_parser(
+            &generated,
+            grammar.syntax,
+            EsVersion::Es2022,
+            Some(&generated_comments),
+            &mut errors,
+            |parser| parser_modes::parse_source(parser, grammar.source_type),
+        )
+        .map_err(|error| {
+            anyhow!(
+                "source edit produced invalid syntax: {}",
+                error.kind().msg()
+            )
+        })?
+    };
     if grammar.source_type != SourceType::Unambiguous && grammar.source_type != actual_source_type {
         bail!("source edits changed the original script/module mode");
     }

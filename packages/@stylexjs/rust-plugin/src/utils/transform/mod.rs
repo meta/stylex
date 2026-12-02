@@ -197,8 +197,17 @@ fn transform_on_large_stack(
     // already has that much room (the Node addon's compiler thread) this is a
     // no-op. The Node addon marshals JavaScript calls to the JS thread, so no
     // JS frame ever runs on this stack.
+    let front_end = match options.additional_options.get("__frontEnd") {
+        None => crate::utils::frontend::FrontEnd::from_env(),
+        Some(name) => name
+            .as_str()
+            .and_then(crate::utils::frontend::FrontEnd::parse)
+            .ok_or_else(|| anyhow!("__frontEnd must be \"swc\" or \"oxc\""))?,
+    };
     stacker::maybe_grow(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, || {
-        isolated(|| transform_on_stack(source, filename, options, host))
+        crate::utils::frontend::with_front_end(front_end, || {
+            isolated(|| transform_on_stack(source, filename, options, host))
+        })
     })
 }
 

@@ -267,7 +267,7 @@ pub(crate) struct NestingCheck {
     statements: usize,
     expressions: usize,
     complexity: usize,
-    exceeded: Option<Error>,
+    pub(crate) exceeded: Option<Error>,
 }
 
 impl NestingCheck {

@@ -1,4 +1,5 @@
 pub(crate) mod diagnostics;
+pub(crate) mod frontend;
 #[cfg(feature = "node")]
 pub(crate) mod host;
 #[cfg(feature = "node")]
