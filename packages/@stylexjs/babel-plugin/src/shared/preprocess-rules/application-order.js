@@ -767,6 +767,11 @@ const shorthands: $ReadOnly<{ [key: string]: (TStyleValue) => TReturn }> = {
     ['textEmphasisColor', null],
     ['textEmphasisStyle', null],
   ],
+  textWrap: (value: TStyleValue): TReturn => [
+    ['textWrap', value],
+    ['textWrapMode', null],
+    ['textWrapStyle', null],
+  ],
   transition: (value: TStyleValue): TReturn => [
     ['transition', value],
     ['transitionBehavior', null],
