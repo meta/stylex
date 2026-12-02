@@ -252,10 +252,12 @@ it to the SWC parser, which gives SWC's own answer; an oxc-only build reports
 SWC's message for input past its parser stack. Below the bounds the IR nesting
 check stays the exact gate, so accept and reject match SWC. The bounds shrink
 when the caller leaves less than the 256 MiB stack the root crate parses on.
-The pre-parse scan is conservative: in an oxc-only build, a large file whose
-brackets nest deeply only in appearance (for example, thousands of literal `(`
-in JSX text or strings the scan cannot classify) is rejected, where SWC
-accepts it. The default build hands such a file to SWC.
+The pre-parse scan counts brackets in JSX text, in case its rough JSX
+reading is wrong. When only those brackets take a file past the bound (prose
+such as `:(` repeated thousands of times in one element), the file is parsed
+on a stack grown to fit every unit the scan counts (at most 1 GiB) instead of
+being refused, so the oxc-only build takes it like SWC does. Input that nests
+past the bound without them is still refused.
 
 The same walk applies the early errors SWC's parser reports and oxc's parser
 leaves to `oxc_semantic`, which the front end does not run
