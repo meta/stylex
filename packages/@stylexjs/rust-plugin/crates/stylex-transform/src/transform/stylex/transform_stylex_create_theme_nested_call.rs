@@ -96,10 +96,11 @@ where
         Err(error) => stylex_panic!("{}", error),
       }
     };
-    let mut host = AstHost::without_functions(&mut self.state);
-    let variables = nested_theme_vars_input(&variables, &mut host);
-    reported_at(call.span, || validate_nested_theme_variables(&variables));
-    drop(host);
+    {
+      let mut host = AstHost::without_functions(&mut self.state);
+      let variables = nested_theme_vars_input(&variables, &mut host);
+      reported_at(call.span, || validate_nested_theme_variables(&variables));
+    }
 
     let function_map = Rc::new(build_eval_config(&mut self.state));
     let evaluated_arg2 = evaluate_with_functions(second_arg, &mut self.state, function_map);
@@ -114,7 +115,9 @@ where
     );
 
     let (mut overrides_obj, injected_styles) = {
+      // The arguments' nodes come from the host that answers for them.
       let mut host = AstHost::without_functions(&mut self.state);
+      let variables = nested_theme_vars_input(&variables, &mut host);
       let overrides = folded_object(&overrides, &mut host);
       stylex_create_theme_nested(variables, &overrides, &mut host, &mut IndexMap::default())
     };
