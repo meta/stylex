@@ -328,23 +328,20 @@ pub fn create_utility_styles_visitor<'a, T: Compile<'a>>(
 
 impl<'a, T: Compile<'a>> VisitMut<'a> for UtilityStylesVisitor<'_, T> {
   fn visit_expression(&mut self, expr: &mut Expr<'a>) {
-    match expr {
-      Expr::CallExpression(call) => {
-        if let Some(replacement) = compile_dynamic_style(self.compiler, call) {
-          *expr = replacement;
-          return;
-        }
-
-        // Not a dynamic atom: visit computed callee keys, but never compile the callee chain
-        // itself as a static atom.
-        self.visit_arguments(&mut call.arguments);
-        match call.callee.as_member_expression_mut() {
-          Some(member) => visit_member_callee(member, self),
-          None => self.visit_expression(&mut call.callee),
-        }
+    if let Expr::CallExpression(call) = expr {
+      if let Some(replacement) = compile_dynamic_style(self.compiler, call) {
+        *expr = replacement;
         return;
-      },
-      _ => {},
+      }
+
+      // Not a dynamic atom: visit computed callee keys, but never compile the callee chain
+      // itself as a static atom.
+      self.visit_arguments(&mut call.arguments);
+      match call.callee.as_member_expression_mut() {
+        Some(member) => visit_member_callee(member, self),
+        None => self.visit_expression(&mut call.callee),
+      }
+      return;
     }
 
     if expr.is_member_expression()
