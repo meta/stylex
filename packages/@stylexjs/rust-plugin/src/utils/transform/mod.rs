@@ -588,9 +588,9 @@ fn transform_on_stack<'a>(
     stylex_frontend_oxc::bind::write_contexts(&program, &bindings);
     // Flow input read through Flow's parser: its types back as opaque types, and
     // SWC's spans (after binding, which sees the JavaScript).
-    if let Some(flow) = &flow {
-        stylex_frontend_oxc::flow_ast::apply(&mut program, allocator, text, flow);
-    }
+    let restored = flow
+        .as_ref()
+        .map(|flow| stylex_frontend_oxc::flow_ast::apply(&mut program, allocator, text, flow));
     // The `;`s the Flow rewrite left as statement guards are authored text.
     let kept_empty_statements: rustc_hash::FxHashSet<u32> = flow
         .as_ref()
@@ -606,9 +606,9 @@ fn transform_on_stack<'a>(
         .unwrap_or_default();
     phase_timing::add(phase_timing::BIND, started);
 
-    // The authored program, parsed again from the text and bound the same way, when the
-    // emitter or an error frame needs it.
-    let authored = render::Authored::new(allocator, text, dialect, source_type, &bindings);
+    // The authored program, copied before the core rewrites it, for the emitter
+    // and error frames.
+    let authored = render::Authored::new(allocator, text, &program, flow.as_ref().zip(restored));
 
     let top_level_spans: Vec<_> = program
         .body

@@ -26,8 +26,8 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
   | apps500 (354 files) | 0.986 ms/file | 0.927 | 0.734 |
 
   Per pass on apps500: parse (and lowering) 85 ms before, 36 ms now; core 164
-  ms, now 138; emit 47 ms, now 64 (it reparses the authored text for the
-  splice planner).
+  ms, now 138; emit 47 ms, then 64 (it reparsed the authored text for the
+  splice planner; it now copies the program before the core instead).
 
 ## Pipeline
 
@@ -45,7 +45,9 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
    stores them in the identifiers' and scopes' semantic-id cells, where the
    core reads them.
 5. The core (`crates/stylex-transform`, oxc `VisitMut` passes) rewrites the
-   program in place and logs its rewrites (`EmitLog`).
+   program in place and logs its rewrites (`EmitLog`). A copy of the bound
+   program taken just before (`clone_keep`, contexts and node ids kept) is the
+   authored program the emitter and error frames read.
 6. `src/utils/transform/edits.rs` turns the log into splice-emitter edits and
    `stylex_frontend_oxc::emit` applies them to the authored text, with a source
    map when asked.
