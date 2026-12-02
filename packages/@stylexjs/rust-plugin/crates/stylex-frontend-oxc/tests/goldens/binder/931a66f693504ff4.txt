@@ -1,0 +1,21 @@
+// components.tsx
+10 ident UI top
+28 ident Button s0
+37 arrow  s1
+44 ident button unresolved
+62 function function s2
+71 ident Label s0
+89 ident span unresolved
+112 ident UI top
+130 ident Panel s3
+138 arrow  s4
+145 ident div unresolved
+150 ident Button s0
+160 ident Label s0
+170 ident div unresolved
+184 ident el top
+190 ident UI top
+210 ident B top
+214 ident UI top
+231 ident el2 top
+238 ident B top

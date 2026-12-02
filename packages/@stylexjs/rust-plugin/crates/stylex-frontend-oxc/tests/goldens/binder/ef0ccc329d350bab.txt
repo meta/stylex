@@ -1,0 +1,6 @@
+// case.mjs
+0 switch switch s0
+8 ident s unresolved
+21 ident use unresolved
+25 ident y unresolved
+48 ident y s0

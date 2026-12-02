@@ -1,0 +1,18 @@
+// decorators.ts
+10 ident N top
+27 ident dec s0
+33 arrow  s1
+34 ident x s1
+45 ident x s1
+60 ident N top
+67 ident dec s0
+77 ident C s2
+82 ident dec s0
+87 function  s3
+89 ident dec s0
+93 ident p s3
+108 ident dec s0
+116 ident dec s0
+132 function  s4
+134 ident dec s0
+146 ident q s4

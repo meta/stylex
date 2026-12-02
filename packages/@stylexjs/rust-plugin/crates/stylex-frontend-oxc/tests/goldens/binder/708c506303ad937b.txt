@@ -1,0 +1,9 @@
+// case.ts
+5 ident use unresolved
+9 ident alias unresolved
+28 ident alias top
+36 ident Outer top
+60 ident req top
+96 ident Outer top
+121 ident Inner s0
+142 ident v s1

@@ -1,0 +1,12 @@
+// case.js
+17 ident stylex top
+59 ident styles top
+68 ident stylex top
+122 function function s0
+131 ident Comp top
+138 ident a s0
+153 ident div unresolved
+161 ident stylex top
+174 ident styles top
+189 ident a s0
+193 ident div unresolved

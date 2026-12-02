@@ -1,0 +1,13 @@
+// declare_global.ts
+8 ident global top
+29 ident Window s0
+58 ident g s0
+81 ident G s0
+91 ident h s1
+116 ident N top
+133 ident h s2
+137 ident g unresolved
+152 ident N top
+162 ident k s3
+166 ident h s2
+170 ident g unresolved

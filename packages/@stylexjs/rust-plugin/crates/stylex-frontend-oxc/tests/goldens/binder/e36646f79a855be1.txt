@@ -1,0 +1,15 @@
+// function_merge.ts
+0 function function s0
+9 ident F top
+22 ident F top
+39 ident F top
+56 ident x s1
+75 ident F top
+85 ident y s2
+89 ident x s1
+99 function function s3
+108 ident g s2
+121 ident y s2
+125 ident x s1
+138 ident z top
+142 ident F top

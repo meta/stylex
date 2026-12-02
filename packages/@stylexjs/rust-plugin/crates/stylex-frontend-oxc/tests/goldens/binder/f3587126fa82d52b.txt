@@ -1,0 +1,27 @@
+// merged_members.ts
+10 ident N top
+29 ident a s0
+45 function function s1
+54 ident f s0
+67 ident a s0
+71 ident b s2
+82 ident hidden s0
+106 ident N top
+125 ident b s2
+129 ident a s0
+133 ident f s0
+146 ident local s2
+154 ident b s2
+158 ident hidden unresolved
+181 ident K s2
+186 function  s3
+198 ident a s0
+202 ident local s2
+221 ident out top
+227 ident N top
+233 ident N top
+238 ident use unresolved
+242 ident a unresolved
+245 ident b unresolved
+248 ident f unresolved
+251 ident hidden unresolved

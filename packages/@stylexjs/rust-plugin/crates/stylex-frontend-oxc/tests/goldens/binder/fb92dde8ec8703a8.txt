@@ -1,0 +1,4 @@
+// case.ts
+15 ident I top
+33 ident I top
+36 ident J unresolved

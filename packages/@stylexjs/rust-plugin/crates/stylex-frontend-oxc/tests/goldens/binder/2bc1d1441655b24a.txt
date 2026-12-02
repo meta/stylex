@@ -1,0 +1,20 @@
+// case.ts
+6 ident dec unresolved
+10 ident A top
+19 ident A top
+24 ident dec unresolved
+28 ident x unresolved
+37 function  s0
+39 ident pd unresolved
+42 ident x unresolved
+45 ident x s0
+52 ident prop unresolved
+57 ident A top
+82 function  s1
+84 ident cd unresolved
+87 ident a unresolved
+90 ident a s1
+108 ident X top
+113 ident dec unresolved
+117 ident X s2
+126 ident X s2

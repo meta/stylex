@@ -1,0 +1,19 @@
+// case.ts
+19 ident A top
+23 ident B unresolved
+47 ident Foo top
+66 ident v s0
+87 ident k top
+103 ident k2 top
+117 ident k2 top
+141 ident Abs top
+183 ident Str top
+204 ident a unresolved
+218 ident G top
+220 ident T s1
+244 function  s2
+245 ident U s2
+255 ident T s1
+258 ident u s2
+261 ident U s2
+265 ident T s1

@@ -1,0 +1,14 @@
+// namespace_values.ts
+10 ident N top
+25 ident counter s0
+45 function function s1
+54 ident inc s0
+62 ident counter s0
+80 ident counter s0
+103 ident N top
+107 ident counter s0
+121 ident inc s0
+139 ident v s2
+143 ident counter s0
+164 ident N top
+168 ident v s2

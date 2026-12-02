@@ -1,0 +1,10 @@
+error: [StyleX] A message
+ --> file.js:5:12
+  |
+5 |     color: 'red',
+  |            ^^^^^
+  |
+  = warning: Line number isn't real, it's just a placeholder, Please check the actual line number in your editor.
+  = note: 
+          
+

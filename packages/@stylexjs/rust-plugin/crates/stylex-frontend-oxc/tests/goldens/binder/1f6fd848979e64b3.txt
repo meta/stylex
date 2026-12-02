@@ -1,0 +1,8 @@
+// case.mjs
+7 ident a top
+19 function function s0
+28 ident f top
+30 ident b s0
+42 ident a top
+46 ident b s0
+50 ident g unresolved

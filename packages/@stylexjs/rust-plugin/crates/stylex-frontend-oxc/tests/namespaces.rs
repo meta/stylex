@@ -1,12 +1,10 @@
 //! TypeScript namespace shapes (`tests/namespaces/*`): the binder, with its
-//! namespace pass, must give SWC's resolver's context partition. Also checks
-//! that the corpus needs the pass: without it, files that merge, alias or
-//! export by specifier bind differently from SWC.
+//! namespace pass, must give each file's golden partition (SWC's resolver's
+//! when written). Also checks that the corpus needs the pass: without it,
+//! files that merge, alias or export by specifier bind differently.
 
-#[path = "support/binder_diff.rs"]
-mod binder_diff;
-
-use binder_diff::{Options, Outcome, compare, swc_syntax};
+#[path = "support/binder_golden.rs"]
+mod binder_golden;
 
 fn corpus() -> Vec<(String, String)> {
   let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/namespaces");
@@ -28,41 +26,45 @@ fn corpus() -> Vec<(String, String)> {
 }
 
 #[test]
-fn namespace_shapes_bind_like_swc() {
+fn namespace_shapes_bind_like_their_goldens() {
+  use oxc_allocator::Allocator;
+  use stylex_frontend_oxc::bind::Bindings;
+  use stylex_frontend_oxc::{Dialect, SourceType, parse_program};
   let corpus = corpus();
   assert!(corpus.len() >= 25, "{} files", corpus.len());
-  let (mut lookups, mut items, mut needed) = (0, 0, Vec::new());
+  let (mut lookups, mut needed) = (0, Vec::new());
   for (name, src) in &corpus {
-    let c = match compare(name, src, swc_syntax(name), Options::default()) {
-      Outcome::Compared(c) => c,
-      other => panic!("{name}: not compared: {other:?}"),
+    binder_golden::check(name, src);
+    let dialect = if name.ends_with(".tsx") {
+      Dialect::Tsx
+    } else {
+      Dialect::TypeScript
     };
-    assert!(
-      c.mismatches.is_empty() && c.unmatched.is_empty(),
-      "{name}: binder differs from SWC\n{src}\nmismatches: {:#?}\nunmatched: {:#?}",
-      c.mismatches,
-      c.unmatched
-    );
-    assert!(c.items > 0, "{name}: nothing compared");
-    items += c.items;
-    if c.namespace_lookup {
+    let allocator = Allocator::default();
+    let program = parse_program(&allocator, src, dialect, SourceType::Module)
+      .expect("parses")
+      .program;
+    let with = Bindings::new(&program, true);
+    if with.namespace_pass() {
       lookups += 1;
-      let skipped = Options {
-        skip_namespace_lookup: true,
-        ..Options::default()
+      let without = Bindings::without_namespace_pass(&program, true);
+      let partition = |b: &Bindings| {
+        let mut idents: Vec<_> = b.idents().collect();
+        idents.sort_by_key(|(offset, _)| *offset);
+        let mut names = std::collections::HashMap::new();
+        idents
+          .into_iter()
+          .map(|(offset, ctxt)| {
+            let next = names.len();
+            (offset, *names.entry(ctxt.as_u32()).or_insert(next))
+          })
+          .collect::<Vec<_>>()
       };
-      if let Outcome::Compared(without) = compare(name, src, swc_syntax(name), skipped)
-        && !without.mismatches.is_empty()
-      {
+      if partition(&with) != partition(&without) {
         needed.push(name.as_str());
       }
     }
   }
-  println!(
-    "{} files, {items} items, namespace pass in {lookups}, changes the partition in {}: {needed:?}",
-    corpus.len(),
-    needed.len()
-  );
   assert!(lookups >= 20, "namespace pass ran in {lookups} files");
   assert!(needed.len() >= 10, "the pass mattered in {needed:?}");
 }

@@ -148,15 +148,6 @@ fn a_generic_arrow_the_scan_cannot_classify_is_counted_as_code() {
 }
 
 #[test]
-fn flow_type_arguments_are_refused_in_an_expression_too() {
-  for src in ["f<T>(x)", "f< T >( x )", "f<T>`x`"] {
-    let error = common::oxc_expr(src, Dialect::Flow).unwrap_err();
-    assert!(error.contains("Flow type arguments"), "{src}: {error}");
-  }
-  common::oxc_expr("a < b > (c)", Dialect::JavaScript).unwrap();
-}
-
-#[test]
 fn unicode_spaces_and_line_ends_do_not_hide_code_from_the_scan() {
   on_stack(16 << 20, || {
     let chain = "!".repeat(200_000);

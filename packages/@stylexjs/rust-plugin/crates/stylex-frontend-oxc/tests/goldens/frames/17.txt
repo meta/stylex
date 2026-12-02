@@ -1,0 +1,10 @@
+error: [StyleX] m
+ --> w.js:1:20
+  |
+1 | const s = '漢字😀' + bad;
+  |                       ^^^
+  |
+  = warning: Line number isn't real, it's just a placeholder, Please check the actual line number in your editor.
+  = note: 
+          
+

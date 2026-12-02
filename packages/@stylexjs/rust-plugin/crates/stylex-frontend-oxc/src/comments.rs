@@ -18,11 +18,6 @@
 use oxc_ast::{Comment, CommentKind};
 use oxc_parser::{Kind, Token};
 use rustc_hash::FxHashSet;
-use swc_core::common::{
-  BytePos, Span,
-  comments::{self, Comments, SingleThreadedComments},
-};
-use swc_core::ecma::atoms::AtomStoreCell;
 
 /// The words SWC's lexer reads as reserved-word tokens (`Await` through
 /// `Yield`; it never produces its `Module` token). Comments after them never
@@ -84,8 +79,6 @@ struct Prev {
 
 pub(crate) struct Input<'a> {
   pub source: &'a str,
-  /// `file.start_pos.0` minus the offset of the source in the parsed text.
-  pub base: u32,
   pub comments: &'a [Comment],
   pub tokens: &'a [Token],
   /// End offsets of JSX attribute strings.
@@ -230,28 +223,3 @@ pub(crate) fn place<'c>(input: &Input<'c>, mut sink: impl FnMut(Placement<'c>)) 
   }
 }
 
-pub(crate) fn attach(input: &Input<'_>, out: &SingleThreadedComments) {
-  let pos = |offset: u32| BytePos(input.base + offset);
-  // A local store, as SWC's lexer uses: comment text does not stay in the
-  // thread's global atom store.
-  let atoms = AtomStoreCell::default();
-  place(input, |placement| {
-    let swc_comment = comments::Comment {
-      kind: if placement.line {
-        comments::CommentKind::Line
-      } else {
-        comments::CommentKind::Block
-      },
-      span: Span::new(
-        pos(placement.comment.span.start),
-        pos(placement.comment.span.end),
-      ),
-      text: atoms.atom(&input.source[placement.text.clone()]),
-    };
-    if placement.leading {
-      out.add_leading(pos(placement.at), swc_comment);
-    } else {
-      out.add_trailing(pos(placement.at), swc_comment);
-    }
-  });
-}

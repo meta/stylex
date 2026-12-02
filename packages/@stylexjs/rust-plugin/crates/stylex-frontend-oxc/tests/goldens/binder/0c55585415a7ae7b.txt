@@ -1,0 +1,42 @@
+// case.mjs
+9 block  s0
+20 ident e top
+23 block  s1
+29 ident e top
+36 ident e top
+49 ident e2 top
+57 block  s2
+68 ident e2 s3
+72 block  s3
+78 ident e2 s3
+86 ident e2 s3
+100 block  s4
+113 ident m top
+120 ident o s5
+126 block  s5
+128 ident m top
+131 ident o s5
+138 ident m top
+151 block  s6
+161 block  s7
+167 ident nothing top
+186 block  s8
+197 ident f s9
+200 block  s9
+202 function function s10
+211 ident f s9
+218 ident f s9
+227 function function s11
+236 ident inner top
+250 ident v s11
+257 block  s12
+267 ident v s13
+270 block  s13
+276 ident v s13
+279 ident v s13
+291 ident v s11
+300 ident b top
+309 block  s14
+320 ident b top
+323 block  s15
+329 ident b top

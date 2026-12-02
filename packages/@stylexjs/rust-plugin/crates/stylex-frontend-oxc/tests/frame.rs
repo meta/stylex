@@ -1,53 +1,24 @@
-//! Code frames on oxc (`stylex_frontend_oxc::frame`) against
-//! `swc_common`'s emitter and source map, and the type stripping and
+//! Code frames on oxc (`stylex_frontend_oxc::frame`) against what
+//! `swc_common`'s emitter printed for the same spans (`tests/goldens/frames`,
+//! captured while the compiler linked SWC), and the type stripping and
 //! template conversion the frame search runs.
-
-use std::sync::{Arc, Mutex};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
-use swc_core::common::errors::Handler;
-use swc_core::common::{BytePos, FileName, SourceMap, Span as SwcSpan};
 
 use stylex_frontend_oxc::frame::{FrameModule, FrameSource, stylex_error};
 use stylex_frontend_oxc::line_index::LineIndex;
 use stylex_frontend_oxc::{Dialect, SourceType};
 
-#[derive(Clone, Default)]
-struct Shared(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Shared {
-  fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-    self.0.lock().unwrap().extend_from_slice(bytes);
-    Ok(bytes.len())
-  }
-  fn flush(&mut self) -> std::io::Result<()> {
-    Ok(())
-  }
-}
-
-/// What `CodeFrame::create_error(span, message).emit()` prints.
-fn swc_frame(
-  name: &str,
-  source: &str,
-  span: Option<(u32, u32)>,
-  message: &str,
-  urls: &[&str],
-) -> String {
-  let cm = Arc::new(SourceMap::default());
-  let file = cm.new_source_file(Arc::new(FileName::Custom(name.into())), source.to_owned());
-  let buffer = Shared::default();
-  let handler = Handler::with_emitter_writer(Box::new(buffer.clone()), Some(cm.clone()));
-  let span = span.map_or(swc_core::common::DUMMY_SP, |(lo, hi)| {
-    SwcSpan::new(file.start_pos + BytePos(lo), file.start_pos + BytePos(hi))
-  });
-  let mut diagnostic = handler.struct_span_err(span, &format!("[StyleX] {message}"));
-  diagnostic.warn(
-    "Line number isn't real, it's just a placeholder, Please check the actual line number in your editor.",
-  );
-  diagnostic.note(&format!("\n{}", urls.join("\n")));
-  diagnostic.emit();
-  String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap()
+/// What SWC's `CodeFrame::create_error(span, message).emit()` printed, in the
+/// order the test asks.
+fn swc_frame() -> String {
+  use std::sync::atomic::{AtomicUsize, Ordering};
+  static NEXT: AtomicUsize = AtomicUsize::new(0);
+  let n = NEXT.fetch_add(1, Ordering::SeqCst);
+  let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    .join(format!("tests/goldens/frames/{n:02}.txt"));
+  std::fs::read_to_string(&file).unwrap_or_else(|_| panic!("no golden {}", file.display()))
 }
 
 fn ours(
@@ -98,7 +69,7 @@ fn frames_match_the_swc_emitter() {
     ] {
       assert_eq!(
         ours("file.js", source, span, "A message", urls),
-        swc_frame("file.js", source, span, "A message", urls),
+        swc_frame(),
         "span {span:?}"
       );
     }
@@ -109,7 +80,7 @@ fn frames_match_the_swc_emitter() {
   let span = Some((start, start + 3));
   assert_eq!(
     ours("x.js", &long, span, "m", &[]),
-    swc_frame("x.js", &long, span, "m", &[])
+    swc_frame()
   );
   // Wide and multi-byte characters before the span.
   let wide = "const s = '漢字😀' + bad;\n";
@@ -117,7 +88,7 @@ fn frames_match_the_swc_emitter() {
   let span = Some((start, start + 3));
   assert_eq!(
     ours("w.js", wide, span, "m", &[]),
-    swc_frame("w.js", wide, span, "m", &[])
+    swc_frame()
   );
 }
 

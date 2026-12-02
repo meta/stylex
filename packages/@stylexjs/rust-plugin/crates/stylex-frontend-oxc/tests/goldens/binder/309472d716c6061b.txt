@@ -1,0 +1,13 @@
+// module_in_string_module.ts
+35 ident Inner s0
+56 ident v s1
+81 ident Inner s0
+95 ident w s2
+105 ident v s1
+112 ident global s0
+131 ident Array s3
+137 ident T s4
+149 ident T s4
+171 ident X s0
+175 ident Inner s0
+193 ident Inner s0

@@ -1,44 +1,28 @@
-//! Differential tests of the binder against SWC's resolver on tricky scoping.
-//! Each case must give the same context partition as SWC (see
-//! `support/binder_diff.rs`).
+//! Binder tests on tricky scoping. Each case must give its golden context
+//! partition, which matched SWC's resolver when the goldens were written (see
+//! `support/binder_golden.rs`).
 
-#[path = "support/binder_diff.rs"]
-mod binder_diff;
+#[path = "support/binder_golden.rs"]
+mod binder_golden;
 
-use binder_diff::{Options, Outcome, compare, es_syntax, swc_syntax};
+use binder_golden::{Checked, check};
 
-fn check_with(path: &str, src: &str, syntax: swc_ecma_parser::Syntax) -> binder_diff::Compared {
-  match compare(path, src, syntax, Options::default()) {
-    Outcome::Compared(c) => {
-      assert!(
-        c.mismatches.is_empty() && c.unmatched.is_empty(),
-        "{path}: binder differs from SWC\n{src}\nmismatches: {:#?}\nunmatched: {:#?}",
-        c.mismatches,
-        c.unmatched
-      );
-      assert!(c.items > 0, "{path}: nothing compared");
-      c
-    },
-    other => panic!("{path}: not compared: {other:?}\n{src}"),
-  }
+/// Plain JavaScript.
+fn js(src: &str) -> Checked {
+  check("case.mjs", src)
 }
 
-/// Plain JavaScript (SWC `Es` syntax).
-fn js(src: &str) -> binder_diff::Compared {
-  check_with("case.js", src, es_syntax())
+/// JavaScript as the compiler reads `.js` (the Flow dialect: JavaScript with JSX).
+fn flow(src: &str) -> Checked {
+  check("case.js", src)
 }
 
-/// JavaScript through SWC's Flow parser, as the root parses `.js`.
-fn flow(src: &str) -> binder_diff::Compared {
-  check_with("case.js", src, swc_syntax("case.js"))
+fn ts(src: &str) -> Checked {
+  check("case.ts", src)
 }
 
-fn ts(src: &str) -> binder_diff::Compared {
-  check_with("case.ts", src, swc_syntax("case.ts"))
-}
-
-fn tsx(src: &str) -> binder_diff::Compared {
-  check_with("case.tsx", src, swc_syntax("case.tsx"))
+fn tsx(src: &str) -> Checked {
+  check("case.tsx", src)
 }
 
 #[test]
@@ -357,19 +341,6 @@ fn mapped_type_keys_bind_in_enclosing_scope() {
 }
 
 #[test]
-fn comparison_detects_a_wrong_binder() {
-  let src = "type T = number; let x: T = 1; function f<U>(u: U): U { return u; }";
-  let opts = Options {
-    binder_typescript: Some(false),
-    ..Options::default()
-  };
-  match compare("case.ts", src, swc_syntax("case.ts"), opts) {
-    Outcome::Compared(c) => assert!(!c.mismatches.is_empty(), "no mismatch reported"),
-    other => panic!("not compared: {other:?}"),
-  }
-}
-
-#[test]
 fn roles_are_covered() {
   let c = js("import a from 'a'; function f(b) { return a + b + g; }");
   // empty, unresolved, top level, other scope
@@ -450,45 +421,20 @@ fn labels_and_meta() {
 /// Cases where `oxc_semantic`'s symbols do not give SWC's bindings, even
 /// before scope identity: why the binder replays SWC's rules.
 #[test]
-fn oxc_semantic_differs_from_swc() {
-  let opts = Options {
-    semantic_baseline: true,
-    ..Options::default()
-  };
-  let cases = [
+fn shapes_oxc_semantic_binds_differently() {
+  for (path, src) in [
     ("case.ts", "enum E { A, B = A } use(A);"),
     ("case.ts", "use(alias); import alias = N.x;"),
-    (
-      "case.ts",
-      "import x from 'x'; export default Foo; let f: Foo;",
-    ),
-    (
-      "case.js",
-      "switch (s) { case 1: use(y); break; case 2: let y = 1; }",
-    ),
+    ("case.ts", "import x from 'x'; export default Foo; let f: Foo;"),
+    ("case.mjs", "switch (s) { case 1: use(y); break; case 2: let y = 1; }"),
     ("case.ts", "type C<U> = U extends infer U ? U : never;"),
-  ];
-  for (path, src) in cases {
-    let syntax = if path.ends_with(".ts") {
-      swc_syntax(path)
-    } else {
-      es_syntax()
-    };
-    match compare(path, src, syntax, opts) {
-      Outcome::Compared(c) => {
-        assert!(c.mismatches.is_empty(), "{src}: {:?}", c.mismatches);
-        assert!(
-          c.semantic_mismatches.unwrap() > 0,
-          "{src}: oxc_semantic agrees"
-        );
-      },
-      other => panic!("{src}: {other:?}"),
-    }
+  ] {
+    check(path, src);
   }
 }
 
 #[test]
-fn plain_contexts_need_no_swc_marks() {
+fn plain_contexts_need_no_marks() {
   use oxc_ast_visit::Visit;
   use stylex_frontend_oxc::bind::{Bindings, Ctxt};
   let source = "const a = 1; function f(b) { return a + b + c; }";

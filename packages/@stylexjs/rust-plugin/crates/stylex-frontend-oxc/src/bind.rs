@@ -6,15 +6,14 @@
 //! uses no SWC type: [`Ctxt::UNRESOLVED`] and [`Ctxt::TOP_LEVEL`] stand for
 //! the two marks' contexts, and every other scope gets a fresh number.
 //!
-//! [`Binder`] is the adapter for today's lowering: the same partition as
-//! SWC `SyntaxContext`s (one fresh mark per context), built inside the
-//! caller's `GLOBALS`.
+//! [`write_contexts`] stores them in the program's semantic-id cells, where the
+//! compiler core reads them.
 //!
-//! Equivalence, not equality, is the contract: two IR identifiers (or scoped
-//! nodes) share a context under this binder exactly when they do under SWC's
-//! resolver. Unresolved references get `unresolved_mark`'s context, top-level
-//! bindings `top_level_mark`'s, and identifiers SWC leaves alone (labels,
-//! enum member names, signature keys) stay `SyntaxContext::empty()`.
+//! Equivalence, not equality, is the contract: two identifiers (or scoped
+//! nodes) share a context exactly when they would under SWC's resolver.
+//! Unresolved references get [`Ctxt::UNRESOLVED`], top-level bindings
+//! [`Ctxt::TOP_LEVEL`], and identifiers SWC leaves alone (labels, enum member
+//! names, signature keys) stay [`Ctxt::EMPTY`].
 //!
 //! The binder replays SWC's scope rules over the oxc AST instead of mapping
 //! `oxc_semantic` symbols, because SWC's scopes differ from the language's
@@ -77,8 +76,6 @@ use oxc_ast::ast::{
   Program, StaticBlock, SwitchStatement,
 };
 use rustc_hash::FxHashMap;
-use swc_core::common::{Mark, SyntaxContext};
-use swc_core::ecma::ast as ir;
 
 pub use crate::ctxt::{Ctxt, CtxtCounter};
 
@@ -217,129 +214,6 @@ impl Bindings {
       .copied()
       .unwrap_or_default()
   }
-}
-
-/// [`Bindings`] as SWC `SyntaxContext`s, for the lowering: `Ctxt::EMPTY` is
-/// `SyntaxContext::empty()`, the unresolved and top-level contexts are the
-/// marks' contexts, and every other context gets its own fresh mark (a child
-/// of the top-level mark, as SWC's resolver makes them). Same partition.
-pub struct Binder {
-  bindings: Bindings,
-  contexts: Vec<SyntaxContext>,
-}
-
-impl Binder {
-  /// Binds `program`. `typescript` is the resolver's flag: true for
-  /// TypeScript syntax. Call inside the `GLOBALS` that owns both marks.
-  pub fn new(
-    program: &Program<'_>,
-    unresolved_mark: Mark,
-    top_level_mark: Mark,
-    typescript: bool,
-  ) -> Self {
-    Self::from_bindings(
-      Bindings::new(program, typescript),
-      unresolved_mark,
-      top_level_mark,
-    )
-  }
-
-  /// The adapter for bindings already computed. Call inside the `GLOBALS`
-  /// that owns both marks.
-  pub fn from_bindings(bindings: Bindings, unresolved_mark: Mark, top_level_mark: Mark) -> Self {
-    assert_ne!(unresolved_mark, Mark::root());
-    let end = bindings.counter.end() as usize;
-    let mut contexts = Vec::with_capacity(end);
-    contexts.push(SyntaxContext::empty());
-    contexts.push(SyntaxContext::empty().apply_mark(unresolved_mark));
-    contexts.push(SyntaxContext::empty().apply_mark(top_level_mark));
-    for _ in Ctxt::FIRST_FRESH as usize..end {
-      contexts.push(SyntaxContext::empty().apply_mark(Mark::fresh(top_level_mark)));
-    }
-    Self { bindings, contexts }
-  }
-
-  /// The plain contexts.
-  pub fn bindings(&self) -> &Bindings {
-    &self.bindings
-  }
-
-  #[inline]
-  fn swc(&self, ctxt: Ctxt) -> SyntaxContext {
-    self.contexts[ctxt.0 as usize]
-  }
-
-  /// Context for a declared name.
-  #[inline]
-  pub fn binding(&self, ident: &BindingIdentifier<'_>) -> SyntaxContext {
-    self.swc(self.bindings.binding(ident))
-  }
-
-  /// Context for a referenced name.
-  #[inline]
-  pub fn reference(&self, ident: &IdentifierReference<'_>) -> SyntaxContext {
-    self.swc(self.bindings.reference(ident))
-  }
-
-  /// See [`Bindings::name`].
-  #[inline]
-  pub fn name(&self, span: oxc_span::Span) -> SyntaxContext {
-    self.swc(self.bindings.name(span))
-  }
-
-  /// `BlockStmt.ctxt` for a block statement (also catch and loop bodies).
-  #[inline]
-  pub fn block(&self, block: &BlockStatement<'_>) -> SyntaxContext {
-    self.swc(self.bindings.block(block))
-  }
-
-  /// `Function.ctxt`, or `Constructor.ctxt` when `function` is a constructor's
-  /// value.
-  #[inline]
-  pub fn function(&self, function: &Function<'_>) -> SyntaxContext {
-    self.swc(self.bindings.function(function))
-  }
-
-  /// `ArrowExpr.ctxt`.
-  #[inline]
-  pub fn arrow(&self, arrow: &ArrowFunctionExpression<'_>) -> SyntaxContext {
-    self.swc(self.bindings.arrow(arrow))
-  }
-
-  /// `SwitchStmt.body_ctxt`.
-  #[inline]
-  pub fn switch_body(&self, switch: &SwitchStatement<'_>) -> SyntaxContext {
-    self.swc(self.bindings.switch_body(switch))
-  }
-
-  /// `BlockStmt.ctxt` of the IR `StaticBlock.body`.
-  #[inline]
-  pub fn static_block(&self, block: &StaticBlock<'_>) -> SyntaxContext {
-    self.swc(self.bindings.static_block(block))
-  }
-
-  /// `unresolved_mark`'s context.
-  #[inline]
-  pub fn unresolved(&self) -> SyntaxContext {
-    self.contexts[Ctxt::UNRESOLVED.0 as usize]
-  }
-
-  /// `top_level_mark`'s context.
-  #[inline]
-  pub fn top_level(&self) -> SyntaxContext {
-    self.contexts[Ctxt::TOP_LEVEL.0 as usize]
-  }
-
-  /// Always false: the namespace pass runs on the oxc AST when the binder is
-  /// built. Kept for callers of the earlier API.
-  #[inline]
-  pub fn needs_namespace_lookup(&self) -> bool {
-    false
-  }
-
-  /// Does nothing: the namespace pass already ran (see
-  /// `needs_namespace_lookup`). Kept for callers of the earlier API.
-  pub fn complete_namespaces(&mut self, _module: &mut ir::Module, _base: u32) {}
 }
 
 /// Writes the contexts `bindings` holds into `program`'s semantic-id cells,

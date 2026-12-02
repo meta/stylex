@@ -1,0 +1,15 @@
+// string_modules.ts
+36 ident v s0
+56 function function s1
+65 ident f s0
+84 ident w s0
+94 ident v s0
+108 ident w s0
+149 ident u s2
+159 ident v top
+169 function function s3
+178 ident g s2
+190 ident f unresolved
+225 ident v top
+245 ident outer top
+253 ident v top

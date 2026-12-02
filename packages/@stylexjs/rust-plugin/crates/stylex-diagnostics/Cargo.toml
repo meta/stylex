@@ -12,11 +12,6 @@ version.workspace = true
 crate-type = ["rlib"]
 doctest = false
 
-[features]
-# Kept empty so crates that still name it resolve. The crate parses and
-# prints with oxc and needs no SWC.
-swc = []
-
 [dependencies]
 anyhow.workspace = true
 log.workspace = true

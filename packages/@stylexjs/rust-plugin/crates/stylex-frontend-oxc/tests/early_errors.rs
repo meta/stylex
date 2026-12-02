@@ -1,6 +1,5 @@
 //! Early errors the front end reports itself (src/early_errors.rs), as SWC's
-//! parser does. The root crate's tests/front_end_early_errors.rs compares the
-//! two front ends on a longer list.
+//! parser does. 
 
 mod common;
 

@@ -1,0 +1,25 @@
+// case.tsx
+17 ident React top
+46 ident Props top
+84 function function s0
+93 ident Button top
+100 ident T s0
+106 ident label s0
+115 ident Props top
+123 ident React top
+151 ident s s0
+154 ident setS s0
+162 ident React top
+177 ident T s0
+202 ident button unresolved
+218 arrow  s1
+224 ident setS s0
+237 ident label s0
+244 ident s s0
+255 ident button unresolved
+276 ident Generic top
+286 arrow  s2
+287 ident T s2
+291 ident p s2
+294 ident T s2
+300 ident p s2

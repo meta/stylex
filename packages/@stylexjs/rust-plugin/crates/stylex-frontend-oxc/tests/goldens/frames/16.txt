@@ -1,0 +1,10 @@
+error: [StyleX] m
+  --> x.js:11:7
+   |
+11 | const a10 = 10;
+   |       ^^^
+   |
+   = warning: Line number isn't real, it's just a placeholder, Please check the actual line number in your editor.
+   = note: 
+           
+

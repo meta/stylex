@@ -1,0 +1,7 @@
+error: [StyleX] A message
+  |
+  = warning: Line number isn't real, it's just a placeholder, Please check the actual line number in your editor.
+  = note: 
+          https://stylexjs.com/docs/a
+          https://stylexjs.com/docs/b
+

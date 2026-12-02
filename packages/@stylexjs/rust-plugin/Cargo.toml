@@ -96,9 +96,7 @@ cssparser = { version = "0.38.0" }
 ctor = "1.0.7"
 derive_more = { version = "2.1.1", features = ["display"] }
 fancy-regex = "0.19.0"
-# Root collation for the pseudo-key comparator. Six of its crates are new to
-# this workspace; the other 26 in its tree already arrive through SWC's
-# `idna_adapter`. `crates/stylex-css/src/utils/pre_rule.rs` costs the choice
+# Root collation for the pseudo-key comparator. `crates/stylex-css/src/utils/pre_rule.rs` costs the choice
 # against the alternative it was measured against.
 # `unstable` is an empty marker feature -- it pulls no extra crates -- and it
 # gates `CollatorBorrowed::new_root`, the only constructor for root collation
@@ -129,26 +127,16 @@ rustc-hash = "2.1.2"
 serde = "1.0.228"
 serde_json = "1.0.150"
 serial_test = { version = "4.0.1" }
-# Already in the graph through SWC, which uses it for the same reason: a list
-# that is a handful of items in every real case does not need the heap. Named
-# here so the span cache key can sort its names on the stack.
+# A list that is a handful of items in every real case does not need the
+# heap: the span cache key sorts its names on the stack.
 smallvec = { version = "1.15.1" }
-# Already in the graph through swc_ecma_parser, which grows the stack for the same
-# reason: a recursive walk over a nested expression must not be bounded by the
-# thread's stack. Named here so the evaluator can depend on it directly.
+# A recursive walk over a nested expression must not be bounded by the
+# thread's stack: the evaluator and the root grow it on demand.
 stacker = "0.1.24"
-swc_compiler_base = { version = "67.0.0" }
-swc_config = { version = "6.0.0" }
-# `swc_core` paths over the IR crates; SWC library code only on request
-# (crates/stylex-swc-core).
-swc_core = { package = "stylex_swc_core", path = "crates/stylex-swc-core" }
-swc_ecma_parser = { version = "47.0.1" }
 url = "2.5.8"
 # The Node addon's global allocator (root `node` feature): mimalloc where SWC's
 # own Node bindings use it, the system allocator elsewhere.
 swc_malloc = { version = "1.2.5" }
-swc_sourcemap = { version = "10.0.2" }
-testing = "28.0.1"
 thiserror = "2.0.18"
 # The structural key's hasher. 128-bit output in one pass, where two salted
 # `DefaultHasher` states cost two -- see `stylex-utils/src/hash.rs`.

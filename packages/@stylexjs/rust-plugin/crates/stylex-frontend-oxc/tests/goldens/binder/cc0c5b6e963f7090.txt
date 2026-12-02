@@ -1,0 +1,32 @@
+// shadowing.ts
+6 ident a top
+23 ident N top
+40 ident a s0
+59 ident N top
+65 function function s1
+74 ident f s2
+76 ident a s1
+96 ident a s1
+109 ident g s2
+113 arrow  s3
+127 ident a s3
+141 ident a s3
+153 ident b s2
+157 ident a s0
+168 ident C s2
+176 ident a s0
+180 function  s4
+181 ident a s4
+201 ident a s4
+214 block  s5
+225 ident a s6
+228 block  s6
+230 ident a s6
+248 ident a s7
+257 block  s8
+259 ident a s7
+266 block  s9
+272 ident a s9
+279 ident a s9
+292 ident c top
+296 ident a top

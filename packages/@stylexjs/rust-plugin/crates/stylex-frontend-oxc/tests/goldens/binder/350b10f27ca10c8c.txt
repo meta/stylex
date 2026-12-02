@@ -1,0 +1,19 @@
+// case.mjs
+5 switch switch s0
+13 ident s unresolved
+29 ident a unresolved
+32 ident use unresolved
+36 ident late unresolved
+47 ident early s0
+76 ident late s0
+86 ident late s0
+96 ident use unresolved
+100 ident early s0
+112 ident sv top
+135 function function s1
+144 ident sf s0
+152 ident sf s0
+158 block  s2
+164 ident inner s2
+187 ident use unresolved
+191 ident sv top

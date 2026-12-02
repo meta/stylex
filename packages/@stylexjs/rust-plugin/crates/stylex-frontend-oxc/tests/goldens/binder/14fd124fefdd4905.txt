@@ -1,0 +1,6 @@
+// case.ts
+5 ident C top
+7 ident U s0
+12 ident U s0
+28 ident U s0
+32 ident U s0

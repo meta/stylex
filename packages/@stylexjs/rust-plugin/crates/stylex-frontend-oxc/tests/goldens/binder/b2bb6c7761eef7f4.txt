@@ -1,0 +1,5 @@
+// case.ts
+10 ident N top
+27 ident a s0
+40 ident b s0
+44 ident a s0

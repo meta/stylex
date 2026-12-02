@@ -1,0 +1,12 @@
+// export_default_in_ns.ts
+10 ident N top
+27 ident a s0
+46 ident N top
+57 function function s1
+66 ident b s2
+79 ident a s0
+97 ident C s2
+107 ident Object unresolved
+120 ident a s0
+142 ident N top
+154 ident N top

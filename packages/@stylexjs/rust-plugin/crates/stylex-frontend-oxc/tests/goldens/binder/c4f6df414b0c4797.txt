@@ -1,0 +1,3 @@
+// case.ts
+12 ident a top
+37 ident a top

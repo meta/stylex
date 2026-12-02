@@ -1,0 +1,16 @@
+// case.mjs
+11 ident u top
+15 ident res unresolved
+26 block  s0
+40 ident v s0
+44 ident res unresolved
+51 ident v s0
+71 ident w top
+76 ident list unresolved
+82 block  s1
+84 ident w top
+93 function async s2
+108 ident f top
+126 ident z s2
+130 ident res unresolved
+144 ident z s2

@@ -34,7 +34,9 @@ use oxc_allocator::{Address, GetAddress};
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 
-use crate::print::writer::Writer;
+pub(crate) mod writer;
+
+use crate::print_oxc::writer::Writer;
 use list::ListFormat;
 
 pub use generated::{

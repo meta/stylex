@@ -1,0 +1,18 @@
+error: [StyleX] A message
+  --> file.js:8:10
+   |
+8  |     other: {
+   |  __________^
+9  | |     padding: 1,
+10 | |     x: 1,
+11 | |     y: 2,
+12 | |     z: 3,
+13 | |     w: 4,
+14 | |   },
+   | |___^
+   |
+   = warning: Line number isn't real, it's just a placeholder, Please check the actual line number in your editor.
+   = note: 
+           https://stylexjs.com/docs/a
+           https://stylexjs.com/docs/b
+

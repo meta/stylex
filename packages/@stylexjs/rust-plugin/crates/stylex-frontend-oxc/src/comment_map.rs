@@ -81,7 +81,6 @@ impl CommentMap {
     place(
       &Input {
         source,
-        base: 0,
         comments,
         tokens,
         jsx_string_ends,

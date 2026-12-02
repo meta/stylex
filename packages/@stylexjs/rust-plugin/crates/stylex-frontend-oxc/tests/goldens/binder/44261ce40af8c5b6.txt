@@ -1,0 +1,21 @@
+// patterns.ts
+10 ident N top
+27 ident a s0
+46 ident N top
+67 ident b s1
+71 ident a s0
+90 function function s2
+99 ident f s1
+103 ident c s2
+107 ident a s0
+129 ident d s2
+133 ident a s0
+161 ident c s2
+165 ident d s2
+178 ident g s1
+182 arrow  s3
+185 ident e s3
+189 ident a s0
+197 ident e s3
+207 ident h s1
+211 ident a s0

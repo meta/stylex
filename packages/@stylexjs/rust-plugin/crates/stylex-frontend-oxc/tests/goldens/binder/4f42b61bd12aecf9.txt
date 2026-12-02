@@ -1,0 +1,16 @@
+// ambient.ts
+18 ident D top
+28 ident a s0
+39 function function s1
+48 ident f s0
+69 ident Inner s0
+83 ident b s2
+116 ident D top
+126 ident c s3
+136 ident a s0
+143 ident g s3
+153 ident f s0
+162 ident d s3
+172 ident Inner s0
+187 ident e top
+197 ident D top

@@ -393,7 +393,7 @@ impl P<'_> {
       // The key is checked as the lowering does; the IR prints `constructor`.
       if !matches!(m.key, PropertyKey::PrivateIdentifier(_)) {
         let mut scratch = P {
-          w: crate::print::writer::Writer::new(0, true),
+          w: crate::print_oxc::writer::Writer::new(0, true),
           src: None,
           reuse: None,
         };

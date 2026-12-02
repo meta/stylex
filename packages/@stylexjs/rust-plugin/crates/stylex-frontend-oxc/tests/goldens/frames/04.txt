@@ -1,0 +1,14 @@
+error: [StyleX] A message
+ --> file.js:4:9
+  |
+4 |     root: {
+  |  _________^
+5 | |     color: 'red',
+6 | |     margin: foo(),
+7 | |   },
+  | |___^
+  |
+  = warning: Line number isn't real, it's just a placeholder, Please check the actual line number in your editor.
+  = note: 
+          
+
