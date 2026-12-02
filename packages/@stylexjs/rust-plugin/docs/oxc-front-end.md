@@ -223,6 +223,9 @@ What it takes in #2008:
 Seam B is a multi-week rewrite of the core with real parity risk. It should
 follow seam A, which provides the harness to measure it.
 
+Milestone 1, the style transformers reading plain values, is described in
+[values.md](values.md).
+
 ## Flow
 
 oxc does not parse Flow, and stripping Flow would break the preservation
