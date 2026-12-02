@@ -36,6 +36,10 @@ const CASES: &[&str] = &[
     "const x = foo as {a:\n number}\n(bar);\nconst y = foo as T\n`t`;",
     // A blanked class member after a field with an initializer.
     "class C { x=foo\ndeclare y:T;\n[z]=1; }",
+    // A non-ASCII name before a blanked statement and `(`.
+    "const \u{e9}=1;\nconst x=\u{e9}\ntype T=number\n(0);",
+    // `declare` and a line break before the declaration.
+    "declare\nclass C{}\nconst d = 1;",
     // `component` and a line break before its name.
     "component\nC()\n{}",
     // Comments with line breaks in an arrow's return type.

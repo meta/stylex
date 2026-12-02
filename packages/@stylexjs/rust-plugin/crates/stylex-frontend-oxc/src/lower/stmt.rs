@@ -42,11 +42,12 @@ impl<'s> Lowerer<'s> {
     for stmt in &block.body {
       stmts.push(self.lower_stmt(stmt)?);
     }
-    Ok(ir::BlockStmt {
+    let lowered = ir::BlockStmt {
       span: self.span(block.span),
       ctxt: self.block_ctxt(block),
       stmts,
-    })
+    };
+    Ok(self.flow_match_statement(block.span, lowered))
   }
 
   fn label(&self, label: &ast::LabelIdentifier<'_>) -> ir::Ident {

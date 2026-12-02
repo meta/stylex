@@ -14,9 +14,6 @@ impl Lowerer<'_> {
       body.push(ir::ModuleItem::Stmt(self.lower_directive(directive)));
     }
     for stmt in &program.body {
-      if self.is_flow_prologue_guard(stmt) {
-        continue;
-      }
       body.push(match self.lower_item(stmt)? {
         Item::Stmt(stmt) => ir::ModuleItem::Stmt(stmt),
         Item::ModuleDecl(decl) => ir::ModuleItem::ModuleDecl(decl),

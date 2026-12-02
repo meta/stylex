@@ -17,7 +17,7 @@ use super::Lowerer;
 /// `text` after leading whitespace and comments.
 fn skip_trivia(mut text: &str) -> &str {
   loop {
-    let trimmed = text.trim_start();
+    let trimmed = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}');
     if let Some(rest) = trimmed.strip_prefix("/*") {
       match rest.find("*/") {
         Some(end) => text = &rest[end + 2..],
@@ -116,22 +116,21 @@ impl Lowerer<'_> {
   }
 
   /// The blanked type arguments right after `end` (an oxc offset: the end
-  /// of a callee, a tag or a JSX element name), past whitespace and `?.`.
+  /// of a callee, a tag or a JSX element name), past whitespace, comments
+  /// and `?.`.
   pub(crate) fn flow_type_args_after(&self, end: u32) -> Option<Box<ir::TsTypeParamInstantiation>> {
     let flow = self.flow?;
     if flow.facts.type_args.is_empty() {
       return None;
     }
-    let end = self.original_offset(end);
-    let bytes = flow.original.as_bytes();
-    let mut at = end as usize;
-    while at < bytes.len()
-      && (bytes[at].is_ascii_whitespace() || bytes[at] == b'?' || bytes[at] == b'.')
-    {
-      at += 1;
+    let end = self.original_offset(end) as usize;
+    let mut rest = skip_trivia(&flow.original[end..]);
+    if let Some(after) = rest.strip_prefix("?.") {
+      rest = skip_trivia(after);
     }
+    let at = (flow.original.len() - rest.len()) as u32;
     let args = &flow.facts.type_args;
-    let index = args.binary_search_by_key(&(at as u32), |r| r.start).ok()?;
+    let index = args.binary_search_by_key(&at, |r| r.start).ok()?;
     Some(self.flow_type_args(&args[index]))
   }
 
@@ -264,16 +263,52 @@ impl Lowerer<'_> {
     })
   }
 
-  /// Whether `stmt` is the `;` the Flow rewrite wrote so a string statement
-  /// does not become a directive (`FlowFacts::prologue_guards`).
-  pub(crate) fn is_flow_prologue_guard(&self, stmt: &oxc_ast::ast::Statement<'_>) -> bool {
-    let (Some(flow), oxc_ast::ast::Statement::EmptyStatement(empty)) = (self.flow, stmt) else {
-      return false;
+  /// A Flow `match` statement, which the rewrite turns into a block of the
+  /// argument's statement and one block per case (`crate::flow`): the
+  /// argument's statement becomes a call of the unbound `%match`, so the
+  /// blocks are never printed as code (a copy fails to parse).
+  pub(crate) fn flow_match_statement(
+    &self,
+    span: oxc_span::Span,
+    mut block: ir::BlockStmt,
+  ) -> ir::BlockStmt {
+    let Some(flow) = self.flow else {
+      return block;
     };
-    flow
-      .facts
-      .prologue_guards
-      .binary_search(&self.original_offset(empty.span.start))
-      .is_ok()
+    if flow.facts.match_statements.is_empty() {
+      return block;
+    }
+    let range = (
+      self.original_offset(span.start),
+      self.original_offset(span.end),
+    );
+    if flow.facts.match_statements.binary_search(&range).is_err() {
+      return block;
+    }
+    if let Some(ir::Stmt::Expr(statement)) = block.stmts.first_mut() {
+      let arg = std::mem::replace(
+        &mut statement.expr,
+        Box::new(ir::Expr::Invalid(ir::Invalid {
+          span: statement.span,
+        })),
+      );
+      let callee = ir::Ident {
+        span: Span::new(statement.span.lo, statement.span.lo),
+        ctxt: Default::default(),
+        sym: "%match".into(),
+        optional: false,
+      };
+      statement.expr = Box::new(ir::Expr::Call(ir::CallExpr {
+        span: statement.span,
+        ctxt: Default::default(),
+        callee: ir::Callee::Expr(Box::new(ir::Expr::Ident(callee))),
+        args: vec![ir::ExprOrSpread {
+          spread: None,
+          expr: arg,
+        }],
+        type_args: None,
+      }));
+    }
+    block
   }
 }

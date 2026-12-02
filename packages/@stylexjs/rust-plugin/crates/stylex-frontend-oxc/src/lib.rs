@@ -680,10 +680,9 @@ fn flow_keyword_before_line_break(
   tokens: &[oxc_parser::Token],
   source: &str,
 ) -> Option<oxc_span::Span> {
-  use oxc_parser::Kind;
   tokens.windows(2).find_map(|pair| {
     let (a, b) = (pair[0], pair[1]);
-    (a.kind() == Kind::Ident
+    (a.kind().is_identifier_name()
       && b.is_on_new_line()
       && b.kind().is_identifier_name()
       && matches!(

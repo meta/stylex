@@ -40,6 +40,9 @@ fn cases() -> Vec<String> {
         "enum E {A, B}\nenum F of string {X = 'x'}\nconst s = stylex.create({root: {color: 'red'}});\nexport component Box(label: string, 'data-x' as x?: string = 'y', ...rest: Props) renders Node { return <div {...stylex.props(s.root)} data-x={x}>{label}</div>; }\nexport hook useBox(x: number): string { return stylex.props(s.root).className ?? ''; }",
         // JSX type arguments and line breaks in arrow signatures.
         "const s = stylex.create({root: {color: 'red'}});\nexport const j = <List<Item> {...stylex.props(s.root)} />;\nexport const h = (x): {\n  a: string,\n} => ({a: stylex.props(s.root).className ?? ''});",
+        // Non-ASCII names with annotations and casts in a dynamic style, and
+        // call type arguments after a comment.
+        "export const s = stylex.create({root: (\u{e9}: string) => ({color: \u{e9} as string}), a: (x: T) => ({width: f /*c*/ <T>(x)})});",
         // A dynamic style whose return type has a comment with a line break.
         "export const s = stylex.create({root: (color: string): /*hi\n*/ {color: string} => ({color})});",
         // A statement that could continue before a blanked one.
@@ -181,4 +184,25 @@ fn flow_match_keeps_its_meaning() {
         "{}",
         output.code
     );
+}
+
+/// A copied `match` statement is refused rather than printed as its
+/// rewrite; a case's pattern may end a line before `=>`; and a string after
+/// a blanked statement stays a statement in a copied function.
+#[test]
+fn flow_rewrites_survive_copies() {
+    let copied_match = format!(
+        "{STYLES}export const s = stylex.create({{root: (x) => ({{color: (() => {{ match (x) {{ _ => {{}} }} return x; }})()}})}});\n"
+    );
+    assert!(transform_source(&copied_match, "/app/a.js", &options("oxc")).is_err());
+    let line_break = "const v = match (x) { const y\n=> y };\n";
+    transform_source(line_break, "/app/a.js", &options("oxc")).unwrap();
+    let copied_prologue = "const stylex = require('@stylexjs/stylex');\nconst s = stylex.create({root: (x) => ({color: (function () { type T = number; 'use strict'; with ({}) {} return x; })()})});\nglobalThis.s = s;\n";
+    let options: StyleXTransformOptions = serde_json::from_value(serde_json::json!({
+        "parser": "oxc",
+        "__sourceType": "script",
+        "__verifyOutput": true,
+    }))
+    .unwrap();
+    transform_source(copied_prologue, "/app/a.js", &options).unwrap();
 }

@@ -103,6 +103,10 @@ pub struct FlowFacts {
   /// Original ranges of `match` expressions (rewritten as arrays of arrows).
   /// The lowering makes them calls the core cannot evaluate.
   pub match_expressions: Vec<(u32, u32)>,
+  /// Original ranges of `match` statements (rewritten as blocks). The
+  /// lowering makes the argument's statement a `%match` call, so a printed
+  /// copy fails to parse instead of running the blocks.
+  pub match_statements: Vec<(u32, u32)>,
   /// Comments blanked with an arrow signature they would break (a line
   /// comment, or a block comment with a line break, between the parameters
   /// and `=>`): range and whether it is a block comment. The front end adds
@@ -112,8 +116,8 @@ pub struct FlowFacts {
   /// (blanked), which make it a module.
   pub type_only_module_syntax: bool,
   /// `;` written before a string-literal statement that would otherwise
-  /// become a directive once the statement before it is blanked. The
-  /// lowering drops the empty statement.
+  /// become a directive once the statement before it is blanked. It stays
+  /// an empty statement, so a printed copy keeps the string a statement.
   pub prologue_guards: Vec<u32>,
   /// Class property annotations, keyed by the start of the key.
   pub property_annotations: Vec<(u32, Range<u32>)>,
@@ -720,7 +724,7 @@ impl Blanker<'_> {
   }
 
   /// The last offset before `before` that is outside comments and not
-  /// whitespace in the rewritten text.
+  /// whitespace in the rewritten text: the last byte of its character.
   fn prev_significant(&self, before: u32) -> Option<u32> {
     let mut i = before;
     while i > 0 {
@@ -729,12 +733,13 @@ impl Blanker<'_> {
         i = start;
         continue;
       }
-      // Back to the first byte of a UTF-8 sequence.
+      // The last byte of the character: callers add 1 for its end.
+      let last = i;
       while i > 0 && self.bytes[i as usize] & 0xC0 == 0x80 {
         i -= 1;
       }
       if js_space_len(&self.bytes[i as usize..]) == 0 {
-        return Some(i);
+        return Some(last);
       }
     }
     None
@@ -809,7 +814,7 @@ impl Blanker<'_> {
 
   /// Writes a `;` in the blanked statement at `loc` (after any `;` it has
   /// already), so the string statement after it does not become a
-  /// directive. The lowering drops the empty statement.
+  /// directive.
   fn prologue_guard(&mut self, loc: &Loc) {
     let range = self.range(loc);
     let free = self
@@ -942,11 +947,12 @@ impl Blanker<'_> {
         i = start;
         continue;
       }
+      let last = i;
       while i > 0 && self.source.as_bytes()[i as usize] & 0xC0 == 0x80 {
         i -= 1;
       }
       if js_space_len(&self.source.as_bytes()[i as usize..]) == 0 {
-        return Some(i);
+        return Some(last);
       }
     }
     None
@@ -1006,6 +1012,7 @@ impl Blanker<'_> {
     facts.property_annotations.sort_unstable_by_key(|p| p.0);
     facts.semicolons.sort_unstable();
     facts.match_expressions.sort_unstable();
+    facts.match_statements.sort_unstable();
     facts.prologue_guards.sort_unstable();
     facts.hidden_comments.sort_unstable();
     let text = String::from_utf8(bytes).map_err(|_| FlowError::Parse {
@@ -1970,7 +1977,9 @@ impl Blanker<'_> {
     }
     self.blank(keyword.clone());
     self.write(keyword.start, if statement { "{" } else { "[" });
-    if !statement {
+    if statement {
+      self.facts.match_statements.push((range.start, range.end));
+    } else {
       self.facts.match_expressions.push((range.start, range.end));
     }
     let Ok(()) = self.expression(&m.arg);
@@ -2059,6 +2068,9 @@ impl Blanker<'_> {
               .push((pattern.end..pattern.end, "]=0;".into()));
             self.blank(arrow..arrow + 2);
           } else {
+            // `P\n=>e`: the `)` after `P` must not leave a line break before
+            // `=>`.
+            self.flatten(pattern.end..arrow);
             self.insertions.push((pattern.end..pattern.end, ")".into()));
             self.insertions.push((arrow + 2..arrow + 2, "(".into()));
           }
