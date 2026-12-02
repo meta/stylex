@@ -545,7 +545,7 @@ fn a_member_that_is_a_call_callee_is_left_to_the_call() {
 
   assert_refused_with(
     &evaluated_in_a_state(
-      |state| state.add_call_expression(&call),
+      |state| state.add_call_expression(call),
       &FunctionMap::default(),
       "'ab'.slice",
     ),

@@ -3,8 +3,8 @@
 use super::*;
 use crate::evaluate::source_evaluation::{
   a_character_ceiling_of, assert_deopt_reason_contains, assert_deopts, assert_folds_to_boolean,
-  assert_folds_to_nan, assert_folds_to_number, assert_folds_to_string, evaluate_source, leak,
-  parse_expr, test_allocator, test_builder,
+  assert_folds_to_nan, assert_folds_to_number, assert_folds_to_string, evaluate_source, parse_expr,
+  test_allocator, test_builder,
 };
 use stylex_ast::ast::convertors::create_ident_expr;
 use stylex_ast::ast::convertors::create_null_expr;

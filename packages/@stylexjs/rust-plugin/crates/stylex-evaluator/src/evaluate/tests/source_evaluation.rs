@@ -1,11 +1,10 @@
 //! Parses test expressions and provides fold, refusal and module-binding assertions.
 
 use super::*;
-#[allow(unused_imports)]
 pub(crate) use crate::tests::scaffolding::{
   LARGE_THREAD, SMALL_THREAD, nested_literal, on_a_thread_of, parse_expr, parse_ts_expr,
 };
-use crate::tests::scaffolding::{parse_expr_in, parse_module_in, parse_ts_expr_in};
+use crate::tests::scaffolding::{parse_expr_in, parse_module_in};
 use stylex_ast::ast::convertors::convert_atom_to_string;
 use stylex_ast::ast::factories::{create_binding_ident, create_var_declarator};
 pub(crate) use stylex_oxc_ast::testing::test_allocator;
@@ -186,12 +185,8 @@ pub(crate) fn assert_folds_to_object_keys(source: &str, expected: &[&str]) {
 
 #[track_caller]
 pub(crate) fn assert_ts_folds_to_string(source: &str, expected: &str) {
-  let allocator = test_allocator();
   assert_string(
-    assert_folds_result(
-      *evaluate_parsed_in(allocator, &parse_ts_expr_in(allocator, source), None),
-      source,
-    ),
+    assert_folds_result(*evaluate_expr(&parse_ts_expr(source)), source),
     source,
     expected,
   );
@@ -199,12 +194,7 @@ pub(crate) fn assert_ts_folds_to_string(source: &str, expected: &str) {
 
 #[track_caller]
 pub(crate) fn assert_ts_deopt_reason_contains(source: &str, expected: &str) {
-  let allocator = test_allocator();
-  assert_deopt_reason(
-    *evaluate_parsed_in(allocator, &parse_ts_expr_in(allocator, source), None),
-    source,
-    expected,
-  );
+  assert_deopt_reason(*evaluate_expr(&parse_ts_expr(source)), source, expected);
 }
 
 #[track_caller]

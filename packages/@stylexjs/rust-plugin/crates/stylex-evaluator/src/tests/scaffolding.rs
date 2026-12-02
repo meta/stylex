@@ -57,12 +57,7 @@ pub(crate) fn parse_expr_in<'a>(allocator: &'a Allocator, source: &str) -> Expre
 
 /// Parses one TypeScript expression.
 pub(crate) fn parse_ts_expr(source: &str) -> Expression<'static> {
-  parse_ts_expr_in(test_allocator(), source)
-}
-
-/// [`parse_ts_expr`] in a given arena.
-pub(crate) fn parse_ts_expr_in<'a>(allocator: &'a Allocator, source: &str) -> Expression<'a> {
-  fixture_parser_on_stack(|| testing::parse_expr_in(allocator, source, ts()))
+  fixture_parser_on_stack(|| testing::parse_expr_in(test_allocator(), source, ts()))
 }
 
 /// Parses a module with JSX in a given arena.
