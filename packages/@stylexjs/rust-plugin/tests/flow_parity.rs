@@ -231,3 +231,19 @@ fn cast_create_calls_compile() {
     assert!(code.contains("}) satisfies S;"), "{code}");
     assert!(!code.contains("stylex.create"), "{code}");
 }
+
+/// A dynamic style's compiled arrow drops its return type, as Babel's new
+/// arrow does: it typed the authored object, not the compiled array.
+#[test]
+fn dynamic_style_arrows_drop_their_return_types() {
+    let flow = format!(
+        "{DOCBLOCK}import * as stylex from 'stylex';\nexport const s = stylex.create({{\n  root: (gap: number): {{[key: string]: string | number}} => ({{rowGap: gap}}),\n  size: <T: number>(\n    height: T,\n  ): {{height: T}} => ({{height}}),\n}});\n"
+    );
+    let code = compile(&flow, "/app/a.js", serde_json::json!({}));
+    assert!(code.contains("root: (gap: number)=>"), "{code}");
+    assert!(code.contains("size: <T: number>(height: T)=>"), "{code}");
+    assert!(!code.contains("{[key: string]: string | number}"), "{code}");
+    let typescript = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: (gap: number): Record<string, number> => ({rowGap: gap})});\n";
+    let code = compile(typescript, "/app/a.ts", serde_json::json!({}));
+    assert!(code.contains("root: (gap: number)=>"), "{code}");
+}
