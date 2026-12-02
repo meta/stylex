@@ -3,40 +3,38 @@
 use super::*;
 use crate::evaluate::source_evaluation::{
   a_character_ceiling_of, assert_deopt_reason_contains, assert_deopts, assert_folds_to_boolean,
-  assert_folds_to_nan, assert_folds_to_number, assert_folds_to_string, evaluate_source,
+  assert_folds_to_nan, assert_folds_to_number, assert_folds_to_string, evaluate_source, parse_expr,
+  test_allocator, test_builder,
 };
 use stylex_ast::ast::convertors::create_ident_expr;
 use stylex_ast::ast::convertors::create_null_expr;
-use stylex_ast::ast::factories::create_key_value_prop;
+use stylex_ast::ast::factories::{
+  create_array_element, create_array_expression, create_object_expression,
+};
+use stylex_ast::ast::factories::{create_bin_expr, create_key_value_prop, create_logical_expr};
 use stylex_constants::constants::messages::ILLEGAL_PROP_VALUE;
+use stylex_oxc_ast::clone_keep;
+use stylex_oxc_ast::ops::{BinaryOp, OxcBinary};
 use stylex_utils::string::utf16_length;
-use swc_core::atoms::Wtf8Atom;
-use swc_core::atoms::wtf8::{CodePoint, Wtf8Buf};
-use swc_core::ecma::ast::Str;
 
-fn bin_expr(op: BinaryOp, left: Expr, right: Expr) -> BinExpr {
-  BinExpr {
-    span: Default::default(),
-    op,
-    left: Box::new(left),
-    right: Box::new(right),
+/// A binary or logical expression node, which the tests read through the evaluator's `Bin` view.
+type BinExpr = Expr<'static>;
+
+fn bin_expr(op: BinaryOp, left: Expr<'static>, right: Expr<'static>) -> BinExpr {
+  let b = test_builder();
+  match op.to_oxc() {
+    OxcBinary::Binary(operator) => create_bin_expr(&b, operator, left, right),
+    OxcBinary::Logical(operator) => create_logical_expr(&b, operator, left, right),
   }
 }
 
-/// Builds a lone-surrogate literal that Rust `str` cannot represent.
-fn lone_surrogate_expr() -> Expr {
-  let mut buffer = Wtf8Buf::new();
+fn bin_of(bin: &BinExpr) -> Bin<'_, 'static> {
+  Bin::of(bin).expect("a binary expression")
+}
 
-  match CodePoint::from_u32(0xD83D) {
-    Some(point) => buffer.push(point),
-    None => panic!("the high surrogate is a code point"),
-  }
-
-  Expr::Lit(Lit::Str(Str {
-    span: Default::default(),
-    value: Wtf8Atom::from(buffer),
-    raw: None,
-  }))
+/// A lone-surrogate literal that Rust `str` cannot represent. oxc's parser keeps the code unit.
+fn lone_surrogate_expr() -> Expr<'static> {
+  parse_expr(r"'\uD83D'")
 }
 
 fn num_or_str_path(bin: &BinExpr) -> Result<BinaryExprType, anyhow::Error> {
@@ -44,16 +42,16 @@ fn num_or_str_path(bin: &BinExpr) -> Result<BinaryExprType, anyhow::Error> {
 }
 
 fn string_path(bin: &BinExpr) -> Result<BinaryExprType, anyhow::Error> {
-  let mut state = EvaluationState::new();
-  let mut traversal_state = StateManager::default();
+  let mut state = EvaluationState::new(test_allocator());
+  let mut traversal_state = StateManager::leaked_default();
   let fns = FunctionMap::default();
 
-  binary_expr_to_string(bin, &mut state, &mut traversal_state, &fns)
+  binary_expr_to_string(bin_of(bin), &mut state, &mut traversal_state, &fns)
 }
 
 const OWN_FUNCTION: &str = "own";
 
-fn a_map_holding_a_function() -> FunctionMap {
+fn a_map_holding_a_function() -> FunctionMap<'static> {
   let mut fns = FunctionMap::default();
 
   fns.identifiers.insert(
@@ -70,14 +68,14 @@ fn a_map_holding_a_function() -> FunctionMap {
 /// Installs `fns` in both evaluation state and the call argument for name resolution.
 fn num_or_str_path_with_fns(
   bin: &BinExpr,
-  fns: &FunctionMap,
+  fns: &FunctionMap<'static>,
 ) -> Result<BinaryExprType, anyhow::Error> {
-  let mut state = EvaluationState::new();
-  let mut traversal_state = StateManager::default();
+  let mut state = EvaluationState::new(test_allocator());
+  let mut traversal_state = StateManager::leaked_default();
 
   state.functions = std::rc::Rc::new(fns.clone());
 
-  binary_expr_to_num_or_str(bin, &mut state, &mut traversal_state, fns)
+  binary_expr_to_num_or_str(bin_of(bin), &mut state, &mut traversal_state, fns)
 }
 
 #[track_caller]
@@ -121,8 +119,8 @@ fn expect_string(result: Result<BinaryExprType, anyhow::Error>) -> String {
 fn fold_numbers(op: BinaryOp, left: f64, right: f64) -> f64 {
   expect_number(num_or_str_path(&bin_expr(
     op,
-    create_number_expr(left),
-    create_number_expr(right),
+    create_number_expr(&test_builder(), left),
+    create_number_expr(&test_builder(), right),
   )))
 }
 
@@ -130,18 +128,18 @@ fn fold_numbers(op: BinaryOp, left: f64, right: f64) -> f64 {
 fn compare_numbers(op: BinaryOp, left: f64, right: f64) -> bool {
   expect_boolean(num_or_str_path(&bin_expr(
     op,
-    create_number_expr(left),
-    create_number_expr(right),
+    create_number_expr(&test_builder(), left),
+    create_number_expr(&test_builder(), right),
   )))
 }
 
 #[track_caller]
-fn fold_equality(op: BinaryOp, left: Expr, right: Expr) -> bool {
+fn fold_equality(op: BinaryOp, left: Expr<'static>, right: Expr<'static>) -> bool {
   expect_boolean(num_or_str_path(&bin_expr(op, left, right)))
 }
 
 #[track_caller]
-fn concatenate(left: Expr, right: Expr) -> String {
+fn concatenate(left: Expr<'static>, right: Expr<'static>) -> String {
   expect_string(string_path(&bin_expr(BinaryOp::Add, left, right)))
 }
 
@@ -276,23 +274,23 @@ mod the_number_path {
   /// This internal path retains Babel's strict `!=`; source evaluation uses JS-correct inequality.
   #[test]
   fn the_four_equality_operators_compare_two_primitives() {
-    let one = create_number_expr(1.0);
-    let one_as_text = create_string_expr("1");
+    let one = create_number_expr(&test_builder(), 1.0);
+    let one_as_text = create_string_expr(&test_builder(), "1");
 
     assert!(fold_equality(
       BinaryOp::EqEq,
-      one.clone(),
-      one_as_text.clone()
+      clone_keep(&one, test_allocator()),
+      clone_keep(&one_as_text, test_allocator())
     ));
     assert!(fold_equality(
       BinaryOp::NotEq,
-      one.clone(),
-      one_as_text.clone()
+      clone_keep(&one, test_allocator()),
+      clone_keep(&one_as_text, test_allocator())
     ));
     assert!(!fold_equality(
       BinaryOp::EqEqEq,
-      one.clone(),
-      one_as_text.clone()
+      clone_keep(&one, test_allocator()),
+      clone_keep(&one_as_text, test_allocator())
     ));
     assert!(fold_equality(BinaryOp::NotEqEq, one, one_as_text));
   }
@@ -301,23 +299,23 @@ mod the_number_path {
   fn two_values_with_no_number_still_compare() {
     assert!(fold_equality(
       BinaryOp::EqEq,
-      create_string_expr("red"),
-      create_string_expr("red")
+      create_string_expr(&test_builder(), "red"),
+      create_string_expr(&test_builder(), "red")
     ));
     assert!(!fold_equality(
       BinaryOp::EqEqEq,
-      create_string_expr("red"),
-      create_string_expr("blue")
+      create_string_expr(&test_builder(), "red"),
+      create_string_expr(&test_builder(), "blue")
     ));
     assert!(fold_equality(
       BinaryOp::EqEq,
-      create_null_expr(),
-      undefined_expr()
+      create_null_expr(&test_builder()),
+      undefined_expr(&test_builder())
     ));
     assert!(!fold_equality(
       BinaryOp::EqEqEq,
-      create_null_expr(),
-      undefined_expr()
+      create_null_expr(&test_builder()),
+      undefined_expr(&test_builder())
     ));
   }
 
@@ -325,12 +323,12 @@ mod the_number_path {
   fn a_side_with_no_primitive_is_refused() {
     for (left, right) in [
       (
-        Expr::Object(create_object_lit(vec![])),
-        create_number_expr(0.0),
+        create_object_expression(&test_builder(), vec![]),
+        create_number_expr(&test_builder(), 0.0),
       ),
       (
-        create_number_expr(0.0),
-        Expr::Object(create_object_lit(vec![])),
+        create_number_expr(&test_builder(), 0.0),
+        create_object_expression(&test_builder(), vec![]),
       ),
     ] {
       assert_refuses_with(
@@ -344,8 +342,8 @@ mod the_number_path {
   fn an_equality_over_a_right_side_that_answered_nothing_is_refused() {
     let bin = bin_expr(
       BinaryOp::EqEqEq,
-      create_number_expr(1.0),
-      create_ident_expr("missing"),
+      create_number_expr(&test_builder(), 1.0),
+      create_ident_expr(&test_builder(), "missing"),
     );
 
     assert_refuses_with(num_or_str_path(&bin), RIGHT_NOT_A_NUMBER);
@@ -355,8 +353,8 @@ mod the_number_path {
   fn an_equality_over_a_right_side_with_no_expression_is_refused() {
     let bin = bin_expr(
       BinaryOp::EqEq,
-      create_number_expr(1.0),
-      create_array_expression(vec![]),
+      create_number_expr(&test_builder(), 1.0),
+      create_array_expression(&test_builder(), vec![]),
     );
 
     assert_refuses_with(num_or_str_path(&bin), "Right argument not expression");
@@ -403,8 +401,8 @@ mod the_number_path {
       assert_eq!(
         expect_boolean(num_or_str_path(&bin_expr(
           op,
-          create_string_expr(left),
-          create_string_expr(right),
+          create_string_expr(&test_builder(), left),
+          create_string_expr(&test_builder(), right),
         ))),
         expected,
         "{:?} {:?} {:?}",
@@ -419,15 +417,15 @@ mod the_number_path {
   fn a_string_against_a_number_compares_as_two_numbers() {
     let bin = bin_expr(
       BinaryOp::Lt,
-      create_string_expr("10"),
-      create_number_expr(9.0),
+      create_string_expr(&test_builder(), "10"),
+      create_number_expr(&test_builder(), 9.0),
     );
     assert!(!expect_boolean(num_or_str_path(&bin)));
 
     let bin = bin_expr(
       BinaryOp::Gt,
-      create_string_expr("10"),
-      create_number_expr(9.0),
+      create_string_expr(&test_builder(), "10"),
+      create_number_expr(&test_builder(), 9.0),
     );
     assert!(expect_boolean(num_or_str_path(&bin)));
   }
@@ -442,20 +440,28 @@ mod the_number_path {
 
   #[test]
   fn the_nullish_values_compare_as_the_numbers_they_coerce_to() {
-    let bin = bin_expr(BinaryOp::Lt, create_null_expr(), create_number_expr(1.0));
+    let bin = bin_expr(
+      BinaryOp::Lt,
+      create_null_expr(&test_builder()),
+      create_number_expr(&test_builder(), 1.0),
+    );
     assert!(expect_boolean(num_or_str_path(&bin)));
 
     let bin = bin_expr(
       BinaryOp::Lt,
-      create_ident_expr("undefined"),
-      create_number_expr(1.0),
+      create_ident_expr(&test_builder(), "undefined"),
+      create_number_expr(&test_builder(), 1.0),
     );
     assert!(!expect_boolean(num_or_str_path(&bin)));
   }
 
   #[test]
   fn a_string_with_no_text_is_refused_rather_than_ordered() {
-    let bin = bin_expr(BinaryOp::Lt, lone_surrogate_expr(), create_string_expr("a"));
+    let bin = bin_expr(
+      BinaryOp::Lt,
+      lone_surrogate_expr(),
+      create_string_expr(&test_builder(), "a"),
+    );
 
     assert_refuses_with(num_or_str_path(&bin), ILLEGAL_PROP_VALUE);
   }
@@ -481,7 +487,11 @@ mod the_number_path {
       BinaryOp::LogicalAnd,
       BinaryOp::NullishCoalescing,
     ] {
-      let bin = bin_expr(op, create_number_expr(5.0), create_number_expr(3.0));
+      let bin = bin_expr(
+        op,
+        create_number_expr(&test_builder(), 5.0),
+        create_number_expr(&test_builder(), 3.0),
+      );
 
       assert_refuses_with(num_or_str_path(&bin), &unsupported_operator(op.as_str()));
     }
@@ -492,8 +502,8 @@ mod the_number_path {
     let folds = |text: &str| {
       expect_number(num_or_str_path(&bin_expr(
         BinaryOp::Mul,
-        create_string_expr(text),
-        create_number_expr(1.0),
+        create_string_expr(&test_builder(), text),
+        create_number_expr(&test_builder(), 1.0),
       )))
     };
 
@@ -509,8 +519,8 @@ mod the_number_path {
     assert_eq!(
       expect_number(num_or_str_path(&bin_expr(
         BinaryOp::Sub,
-        create_string_expr(""),
-        create_number_expr(0.0),
+        create_string_expr(&test_builder(), ""),
+        create_number_expr(&test_builder(), 0.0),
       ))),
       0.0
     );
@@ -520,13 +530,25 @@ mod the_number_path {
 
   #[test]
   fn a_null_operand_is_nought() {
-    let bin = bin_expr(BinaryOp::Mul, create_null_expr(), create_number_expr(1.0));
+    let bin = bin_expr(
+      BinaryOp::Mul,
+      create_null_expr(&test_builder()),
+      create_number_expr(&test_builder(), 1.0),
+    );
     assert_eq!(expect_number(num_or_str_path(&bin)), 0.0);
 
-    let bin = bin_expr(BinaryOp::Sub, create_null_expr(), create_number_expr(1.0));
+    let bin = bin_expr(
+      BinaryOp::Sub,
+      create_null_expr(&test_builder()),
+      create_number_expr(&test_builder(), 1.0),
+    );
     assert_eq!(expect_number(num_or_str_path(&bin)), -1.0);
 
-    let bin = bin_expr(BinaryOp::Add, create_null_expr(), create_number_expr(1.0));
+    let bin = bin_expr(
+      BinaryOp::Add,
+      create_null_expr(&test_builder()),
+      create_number_expr(&test_builder(), 1.0),
+    );
     assert_eq!(expect_number(num_or_str_path(&bin)), 1.0);
   }
 
@@ -535,7 +557,7 @@ mod the_number_path {
     let bin = bin_expr(
       BinaryOp::Sub,
       lone_surrogate_expr(),
-      create_number_expr(5.0),
+      create_number_expr(&test_builder(), 5.0),
     );
 
     assert_refuses_with(num_or_str_path(&bin), ILLEGAL_PROP_VALUE);
@@ -545,8 +567,8 @@ mod the_number_path {
   fn an_unresolvable_left_operand_is_refused() {
     let bin = bin_expr(
       BinaryOp::Add,
-      create_ident_expr("x"),
-      create_number_expr(1.0),
+      create_ident_expr(&test_builder(), "x"),
+      create_number_expr(&test_builder(), 1.0),
     );
 
     assert_refuses_with(num_or_str_path(&bin), LEFT_HAS_NO_VALUE);
@@ -556,8 +578,8 @@ mod the_number_path {
   fn an_unresolvable_right_operand_of_an_addition_is_refused() {
     let bin = bin_expr(
       BinaryOp::Add,
-      create_number_expr(1.0),
-      create_ident_expr("missing"),
+      create_number_expr(&test_builder(), 1.0),
+      create_ident_expr(&test_builder(), "missing"),
     );
 
     assert_refuses_with(num_or_str_path(&bin), RIGHT_HAS_NO_VALUE);
@@ -570,7 +592,10 @@ mod the_string_path {
   #[test]
   fn two_strings_concatenate() {
     assert_eq!(
-      concatenate(create_string_expr("hello"), create_string_expr(" world")),
+      concatenate(
+        create_string_expr(&test_builder(), "hello"),
+        create_string_expr(&test_builder(), " world")
+      ),
       "hello world"
     );
   }
@@ -578,7 +603,10 @@ mod the_string_path {
   #[test]
   fn a_number_on_the_left_concatenates_as_its_spelling() {
     assert_eq!(
-      concatenate(create_number_expr(42.0), create_string_expr("world")),
+      concatenate(
+        create_number_expr(&test_builder(), 42.0),
+        create_string_expr(&test_builder(), "world")
+      ),
       "42world"
     );
   }
@@ -586,7 +614,10 @@ mod the_string_path {
   #[test]
   fn a_number_on_the_right_concatenates_as_its_spelling() {
     assert_eq!(
-      concatenate(create_string_expr("hello"), create_number_expr(42.0)),
+      concatenate(
+        create_string_expr(&test_builder(), "hello"),
+        create_number_expr(&test_builder(), 42.0)
+      ),
       "hello42"
     );
   }
@@ -595,8 +626,8 @@ mod the_string_path {
   fn a_non_addition_operator_is_refused() {
     let bin = bin_expr(
       BinaryOp::Sub,
-      create_string_expr("hello"),
-      create_string_expr("world"),
+      create_string_expr(&test_builder(), "hello"),
+      create_string_expr(&test_builder(), "world"),
     );
 
     assert_refuses_with(string_path(&bin), "only addition is supported");
@@ -606,8 +637,8 @@ mod the_string_path {
   fn an_unresolvable_right_operand_is_refused() {
     let bin = bin_expr(
       BinaryOp::Add,
-      create_string_expr("foo"),
-      create_ident_expr("bar"),
+      create_string_expr(&test_builder(), "foo"),
+      create_ident_expr(&test_builder(), "bar"),
     );
 
     assert_refuses_with(string_path(&bin), RIGHT_NOT_A_STRING);
@@ -618,12 +649,15 @@ mod the_string_path {
 fn a_left_operand_that_evaluated_but_has_no_number_is_refused() {
   let bin = bin_expr(
     BinaryOp::Mul,
-    create_object_lit(vec![create_key_value_prop(
-      "toString",
-      create_number_expr(1.0),
-    )])
-    .into(),
-    create_number_expr(2.0),
+    create_object_expression(
+      &test_builder(),
+      vec![create_key_value_prop(
+        &test_builder(),
+        "toString",
+        create_number_expr(&test_builder(), 1.0),
+      )],
+    ),
+    create_number_expr(&test_builder(), 2.0),
   );
 
   assert_refuses_with(num_or_str_path(&bin), "is not a number");
@@ -635,13 +669,13 @@ fn a_concatenation_over_a_value_with_no_string_is_refused() {
 
   for (left, right, expected) in [
     (
-      create_ident_expr(OWN_FUNCTION),
-      create_string_expr("x"),
+      create_ident_expr(&test_builder(), OWN_FUNCTION),
+      create_string_expr(&test_builder(), "x"),
       LEFT_NOT_A_STRING,
     ),
     (
-      create_string_expr("x"),
-      create_ident_expr(OWN_FUNCTION),
+      create_string_expr(&test_builder(), "x"),
+      create_ident_expr(&test_builder(), OWN_FUNCTION),
       RIGHT_NOT_A_STRING,
     ),
   ] {
@@ -655,20 +689,36 @@ fn a_concatenation_over_a_value_with_no_string_is_refused() {
 fn a_right_operand_with_no_number_is_refused_where_it_fails() {
   let fns = a_map_holding_a_function();
 
-  let unconvertible = Expr::from(create_object_lit(vec![create_key_value_prop(
-    "toString",
-    create_number_expr(1.0),
-  )]));
-  let bin = bin_expr(BinaryOp::Sub, create_number_expr(1.0), unconvertible);
+  let unconvertible = create_object_expression(
+    &test_builder(),
+    vec![create_key_value_prop(
+      &test_builder(),
+      "toString",
+      create_number_expr(&test_builder(), 1.0),
+    )],
+  );
+  let bin = bin_expr(
+    BinaryOp::Sub,
+    create_number_expr(&test_builder(), 1.0),
+    unconvertible,
+  );
 
   assert_refuses_with(num_or_str_path_with_fns(&bin, &fns), "is not a number");
 
-  let function = || create_ident_expr(OWN_FUNCTION);
-  let bin = bin_expr(BinaryOp::Sub, create_number_expr(1.0), function());
+  let function = || create_ident_expr(&test_builder(), OWN_FUNCTION);
+  let bin = bin_expr(
+    BinaryOp::Sub,
+    create_number_expr(&test_builder(), 1.0),
+    function(),
+  );
 
   assert!(expect_number(num_or_str_path_with_fns(&bin, &fns)).is_nan());
 
-  let bin = bin_expr(BinaryOp::Lt, create_number_expr(1.0), function());
+  let bin = bin_expr(
+    BinaryOp::Lt,
+    create_number_expr(&test_builder(), 1.0),
+    function(),
+  );
 
   assert_refuses_with(
     num_or_str_path_with_fns(&bin, &fns),
@@ -680,8 +730,8 @@ fn a_right_operand_with_no_number_is_refused_where_it_fails() {
 fn a_right_operand_that_answered_nothing_is_refused() {
   let bin = bin_expr(
     BinaryOp::Sub,
-    create_number_expr(1.0),
-    create_ident_expr("missing"),
+    create_number_expr(&test_builder(), 1.0),
+    create_ident_expr(&test_builder(), "missing"),
   );
 
   assert_refuses_with(num_or_str_path(&bin), RIGHT_NOT_A_NUMBER);
@@ -824,15 +874,21 @@ fn the_other_operators_do_not_read_an_array_or_an_object_as_a_number() {
 fn a_numeric_operator_refuses_an_array_whose_text_passes_the_ceiling() {
   let bin = bin_expr(
     BinaryOp::Mul,
-    create_array_expression(vec![Some(create_string_expr("1234567890").into())]),
-    create_number_expr(2.0),
+    create_array_expression(
+      &test_builder(),
+      vec![create_array_element(create_string_expr(
+        &test_builder(),
+        "1234567890",
+      ))],
+    ),
+    create_number_expr(&test_builder(), 2.0),
   );
-  let mut state = EvaluationState::new();
-  let mut traversal_state = StateManager::new(a_character_ceiling_of(4));
+  let mut state = EvaluationState::new(test_allocator());
+  let mut traversal_state = StateManager::new(test_allocator(), a_character_ceiling_of(4));
 
   assert_refuses_with(
     binary_expr_to_num_or_str(
-      &bin,
+      bin_of(&bin),
       &mut state,
       &mut traversal_state,
       &FunctionMap::default(),
@@ -920,7 +976,7 @@ fn reference_equality_uses_fresh_literals_and_guarded_binding_identity() {
       crate::evaluate::source_evaluation::evaluated_in_a_module_binding("object", "{}", source);
     assert!(result.confident, "{source}: {:?}", result.reason);
     assert!(
-      matches!(result.value.as_ref().and_then(|value|value.as_expr()),Some(Expr::Lit(Lit::Bool(value))) if value.value==expected),
+      matches!(result.value.as_ref().and_then(|value|value.as_expr()),Some(Expr::BooleanLiteral(value)) if value.value==expected),
       "{source}: {:?}",
       result.value
     );

@@ -6,12 +6,14 @@ use stylex_ast::ast::convertors::create_null_expr;
 use stylex_constants::constants::messages::{
   ILLEGAL_PROP_ARRAY_VALUE, SPREAD_PROPERTIES_UNREADABLE,
 };
+use stylex_oxc_ast::allocator::CloneIn;
 
 #[test]
 fn the_four_element_shapes_keep_their_literal_form() {
-  assert_element_shapes("[1, 'a', true, null]", &["1", "'a'", "true", "null"]);
+  assert_element_shapes("[1, 'a', true, null]", &["1", "\"a\"", "true", "null"]);
   assert_element_shapes("[[1], [[2]]]", &["[1]", "[[2]]"]);
-  assert_element_shapes("[{ a: 1 }]", &["{a:1}"]);
+  // oxc's printer wraps an object printed on its own in parentheses.
+  assert_element_shapes("[{ a: 1 }]", &["({a:1})"]);
   assert_element_shapes("[undefined]", &["undefined"]);
   assert_element_shapes("[]", &[]);
 }
@@ -25,7 +27,7 @@ fn every_written_array_carries_one_present_element_per_slot() {
     "[undefined]",
     "[]",
   ] {
-    match evaluate_result_vec_to_array_expr(&folds_to_a_list(source)) {
+    match evaluate_result_vec_to_array_expr(&test_builder(), &folds_to_a_list(source)) {
       Some(form) => assert_written_form(&form, source),
       None => panic!("expected `{}` to have an array literal form", source),
     }
@@ -35,7 +37,7 @@ fn every_written_array_carries_one_present_element_per_slot() {
   assert_deopts("[...1]");
 
   for spread in ["[...['a'], 'b']", "[...'ab']"] {
-    match evaluate_result_vec_to_array_expr(&folds_to_a_list(spread)) {
+    match evaluate_result_vec_to_array_expr(&test_builder(), &folds_to_a_list(spread)) {
       Some(form) => assert_written_form(&form, spread),
       None => panic!("expected `{}` to have an array literal form", spread),
     }
@@ -45,13 +47,20 @@ fn every_written_array_carries_one_present_element_per_slot() {
 #[test]
 fn a_value_with_no_expression_form_has_no_element_form() {
   assert!(
-    evaluate_result_vec_to_array_expr(&[EvaluateResultValue::Map(IndexMap::default())]).is_none()
+    evaluate_result_vec_to_array_expr(
+      &test_builder(),
+      &[EvaluateResultValue::Map(IndexMap::default())]
+    )
+    .is_none()
   );
   assert!(
-    evaluate_result_vec_to_array_expr(&[EvaluateResultValue::FunctionConfig(FunctionConfig {
-      fn_ptr: FunctionType::Mapper(Rc::new(create_null_expr)),
-      takes_path: false,
-    })])
+    evaluate_result_vec_to_array_expr(
+      &test_builder(),
+      &[EvaluateResultValue::FunctionConfig(FunctionConfig {
+        fn_ptr: FunctionType::Mapper(Rc::new(|| create_null_expr(&test_builder()))),
+        takes_path: false,
+      })]
+    )
     .is_none()
   );
 }
@@ -59,12 +68,18 @@ fn a_value_with_no_expression_form_has_no_element_form() {
 #[test]
 fn an_expression_that_is_not_an_element_shape_has_no_element_form() {
   for expr in [
-    fold_placeholder_function(),
+    fold_placeholder_function(&test_builder()),
     parse_expr("f()"),
     parse_expr("a.b"),
   ] {
     assert!(
-      evaluate_result_vec_to_array_expr(&[EvaluateResultValue::Expr(expr.clone())]).is_none(),
+      evaluate_result_vec_to_array_expr(
+        &test_builder(),
+        &[EvaluateResultValue::Expr(leak(
+          expr.clone_in(test_allocator())
+        ))]
+      )
+      .is_none(),
       "expected {:?} to have no element form",
       expr
     );
@@ -73,22 +88,31 @@ fn an_expression_that_is_not_an_element_shape_has_no_element_form() {
 
 #[test]
 fn a_nested_list_with_no_form_takes_the_outer_one_with_it() {
-  let inner =
-    EvaluateResultValue::Vec(vec![EvaluateResultValue::Expr(fold_placeholder_function())]);
+  let inner = EvaluateResultValue::Vec(vec![EvaluateResultValue::Expr(leak(
+    fold_placeholder_function(&test_builder()),
+  ))]);
 
-  assert!(evaluate_result_vec_to_array_expr(std::slice::from_ref(&inner)).is_none());
   assert!(
-    evaluate_result_vec_to_array_expr(&[
-      EvaluateResultValue::Expr(create_number_expr(1.0)),
-      inner.clone()
-    ])
+    evaluate_result_vec_to_array_expr(&test_builder(), std::slice::from_ref(&inner)).is_none()
+  );
+  assert!(
+    evaluate_result_vec_to_array_expr(
+      &test_builder(),
+      &[
+        EvaluateResultValue::Expr(leak(create_number_expr(&test_builder(), 1.0))),
+        inner.clone()
+      ]
+    )
     .is_none(),
     "the refusal travels past the elements that do have a form"
   );
   assert!(
-    evaluate_result_vec_to_array_expr(&[EvaluateResultValue::Vec(vec![EvaluateResultValue::Vec(
-      vec![inner]
-    )])])
+    evaluate_result_vec_to_array_expr(
+      &test_builder(),
+      &[EvaluateResultValue::Vec(vec![EvaluateResultValue::Vec(
+        vec![inner]
+      )])]
+    )
     .is_none(),
     "and past however many lists are wrapped around it"
   );
@@ -115,14 +139,19 @@ fn a_spread_keeps_a_callback_that_is_the_entry_itself() {
 
 #[track_caller]
 fn assert_element_shapes(source: &str, expected: &[&str]) {
-  match evaluate_result_vec_to_array_expr(&folds_to_a_list(source)) {
-    Some(Expr::Array(array)) => {
+  match evaluate_result_vec_to_array_expr(&test_builder(), &folds_to_a_list(source)) {
+    Some(Expr::ArrayExpression(array)) => {
       let written = array
-        .elems
+        .elements
         .iter()
         .map(|elem| match elem {
-          Some(elem) => printed(&elem.expr),
-          None => panic!("expected `{}` to write no hole", source),
+          ArrayExpressionElement::Elision(_) => {
+            panic!("expected `{}` to write no hole", source)
+          },
+          ArrayExpressionElement::SpreadElement(_) => {
+            panic!("expected `{}` to write no spread", source)
+          },
+          elem => printed(elem.to_expression()),
         })
         .collect::<Vec<String>>();
 

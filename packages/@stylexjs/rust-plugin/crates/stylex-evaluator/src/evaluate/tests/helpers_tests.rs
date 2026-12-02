@@ -1,12 +1,12 @@
+use super::source_evaluation::{leak, test_allocator, test_builder};
 use super::*;
 use stylex_ast::ast::convertors::{create_ident_expr, create_null_expr, create_string_expr};
-use stylex_ast::ast::factories::create_expr_or_spread;
+use stylex_ast::ast::factories::{
+  create_array_element, create_array_hole, create_array_lit, create_spread_element,
+};
+use stylex_oxc_ast::{DUMMY_SP, syntax::operator::UnaryOperator};
 use stylex_state::{theme_ref::ThemeRef, types::FunctionConfigMap};
 use stylex_structures::fold_ceilings::MAX_FOLDED_CHARACTERS_LIMIT;
-use swc_core::{
-  common::DUMMY_SP,
-  ecma::ast::{ExprOrSpread, UnaryExpr, UnaryOp},
-};
 
 /// Collects the streaming string coercion for assertions.
 fn string_of(
@@ -21,24 +21,20 @@ fn string_of(
   }
 }
 
-fn void_expr(arg: Expr) -> Expr {
-  Expr::Unary(UnaryExpr {
-    span: DUMMY_SP,
-    op: UnaryOp::Void,
-    arg: Box::new(arg),
-  })
+fn void_expr(arg: Expr<'static>) -> Expr<'static> {
+  Expr::new_unary_expression(DUMMY_SP, UnaryOperator::Void, arg, &test_builder())
 }
 
 #[test]
 fn the_nullish_bridge_answers_for_the_three_spellings_of_nullish() {
   assert!(evaluate_result_is_nullish(&EvaluateResultValue::Expr(
-    create_null_expr()
+    leak(create_null_expr(&test_builder()))
   )));
   assert!(evaluate_result_is_nullish(&EvaluateResultValue::Expr(
-    create_ident_expr("undefined")
+    leak(create_ident_expr(&test_builder(), "undefined"))
   )));
   assert!(evaluate_result_is_nullish(&EvaluateResultValue::Expr(
-    void_expr(create_string_expr("red"))
+    leak(void_expr(create_string_expr(&test_builder(), "red")))
   )));
 }
 
@@ -50,13 +46,13 @@ fn the_nullish_bridge_answers_for_the_absent_value() {
 #[test]
 fn the_nullish_bridge_refuses_the_falsy_values_that_are_not_nullish() {
   assert!(!evaluate_result_is_nullish(&EvaluateResultValue::Expr(
-    create_string_expr("")
+    leak(create_string_expr(&test_builder(), ""))
   )));
   assert!(!evaluate_result_is_nullish(&EvaluateResultValue::Expr(
-    create_number_expr(0.0)
+    leak(create_number_expr(&test_builder(), 0.0))
   )));
   assert!(!evaluate_result_is_nullish(&EvaluateResultValue::Expr(
-    create_bool_expr(false)
+    leak(create_bool_expr(&test_builder(), false))
   )));
 }
 
@@ -222,8 +218,8 @@ impl coercions::StringSink for Bounded {
   }
 }
 
-fn string_expr(value: &str) -> EvaluateResultValue {
-  EvaluateResultValue::Expr(create_string_expr(value))
+fn string_expr(value: &str) -> EvaluateResultValue<'static> {
+  EvaluateResultValue::Expr(leak(create_string_expr(&test_builder(), value)))
 }
 
 #[test]
@@ -235,7 +231,7 @@ fn the_evaluator_s_own_array_joins_by_the_literal_s_rule() {
     (
       vec![
         EvaluateResultValue::Null,
-        EvaluateResultValue::Expr(create_null_expr()),
+        EvaluateResultValue::Expr(leak(create_null_expr(&test_builder()))),
         string_expr("a"),
       ],
       ",,a",
@@ -375,8 +371,8 @@ fn an_adopted_buffer_keeps_the_count_it_was_handed() {
 
 #[test]
 fn a_grown_buffer_answers_with_the_count_it_measured() {
-  let mut state = EvaluationState::new();
-  let mut traversal_state = StateManager::default();
+  let mut state = EvaluationState::new(test_allocator());
+  let mut traversal_state = StateManager::leaked_default();
 
   let mut grown = GrownString::new("concatenation");
 
@@ -384,7 +380,7 @@ fn a_grown_buffer_answers_with_the_count_it_measured() {
     grown
       .push(
         "ab",
-        || create_string_expr("ab"),
+        &create_string_expr(&test_builder(), "ab"),
         &mut state,
         &mut traversal_state
       )
@@ -393,8 +389,8 @@ fn a_grown_buffer_answers_with_the_count_it_measured() {
   assert!(
     grown
       .push_string_of(
-        &EvaluateResultValue::Expr(create_number_expr(12.0)),
-        || create_string_expr("12"),
+        &EvaluateResultValue::Expr(leak(create_number_expr(&test_builder(), 12.0))),
+        &create_string_expr(&test_builder(), "12"),
         &mut state,
         &mut traversal_state,
       )
@@ -405,7 +401,7 @@ fn a_grown_buffer_answers_with_the_count_it_measured() {
     grown
       .push(
         "\u{1F600}",
-        || create_string_expr("\u{1F600}"),
+        &create_string_expr(&test_builder(), "\u{1F600}"),
         &mut state,
         &mut traversal_state
       )
@@ -464,30 +460,34 @@ fn the_absent_value_has_no_string_of_its_own() {
 
 #[test]
 fn a_written_array_slot_with_nothing_to_name_leaves_the_receiver_unreadable() {
-  let hole = ArrayLit {
-    span: DUMMY_SP,
-    elems: vec![None, Some(create_expr_or_spread(create_string_expr("a")))],
-  };
+  let b = test_builder();
+  let hole = create_array_lit(
+    &b,
+    vec![
+      create_array_hole(&b),
+      create_array_element(create_string_expr(&b, "a")),
+    ],
+  );
 
   assert!(
     matches!(
-      written_array_receiver(hole),
+      written_array_receiver(&b, &hole),
       ObjectMethodReceiver::Unreadable
     ),
     "a hole carries no value for its index to name"
   );
 
-  let spread = ArrayLit {
-    span: DUMMY_SP,
-    elems: vec![Some(ExprOrSpread {
-      spread: Some(DUMMY_SP),
-      expr: Box::new(create_ident_expr("xs")),
-    })],
-  };
+  let spread = create_array_lit(
+    &b,
+    vec![ArrayExpressionElement::SpreadElement(arena_box(
+      &b,
+      create_spread_element(&b, create_ident_expr(&b, "xs")),
+    ))],
+  );
 
   assert!(
     matches!(
-      written_array_receiver(spread),
+      written_array_receiver(&b, &spread),
       ObjectMethodReceiver::Unreadable
     ),
     "a spread names another list rather than one element of this one"
@@ -496,20 +496,24 @@ fn a_written_array_slot_with_nothing_to_name_leaves_the_receiver_unreadable() {
 
 #[test]
 fn a_written_array_names_each_index_after_the_element_that_sits_at_it() {
-  let array = ArrayLit {
-    span: DUMMY_SP,
-    elems: vec![
-      Some(create_expr_or_spread(create_string_expr("a"))),
-      Some(create_expr_or_spread(create_string_expr("b"))),
+  let b = test_builder();
+  let array = create_array_lit(
+    &b,
+    vec![
+      create_array_element(create_string_expr(&b, "a")),
+      create_array_element(create_string_expr(&b, "b")),
     ],
-  };
+  );
 
-  let ObjectMethodReceiver::Object(object) = written_array_receiver(array) else {
+  let ObjectMethodReceiver::Object(object) = written_array_receiver(&b, &array) else {
     panic!("an array whose every slot holds an element reads as an object");
   };
 
   let keys: Vec<String> = written_key_values(&object)
-    .filter_map(|prop| prop.key.as_ident().map(|key| key.sym.to_string()))
+    .filter_map(|prop| match prop_name(prop) {
+      PropName::Ident(key) => Some(key.name.to_string()),
+      _ => None,
+    })
     .collect();
 
   assert_eq!(keys, vec!["0".to_string(), "1".to_string()]);

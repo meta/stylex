@@ -123,7 +123,7 @@ fn a_group_argument_binds_through_its_own_factory() {
   assert_eq!(
     folded_text_of(
       evaluated_in_a_state(
-        |state| state.push_declaration(a_declaration_of("pick", "(group) => group.primary")),
+        |state| state.push_declaration(&a_declaration_of("pick", "(group) => group.primary")),
         &fns,
         &source,
       ),
@@ -143,7 +143,7 @@ fn a_body_that_folds_to_an_array_answers_it_as_a_literal() {
 
 const GROUP: &str = "colors";
 
-fn a_function_map_holding_a_group() -> FunctionMap {
+fn a_function_map_holding_a_group() -> FunctionMap<'static> {
   let theme = ThemeRef::new("vars.stylex.js", "vars", "x");
   let mut fns = FunctionMap::default();
 

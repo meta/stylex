@@ -2,12 +2,13 @@
 
 use super::*;
 
+use crate::evaluate::source_evaluation::{test_allocator, test_builder};
 use stylex_ast::ast::convertors::convert_atom_to_string;
 use stylex_state::evaluate_result_value::EvaluateResultValue;
 use stylex_structures::stylex_options::StyleXOptions;
 
-fn a_path() -> Expr {
-  create_string_expr("the call the conversion stands for")
+fn a_path() -> Expr<'static> {
+  create_string_expr(&test_builder(), "the call the conversion stands for")
 }
 
 /// Runs a conversion with fresh state so refusals do not leak between cases.
@@ -16,8 +17,8 @@ fn converted(
   conversion: Conversion,
   args: Vec<EvaluateResultValue>,
 ) -> Option<EvaluateResultValue> {
-  let mut state = EvaluationState::new();
-  let mut traversal_state = StateManager::new(StyleXOptions::default());
+  let mut state = EvaluationState::new(test_allocator());
+  let mut traversal_state = StateManager::new(test_allocator(), StyleXOptions::default());
 
   conversion.of(args, &a_path(), &mut state, &mut traversal_state)
 }
@@ -25,7 +26,7 @@ fn converted(
 #[track_caller]
 fn text_of(conversion: Conversion, args: Vec<EvaluateResultValue>, case: &str) -> String {
   match converted(conversion, args) {
-    Some(EvaluateResultValue::Expr(Expr::Lit(Lit::Str(text)))) => {
+    Some(EvaluateResultValue::Expr(Expr::StringLiteral(text))) => {
       convert_atom_to_string(&text.value)
     },
     other => panic!(
@@ -38,7 +39,7 @@ fn text_of(conversion: Conversion, args: Vec<EvaluateResultValue>, case: &str) -
 #[track_caller]
 fn number_of(conversion: Conversion, args: Vec<EvaluateResultValue>, case: &str) -> f64 {
   match converted(conversion, args) {
-    Some(EvaluateResultValue::Expr(Expr::Lit(Lit::Num(number)))) => number.value,
+    Some(EvaluateResultValue::Expr(Expr::NumericLiteral(number))) => number.value,
     other => panic!(
       "expected `{}` to answer a number, and it answered {:?}",
       case, other
@@ -59,8 +60,11 @@ fn the_number_conversion_of_nothing_is_zero() {
 #[test]
 fn the_object_conversion_of_nothing_is_an_empty_object() {
   match converted(Conversion::Object, vec![]) {
-    Some(EvaluateResultValue::Expr(Expr::Object(object))) => {
-      assert!(object.props.is_empty(), "`Object()` carried properties");
+    Some(EvaluateResultValue::Expr(Expr::ObjectExpression(object))) => {
+      assert!(
+        object.properties.is_empty(),
+        "`Object()` carried properties"
+      );
     },
     other => panic!(
       "expected `Object()` to answer an object, and it answered {:?}",
@@ -71,8 +75,8 @@ fn the_object_conversion_of_nothing_is_an_empty_object() {
 
 #[test]
 fn the_object_conversion_refuses_a_value_that_is_not_one() {
-  let mut state = EvaluationState::new();
-  let mut traversal_state = StateManager::new(StyleXOptions::default());
+  let mut state = EvaluationState::new(test_allocator());
+  let mut traversal_state = StateManager::new(test_allocator(), StyleXOptions::default());
 
   let answer = Conversion::Object.of(
     vec![EvaluateResultValue::Null],

@@ -33,6 +33,7 @@ use stylex_constants::constants::evaluation_errors::{
   OBJECT_METHOD, PATH_WITHOUT_NODE, unsupported_expression,
 };
 use stylex_constants::constants::messages::{ILLEGAL_PROP_ARRAY_VALUE, NULLISH_TO_OBJECT};
+use stylex_oxc_ast::ast::Expression as Expr;
 
 /// The three spellings of the same question, so every case asks all three and a
 /// walk that answered one of them differently is visible.
@@ -52,7 +53,7 @@ fn counted(question: &str, receiver: &str) -> f64 {
 /// A receiver holding a value that resolved to nothing needs two doors open at
 /// once. The memo is the one thing that answers nothing while the walk stays
 /// confident, and the function fold is what makes the engine decline the call.
-fn folded_after_the_memo(source: &str) -> Box<EvaluateResult> {
+fn folded_after_the_memo(source: &str) -> Box<EvaluateResult<'static>> {
   evaluated_after_against(UNRESOLVED_MEMO_WARM, &a_function_fold(), source)
 }
 
@@ -66,12 +67,9 @@ fn assert_refuses_after_the_memo(question: &str, receiver: &str, reason: &str) {
 
 /// The number `result` folded to.
 #[track_caller]
-fn number_of(result: Box<EvaluateResult>, source: &str) -> f64 {
-  match folded_value_of(result, source)
-    .as_expr()
-    .and_then(|expr| expr.as_lit())
-  {
-    Some(swc_core::ecma::ast::Lit::Num(number)) => number.value,
+fn number_of(result: Box<EvaluateResult<'static>>, source: &str) -> f64 {
+  match folded_value_of(result, source).as_expr() {
+    Some(Expr::NumericLiteral(number)) => number.value,
     other => panic!("expected `{}` to count, got {:?}", source, other),
   }
 }

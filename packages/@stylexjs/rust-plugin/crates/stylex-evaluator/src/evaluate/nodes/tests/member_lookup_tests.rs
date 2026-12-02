@@ -22,6 +22,8 @@ use stylex_constants::constants::evaluation_errors::{
   OBJECT_METHOD, UNEXPECTED_MEMBER_LOOKUP, unsupported_expression,
 };
 use stylex_constants::constants::messages::{PROPERTY_NOT_FOUND, THEME_IMPORT_KEY_AS_OBJECT_KEY};
+use stylex_oxc_ast::Atom;
+use stylex_oxc_ast::ast::Expression as Expr;
 use stylex_state::{
   evaluate_result_value::EvaluateResultValue,
   functions::{FunctionConfigType, FunctionMap, FunctionType},
@@ -29,9 +31,7 @@ use stylex_state::{
   types::FunctionConfigMap,
 };
 use stylex_structures::named_import_source::ImportSources;
-use stylex_structures::stylex_env::{EnvEntry, JSFunction};
-use swc_core::atoms::Atom;
-use swc_core::ecma::ast::{Expr, Lit};
+use stylex_structures::stylex_env::{EnvEntry, EnvExpr, JSFunction};
 
 // ==================== a key the receiver does not carry ====================
 
@@ -303,7 +303,7 @@ fn a_name_bound_to_a_value_wins_over_the_namespace_of_the_same_name() {
   fns.identifiers.insert(
     "sx".into(),
     Box::new(folded_entry(
-      FunctionType::Mapper(Rc::new(|| create_string_expr("red"))),
+      FunctionType::Mapper(Rc::new(|| create_string_expr(&test_builder(), "red"))),
       false,
     )),
   );
@@ -313,7 +313,7 @@ fn a_name_bound_to_a_value_wins_over_the_namespace_of_the_same_name() {
   assert!(
     matches!(
       folded_value_of(evaluated_against(&fns, "sx.env"), "sx.env"),
-      EvaluateResultValue::Expr(Expr::Ident(ident)) if ident.sym.as_ref() == "undefined"
+      EvaluateResultValue::Expr(Expr::Identifier(ident)) if ident.name.as_str() == "undefined"
     ),
     "the bound value answers, not the namespace"
   );
@@ -364,7 +364,7 @@ fn a_group_used_as_an_object_key_refuses() {
 
 /// One name bound to `entry`, which is how every case above reaches a value
 /// the compiler holds rather than one a source writes.
-fn map_binding(name: &str, entry: FunctionConfigType) -> FunctionMap {
+fn map_binding(name: &str, entry: FunctionConfigType<'static>) -> FunctionMap<'static> {
   let mut fns = FunctionMap::default();
 
   fns.identifiers.insert(name.into(), Box::new(entry));
@@ -374,7 +374,7 @@ fn map_binding(name: &str, entry: FunctionConfigType) -> FunctionMap {
 
 /// A namespace holding a namespace, which is the shape a nested member chain
 /// reads.
-fn nested_namespace() -> FunctionConfigType {
+fn nested_namespace() -> FunctionConfigType<'static> {
   let mut inner = FunctionConfigMap::default();
 
   inner.insert(FOLD_ENTRY.into(), a_folded_function());
@@ -387,16 +387,16 @@ fn nested_namespace() -> FunctionConfigType {
 }
 
 /// The `env` option's object, as the function map carries it.
-fn the_env_object() -> FunctionConfigType {
+fn the_env_object() -> FunctionConfigType<'static> {
   let mut env: IndexMap<String, EnvEntry> = IndexMap::default();
 
   env.insert(
     "breakpoint".to_string(),
-    EnvEntry::Expr(create_string_expr("40rem")),
+    EnvEntry::Expr(EnvExpr::new(|b| create_string_expr(b, "40rem"))),
   );
   env.insert(
     "spacing".to_string(),
-    EnvEntry::Function(JSFunction::new(|_| create_string_expr("1px"))),
+    EnvEntry::Function(JSFunction::new(|b, _| create_string_expr(b, "1px"))),
   );
 
   FunctionConfigType::EnvObject(Rc::new(env))
@@ -404,7 +404,7 @@ fn the_env_object() -> FunctionConfigType {
 
 /// A namespace holding the `env` option's object, which is how a `create` call
 /// reaches one: the name is bound to the fold, and the fold holds the entry.
-fn namespace_holding_the_env_object() -> FunctionConfigType {
+fn namespace_holding_the_env_object() -> FunctionConfigType<'static> {
   let mut entries = FunctionConfigMap::default();
 
   entries.insert("env".into(), the_env_object());
@@ -418,9 +418,13 @@ fn namespace_holding_the_env_object() -> FunctionConfigType {
 /// That is how every call but `create` evaluates its argument, so that a bare
 /// `stylex` written where a static value belongs refuses rather than
 /// materializing into an object.
-fn namespace_member_surface(name: &str, key: &str, entry: FunctionConfigType) -> FunctionMap {
+fn namespace_member_surface(
+  name: &str,
+  key: &str,
+  entry: FunctionConfigType<'static>,
+) -> FunctionMap<'static> {
   let mut fns = FunctionMap::default();
-  let mut entries: FxHashMap<Atom, Box<FunctionConfigType>> = FxHashMap::default();
+  let mut entries: FxHashMap<Atom, Box<FunctionConfigType<'static>>> = FxHashMap::default();
 
   entries.insert(Atom::from(key), Box::new(entry));
 
@@ -535,13 +539,13 @@ fn an_env_lookup_by_a_key_it_does_not_carry_names_that_key() {
 fn a_member_that_is_a_call_callee_is_left_to_the_call() {
   let calls = call_expressions("'ab'.slice(1)");
 
-  let Some(call) = calls.first().and_then(|call| call.as_call()).cloned() else {
+  let Some(Expr::CallExpression(call)) = calls.first() else {
     panic!("expected `'ab'.slice(1)` to hold one call expression");
   };
 
   assert_refused_with(
     &evaluated_in_a_state(
-      |state| state.add_call_expression(&call),
+      |state| state.add_call_expression(call),
       &FunctionMap::default(),
       "'ab'.slice",
     ),
@@ -613,7 +617,7 @@ fn a_key_with_no_name_refuses_on_every_receiver() {
 #[track_caller]
 fn folded_code_units(source: &str) -> Vec<u16> {
   match assert_folds(source) {
-    Expr::Lit(Lit::Str(text)) => text.value.to_ill_formed_utf16().collect(),
+    Expr::StringLiteral(text) => text.value.encode_utf16().collect(),
     other => panic!("expected `{}` to fold to a string, got {:?}", source, other),
   }
 }

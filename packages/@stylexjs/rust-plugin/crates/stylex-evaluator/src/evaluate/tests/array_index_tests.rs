@@ -1,7 +1,7 @@
 //! Tests array and string index reads, spread iteration and property-key coercion.
 
 use super::source_evaluation::*;
-use swc_core::ecma::ast::{Expr, Lit};
+use stylex_oxc_ast::ast::Expression as Expr;
 
 #[test]
 fn an_evaluated_array_answers_an_index() {
@@ -200,7 +200,7 @@ fn a_chain_of_index_reads_folds() {
 #[track_caller]
 fn folded_code_units(source: &str) -> Vec<u16> {
   match assert_folds(source) {
-    Expr::Lit(Lit::Str(text)) => text.value.to_ill_formed_utf16().collect(),
+    Expr::StringLiteral(text) => text.value.encode_utf16().collect(),
     other => panic!("expected `{}` to fold to a string, got {:?}", source, other),
   }
 }

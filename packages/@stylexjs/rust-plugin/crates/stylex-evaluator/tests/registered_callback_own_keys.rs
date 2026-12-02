@@ -2,7 +2,14 @@
 use indexmap::IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{cell::RefCell, rc::Rc};
+use stylex_ast::ast::factories::ident_name;
 use stylex_evaluator::evaluate;
+use stylex_oxc_ast::{
+  AstBuilder, Ctxt,
+  ast::{BindingPattern, Expression, Statement},
+  binding_id,
+  testing::{es_jsx, parse_program_in, test_allocator},
+};
 use stylex_state::{
   functions::{FunctionConfigType, FunctionMap},
   state_manager::StateManager,
@@ -10,11 +17,6 @@ use stylex_state::{
 use stylex_structures::{
   named_import_source::ImportSources, stylex_env::*, stylex_options::StyleXOptions,
 };
-use swc_core::{
-  common::{DUMMY_SP, FileName, GLOBALS, Globals, SourceMap},
-  ecma::ast::*,
-};
-use swc_ecma_parser::{EsSyntax, Parser, StringInput, Syntax};
 
 #[derive(Default)]
 struct FunctionHost {
@@ -118,78 +120,62 @@ impl HostEnv for FunctionHost {
 fn fold(
   source: &str,
 ) -> (
-  Box<stylex_evaluator::evaluate_result::EvaluateResult>,
+  Box<stylex_evaluator::evaluate_result::EvaluateResult<'static>>,
   usize,
 ) {
-  GLOBALS.set(&Globals::new(), || {
-    let host = Rc::new(FunctionHost::default());
-    let mut options = StyleXOptions::default();
-    options.core.host_environment = Some(HostEnvironment {
-      host: host.clone(),
-      env: None,
-    });
-    let mut state = StateManager::new(options);
-    let map = SourceMap::default();
-    let file = map.new_source_file(
-      FileName::Custom("registered.js".into()).into(),
-      source.to_owned(),
-    );
-    let mut parser = Parser::new(
-      Syntax::Es(EsSyntax::default()),
-      StringInput::from(&*file),
-      None,
-    );
-    let module = parser
-      .parse_module()
-      .unwrap_or_else(|error| panic!("{error:?}"));
-    let mut declared = FxHashSet::default();
-    let mut expression = None;
-    for item in module.body {
-      if let ModuleItem::Stmt(stmt) = item {
-        match stmt {
-          Stmt::Decl(Decl::Var(var)) => {
-            for decl in var.decls {
-              if let Pat::Ident(id) = &decl.name {
-                declared.insert(id.to_id());
-              }
-              state.push_declaration(decl);
-            }
-          },
-          Stmt::Expr(stmt) => expression = Some(stmt.expr),
-          _ => {},
+  let host = Rc::new(FunctionHost::default());
+  let mut options = StyleXOptions::default();
+  options.core.host_environment = Some(HostEnvironment {
+    host: host.clone(),
+    env: None,
+  });
+  let allocator = test_allocator();
+  let b = AstBuilder::new(allocator);
+  let mut state = StateManager::new(allocator, options);
+  let program = parse_program_in(allocator, source, es_jsx());
+  let mut declared = FxHashSet::default();
+  let mut expression = None;
+  for statement in &program.body {
+    match statement {
+      Statement::VariableDeclaration(var) => {
+        for decl in &var.declarations {
+          if let BindingPattern::BindingIdentifier(id) = &decl.id {
+            declared.insert(binding_id(id));
+          }
+          state.push_declaration(decl);
         }
-      }
+      },
+      Statement::ExpressionStatement(statement) => expression = Some(&statement.expression),
+      _ => {},
     }
-    state.declared_bindings = Rc::new(declared);
-    state.insert_stylex_namespace_binding(
-      Ident::new("stylex".into(), DUMMY_SP, Default::default()).to_id(),
-    );
-    let mut env = IndexMap::new();
-    env.insert(
-      "tag".into(),
-      EnvEntry::Host(HostValue::Ref(reference("tag", HostKind::Function))),
-    );
-    let mut functions = FunctionMap::default();
-    let mut entries = FxHashMap::default();
-    entries.insert(
-      "env".into(),
-      Box::new(FunctionConfigType::EnvObject(Rc::new(env))),
-    );
-    functions
-      .member_expressions
-      .insert(ImportSources::Regular("stylex".into()), Box::new(entries));
-    let expression = expression.unwrap_or_else(|| panic!("missing expression"));
-    let result = evaluate::evaluate(&expression, &mut state, &functions);
-    let registered = *host.registered.borrow();
-    (result, registered)
-  })
+  }
+  state.declared_bindings = Rc::new(declared);
+  state.insert_stylex_namespace_binding((ident_name(&b, "stylex"), Ctxt::EMPTY));
+  let mut env = IndexMap::new();
+  env.insert(
+    "tag".into(),
+    EnvEntry::Host(HostValue::Ref(reference("tag", HostKind::Function))),
+  );
+  let mut functions = FunctionMap::default();
+  let mut entries = FxHashMap::default();
+  entries.insert(
+    "env".into(),
+    Box::new(FunctionConfigType::EnvObject(Rc::new(env))),
+  );
+  functions
+    .member_expressions
+    .insert(ImportSources::Regular("stylex".into()), Box::new(entries));
+  let expression = expression.unwrap_or_else(|| panic!("missing expression"));
+  let result = evaluate::evaluate(expression, &mut state, &functions);
+  let registered = *host.registered.borrow();
+  (result, registered)
 }
 
 fn number(source: &str) -> (f64, usize) {
   let (result, registered) = fold(source);
   assert!(result.confident, "{source}: {:?}", result.reason);
-  match result.value.and_then(|value| value.as_expr().cloned()) {
-    Some(Expr::Lit(Lit::Num(number))) => (number.value, registered),
+  match result.value.as_ref().and_then(|value| value.as_expr()) {
+    Some(Expression::NumericLiteral(number)) => (number.value, registered),
     value => panic!("{source}: {value:?}"),
   }
 }

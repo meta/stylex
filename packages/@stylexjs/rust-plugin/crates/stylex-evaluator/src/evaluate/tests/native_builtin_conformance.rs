@@ -4,9 +4,9 @@ use stylex_constants::constants::evaluation_errors::{PATH_WITHOUT_NODE, unsuppor
 use stylex_structures::evaluation_depth::MAX_EVALUATION_DEPTH_LIMIT;
 // Read surrogate results as literal UTF-16 units.
 use stylex_state::{evaluate_result_value::EvaluateResultValue, functions::FunctionMap};
-use swc_core::ecma::ast::{Expr, Lit};
 
 use super::source_evaluation::*;
+use stylex_oxc_ast::ast::Expression as Expr;
 
 #[test]
 fn a_static_method_call_folds_and_a_runtime_argument_still_refuses() {
@@ -250,8 +250,8 @@ fn a_throwing_call_refuses_rather_than_aborting() {
 #[track_caller]
 fn folded_units_and_text(source: &str) -> (Vec<u16>, Option<String>) {
   match assert_folds(source) {
-    Expr::Lit(Lit::Str(text)) => (
-      text.value.to_ill_formed_utf16().collect(),
+    Expr::StringLiteral(text) => (
+      text.value.encode_utf16().collect(),
       text.value.as_str().map(str::to_owned),
     ),
     other => panic!("expected `{source}` to fold to a string, got {other:?}"),
@@ -325,8 +325,8 @@ fn normalize_counts_the_whole_answer_against_the_ceiling() {
   let folded = *evaluated_at_a_character_ceiling(5, &FunctionMap::default(), source);
   let confident = folded.confident;
   match folded.value {
-    Some(EvaluateResultValue::Expr(Expr::Lit(Lit::Str(text)))) if confident => assert_eq!(
-      text.value.to_ill_formed_utf16().collect::<Vec<_>>(),
+    Some(EvaluateResultValue::Expr(Expr::StringLiteral(text))) if confident => assert_eq!(
+      text.value.encode_utf16().collect::<Vec<_>>(),
       [0x66, 0x69, 0xD800, 0x66, 0x69]
     ),
     other => panic!("expected `{source}` to fold at a ceiling of 5, got {other:?}"),

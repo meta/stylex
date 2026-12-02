@@ -5,11 +5,11 @@ use stylex_ast::ast::convertors::create_number_expr;
 use stylex_constants::constants::evaluation_errors::{
   NUMERIC_CONVERSION, grown_string_too_large, unsupported_expression, unsupported_operator,
 };
+use stylex_oxc_ast::ast::Expression as Expr;
 use stylex_state::{evaluate_result_value::EvaluateResultValue, functions::FunctionMap};
-use swc_core::ecma::ast::{Expr, Lit};
 
 #[track_caller]
-fn folded_against_the_fold(fns: &FunctionMap, source: &str) -> String {
+fn folded_against_the_fold(fns: &FunctionMap<'static>, source: &str) -> String {
   folded_text_of(evaluated_against(fns, source), source)
 }
 
@@ -81,7 +81,7 @@ fn the_negation_reads_the_truthiness_of_every_value() {
     "!['a'].map((entry) => entry)".to_string(),
   ] {
     match folded_value_of(evaluated_against(&fns, &source), &source).as_expr() {
-      Some(Expr::Lit(Lit::Bool(answer))) => {
+      Some(Expr::BooleanLiteral(answer)) => {
         assert!(!answer.value, "expected `{}` to read as truthy", source)
       },
       other => panic!(
@@ -130,7 +130,7 @@ fn the_bitwise_negation_of_a_function_is_minus_one() {
 
   assert_eq!(
     folded_value_of(evaluated_against(&fns, &source), &source),
-    EvaluateResultValue::Expr(create_number_expr(-1.0))
+    EvaluateResultValue::Expr(leak(create_number_expr(&test_builder(), -1.0)))
   );
 }
 

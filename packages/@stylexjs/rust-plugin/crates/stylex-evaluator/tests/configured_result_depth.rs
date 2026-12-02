@@ -1,33 +1,20 @@
 use stylex_evaluator::{evaluate, evaluate_result::EvaluateResult};
+use stylex_oxc_ast::{
+  ast::Expression,
+  testing::{es_jsx, parse_expr_in, test_allocator},
+};
 use stylex_state::{functions::FunctionMap, state_manager::StateManager};
 use stylex_structures::stylex_options::StyleXOptions;
-use swc_core::{
-  common::{FileName, GLOBALS, Globals, SourceMap},
-  ecma::parser::{EsSyntax, Parser, StringInput, Syntax},
-};
-fn fold(source: &str, depth: usize) -> Box<EvaluateResult> {
-  GLOBALS.set(&Globals::new(), || {
-    let map = SourceMap::default();
-    let file = map.new_source_file(
-      FileName::Custom("result-depth.js".into()).into(),
-      source.to_owned(),
-    );
-    let mut parser = Parser::new(
-      Syntax::Es(EsSyntax::default()),
-      StringInput::from(&*file),
-      None,
-    );
-    let expression = parser
-      .parse_expr()
-      .unwrap_or_else(|error| panic!("{error:?}"));
-    let mut options = StyleXOptions::default();
-    options.core.max_evaluation_depth = depth;
-    evaluate::evaluate(
-      &expression,
-      &mut StateManager::new(options),
-      &FunctionMap::default(),
-    )
-  })
+fn fold(source: &str, depth: usize) -> Box<EvaluateResult<'static>> {
+  let allocator = test_allocator();
+  let expression = parse_expr_in(allocator, source, es_jsx());
+  let mut options = StyleXOptions::default();
+  options.core.max_evaluation_depth = depth;
+  evaluate::evaluate(
+    &expression,
+    &mut StateManager::new(allocator, options),
+    &FunctionMap::default(),
+  )
 }
 fn nest(levels: usize) -> String {
   format!("'x'.repeat({levels}).split('').reduce((a,c)=>[a],[])")
@@ -42,7 +29,7 @@ fn generated_result_depth_honours_the_configured_ceiling_and_absolute_cap() {
     joined.reason
   );
   assert!(
-    matches!(joined.value.as_ref().and_then(|value|value.as_expr()),Some(swc_core::ecma::ast::Expr::Lit(swc_core::ecma::ast::Lit::Str(value))) if value.value.as_str()==Some("x"))
+    matches!(joined.value.as_ref().and_then(|value|value.as_expr()),Some(Expression::StringLiteral(value)) if value.value.as_str()==Some("x"))
   );
   let raised = fold(&nest(40), 200);
   assert!(

@@ -35,16 +35,10 @@ stylex_structures = { path = "../stylex-structures" }
 stylex_utils = { path = "../stylex-utils" }
 
 [dev-dependencies]
-swc_ecma_parser = { workspace = true, features = ["verify"] }
-stylex_diagnostics = { path = "../stylex-diagnostics", features = ["swc"] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
 criterion.workspace = true
 ctor.workspace = true
 pretty_env_logger.workspace = true
-swc_core = { workspace = true, features = ["ecma_parser"] }
-swc_malloc.workspace = true
-
-
-
 
 [lints]
 workspace = true

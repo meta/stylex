@@ -20,6 +20,7 @@ use stylex_constants::constants::evaluation_errors::UNDEFINED_CONST;
 use stylex_constants::constants::messages::{
   ILLEGAL_PROP_ARRAY_VALUE, ILLEGAL_PROP_VALUE, KEY_HAS_NO_NAME, SPREAD_PROPERTIES_UNREADABLE,
 };
+use stylex_oxc_ast::ast::Expression as Expr;
 use stylex_state::{
   functions::{FunctionMap, FunctionType},
   theme_ref::ThemeRef,
@@ -78,11 +79,8 @@ fn keys_of(object: &str) -> String {
 fn key_count_of(object: &str) -> f64 {
   let source = format!("Object.keys(sx.missing ?? ({object})).length");
 
-  match folded_value_of(evaluated_against_a_function_fold(&source), &source)
-    .as_expr()
-    .and_then(|expr| expr.as_lit())
-  {
-    Some(swc_core::ecma::ast::Lit::Num(number)) => number.value,
+  match folded_value_of(evaluated_against_a_function_fold(&source), &source).as_expr() {
+    Some(Expr::NumericLiteral(number)) => number.value,
     other => panic!("expected `{}` to count, got {:?}", source, other),
   }
 }
@@ -100,7 +98,9 @@ fn assert_object_refuses(object: &str, reason: &str) {
 /// the typed callback the evaluator made of it, and the data form of an object
 /// deliberately has none for a function -- so there is no expression to read.
 #[track_caller]
-fn function_value_of(source: &str) -> stylex_state::evaluate_result_value::EvaluateResultValue {
+fn function_value_of(
+  source: &str,
+) -> stylex_state::evaluate_result_value::EvaluateResultValue<'static> {
   let value = assert_folds_to_a_value(source);
 
   match &value {
@@ -272,9 +272,8 @@ fn a_spread_of_a_lone_surrogate_contributes_its_code_unit() {
   assert_eq!(
     folded_value_of(evaluated_against_a_function_fold(source), source)
       .as_expr()
-      .and_then(|expr| expr.as_lit())
-      .and_then(|lit| match lit {
-        swc_core::ecma::ast::Lit::Num(number) => Some(number.value),
+      .and_then(|expr| match expr {
+        Expr::NumericLiteral(number) => Some(number.value),
         _ => None,
       }),
     Some(1.0),
@@ -326,9 +325,8 @@ fn a_function_reached_through_another_expression_is_not_kept() {
   assert_eq!(
     folded_value_of(evaluated_against_a_function_fold(source), source)
       .as_expr()
-      .and_then(|expr| expr.as_lit())
-      .and_then(|lit| match lit {
-        swc_core::ecma::ast::Lit::Num(number) => Some(number.value),
+      .and_then(|expr| match expr {
+        Expr::NumericLiteral(number) => Some(number.value),
         _ => None,
       }),
     Some(1.0),
@@ -339,7 +337,7 @@ fn a_function_reached_through_another_expression_is_not_kept() {
 /// The fold's own namespace and a group under one map, for the two cases that
 /// need both: the namespace makes the engine decline, and the group is the
 /// value being written.
-fn a_fold_and_a_group() -> FunctionMap {
+fn a_fold_and_a_group() -> FunctionMap<'static> {
   let theme = ThemeRef::new("vars.stylex.js", "vars", "x");
   let mut fns = a_function_fold();
 

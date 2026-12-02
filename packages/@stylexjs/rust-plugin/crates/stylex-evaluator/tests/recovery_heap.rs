@@ -1,7 +1,14 @@
 use indexmap::IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{cell::RefCell, rc::Rc};
+use stylex_ast::ast::factories::ident_name;
 use stylex_evaluator::evaluate;
+use stylex_oxc_ast::{
+  AstBuilder, Ctxt,
+  ast::{BindingPattern, Expression, Statement},
+  binding_id,
+  testing::{es_jsx, parse_program_in, test_allocator},
+};
 use stylex_state::{
   functions::{FunctionConfigType, FunctionMap},
   state_manager::StateManager,
@@ -9,11 +16,6 @@ use stylex_state::{
 use stylex_structures::{
   named_import_source::ImportSources, stylex_env::*, stylex_options::StyleXOptions,
 };
-use swc_core::{
-  common::{DUMMY_SP, FileName, GLOBALS, Globals, SourceMap},
-  ecma::ast::*,
-};
-use swc_ecma_parser::{EsSyntax, Parser, StringInput, Syntax};
 #[derive(Default)]
 struct HeapHost {
   values: RefCell<FxHashMap<String, HostValue>>,
@@ -164,106 +166,92 @@ impl HostEnv for HeapHost {
 }
 #[test]
 fn source_heap_identity_mutation_and_live_key_counts() {
-  GLOBALS.set(&Globals::new(), || {
-    for (source, expected, adopted) in [
-      ("const o={x:1};stylex.env.same(o,o)", 3.0, 1),
-      ("const a=[1];stylex.env.same(a,a)", 3.0, 1),
-      ("stylex.env.same({x:1},{x:1})", 1.0, 2),
-      ("const o={x:1};stylex.env.mutate(o)+o.x", 7.0, 1),
-      ("const o={x:1};Object.is(o,o)?3:1", 3.0, 0),
-      ("Object.keys(stylex.env.object).length", 3.0, 0),
-      ("Array.isArray(stylex.env.list)?1:0", 1.0, 0),
-      ("Array.isArray(stylex.env.object)?1:0", 0.0, 0),
-      ("[...stylex.env.list].length", 3.0, 0),
-    ] {
-      let host = Rc::new(HeapHost::default());
-      host.values.borrow_mut().insert(
-        "object".into(),
-        HostValue::Object(vec![
-          ("a".into(), HostValue::Number(1.0)),
-          ("b".into(), HostValue::Number(2.0)),
-          ("c".into(), HostValue::Number(3.0)),
-        ]),
-      );
-      host.values.borrow_mut().insert(
-        "list".into(),
-        HostValue::Array(vec![
-          HostValue::Undefined,
-          HostValue::Undefined,
-          HostValue::String("x".into()),
-        ]),
-      );
-      let mut options = StyleXOptions::default();
-      options.core.host_environment = Some(HostEnvironment {
-        host: host.clone(),
-        env: None,
-      });
-      let mut state = StateManager::new(options);
-      let map = SourceMap::default();
-      let file = map.new_source_file(FileName::Custom("heap.js".into()).into(), source.to_owned());
-      let mut parser = Parser::new(
-        Syntax::Es(EsSyntax::default()),
-        StringInput::from(&*file),
-        None,
-      );
-      let module = match parser.parse_module() {
-        Ok(module) => module,
-        Err(error) => panic!("{error:?}"),
-      };
-      let mut declared = FxHashSet::default();
-      let mut expression = None;
-      for item in module.body {
-        if let ModuleItem::Stmt(stmt) = item {
-          match stmt {
-            Stmt::Decl(Decl::Var(var)) => {
-              for decl in var.decls {
-                if let Pat::Ident(id) = &decl.name {
-                  declared.insert(id.to_id());
-                }
-                state.push_declaration(decl);
-              }
-            },
-            Stmt::Expr(stmt) => expression = Some(stmt.expr),
-            _ => {},
+  for (source, expected, adopted) in [
+    ("const o={x:1};stylex.env.same(o,o)", 3.0, 1),
+    ("const a=[1];stylex.env.same(a,a)", 3.0, 1),
+    ("stylex.env.same({x:1},{x:1})", 1.0, 2),
+    ("const o={x:1};stylex.env.mutate(o)+o.x", 7.0, 1),
+    ("const o={x:1};Object.is(o,o)?3:1", 3.0, 0),
+    ("Object.keys(stylex.env.object).length", 3.0, 0),
+    ("Array.isArray(stylex.env.list)?1:0", 1.0, 0),
+    ("Array.isArray(stylex.env.object)?1:0", 0.0, 0),
+    ("[...stylex.env.list].length", 3.0, 0),
+  ] {
+    let host = Rc::new(HeapHost::default());
+    host.values.borrow_mut().insert(
+      "object".into(),
+      HostValue::Object(vec![
+        ("a".into(), HostValue::Number(1.0)),
+        ("b".into(), HostValue::Number(2.0)),
+        ("c".into(), HostValue::Number(3.0)),
+      ]),
+    );
+    host.values.borrow_mut().insert(
+      "list".into(),
+      HostValue::Array(vec![
+        HostValue::Undefined,
+        HostValue::Undefined,
+        HostValue::String("x".into()),
+      ]),
+    );
+    let mut options = StyleXOptions::default();
+    options.core.host_environment = Some(HostEnvironment {
+      host: host.clone(),
+      env: None,
+    });
+    let allocator = test_allocator();
+    let b = AstBuilder::new(allocator);
+    let mut state = StateManager::new(allocator, options);
+    let program = parse_program_in(allocator, source, es_jsx());
+    let mut declared = FxHashSet::default();
+    let mut expression = None;
+    for statement in &program.body {
+      match statement {
+        Statement::VariableDeclaration(var) => {
+          for decl in &var.declarations {
+            if let BindingPattern::BindingIdentifier(id) = &decl.id {
+              declared.insert(binding_id(id));
+            }
+            state.push_declaration(decl);
           }
-        }
+        },
+        Statement::ExpressionStatement(statement) => expression = Some(&statement.expression),
+        _ => {},
       }
-      state.declared_bindings = Rc::new(declared);
-      state.insert_stylex_namespace_binding(
-        Ident::new("stylex".into(), DUMMY_SP, Default::default()).to_id(),
-      );
-      let mut env = IndexMap::new();
-      for name in ["same", "mutate"] {
-        env.insert(
-          name.into(),
-          EnvEntry::Host(HostValue::Ref(reference(name, HostKind::Function))),
-        );
-      }
-      for (name, kind) in [("object", HostKind::PlainObject), ("list", HostKind::Array)] {
-        env.insert(
-          name.into(),
-          EnvEntry::Host(HostValue::Ref(reference(name, kind))),
-        );
-      }
-      let mut functions = FunctionMap::default();
-      let mut entries = FxHashMap::default();
-      entries.insert(
-        "env".into(),
-        Box::new(FunctionConfigType::EnvObject(Rc::new(env))),
-      );
-      functions
-        .member_expressions
-        .insert(ImportSources::Regular("stylex".into()), Box::new(entries));
-      let expression = expression.unwrap_or_else(|| panic!("missing expression"));
-      let result = evaluate::evaluate(&expression, &mut state, &functions);
-      assert!(result.confident, "{source}: {:?}", result.reason);
-      match result.value.and_then(|value| value.as_expr().cloned()) {
-        Some(Expr::Lit(Lit::Num(number))) => assert_eq!(number.value, expected, "{source}"),
-        value => panic!("{source}: {value:?}"),
-      };
-      assert_eq!(*host.adoptions.borrow(), adopted, "{source}");
     }
-  })
+    state.declared_bindings = Rc::new(declared);
+    state.insert_stylex_namespace_binding((ident_name(&b, "stylex"), Ctxt::EMPTY));
+    let mut env = IndexMap::new();
+    for name in ["same", "mutate"] {
+      env.insert(
+        name.into(),
+        EnvEntry::Host(HostValue::Ref(reference(name, HostKind::Function))),
+      );
+    }
+    for (name, kind) in [("object", HostKind::PlainObject), ("list", HostKind::Array)] {
+      env.insert(
+        name.into(),
+        EnvEntry::Host(HostValue::Ref(reference(name, kind))),
+      );
+    }
+    let mut functions = FunctionMap::default();
+    let mut entries = FxHashMap::default();
+    entries.insert(
+      "env".into(),
+      Box::new(FunctionConfigType::EnvObject(Rc::new(env))),
+    );
+    functions
+      .member_expressions
+      .insert(ImportSources::Regular("stylex".into()), Box::new(entries));
+    let expression = expression.unwrap_or_else(|| panic!("missing expression"));
+    let result = evaluate::evaluate(expression, &mut state, &functions);
+    assert!(result.confident, "{source}: {:?}", result.reason);
+    match result.value.as_ref().and_then(|value| value.as_expr()) {
+      Some(Expression::NumericLiteral(number)) => assert_eq!(number.value, expected, "{source}"),
+      value => panic!("{source}: {value:?}"),
+    };
+    assert_eq!(*host.adoptions.borrow(), adopted, "{source}");
+  }
 }
 
 #[test]
@@ -277,7 +265,7 @@ fn shallow_namespace_data_preserves_an_invalid_opaque_leaf() {
   );
   let mut options = StyleXOptions::default();
   options.core.host_environment = Some(HostEnvironment { host, env: None });
-  let state = StateManager::new(options);
+  let state = StateManager::new(test_allocator(), options);
   let value = EvaluateResultValue::Host(HostedValue {
     value: HostValue::Ref(reference("namespace", HostKind::PlainObject)),
     receiver: HostValue::Undefined,

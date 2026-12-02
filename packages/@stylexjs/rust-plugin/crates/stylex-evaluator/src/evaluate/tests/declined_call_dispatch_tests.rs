@@ -16,7 +16,7 @@ use stylex_state::{
   types::FunctionConfigMap,
 };
 
-fn every_entry_shape() -> FunctionMap {
+fn every_entry_shape() -> FunctionMap<'static> {
   let mut fns = FunctionMap::default();
   let theme = ThemeRef::new("vars.stylex.js", "vars", "x");
 
@@ -30,14 +30,14 @@ fn every_entry_shape() -> FunctionMap {
   fns.identifiers.insert(
     "mapper".into(),
     Box::new(folded_entry(
-      FunctionType::Mapper(Rc::new(|| create_string_expr("m"))),
+      FunctionType::Mapper(Rc::new(|| create_string_expr(&test_builder(), "m"))),
       false,
     )),
   );
   fns.identifiers.insert(
     "notAnArrow".into(),
     Box::new(folded_entry(
-      FunctionType::Callback(Box::new(create_number_expr(1.0))),
+      FunctionType::Callback(leak(create_number_expr(&test_builder(), 1.0))),
       false,
     )),
   );

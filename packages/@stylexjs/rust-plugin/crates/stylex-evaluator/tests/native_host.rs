@@ -1,6 +1,13 @@
 use indexmap::IndexMap;
 use std::{cell::RefCell, rc::Rc};
+use stylex_ast::ast::factories::ident_name;
 use stylex_evaluator::evaluate;
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::Expression,
+  ctxt::Ctxt,
+  testing::{es_jsx, parse_expr_in, test_allocator},
+};
 use stylex_state::{
   functions::{FunctionConfigType, FunctionMap},
   state_manager::StateManager,
@@ -8,11 +15,6 @@ use stylex_state::{
 use stylex_structures::{
   named_import_source::ImportSources, stylex_env::*, stylex_options::StyleXOptions,
 };
-use swc_core::{
-  common::{DUMMY_SP, FileName, GLOBALS, Globals, SourceMap},
-  ecma::ast::{Expr, Ident, Lit},
-};
-use swc_ecma_parser::{EsSyntax, Parser, StringInput, Syntax};
 #[derive(Default)]
 struct TestHost {
   calls: RefCell<Vec<(String, String)>>,
@@ -101,71 +103,59 @@ impl HostEnv for TestHost {
 }
 #[test]
 fn live_host_entries_invoke_get_and_call_once_and_keep_receivers() {
-  GLOBALS.set(&Globals::new(), || {
-    for (source, expected, gets, this) in [
-      ("stylex.env.k", 5.0, 0, None),
-      ("stylex.env.add(2)", 3.0, 0, Some("env")),
-      ("stylex.env.object.k", 7.0, 1, None),
-      ("stylex.env.object.add(2)", 3.0, 1, Some("object")),
-    ] {
-      let host = Rc::new(TestHost::default());
-      let mut options = StyleXOptions::default();
-      options.core.host_environment = Some(HostEnvironment {
-        host: host.clone(),
-        env: Some(reference("env", HostKind::PlainObject)),
-      });
-      let mut traversal = StateManager::new(options);
-      traversal.insert_stylex_namespace_binding(
-        Ident::new("stylex".into(), DUMMY_SP, Default::default()).to_id(),
-      );
-      let mut env = IndexMap::new();
-      env.insert("k".into(), EnvEntry::Host(HostValue::Number(5.0)));
-      env.insert(
-        "add".into(),
-        EnvEntry::Host(HostValue::Ref(reference("add", HostKind::Function))),
-      );
-      env.insert(
-        "object".into(),
-        EnvEntry::Host(HostValue::Ref(reference("object", HostKind::PlainObject))),
-      );
-      let mut functions = FunctionMap::default();
-      let mut entries = rustc_hash::FxHashMap::default();
-      entries.insert(
-        "env".into(),
-        Box::new(FunctionConfigType::EnvObject(Rc::new(env))),
-      );
-      functions
-        .member_expressions
-        .insert(ImportSources::Regular("stylex".into()), Box::new(entries));
-      let map = SourceMap::default();
-      let file = map.new_source_file(FileName::Custom("host.js".into()).into(), source.to_owned());
-      let mut parser = Parser::new(
-        Syntax::Es(EsSyntax::default()),
-        StringInput::from(&*file),
-        None,
-      );
-      let expr = match parser.parse_expr() {
-        Ok(expr) => expr,
-        Err(error) => panic!("{error:?}"),
-      };
-      let result = evaluate::evaluate(&expr, &mut traversal, &functions);
-      assert!(result.confident, "{source}: {:?}", result.reason);
-      let Some(value) = result.value else {
-        panic!("{source}: no value")
-      };
-      let Some(Expr::Lit(Lit::Num(number))) = value.as_expr() else {
-        panic!("{source}: {value:?}")
-      };
-      assert_eq!(number.value, expected);
-      assert_eq!(host.gets.borrow().len(), gets, "{source}");
-      assert_eq!(
-        host.calls.borrow().len(),
-        usize::from(this.is_some()),
-        "{source}"
-      );
-      if let Some(this) = this {
-        assert_eq!(host.calls.borrow()[0].1, this, "{source}");
-      }
+  for (source, expected, gets, this) in [
+    ("stylex.env.k", 5.0, 0, None),
+    ("stylex.env.add(2)", 3.0, 0, Some("env")),
+    ("stylex.env.object.k", 7.0, 1, None),
+    ("stylex.env.object.add(2)", 3.0, 1, Some("object")),
+  ] {
+    let host = Rc::new(TestHost::default());
+    let mut options = StyleXOptions::default();
+    options.core.host_environment = Some(HostEnvironment {
+      host: host.clone(),
+      env: Some(reference("env", HostKind::PlainObject)),
+    });
+    let allocator = test_allocator();
+    let b = AstBuilder::new(allocator);
+    let mut traversal = StateManager::new(allocator, options);
+    traversal.insert_stylex_namespace_binding((ident_name(&b, "stylex"), Ctxt::EMPTY));
+    let mut env = IndexMap::new();
+    env.insert("k".into(), EnvEntry::Host(HostValue::Number(5.0)));
+    env.insert(
+      "add".into(),
+      EnvEntry::Host(HostValue::Ref(reference("add", HostKind::Function))),
+    );
+    env.insert(
+      "object".into(),
+      EnvEntry::Host(HostValue::Ref(reference("object", HostKind::PlainObject))),
+    );
+    let mut functions = FunctionMap::default();
+    let mut entries = rustc_hash::FxHashMap::default();
+    entries.insert(
+      "env".into(),
+      Box::new(FunctionConfigType::EnvObject(Rc::new(env))),
+    );
+    functions
+      .member_expressions
+      .insert(ImportSources::Regular("stylex".into()), Box::new(entries));
+    let expr = parse_expr_in(allocator, source, es_jsx());
+    let result = evaluate::evaluate(&expr, &mut traversal, &functions);
+    assert!(result.confident, "{source}: {:?}", result.reason);
+    let Some(value) = result.value else {
+      panic!("{source}: no value")
+    };
+    let Some(Expression::NumericLiteral(number)) = value.as_expr() else {
+      panic!("{source}: {value:?}")
+    };
+    assert_eq!(number.value, expected);
+    assert_eq!(host.gets.borrow().len(), gets, "{source}");
+    assert_eq!(
+      host.calls.borrow().len(),
+      usize::from(this.is_some()),
+      "{source}"
+    );
+    if let Some(this) = this {
+      assert_eq!(host.calls.borrow()[0].1, this, "{source}");
     }
-  });
+  }
 }
