@@ -36,8 +36,7 @@ fn key_of(kv: &ObjectProperty<'_>) -> String {
 #[test]
 fn value_to_props_number_custom_key() {
   let b = AstBuilder::new(test_allocator());
-  let props =
-    BaseCSSType::value_to_props(&b, ValueWithDefault::Number(7.0), Some("custom".into()));
+  let props = BaseCSSType::value_to_props(&b, ValueWithDefault::Number(7.0), Some("custom".into()));
   let kv = unwrap_props(create_object_lit(&b, props)).pop().unwrap();
   assert_eq!(key_of(&kv), "custom");
 }
