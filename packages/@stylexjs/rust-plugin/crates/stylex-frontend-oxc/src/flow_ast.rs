@@ -349,7 +349,18 @@ impl<'a> Types<'a, '_> {
       .restored
       .borrow_mut()
       .push(fact.span.start..fact.id.end);
-    self.restored.borrow_mut().push(body_start..fact.span.end);
+    // Unknown members (`...`, after the last member) are not kept either.
+    let open = self.original[body_start as usize..fact.span.end as usize]
+      .find('{')
+      .map_or(body_start, |at| body_start + at as u32 + 1);
+    let members_end = fact.members.last().map_or(open, |member| member.span.end);
+    let mut tail = skip_trivia(&self.original[members_end as usize..fact.span.end as usize]);
+    if let Some(rest) = tail.strip_prefix(',') {
+      tail = skip_trivia(rest);
+    }
+    if !tail.starts_with("...") {
+      self.restored.borrow_mut().push(body_start..fact.span.end);
+    }
     let body = TSEnumBody::new(Self::span(&fact.span), members, &self.b);
     Some(ArenaBox::new_in(
       TSEnumDeclaration::new(Self::span(&fact.span), id, body, false, false, &self.b),
@@ -636,6 +647,12 @@ mod unrestorable_tests {
     assert!(!ranges("class K extends B<T> implements I {}").is_empty());
     assert!(!ranges("class K extends B<T> {}").is_empty());
     assert!(!ranges("enum E of symbol { A, B }").is_empty());
+    assert!(!ranges("enum E { A, ... }").is_empty());
+    assert!(!ranges("enum E { ... }").is_empty());
+    assert_eq!(
+      ranges("enum E { A = '...' /* ... */ }"),
+      Vec::<String>::new()
+    );
     // With a length-changing rewrite (`hook`): the keyword is not kept.
     assert_eq!(
       ranges("hook useV(x: number): number { return x; }"),

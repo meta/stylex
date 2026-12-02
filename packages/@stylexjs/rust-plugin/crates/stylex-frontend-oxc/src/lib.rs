@@ -586,7 +586,20 @@ pub(crate) fn emitted_comments(
     parse_options(false),
   );
   match ret.diagnostics.iter().find(|error| !tolerated(error)) {
-    None => Ok(comments(&ret.program, rewritten.map.as_ref())),
+    None => {
+      let mut ranges = comments(&ret.program, rewritten.map.as_ref());
+      // Comments the rewrite blanked (`FlowFacts::hidden_comments`), already
+      // at original offsets.
+      ranges.extend(
+        rewritten
+          .facts
+          .hidden_comments
+          .iter()
+          .map(|&(start, end, _)| start as usize..end as usize),
+      );
+      ranges.sort_by_key(|range| (range.start, range.end));
+      Ok(ranges)
+    },
     Some(_) => Err(first_error),
   }
 }

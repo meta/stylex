@@ -234,14 +234,6 @@ pub(super) fn emit_program<'a>(
             stylex_frontend_oxc::emit::check_output(&output.code, source_type, program)?;
         }
     }
-    if options.dialect == Dialect::Flow
-        && output.code.contains("%match")
-        && !source.contains("%match")
-    {
-        return Err(anyhow!(
-            "a Flow `match` the compiler would copy is not supported"
-        ));
-    }
     Ok(SourcePreservingOutput {
         code: output.code,
         map: map_value(output.map)?,
