@@ -7,7 +7,27 @@ the Node addon's allocator only.
 
 ## Results
 
-RESULTS_PLACEHOLDER
+Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
+
+- Parity: the Babel plugin suite on the addon passes 1010 tests and 891/891
+  snapshots, with the output check forced (`STYLEX_VERIFY_OUTPUT=1`) and in
+  the default mode. The 912 transform calls the suite makes give byte-identical
+  code, maps, metadata and errors to the SWC build's. Node suites 240/240.
+- Corpora (`agentcloud` 3,499 files, `apps500` 500, Babel-suite sources
+  583): code and rules identical to the SWC build for every file both
+  compile; the same files fail, except one Babel-suite source the SWC Flow
+  parser refused (`import type * as stylex`), which now compiles.
+- Speed (`examples/bench_frontends.rs --features bench-mimalloc`, median of 10
+  per file, files every engine compiles):
+
+  | Corpus | SWC build, SWC | SWC build, oxc + lowering | this build |
+  | --- | --- | --- | --- |
+  | agentcloud (3,480 files) | 0.887 ms/file | 0.847 | 0.675 |
+  | apps500 (354 files) | 0.986 ms/file | 0.927 | 0.734 |
+
+  Per pass on apps500: parse (and lowering) 85 ms before, 36 ms now; core 164
+  ms, now 138; emit 47 ms, now 64 (it reparses the authored text for the
+  splice planner).
 
 ## Pipeline
 
