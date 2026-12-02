@@ -2,7 +2,8 @@
 use super::*;
 use swc_core::common::{comments::SingleThreadedComments, EqIgnoreSpan, SourceFile, Span, Spanned};
 use swc_core::ecma::ast::{
-    Decl, Expr, ExprStmt, Lit, Module, ModuleDecl, ModuleItem, Prop, PropOrSpread, Stmt, TsType,
+    Class, ClassMember, ClassMethod, Constructor, Decl, Expr, ExprStmt, Lit, Module, ModuleDecl,
+    ModuleItem, PrivateMethod, Prop, PropOrSpread, Stmt, TsType,
 };
 use swc_core::ecma::parser::Syntax;
 use swc_core::ecma::visit::{Visit, VisitWith};
@@ -266,6 +267,119 @@ fn arrow_header(arrow: &ArrowExpr) -> ArrowExpr {
         type_params: arrow.type_params.clone(),
         return_type: arrow.return_type.clone(),
     }
+}
+
+/// Whether two classes differ only in their members. Compares the header fields in place, so the
+/// members are not copied.
+fn same_class_header(before: &Class, after: &Class) -> bool {
+    // Lists every header field, so a new upstream field fails to compile here.
+    let Class {
+        span,
+        ctxt,
+        decorators,
+        body,
+        super_class,
+        is_abstract,
+        type_params,
+        super_type_params,
+        implements,
+    } = before;
+    *span == after.span
+        && *ctxt == after.ctxt
+        && body.len() == after.body.len()
+        && *is_abstract == after.is_abstract
+        && *decorators == after.decorators
+        && decorators.eq_ignore_span(&after.decorators)
+        && *super_class == after.super_class
+        && super_class.eq_ignore_span(&after.super_class)
+        && *type_params == after.type_params
+        && type_params.eq_ignore_span(&after.type_params)
+        && *super_type_params == after.super_type_params
+        && super_type_params.eq_ignore_span(&after.super_type_params)
+        && *implements == after.implements
+        && implements.eq_ignore_span(&after.implements)
+}
+
+/// Whether two methods differ only in their function bodies.
+fn same_method_header(before: &ClassMethod, after: &ClassMethod) -> bool {
+    let ClassMethod {
+        span,
+        key,
+        function,
+        kind,
+        is_static,
+        accessibility,
+        is_abstract,
+        is_optional,
+        is_override,
+    } = before;
+    *span == after.span
+        && *key == after.key
+        && key.eq_ignore_span(&after.key)
+        && *kind == after.kind
+        && *is_static == after.is_static
+        && *accessibility == after.accessibility
+        && *is_abstract == after.is_abstract
+        && *is_optional == after.is_optional
+        && *is_override == after.is_override
+        && same_function_header(function, &after.function)
+}
+
+/// [`same_method_header`] for a `#private` method.
+fn same_private_method_header(before: &PrivateMethod, after: &PrivateMethod) -> bool {
+    let PrivateMethod {
+        span,
+        key,
+        function,
+        kind,
+        is_static,
+        accessibility,
+        is_abstract,
+        is_optional,
+        is_override,
+    } = before;
+    *span == after.span
+        && *key == after.key
+        && *kind == after.kind
+        && *is_static == after.is_static
+        && *accessibility == after.accessibility
+        && *is_abstract == after.is_abstract
+        && *is_optional == after.is_optional
+        && *is_override == after.is_override
+        && same_function_header(function, &after.function)
+}
+
+/// Whether two constructors differ only in their body statements.
+fn same_constructor_header(before: &Constructor, after: &Constructor) -> bool {
+    let Constructor {
+        span,
+        ctxt,
+        key,
+        params,
+        body,
+        accessibility,
+        is_optional,
+    } = before;
+    *span == after.span
+        && *ctxt == after.ctxt
+        && *key == after.key
+        && *params == after.params
+        && params.eq_ignore_span(&after.params)
+        && *accessibility == after.accessibility
+        && *is_optional == after.is_optional
+        && matches!((body, &after.body), (Some(old), Some(new)) if old.span == new.span)
+}
+
+/// Whether two class fields differ only in their initializers.
+fn same_field_header<T: Clone + PartialEq + EqIgnoreSpan>(
+    before: &T,
+    after: &T,
+    without_value: impl Fn(&mut T),
+) -> bool {
+    let (mut before, mut after) = (before.clone(), after.clone());
+    without_value(&mut before);
+    without_value(&mut after);
+    before == after && before.eq_ignore_span(&after)
 }
 
 /// Whether two functions differ only in their bodies. Compares the header fields in place, so
@@ -1051,6 +1165,13 @@ impl TypedPlanner<'_> {
                 (DefaultDecl::Fn(old), DefaultDecl::Fn(new)) if old.ident == new.ident => {
                     self.function_body(&old.function, &new.function)
                 }
+                // `export default class` edits member by member, as a class declaration does.
+                (DefaultDecl::Class(old), DefaultDecl::Class(new)) if old.ident == new.ident => {
+                    match self.class_members(&old.class, &new.class)? {
+                        Some(edits) => Ok(edits),
+                        None => self.typed_root_region(before, after),
+                    }
+                }
                 _ => self.typed_root_region(before, after),
             },
             (
@@ -1145,6 +1266,72 @@ impl TypedPlanner<'_> {
             _ => bail!("source preserving emission cannot replace a function body without a retained source container"),
         }
     }
+    /// Edits a class member by member, so a change inside one method keeps the rest of the class,
+    /// its formatting and its comments in place. `None` when a header or a member's shape changed
+    /// and the class has to be printed as a whole.
+    fn class_members(&mut self, before: &Class, after: &Class) -> Result<Option<Vec<TextEdit>>> {
+        if !same_class_header(before, after) {
+            return Ok(None);
+        }
+        let mut edits = Vec::new();
+        for (old, new) in before.body.iter().zip(&after.body) {
+            if old == new {
+                continue;
+            }
+            match (old, new) {
+                (ClassMember::Method(old), ClassMember::Method(new))
+                    if same_method_header(old, new) =>
+                {
+                    edits.extend(self.function_body(&old.function, &new.function)?);
+                }
+                (ClassMember::PrivateMethod(old), ClassMember::PrivateMethod(new))
+                    if same_private_method_header(old, new) =>
+                {
+                    edits.extend(self.function_body(&old.function, &new.function)?);
+                }
+                (ClassMember::Constructor(old), ClassMember::Constructor(new))
+                    if same_constructor_header(old, new) =>
+                {
+                    let (Some(old_body), Some(new_body)) = (&old.body, &new.body) else {
+                        return Ok(None);
+                    };
+                    edits.extend(
+                        self.list(
+                            &old_body
+                                .stmts
+                                .iter()
+                                .map(Root::Statement)
+                                .collect::<Vec<_>>(),
+                            &new_body
+                                .stmts
+                                .iter()
+                                .map(Root::Statement)
+                                .collect::<Vec<_>>(),
+                            source_range(self.file, old_body.span)?.end - 1,
+                        )?,
+                    );
+                }
+                (ClassMember::ClassProp(old), ClassMember::ClassProp(new))
+                    if same_field_header(old, new, |prop| prop.value = None) =>
+                {
+                    match (&old.value, &new.value) {
+                        (Some(old), Some(new)) => edits.extend(self.slot_expr(old, new)?),
+                        _ => return Ok(None),
+                    }
+                }
+                (ClassMember::PrivateProp(old), ClassMember::PrivateProp(new))
+                    if same_field_header(old, new, |prop| prop.value = None) =>
+                {
+                    match (&old.value, &new.value) {
+                        (Some(old), Some(new)) => edits.extend(self.slot_expr(old, new)?),
+                        _ => return Ok(None),
+                    }
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(edits))
+    }
     fn typed_decl_region(&mut self, before: &Decl, after: &Decl) -> Result<Vec<TextEdit>> {
         let range = source_range(self.file, before.span())?;
         let region =
@@ -1173,6 +1360,14 @@ impl TypedPlanner<'_> {
                 if old.ident == new.ident && old.declare == new.declare =>
             {
                 self.function_body(&old.function, &new.function)
+            }
+            (Decl::Class(old), Decl::Class(new))
+                if old.ident == new.ident && old.declare == new.declare =>
+            {
+                match self.class_members(&old.class, &new.class)? {
+                    Some(edits) => Ok(edits),
+                    None => self.typed_decl_region(before, after),
+                }
             }
             (Decl::Var(old), Decl::Var(new))
                 if old.kind == new.kind
