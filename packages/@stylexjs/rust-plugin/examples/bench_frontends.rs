@@ -13,13 +13,19 @@ use std::time::Instant;
 
 use stylex_swc_plugin::{phase_timing, transform_source, StyleXTransformOptions};
 
-fn options(front_end: &str, root: &str, extra: Option<&serde_json::Value>) -> StyleXTransformOptions {
+fn options(
+    front_end: &str,
+    root: &str,
+    extra: Option<&serde_json::Value>,
+) -> StyleXTransformOptions {
     let mut value = serde_json::json!({
         "dev": false,
         "test": false,
         "unstable_moduleResolution": { "type": "commonJS", "rootDir": root },
     });
-    if let (Some(serde_json::Value::Object(extra)), serde_json::Value::Object(base)) = (extra, &mut value) {
+    if let (Some(serde_json::Value::Object(extra)), serde_json::Value::Object(base)) =
+        (extra, &mut value)
+    {
         for (k, v) in extra {
             base.insert(k.clone(), v.clone());
         }
@@ -52,16 +58,22 @@ fn main() {
         .map(str::to_owned)
         .collect();
     let fes = ["swc", "oxc"];
-    let extra: Option<serde_json::Value> = flag("--options")
-        .map(|p| serde_json::from_str(&fs::read_to_string(p).expect("options file")).expect("options json"));
-    let opts = [options("swc", &root, extra.as_ref()), options("oxc", &root, extra.as_ref())];
+    let extra: Option<serde_json::Value> = flag("--options").map(|p| {
+        serde_json::from_str(&fs::read_to_string(p).expect("options file")).expect("options json")
+    });
+    let opts = [
+        options("swc", &root, extra.as_ref()),
+        options("oxc", &root, extra.as_ref()),
+    ];
     let mut rows = Vec::new();
     let (mut both_ok, mut differ, mut swc_only, mut oxc_only, mut neither) = (0, 0, 0, 0, 0);
     let mut totals = [0u64; 2];
     let mut phases = [[0u64; 4]; 2];
     let mut bytes = 0usize;
     for path in &files {
-        let Ok(source) = fs::read_to_string(path) else { continue };
+        let Ok(source) = fs::read_to_string(path) else {
+            continue;
+        };
         // Warm up (and check both succeed with the same output).
         let results: Vec<_> = opts
             .iter()
@@ -114,7 +126,11 @@ fn main() {
         rows.push(format!("{path},{},{},{}", source.len(), m[0], m[1]));
     }
     if let Some(csv) = csv {
-        fs::write(csv, format!("file,bytes,swc_ns,oxc_ns\n{}\n", rows.join("\n"))).ok();
+        fs::write(
+            csv,
+            format!("file,bytes,swc_ns,oxc_ns\n{}\n", rows.join("\n")),
+        )
+        .ok();
     }
     println!(
         "files {} compared {both_ok} (bytes {bytes}) differ {differ} swc-only-ok {swc_only} oxc-only-ok {oxc_only} both-fail {neither}",
@@ -133,6 +149,9 @@ fn main() {
         );
     }
     if totals[0] > 0 {
-        println!("oxc/swc total ratio {:.3}", totals[1] as f64 / totals[0] as f64);
+        println!(
+            "oxc/swc total ratio {:.3}",
+            totals[1] as f64 / totals[0] as f64
+        );
     }
 }
