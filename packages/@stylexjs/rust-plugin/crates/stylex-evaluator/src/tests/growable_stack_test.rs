@@ -189,16 +189,13 @@ fn a_tree_past_the_largest_claim_is_counted_no_further() {
 
 #[test]
 fn the_count_carries_itself_past_the_thread_it_started_on() {
-  let deep = on_a_thread_of(LARGE_THREAD, || parse_expr(&nested_literal(2000)));
-
+  // Arena nodes are not Send, so the fixture is parsed on the small thread.
+  // The fixture parser runs on its own grown segment and returns before the count starts.
   assert_eq!(
-    on_a_thread_of(SMALL_THREAD, move || {
-      let counted = nesting_of(&deep);
+    on_a_thread_of(SMALL_THREAD, || {
+      let deep = parse_expr(&nested_literal(2000));
 
-      // Drop this deeply recursive AST on the fixture stack.
-      std::mem::forget(deep);
-
-      counted
+      nesting_of(&deep)
     }),
     2001
   );
