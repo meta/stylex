@@ -449,7 +449,21 @@ fn check_flow_replacements(
     for edit in edits {
         match edit {
             Edit::ReplaceExpr { old, .. } => check_flow_reprint(flow_unrestorable, old.span())?,
-            Edit::ReplaceJsxOpening { old, .. } => check_flow_reprint(flow_unrestorable, old.span)?,
+            // The header stays and so do attributes kept as written; an attribute kept in
+            // place with other content may be reprinted in part.
+            Edit::ReplaceJsxOpening { old, new } => {
+                for attribute in &old.attributes {
+                    let span = attribute.span();
+                    let changed = new
+                        .attributes
+                        .iter()
+                        .find(|kept| kept.span() == span)
+                        .is_some_and(|kept| !kept.content_eq(attribute));
+                    if changed {
+                        check_flow_reprint(flow_unrestorable, span)?;
+                    }
+                }
+            }
             _ => {}
         }
     }

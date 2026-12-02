@@ -199,3 +199,17 @@ fn annotated_loop_heads_compile() {
     }
     assert!(code.contains("className: \"x1e2nbdu\""), "{code}");
 }
+
+/// A JSX element whose StyleX attribute is rewritten keeps its other
+/// attributes as written, so Flow syntax in them (a `match`, a cast) does not
+/// stop the compile.
+#[test]
+fn rewritten_jsx_elements_keep_flow_attributes() {
+    let source = format!(
+        "{DOCBLOCK}{STYLES}export component C(k: string) {{\n  return (\n    <div\n      {{...stylex.props(styles.root)}}\n      onKeyDown={{event => {{\n        const t = match (event.key) {{\n          'A' | 'B' => 1,\n          _ => null,\n        }};\n        use(t as ?number);\n      }}}}\n    />\n  );\n}}\n"
+    );
+    let code = compile(&source, "/app/C.js", serde_json::json!({}));
+    assert!(code.contains("'A' | 'B' => 1,"), "{code}");
+    assert!(code.contains("use(t as ?number);"), "{code}");
+    assert!(code.contains("className=\"x1e2nbdu\""), "{code}");
+}
