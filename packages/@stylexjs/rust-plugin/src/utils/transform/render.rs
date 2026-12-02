@@ -83,7 +83,11 @@ impl<'s, 'a> Authored<'s, 'a> {
         let parsed =
             crate::utils::parser::parse(self.allocator, self.text, self.dialect, self.source_type)?;
         stylex_frontend_oxc::bind::write_contexts(&parsed.program, self.bindings);
-        Ok(self.program.get_or_init(|| parsed.program))
+        let mut program = parsed.program;
+        if let Some(flow) = &parsed.flow {
+            stylex_frontend_oxc::flow_ast::apply(&mut program, self.allocator, self.text, flow);
+        }
+        Ok(self.program.get_or_init(|| program))
     }
 }
 
@@ -191,7 +195,29 @@ pub(super) fn emit_program<'a>(
         } else {
             source_type
         };
-        stylex_frontend_oxc::emit::check_output(&output.code, source_type, program)?;
+        if options.dialect == Dialect::Flow {
+            // Flow output is read as Flow input is (through Flow's parser when it has
+            // Flow syntax, with its types back as opaque types).
+            let scratch = Allocator::default();
+            let parsed = stylex_frontend_oxc::parse_program(
+                &scratch,
+                &output.code,
+                options.dialect,
+                if program.source_type.is_module() {
+                    stylex_frontend_oxc::SourceType::Module
+                } else {
+                    stylex_frontend_oxc::SourceType::Script
+                },
+            )
+            .map_err(|error| anyhow!("emitted code does not parse: {}", error.message))?;
+            let mut emitted = parsed.program;
+            if let Some(flow) = &parsed.flow {
+                stylex_frontend_oxc::flow_ast::apply(&mut emitted, &scratch, &output.code, flow);
+            }
+            stylex_frontend_oxc::emit::check_output_program(&scratch, emitted, program)?;
+        } else {
+            stylex_frontend_oxc::emit::check_output(&output.code, source_type, program)?;
+        }
     }
     Ok(SourcePreservingOutput {
         code: output.code,

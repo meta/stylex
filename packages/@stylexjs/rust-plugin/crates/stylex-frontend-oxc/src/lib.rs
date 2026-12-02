@@ -16,6 +16,8 @@ mod comments;
 pub mod ctxt;
 mod early_errors;
 pub mod emit;
+pub mod flow;
+pub mod flow_ast;
 pub mod frame;
 mod limits;
 pub mod line_index;
@@ -26,9 +28,9 @@ pub mod print_oxc;
 pub enum Dialect {
   /// JavaScript with JSX.
   JavaScript,
-  /// Flow is not parsed by oxc. Input must be stripped to JavaScript first;
-  /// the front end parses it as JavaScript with JSX and reports Flow syntax as
-  /// a parse error.
+  /// Flow with JSX. oxc does not parse Flow: Flow's parser reads the file,
+  /// its Flow-only syntax is blanked, and oxc parses the JavaScript left
+  /// (`flow`). Spans index the original text.
   Flow,
   TypeScript,
   Tsx,
@@ -150,29 +152,43 @@ pub mod testing {
 mod flow_ambiguity_tests {
   use super::*;
 
-  fn parse(source: &str, dialect: Dialect) -> bool {
+  /// The first statement's expression kind, and whether Flow's parser read the file.
+  fn first_expr(source: &str, dialect: Dialect) -> Option<(&'static str, bool)> {
     let allocator = Allocator::default();
-    parse_program(&allocator, source, dialect, SourceType::Module).is_ok()
+    let parsed = parse_program(&allocator, source, dialect, SourceType::Module).ok()?;
+    let kind = match parsed.program.body.first()? {
+      oxc_ast::ast::Statement::ExpressionStatement(stmt) => match &stmt.expression {
+        oxc_ast::ast::Expression::BinaryExpression(_)
+        | oxc_ast::ast::Expression::SequenceExpression(_) => "comparison",
+        oxc_ast::ast::Expression::CallExpression(_)
+        | oxc_ast::ast::Expression::StaticMemberExpression(_)
+        | oxc_ast::ast::Expression::TaggedTemplateExpression(_) => "call",
+        _ => "other",
+      },
+      _ => "statement",
+    };
+    Some((kind, parsed.flow.is_some()))
   }
 
   #[test]
-  fn flow_call_type_arguments_are_refused() {
+  fn flow_call_type_arguments_are_calls() {
+    // Flow reads `f<T>(x)` as a call with type arguments, JavaScript as
+    // comparisons. Flow input is read by Flow's parser, so the type
+    // arguments are blanked and oxc sees the call.
     for source in [
       "t.color<string>(value);",
-      "const v = stylex.create<T>({root: {color: 'red'}}).root;",
       "f<A, B>(x);",
       "f<T>(x)(y);",
-      "f<T>(x) + y;",
       "f<Array<T>>(x);",
-      "f<T>`x`;",
       "f<T> (x).y;",
       "f<T>\n(x).y;",
       "f<T> /* c */ (x).y;",
+      "f<T>`x`;",
     ] {
-      assert!(!parse(source, Dialect::Flow), "{source}");
-      assert!(parse(source, Dialect::JavaScript), "{source}");
+      assert_eq!(first_expr(source, Dialect::Flow), Some(("call", true)), "{source}");
+      assert_eq!(first_expr(source, Dialect::JavaScript).map(|e| e.0), Some("comparison"), "{source}");
     }
-    assert!(parse("a < b; c > d;", Dialect::Flow));
+    assert_eq!(first_expr("a < b; c > d;", Dialect::Flow), Some(("comparison", false)));
   }
 }
 
@@ -215,6 +231,10 @@ pub struct ParsedProgram<'a> {
   /// Past the bounds the compiler walks (`limits::scan`): parsed only so the
   /// caller can report the nesting budget it exceeds. No early-error walk ran.
   pub past_bounds: bool,
+  /// Flow input read through Flow's parser: the JavaScript oxc parsed, how its
+  /// offsets map back, and what the rewrite removed (`flow::FlowFacts`).
+  /// Apply it to the program with `flow_ast::apply`.
+  pub flow: Option<flow::FlowSource>,
 }
 
 /// How many raw `>` or `}` characters in JSX text a parse tolerates (each costs a reparse).
@@ -283,6 +303,58 @@ pub fn parse_program<'a>(
   dialect: Dialect,
   source_type: SourceType,
 ) -> Result<ParsedProgram<'a>, ParseError> {
+  if dialect != Dialect::Flow {
+    return parse_checked(allocator, source, dialect, source_type, None);
+  }
+  // Flow, fast path: most `.js` files have no Flow syntax, and oxc reads them
+  // as they are, guarded against `f<T>(x)` (which JavaScript reads as
+  // comparisons). Any other Flow syntax makes JavaScript fail to parse, so a
+  // file oxc accepts here has none and reads the same as through Flow's
+  // parser.
+  let fast_error = match parse_checked(allocator, source, dialect, source_type, None) {
+    Ok(parsed) => return Ok(parsed),
+    Err(error) if error.is_resource_limit() => return Err(error),
+    Err(error) => error,
+  };
+  // Through Flow's parser: its Flow-only syntax is blanked (`flow`), then oxc
+  // parses the JavaScript that is left.
+  match flow::to_javascript(source) {
+    Ok(rewritten) => {
+      let text: &'a str = allocator.alloc_str(&rewritten.text);
+      let map = rewritten.map.clone();
+      parse_checked(allocator, text, dialect, source_type, Some(rewritten)).map_err(|mut error| {
+        if let Some(map) = &map {
+          error.start = map.original(error.start as u32) as usize;
+          error.end = map.original(error.end as u32) as usize;
+        }
+        error
+      })
+    },
+    // Input Flow's parser rejects may still be JavaScript it does not know
+    // (newer syntax); oxc's error on the original is the file's error.
+    Err(flow::FlowError::Parse { .. }) => Err(fast_error),
+    Err(flow::FlowError::TooDeep { .. }) => Err(ParseError::resource_limit(0, 0)),
+    Err(error) => {
+      let (start, end) = error.range();
+      Err(ParseError {
+        message: error.message(),
+        start: start as usize,
+        end: end as usize,
+      })
+    },
+  }
+}
+
+/// Parses `source` with oxc and the compiler's checks. `flow`: the Flow
+/// rewrite `source` came from, if any (its type arguments are already gone,
+/// so the call guard does not run).
+fn parse_checked<'a>(
+  allocator: &'a Allocator,
+  source: &'a str,
+  dialect: Dialect,
+  source_type: SourceType,
+  flow: Option<flow::FlowSource>,
+) -> Result<ParsedProgram<'a>, ParseError> {
   // Input past the bounds the compiler walks is still parsed when the parser
   // alone can read it, so the caller can report which nesting budget it
   // exceeds; nothing else walks it.
@@ -309,9 +381,10 @@ pub fn parse_program<'a>(
       tokens: ret.tokens,
       source_type: SourceType::Module,
       past_bounds,
+      flow,
     });
   }
-  if dialect == Dialect::Flow {
+  if dialect == Dialect::Flow && flow.is_none() {
     if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
       return Err(ParseError {
         message: "Flow type arguments read as comparisons in JavaScript".into(),
@@ -333,6 +406,7 @@ pub fn parse_program<'a>(
         tokens: ret.tokens,
         source_type: SourceType::Module,
         past_bounds: true,
+        flow,
       });
     }
     if let Some((message, span)) = early.error {
@@ -353,6 +427,7 @@ pub fn parse_program<'a>(
     tokens: ret.tokens,
     source_type: resolved,
     past_bounds: false,
+    flow,
   })
 }
 
@@ -383,6 +458,7 @@ pub fn parse_printed_program<'a>(
     tokens: ret.tokens,
     source_type: resolved,
     past_bounds: false,
+    flow: None,
   })
 }
 

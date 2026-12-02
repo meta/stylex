@@ -879,7 +879,6 @@ pub fn check_output(
   source_type: oxc_span::SourceType,
   expected: &Program<'_>,
 ) -> Result<()> {
-  use oxc_span::ContentEq;
   let allocator = Allocator::default();
   let ret = crate::parse_source(
     &allocator,
@@ -894,8 +893,18 @@ pub fn check_output(
   if let Some(error) = ret.diagnostics.first() {
     return Err(anyhow!("emitted code does not parse: {}", error.message));
   }
-  let mut emitted = ret.program;
-  strip_parens(&allocator, &mut emitted);
+  check_output_program(&allocator, ret.program, expected)
+}
+
+/// `check_output` for emitted code the caller parsed (Flow output, read the
+/// way its input was read).
+pub fn check_output_program<'a>(
+  allocator: &'a Allocator,
+  mut emitted: Program<'a>,
+  expected: &Program<'_>,
+) -> Result<()> {
+  use oxc_span::ContentEq;
+  strip_parens(allocator, &mut emitted);
   let ret = Reparsed { program: emitted };
   let scratch = Allocator::default();
   let mut expected = oxc_allocator::CloneIn::clone_in(expected, &scratch);

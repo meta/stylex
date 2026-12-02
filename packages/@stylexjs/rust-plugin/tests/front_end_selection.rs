@@ -79,20 +79,21 @@ fn raw_jsx_text_brackets_compile_in_every_grammar() {
     }
 }
 
-/// Flow type arguments are valid JavaScript with another meaning. Until Flow
-/// input is stripped before parsing, the compiler refuses them instead of
-/// compiling a different program.
+/// Flow type arguments are valid JavaScript with another meaning; Flow input
+/// is read through Flow's parser, so its StyleX calls compile.
 #[test]
-fn flow_type_arguments_are_refused() {
+fn flow_type_arguments_compile() {
     for source in [
         "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T>({root: {color: 'red'}}).root;",
+        "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create<A, B>({root: {color: 'blue'}});",
+        "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T> /* c */ ({root: {color: 'red'}}).root;",
+        "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<A<B<C>>>({root: {color: 'red'}}).root;",
         "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const v = tag<T>`a${s.root}b`;",
     ] {
-        let message = error(source, "a.js", None);
-        assert!(message.contains("Flow type arguments"), "{message}");
+        let output = transform_source(source, "a.js", &options(None))
+            .unwrap_or_else(|error| panic!("{source}: {error:#}"));
+        assert!(!output.metadata_stylex.is_empty(), "{source}");
     }
-    let source = "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const v = a < b > (s.root);";
-    assert!(error(source, "a.js", None).contains("Flow type arguments"));
 }
 
 /// TypeScript namespaces that merge, alias or name a module: the binder's

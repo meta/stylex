@@ -1,0 +1,2346 @@
+//! Flow input for the oxc front end.
+//!
+//! oxc does not parse Flow. A Flow file is parsed with Flow's own parser
+//! (`flow_parser`, vendored in `crates/flow-parser`), and the Flow-only syntax
+//! it finds is replaced with spaces. The result is JavaScript of the same byte
+//! length in which every other byte, line breaks and comments included, stays
+//! at its offset, so oxc's spans index the original text. The emitter splices
+//! edits into the original text, so the output keeps every type annotation.
+//!
+//! Most Flow syntax is only blanked. A few constructs are not types and are
+//! rewritten in place into JavaScript of the same length that oxc reads with
+//! the same bindings:
+//!
+//! - `enum E {A = 'a', B}` becomes `let  E=[    'a',  ]`: the name is bound
+//!   where Flow binds it, and each initializer stays at its offset. The
+//!   lowering turns it back into the enum the SWC Flow parser produces (see
+//!   [`FlowFacts::enums`]).
+//! - `component C(a: T, 'b' as b) renders R {...}` becomes
+//!   `function  C(a   ,          b)           {...}`. Each prop is bound as a
+//!   parameter.
+//! - `hook useX(...) {...}` becomes `function useX(...) {...}`. This is the
+//!   one rewrite that is longer than the original, so the text carries an
+//!   [`OffsetMap`] back to the original offsets.
+//! - `import type` and `import typeof` lose their keyword; the lowering marks
+//!   the declaration or specifier type-only (see [`FlowFacts`]).
+//!
+//! What cannot be rewritten (Flow `match`, records, and a few TypeScript
+//! constructs Flow's parser accepts) is reported as [`FlowError::Unsupported`].
+
+use std::convert::Infallible;
+use std::ops::Range;
+
+use flow_parser::ast;
+use flow_parser::ast_visitor::{self, AstVisitor, TypeParamsContext};
+use flow_parser::loc::Loc;
+
+/// Flow input rewritten as JavaScript for oxc.
+#[derive(Debug)]
+pub struct FlowSource {
+  /// The JavaScript text oxc parses.
+  pub text: String,
+  /// Maps offsets in `text` back to the original text. `None` when every
+  /// byte kept its offset (no hook declarations).
+  pub map: Option<OffsetMap>,
+  /// What the rewrite removed that the IR still records.
+  pub facts: FlowFacts,
+}
+
+/// Flow-only facts the JavaScript text does not carry. Offsets are in the
+/// original text.
+#[derive(Debug, Default)]
+pub struct FlowFacts {
+  /// Start offsets of `import type` and `import typeof` declarations.
+  pub type_only_imports: Vec<u32>,
+  /// Specifiers written `type x` or `typeof x`: the start of the local name
+  /// as oxc sees it, the start of the keyword, and whether it is `typeof`.
+  pub type_only_specifiers: Vec<TypeOnlySpecifier>,
+  /// Enum declarations, rewritten as `let` declarations.
+  pub enums: Vec<EnumFact>,
+  /// Bindings followed by a blanked annotation or `?` (`x: T`, `{a}?: T`):
+  /// the binding's range and the end of the annotation. SWC spans the
+  /// binding pattern (other than a name) and every node that ends with it
+  /// over the annotation.
+  pub binding_suffixes: Vec<Suffix>,
+  /// The same for other bindings (declarators, catch parameters). SWC spans
+  /// the nodes that strictly contain them over the annotation, and a
+  /// declarator without an initializer (see `declarator_end`).
+  pub other_binding_suffixes: Vec<Suffix>,
+  /// Expressions followed by a blanked cast (`x as T`, `x satisfies T`):
+  /// the expression's range (with any parentheses) and the end of the cast.
+  /// SWC spans every node that ends with the expression, other than the
+  /// expression itself, over the cast.
+  pub cast_suffixes: Vec<Suffix>,
+  /// Nodes preceded by blanked syntax that SWC spans them over (type
+  /// parameters before an arrow, a variance sigil before a class property):
+  /// where the node starts in the JavaScript, and where SWC starts it.
+  pub prefixes: Vec<(u32, u32)>,
+  /// Names SWC spans over the blanked syntax after them: an arrow
+  /// parameter's name with an annotation and a `?` or a default value
+  /// (SWC reads arrow parameters as expressions first). Name range and the
+  /// end SWC gives it.
+  pub name_spans: Vec<(u32, u32, u32)>,
+  /// Type syntax the lowering keeps in the IR as opaque types (a type
+  /// reference named by the original text, see `lower::flow_types`), where
+  /// the SWC Flow parser keeps a type: annotations on bindings.
+  pub annotations: Vec<AnnotationFact>,
+  /// Return annotations (with any `%checks`): the end of the parameter list
+  /// and the annotation from its colon.
+  pub returns: Vec<(u32, Range<u32>)>,
+  /// Type parameters of functions and arrows (keyed by the start of the
+  /// parameter list) and of classes (keyed by the class start): `<...>`.
+  pub type_params: Vec<(u32, Range<u32>)>,
+  /// Type arguments of calls, `new`, tagged templates and JSX elements:
+  /// `<...>`, sorted by start.
+  pub type_args: Vec<Range<u32>>,
+  /// Casts: `x as T`, `x as const`, `x satisfies T`, `(x: T)`.
+  pub casts: Vec<CastFact>,
+  /// The `;`s left in blanked statements so the next statement does not
+  /// continue the previous one, and where that previous statement ends.
+  /// oxc ends the previous statement at the `;`; SWC ends it at its last
+  /// token.
+  pub semicolons: Vec<(u32, u32)>,
+  /// Class property annotations, keyed by the start of the key.
+  pub property_annotations: Vec<(u32, Range<u32>)>,
+  /// Component declarations, rewritten as functions with one parameter per
+  /// prop. The lowering gathers the props into one object pattern, as the
+  /// SWC Flow parser does.
+  pub components: Vec<ComponentFact>,
+}
+
+/// A binding's annotation or `?`.
+#[derive(Debug, Clone)]
+pub struct AnnotationFact {
+  /// The binding as the JavaScript spans it.
+  pub start: u32,
+  pub end: u32,
+  /// The annotation, from its colon.
+  pub annotation: Option<Range<u32>>,
+  pub optional: bool,
+}
+
+/// What a cast is written as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastKind {
+  /// `x as T`, and `(x: T)` (the SWC Flow parser reads both as `as`).
+  As,
+  AsConst,
+  Satisfies,
+}
+
+/// A Flow cast.
+#[derive(Debug, Clone)]
+pub struct CastFact {
+  /// The operand as the JavaScript spans it (with its parentheses).
+  pub start: u32,
+  pub end: u32,
+  pub kind: CastKind,
+  /// The type (or `const`).
+  pub ty: Range<u32>,
+  /// The end of the cast.
+  pub cast_end: u32,
+}
+
+/// A Flow component declaration.
+#[derive(Debug, Clone)]
+pub struct ComponentFact {
+  /// Start of the declaration (the `component` keyword).
+  pub start: u32,
+  /// End of the parameter list (after `)`).
+  pub params_end: u32,
+  /// The props, in order, without the rest prop.
+  pub props: Vec<PropFact>,
+}
+
+/// A component prop: its name and how it was written.
+#[derive(Debug, Clone)]
+pub struct PropFact {
+  /// The prop name: an identifier, or a string literal (quotes included).
+  pub key: Range<u32>,
+  pub key_is_string: bool,
+  /// `name as local`: the local pattern is not the name.
+  pub renamed: bool,
+}
+
+/// A node followed by blanked syntax.
+#[derive(Debug, Clone, Copy)]
+pub struct Suffix {
+  pub start: u32,
+  pub end: u32,
+  /// The end of the blanked syntax.
+  pub extended: u32,
+}
+
+impl FlowFacts {
+  /// The end SWC gives the name spanning `start..end`.
+  pub fn name_end(&self, start: u32, end: u32) -> u32 {
+    match self
+      .name_spans
+      .binary_search_by_key(&(start, end), |s| (s.0, s.1))
+    {
+      Ok(index) => self.name_spans[index].2,
+      Err(_) => end,
+    }
+  }
+
+  /// The end SWC gives a declarator without an initializer spanning
+  /// `start..end`: after the binding's annotation, if it has one.
+  pub fn declarator_end(&self, start: u32, end: u32) -> u32 {
+    let from = self.other_binding_suffixes.partition_point(|s| s.end < end);
+    self.other_binding_suffixes[from..]
+      .iter()
+      .take_while(|s| s.end == end)
+      .filter(|s| s.start == start)
+      .map(|s| s.extended)
+      .max()
+      .unwrap_or(end)
+  }
+
+  /// The annotation fact of the binding spanning `start..end`.
+  pub fn annotation(&self, start: u32, end: u32) -> Option<&AnnotationFact> {
+    let index = self
+      .annotations
+      .binary_search_by_key(&(start, end), |a| (a.start, a.end))
+      .ok()?;
+    Some(&self.annotations[index])
+  }
+
+  /// The entry keyed by `key` in a sorted keyed list.
+  pub fn keyed(list: &[(u32, Range<u32>)], key: u32) -> Option<Range<u32>> {
+    let index = list.binary_search_by_key(&key, |e| e.0).ok()?;
+    Some(list[index].1.clone())
+  }
+
+  /// The component declaration starting at `start`, if any.
+  pub fn component(&self, start: u32) -> Option<&ComponentFact> {
+    let index = self
+      .components
+      .binary_search_by_key(&start, |c| c.start)
+      .ok()?;
+    Some(&self.components[index])
+  }
+
+  /// The span SWC gives a node the JavaScript spans `start..end`.
+  pub fn adjust(&self, mut start: u32, mut end: u32) -> (u32, u32) {
+    if let Some(semicolon) = end.checked_sub(1)
+      && let Ok(index) = self.semicolons.binary_search_by_key(&semicolon, |s| s.0)
+    {
+      end = self.semicolons[index].1;
+    }
+    let original = (start, end);
+    if let Ok(index) = self.prefixes.binary_search_by_key(&start, |p| p.0) {
+      start = self.prefixes[index].1;
+    }
+    let from = self
+      .binding_suffixes
+      .partition_point(|s| s.end < original.1);
+    for suffix in &self.binding_suffixes[from..] {
+      if suffix.end != original.1 {
+        break;
+      }
+      if original.0 <= suffix.start {
+        end = end.max(suffix.extended);
+      }
+    }
+    let from = self
+      .other_binding_suffixes
+      .partition_point(|s| s.end < original.1);
+    for suffix in &self.other_binding_suffixes[from..] {
+      if suffix.end != original.1 {
+        break;
+      }
+      if original.0 <= suffix.start && original != (suffix.start, suffix.end) {
+        end = end.max(suffix.extended);
+      }
+    }
+    let from = self.cast_suffixes.partition_point(|s| s.end < original.1);
+    for suffix in &self.cast_suffixes[from..] {
+      if suffix.end != original.1 {
+        break;
+      }
+      if original.0 <= suffix.start && original != (suffix.start, suffix.end) {
+        end = end.max(suffix.extended);
+      }
+    }
+    (start, end)
+  }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TypeOnlySpecifier {
+  /// Start of the specifier as oxc parses it (after the keyword).
+  pub start: u32,
+  /// Start of the `type` or `typeof` keyword.
+  pub keyword: u32,
+  pub typeof_: bool,
+}
+
+/// A Flow enum declaration.
+#[derive(Debug, Clone)]
+pub struct EnumFact {
+  /// The declaration, from `enum` to the closing brace.
+  pub span: Range<u32>,
+  pub id: Range<u32>,
+  pub members: Vec<EnumMemberFact>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumMemberFact {
+  /// The member, name to initializer.
+  pub span: Range<u32>,
+  pub id: Range<u32>,
+  /// The initializer literal's span, if any.
+  pub init: Option<Range<u32>>,
+}
+
+/// Maps offsets in rewritten text back to the original text.
+#[derive(Debug, Clone)]
+pub struct OffsetMap {
+  /// Each rewrite that changed the length: its start in the rewritten text,
+  /// its length there, its start in the original and its length there.
+  edits: Vec<(u32, u32, u32, u32)>,
+}
+
+impl OffsetMap {
+  /// The original offset of `offset` in the rewritten text. An offset inside
+  /// a rewritten keyword maps into the original keyword, clamped to its end.
+  pub fn original(&self, offset: u32) -> u32 {
+    let mut shift: i64 = 0;
+    for &(new_start, new_len, old_start, old_len) in &self.edits {
+      if offset < new_start {
+        break;
+      }
+      if offset < new_start + new_len {
+        return old_start + (offset - new_start).min(old_len);
+      }
+      shift = i64::from(new_start + new_len) - i64::from(old_start + old_len);
+    }
+    (i64::from(offset) - shift) as u32
+  }
+}
+
+/// Why Flow input was not rewritten.
+#[derive(Debug, Clone)]
+pub enum FlowError {
+  /// Flow's parser rejected the input: the first error and its byte range.
+  Parse {
+    message: String,
+    start: u32,
+    end: u32,
+  },
+  /// Valid Flow the rewrite does not handle: what it was and its range.
+  Unsupported {
+    what: &'static str,
+    start: u32,
+    end: u32,
+  },
+  /// Input Flow's parser accepts and the SWC Flow parser rejects, with
+  /// SWC's message.
+  Invalid {
+    message: &'static str,
+    start: u32,
+    end: u32,
+  },
+  /// The input nests too deeply for Flow's parser's stack.
+  TooDeep,
+}
+
+impl FlowError {
+  pub fn message(&self) -> String {
+    match self {
+      FlowError::Parse { message, .. } => message.clone(),
+      FlowError::Unsupported { what, .. } => {
+        format!("Flow {what} is not supported by the oxc front end")
+      },
+      FlowError::Invalid { message, .. } => (*message).to_owned(),
+      FlowError::TooDeep => "syntax nests too deeply for Flow's parser".to_owned(),
+    }
+  }
+
+  pub fn range(&self) -> (u32, u32) {
+    match self {
+      FlowError::Parse { start, end, .. }
+      | FlowError::Unsupported { start, end, .. }
+      | FlowError::Invalid { start, end, .. } => (*start, *end),
+      FlowError::TooDeep => (0, 0),
+    }
+  }
+}
+
+/// The parser options: the Flow grammar the SWC Flow parser accepts for
+/// `.js` files (`all`, enums, components, decorators), plus pattern matching
+/// so `match` is reported as unsupported rather than misparsed. Flow comment
+/// types (`/*: T */`) stay comments, as in SWC and oxc.
+fn parse_options() -> flow_parser::ParseOptions {
+  flow_parser::ParseOptions {
+    components: true,
+    enums: true,
+    pattern_matching: true,
+    records: false,
+    esproposal_decorators: true,
+    types: true,
+    ambiguous_types: true,
+    enable_types_in_comments: false,
+    use_strict: false,
+    module_ref_prefix: None,
+    ambient: false,
+    allow_return_outside_function: false,
+    oxc_type_feature_parser_rules: false,
+  }
+}
+
+/// Byte offsets of line starts, with Flow's line breaks (`\n`, `\r\n`, `\r`,
+/// U+2028, U+2029).
+struct Lines {
+  starts: Vec<u32>,
+}
+
+impl Lines {
+  fn new(source: &str) -> Self {
+    let bytes = source.as_bytes();
+    let mut starts = Vec::with_capacity(bytes.len() / 32 + 1);
+    starts.push(0);
+    let mut i = 0;
+    while i < bytes.len() {
+      match bytes[i] {
+        b'\n' => starts.push(i as u32 + 1),
+        b'\r' => {
+          if bytes.get(i + 1) == Some(&b'\n') {
+            i += 1;
+          }
+          starts.push(i as u32 + 1);
+        },
+        0xE2
+          if bytes.get(i + 1) == Some(&0x80) && matches!(bytes.get(i + 2), Some(0xA8 | 0xA9)) =>
+        {
+          i += 2;
+          starts.push(i as u32 + 1);
+        },
+        _ => {},
+      }
+      i += 1;
+    }
+    Lines { starts }
+  }
+
+  /// `line` is 1-based; `column` counts bytes.
+  fn offset(&self, line: i32, column: i32) -> u32 {
+    if line <= 0 {
+      return 0;
+    }
+    self.starts.get(line as usize - 1).copied().unwrap_or(0) + column.max(0) as u32
+  }
+}
+
+/// Rewrites Flow `source` as JavaScript for oxc (see the module docs).
+pub fn to_javascript(source: &str) -> Result<FlowSource, FlowError> {
+  let lines = Lines::new(source);
+  let parsed = std::panic::catch_unwind(|| {
+    flow_parser::parse_program_without_file(false, None, Some(parse_options()), Ok(source))
+  });
+  let (program, errors) = match parsed {
+    Ok(result) => result,
+    Err(payload) if payload.is::<flow_parser::depth::DepthExceeded>() => {
+      return Err(FlowError::TooDeep);
+    },
+    Err(_) => {
+      return Err(FlowError::Parse {
+        message: "Flow's parser failed".into(),
+        start: 0,
+        end: 0,
+      });
+    },
+  };
+  if let Some((loc, error)) = errors
+    .iter()
+    .min_by_key(|(loc, _)| (loc.start.line, loc.start.column))
+  {
+    return Err(FlowError::Parse {
+      message: error.to_string(),
+      start: lines.offset(loc.start.line, loc.start.column),
+      end: lines.offset(loc.end.line, loc.end.column),
+    });
+  }
+  let mut comments: Vec<(u32, u32)> = program
+    .all_comments
+    .iter()
+    .map(|comment| {
+      (
+        lines.offset(comment.loc.start.line, comment.loc.start.column),
+        lines.offset(comment.loc.end.line, comment.loc.end.column),
+      )
+    })
+    .collect();
+  comments.sort_unstable();
+  let mut blanker = Blanker {
+    source,
+    lines: &lines,
+    bytes: source.as_bytes().to_vec(),
+    comments,
+    facts: FlowFacts::default(),
+    insertions: Vec::new(),
+    error: None,
+    prev_continues: false,
+    in_list: false,
+    in_param: false,
+    class_start: None,
+  };
+  let Ok(()) = blanker.program(&program);
+  if let Some(error) = blanker.error {
+    return Err(error);
+  }
+  blanker.finish()
+}
+
+struct Blanker<'a> {
+  source: &'a str,
+  lines: &'a Lines,
+  /// The rewritten text, same length as `source`.
+  bytes: Vec<u8>,
+  /// Comment ranges, sorted. Never blanked.
+  comments: Vec<(u32, u32)>,
+  facts: FlowFacts,
+  /// Rewrites that change the length: original range and new text.
+  insertions: Vec<(Range<u32>, std::borrow::Cow<'static, str>)>,
+  error: Option<FlowError>,
+  /// Whether the statement before the one being visited could continue
+  /// into the next line (it ends with an expression and no `;`).
+  prev_continues: bool,
+  /// Whether the statement being visited is an item of a statement list.
+  in_list: bool,
+  /// Whether the pattern being visited is a function parameter.
+  in_param: bool,
+  /// The start of the class being visited, for its type parameters.
+  class_start: Option<u32>,
+}
+
+type R = Result<(), Infallible>;
+
+impl Blanker<'_> {
+  fn start(&self, loc: &Loc) -> u32 {
+    self.lines.offset(loc.start.line, loc.start.column)
+  }
+
+  fn end(&self, loc: &Loc) -> u32 {
+    self.lines.offset(loc.end.line, loc.end.column)
+  }
+
+  fn range(&self, loc: &Loc) -> Range<u32> {
+    self.start(loc)..self.end(loc)
+  }
+
+  /// Input the SWC Flow parser rejects with `message` (at `range`).
+  fn invalid(&mut self, message: &'static str, range: Range<u32>) {
+    if self.error.is_none() {
+      self.error = Some(FlowError::Invalid {
+        message,
+        start: range.start,
+        end: range.end,
+      });
+    }
+  }
+
+  fn unsupported(&mut self, what: &'static str, loc: &Loc) {
+    if self.error.is_none() {
+      self.error = Some(FlowError::Unsupported {
+        what,
+        start: self.start(loc),
+        end: self.end(loc),
+      });
+    }
+  }
+
+  /// The comment containing `offset`, if any.
+  fn comment_at(&self, offset: u32) -> Option<(u32, u32)> {
+    let index = self.comments.partition_point(|&(start, _)| start <= offset);
+    let (start, end) = *self.comments.get(index.checked_sub(1)?)?;
+    (offset < end).then_some((start, end))
+  }
+
+  /// Replaces every byte in `range` with a space, except comments and line
+  /// breaks (so lines, and line-break-sensitive parsing, stay the same).
+  fn blank(&mut self, range: Range<u32>) {
+    let end = (range.end as usize).min(self.bytes.len());
+    let mut i = range.start as usize;
+    while i < end {
+      if let Some((_, comment_end)) = self.comment_at(i as u32) {
+        i = comment_end as usize;
+        continue;
+      }
+      match self.bytes[i] {
+        b'\n' | b'\r' => {},
+        0xE2
+          if self.bytes.get(i + 1) == Some(&0x80)
+            && matches!(self.bytes.get(i + 2), Some(0xA8 | 0xA9)) =>
+        {
+          i += 3;
+          continue;
+        },
+        _ => self.bytes[i] = b' ',
+      }
+      i += 1;
+    }
+  }
+
+  fn blank_loc(&mut self, loc: &Loc) {
+    let range = self.range(loc);
+    self.blank(range);
+  }
+
+  /// Turns the line breaks in a blanked `range` into spaces. A comment that
+  /// needs its line break (a line comment, or a block comment spanning lines)
+  /// makes the construct at `loc` unsupported.
+  fn flatten(&mut self, range: Range<u32>, loc: &Loc) {
+    let mut i = range.start;
+    while i < range.end {
+      if let Some((start, end)) = self.comment_at(i) {
+        let text = &self.source.as_bytes()[start as usize..end as usize];
+        if text.starts_with(b"//")
+          || text.iter().any(|b| matches!(b, b'\n' | b'\r'))
+          || self.source[start as usize..end as usize].contains(['\u{2028}', '\u{2029}'])
+        {
+          self.unsupported("line breaks in comments in arrow signatures", loc);
+          return;
+        }
+        i = end;
+        continue;
+      }
+      match self.bytes[i as usize] {
+        b'\n' | b'\r' => self.bytes[i as usize] = b' ',
+        0xE2
+          if self.bytes.get(i as usize + 1) == Some(&0x80)
+            && matches!(self.bytes.get(i as usize + 2), Some(0xA8 | 0xA9)) =>
+        {
+          self.bytes[i as usize..i as usize + 3].copy_from_slice(b"   ");
+          i += 3;
+          continue;
+        },
+        _ => {},
+      }
+      i += 1;
+    }
+  }
+
+  /// Writes ASCII `text` at `offset`, over bytes that are not part of a
+  /// comment or a line break (the caller has checked).
+  fn write(&mut self, offset: u32, text: &str) {
+    let at = offset as usize;
+    self.bytes[at..at + text.len()].copy_from_slice(text.as_bytes());
+  }
+
+  /// Offsets at or after `from` (and before `limit`) that are outside
+  /// comments and are not whitespace in the rewritten text.
+  fn next_significant(&self, from: u32, limit: u32) -> Option<u32> {
+    let mut i = from;
+    while i < limit {
+      if let Some((_, end)) = self.comment_at(i) {
+        i = end;
+        continue;
+      }
+      let byte = self.bytes[i as usize];
+      if byte.is_ascii_whitespace() {
+        i += 1;
+        continue;
+      }
+      if byte == 0xE2 || byte == 0xC2 || byte == 0xEF {
+        // NBSP, U+2028/9, U+FEFF and other Unicode spaces count as
+        // significant here; callers only look for ASCII punctuation.
+      }
+      return Some(i);
+    }
+    None
+  }
+
+  /// The last offset before `before` that is outside comments and not
+  /// whitespace in the rewritten text.
+  fn prev_significant(&self, before: u32) -> Option<u32> {
+    let mut i = before;
+    while i > 0 {
+      i -= 1;
+      if let Some((start, _)) = self.comment_at(i) {
+        i = start;
+        continue;
+      }
+      if !self.bytes[i as usize].is_ascii_whitespace() {
+        return Some(i);
+      }
+    }
+    None
+  }
+
+  /// Offsets in `range` a rewrite may write to: not in a comment, not a line
+  /// break.
+  fn writable(&self, range: Range<u32>) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut i = range.start;
+    while i < range.end {
+      if let Some((_, end)) = self.comment_at(i) {
+        i = end;
+        continue;
+      }
+      if !matches!(self.bytes[i as usize], b'\n' | b'\r') && self.bytes[i as usize] < 0x80 {
+        out.push(i);
+      }
+      i += 1;
+    }
+    out
+  }
+
+  /// Blanks a whole statement. If the next statement could continue the
+  /// previous one once this one is gone (it starts with `(`, `[`, a
+  /// template, an operator...), a `;` is left at the start of this one.
+  fn blank_statement(&mut self, loc: &Loc) {
+    let range = self.range(loc);
+    self.blank(range.clone());
+    let len = self.bytes.len() as u32;
+    let next = self
+      .next_significant(range.end, len)
+      .map(|i| self.bytes[i as usize]);
+    let hazard = matches!(
+      next,
+      Some(
+        b'('
+          | b'['
+          | b'`'
+          | b'+'
+          | b'-'
+          | b'/'
+          | b'<'
+          | b'.'
+          | b','
+          | b'?'
+          | b'='
+          | b'*'
+          | b'%'
+          | b'&'
+          | b'|'
+          | b'^'
+          | b'>'
+          | b':'
+      )
+    );
+    // Outside a statement list (the body of an `if` or a loop) the
+    // statement must stay a statement.
+    if self.in_list && !(hazard && self.prev_continues) {
+      return;
+    }
+    if let Some(&at) = self.writable(range.clone()).first() {
+      self.write(at, ";");
+      if self.in_list {
+        let previous_end = self
+          .prev_significant_original(range.start)
+          .map_or(at, |i| i + 1);
+        self.facts.semicolons.push((at, previous_end));
+      }
+    }
+  }
+
+  /// Blanks `as T`, `as const` or `satisfies T` after `operand` up to the
+  /// end of `whole`. The operand's location excludes any parentheses around
+  /// it, so the operator is found after them.
+  fn blank_postfix_operator(&mut self, operand: &Loc, whole: &Loc, kind: CastKind, ty: Range<u32>) {
+    let end = self.end(whole);
+    let mut start = self.start(operand);
+    let mut at = self.end(operand);
+    while let Some(next) = self.next_significant(at, end) {
+      if self.bytes[next as usize] == b')' {
+        at = next + 1;
+        // The operand's parentheses are part of it.
+        if let Some(open) = self.prev_significant(start) {
+          start = open;
+        }
+      } else {
+        self.blank(next..end);
+        // A cast already blanked inside the operand (`x as A as B`) leaves
+        // the operand ending earlier.
+        let operand_end = self.prev_significant(next).map_or(at, |i| i + 1);
+        self.facts.cast_suffixes.push(Suffix {
+          start,
+          end: operand_end,
+          extended: end,
+        });
+        self.facts.casts.push(CastFact {
+          start,
+          end: operand_end,
+          kind,
+          ty,
+          cast_end: end,
+        });
+        return;
+      }
+    }
+  }
+
+  /// Records a binding pattern spanning `start..` followed by an annotation
+  /// or `?` that starts at `suffix_start` and ends at `suffix_end`.
+  fn binding_suffix(&mut self, start: u32, suffix_start: u32, suffix_end: u32, param: bool) {
+    let end = self
+      .prev_significant(suffix_start)
+      .map_or(suffix_start, |i| i + 1);
+    let suffix = Suffix {
+      start,
+      end,
+      extended: suffix_end,
+    };
+    if param {
+      self.facts.binding_suffixes.push(suffix);
+    } else {
+      self.facts.other_binding_suffixes.push(suffix);
+    }
+  }
+
+  /// Whether the statement `stmt` could continue into the next line: it
+  /// ends with an expression and no `;` (so `(`, `[`, a template or an
+  /// operator on the next line would extend it).
+  fn can_continue(&self, stmt: &ast::statement::Statement<Loc, Loc>) -> bool {
+    use ast::statement::StatementInner as S;
+    let end = self.end(stmt.loc());
+    if let Some(last) = self.prev_significant_original(end) {
+      if self.source.as_bytes()[last as usize] == b';' {
+        return false;
+      }
+    }
+    match &**stmt {
+      S::If { inner, .. } => match &inner.alternate {
+        Some(alternate) => self.can_continue(&alternate.body),
+        None => self.can_continue(&inner.consequent),
+      },
+      S::For { inner, .. } => self.can_continue(&inner.body),
+      S::ForIn { inner, .. } => self.can_continue(&inner.body),
+      S::ForOf { inner, .. } => self.can_continue(&inner.body),
+      S::While { inner, .. } => self.can_continue(&inner.body),
+      S::With { inner, .. } => self.can_continue(&inner.body),
+      S::Labeled { inner, .. } => self.can_continue(&inner.body),
+      S::Return { inner, .. } => inner.argument.is_some(),
+      S::ExportDefaultDeclaration { inner, .. } => matches!(
+        inner.declaration,
+        ast::statement::export_default_declaration::Declaration::Expression(_)
+      ),
+      S::Block { .. }
+      | S::Break { .. }
+      | S::Continue { .. }
+      | S::ClassDeclaration { .. }
+      | S::ComponentDeclaration { .. }
+      | S::Debugger { .. }
+      | S::Empty { .. }
+      | S::EnumDeclaration { .. }
+      | S::FunctionDeclaration { .. }
+      | S::Switch { .. }
+      | S::Try { .. } => false,
+      _ => true,
+    }
+  }
+
+  /// The last offset before `before` outside comments and not whitespace in
+  /// the original text.
+  fn prev_significant_original(&self, before: u32) -> Option<u32> {
+    let mut i = before;
+    while i > 0 {
+      i -= 1;
+      if let Some((start, _)) = self.comment_at(i) {
+        i = start;
+        continue;
+      }
+      if !self.source.as_bytes()[i as usize].is_ascii_whitespace() {
+        return Some(i);
+      }
+    }
+    None
+  }
+
+  /// Blanks the `?` that marks an optional binding or property, searched
+  /// from `from` (the end of the name).
+  fn blank_question(&mut self, from: u32, limit: u32) {
+    if let Some(at) = self.next_significant(from, limit) {
+      if self.bytes[at as usize] == b'?' {
+        self.blank(at..at + 1);
+      }
+    }
+  }
+
+  /// Blanks a token that must come next after `from`, such as the comma
+  /// after a `this` parameter.
+  fn blank_next_if(&mut self, from: u32, limit: u32, byte: u8) {
+    if let Some(at) = self.next_significant(from, limit) {
+      if self.bytes[at as usize] == byte {
+        self.blank(at..at + 1);
+      }
+    }
+  }
+
+  fn finish(self) -> Result<FlowSource, FlowError> {
+    let Blanker {
+      bytes,
+      mut insertions,
+      mut facts,
+      ..
+    } = self;
+    facts.type_only_imports.sort_unstable();
+    facts.type_only_specifiers.sort_unstable_by_key(|s| s.start);
+    facts.enums.sort_unstable_by_key(|e| e.span.start);
+    facts
+      .binding_suffixes
+      .sort_unstable_by_key(|s| (s.end, s.start));
+    facts
+      .other_binding_suffixes
+      .sort_unstable_by_key(|s| (s.end, s.start));
+    facts
+      .cast_suffixes
+      .sort_unstable_by_key(|s| (s.end, s.start));
+    facts.prefixes.sort_unstable();
+    facts.prefixes.dedup_by_key(|p| p.0);
+    facts.name_spans.sort_unstable();
+    facts.components.sort_unstable_by_key(|c| c.start);
+    facts.annotations.sort_unstable_by_key(|a| (a.start, a.end));
+    facts.annotations.dedup_by_key(|a| (a.start, a.end));
+    facts.returns.sort_unstable_by_key(|r| r.0);
+    facts.type_params.sort_unstable_by_key(|t| t.0);
+    facts.type_args.sort_unstable_by_key(|t| t.start);
+    facts
+      .casts
+      .sort_unstable_by_key(|c| (c.start, c.end, c.cast_end));
+    facts.property_annotations.sort_unstable_by_key(|p| p.0);
+    facts.semicolons.sort_unstable();
+    let text = String::from_utf8(bytes).map_err(|_| FlowError::Parse {
+      message: "the rewritten Flow input is not UTF-8".into(),
+      start: 0,
+      end: 0,
+    })?;
+    if insertions.is_empty() {
+      return Ok(FlowSource {
+        text,
+        map: None,
+        facts,
+      });
+    }
+    insertions.sort_by_key(|(range, _)| range.start);
+    let mut out = String::with_capacity(text.len() + insertions.len() * 8);
+    let mut edits = Vec::with_capacity(insertions.len());
+    let mut copied = 0usize;
+    for (range, replacement) in insertions {
+      out.push_str(&text[copied..range.start as usize]);
+      if (range.start as usize) < copied {
+        return Err(FlowError::Unsupported {
+          what: "overlapping rewrites",
+          start: range.start,
+          end: range.end,
+        });
+      }
+      edits.push((
+        out.len() as u32,
+        replacement.len() as u32,
+        range.start,
+        range.end - range.start,
+      ));
+      out.push_str(&replacement);
+      copied = range.end as usize;
+    }
+    out.push_str(&text[copied..]);
+    Ok(FlowSource {
+      text: out,
+      map: Some(OffsetMap { edits }),
+      facts,
+    })
+  }
+}
+
+impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
+  fn normalize_loc(loc: &'ast Loc) -> &'ast Loc {
+    loc
+  }
+
+  fn normalize_type(type_: &'ast Loc) -> &'ast Loc {
+    type_
+  }
+
+  fn for_in_left_declaration(
+    &mut self,
+    left: &'ast (Loc, ast::statement::VariableDeclaration<Loc, Loc>),
+  ) -> R {
+    self.annotated_loop_head(&left.1);
+    ast_visitor::for_in_left_declaration_default(self, left)
+  }
+
+  fn for_of_left_declaration(
+    &mut self,
+    left: &'ast (Loc, ast::statement::VariableDeclaration<Loc, Loc>),
+  ) -> R {
+    self.annotated_loop_head(&left.1);
+    ast_visitor::for_of_left_declaration_default(self, left)
+  }
+
+  fn statement_list(&mut self, stmts: &'ast [ast::statement::Statement<Loc, Loc>]) -> R {
+    let saved = (self.prev_continues, self.in_list);
+    let mut prev_continues = false;
+    for stmt in stmts {
+      self.prev_continues = prev_continues;
+      self.in_list = true;
+      self.statement(stmt)?;
+      if !is_blanked_statement(stmt) {
+        prev_continues = self.can_continue(stmt);
+      }
+    }
+    (self.prev_continues, self.in_list) = saved;
+    Ok(())
+  }
+
+  fn statement(&mut self, stmt: &'ast ast::statement::Statement<Loc, Loc>) -> R {
+    use ast::statement::StatementInner as S;
+    let in_list = std::mem::replace(&mut self.in_list, false);
+    if is_blanked_statement(stmt) {
+      self.in_list = in_list;
+      self.blank_statement(stmt.loc());
+      self.in_list = false;
+      return Ok(());
+    }
+    match &**stmt {
+      S::Match { loc, inner } => {
+        let guard = in_list && self.prev_continues;
+        self.convert_match(loc, inner, true, guard);
+        Ok(())
+      },
+      S::RecordDeclaration { loc, .. } => {
+        self.unsupported("record declarations", loc);
+        Ok(())
+      },
+      S::ImportEqualsDeclaration { loc, .. } => {
+        self.unsupported("`import =` declarations", loc);
+        Ok(())
+      },
+      S::ExportAssignment { loc, .. } => {
+        self.unsupported("`export =` assignments", loc);
+        Ok(())
+      },
+      S::NamespaceExportDeclaration { loc, .. } => {
+        self.unsupported("`export as namespace` declarations", loc);
+        Ok(())
+      },
+      _ => ast_visitor::statement_default(self, stmt),
+    }
+  }
+
+  fn expression(&mut self, expr: &'ast ast::expression::Expression<Loc, Loc>) -> R {
+    use ast::expression::ExpressionInner as X;
+    match &**expr {
+      X::Match { loc, inner } => {
+        self.convert_match(loc, inner, false, false);
+        Ok(())
+      },
+      X::Record { loc, .. } => {
+        self.unsupported("record expressions", loc);
+        Ok(())
+      },
+      _ => ast_visitor::expression_default(self, expr),
+    }
+  }
+
+  // Annotations (`: T`, from the colon), type parameters and arguments,
+  // `%checks`, variance sigils, `implements` clauses and `renders` clauses
+  // are blanked whole.
+
+  fn type_annotation(&mut self, annot: &'ast ast::types::Annotation<Loc, Loc>) -> R {
+    self.blank_loc(&annot.loc);
+    Ok(())
+  }
+
+  fn type_params(
+    &mut self,
+    kind: &TypeParamsContext,
+    tparams: &'ast ast::types::TypeParams<Loc, Loc>,
+  ) -> R {
+    let range = self.range(&tparams.loc);
+    self.blank(range.clone());
+    let len = self.bytes.len() as u32;
+    match kind {
+      // Keyed by the parameter list that follows.
+      TypeParamsContext::Function | TypeParamsContext::ComponentDeclaration => {
+        if let Some(open) = self.next_significant(range.end, len) {
+          self.facts.type_params.push((open, range));
+        }
+      },
+      TypeParamsContext::Class => {
+        if let Some(class) = self.class_start {
+          self.facts.type_params.push((class, range));
+        }
+      },
+      _ => {},
+    }
+    Ok(())
+  }
+
+  fn type_args(&mut self, targs: &'ast ast::types::TypeArgs<Loc, Loc>) -> R {
+    // `extends B<T>`: SWC keeps them as the class's super type arguments.
+    let range = self.range(&targs.loc);
+    self.blank(range.clone());
+    self.facts.type_args.push(range);
+    Ok(())
+  }
+
+  fn call_type_args(&mut self, targs: &'ast ast::expression::CallTypeArgs<Loc, Loc>) -> R {
+    let range = self.range(&targs.loc);
+    self.blank(range.clone());
+    self.facts.type_args.push(range);
+    Ok(())
+  }
+
+  fn class_(&mut self, loc: &'ast Loc, cls: &'ast ast::class::Class<Loc, Loc>) -> R {
+    let start = self.start(loc);
+    let saved = self.class_start.replace(start);
+    let result = ast_visitor::class_default(self, loc, cls);
+    self.class_start = saved;
+    result
+  }
+
+  fn predicate(&mut self, pred: &'ast ast::types::Predicate<Loc, Loc>) -> R {
+    self.blank_loc(&pred.loc);
+    Ok(())
+  }
+
+  fn variance(&mut self, variance: &'ast ast::Variance<Loc>) -> R {
+    self.blank_loc(&variance.loc);
+    Ok(())
+  }
+
+  fn class_implements(&mut self, implements: &'ast ast::class::Implements<Loc, Loc>) -> R {
+    self.blank_loc(&implements.loc);
+    Ok(())
+  }
+
+  fn component_renders_annotation(
+    &mut self,
+    renders: &'ast ast::types::ComponentRendersAnnotation<Loc, Loc>,
+  ) -> R {
+    if let ast::types::ComponentRendersAnnotation::AvailableRenders(loc, _) = renders {
+      self.blank_loc(loc);
+    }
+    Ok(())
+  }
+
+  fn function_this_param(&mut self, this_param: &'ast ast::function::ThisParam<Loc, Loc>) -> R {
+    let end = self.end(&this_param.loc);
+    self.blank_loc(&this_param.loc);
+    let len = self.bytes.len() as u32;
+    self.blank_next_if(end, len, b',');
+    Ok(())
+  }
+
+  fn function_return_annotation(
+    &mut self,
+    return_: &'ast ast::function::ReturnAnnot<Loc, Loc>,
+  ) -> R {
+    match return_ {
+      ast::function::ReturnAnnot::Missing(_) => {},
+      ast::function::ReturnAnnot::Available(annot) => self.blank_loc(&annot.loc),
+      ast::function::ReturnAnnot::TypeGuard(guard) => self.blank_loc(&guard.loc),
+    }
+    Ok(())
+  }
+
+  fn function_(&mut self, loc: &'ast Loc, function: &'ast ast::function::Function<Loc, Loc>) -> R {
+    if function.effect_ == ast::function::Effect::Hook {
+      // `hook useX(...)` is a function declaration with another keyword.
+      let start = self.start(loc);
+      let keyword = if function.async_ {
+        // `async hook` is not Flow syntax; keep the keyword search simple.
+        self.unsupported("async hooks", loc);
+        return Ok(());
+      } else {
+        start
+      };
+      if self
+        .source
+        .as_bytes()
+        .get(keyword as usize..keyword as usize + 4)
+        == Some(b"hook")
+      {
+        self
+          .insertions
+          .push((keyword..keyword + 4, "function".into()));
+      } else {
+        self.unsupported("hook declarations in this form", loc);
+        return Ok(());
+      }
+    }
+    let params_end = self.end(&function.params.loc);
+    let mut annotation: Option<Range<u32>> = match &function.return_ {
+      ast::function::ReturnAnnot::Missing(_) => None,
+      ast::function::ReturnAnnot::Available(annot) => Some(self.range(&annot.loc)),
+      ast::function::ReturnAnnot::TypeGuard(guard) => Some(self.range(&guard.loc)),
+    };
+    if let Some(pred) = &function.predicate {
+      // `function f(x): %checks {` has no return annotation, so the colon is
+      // left between the parameters and the predicate.
+      let pred = self.range(&pred.loc);
+      if annotation.is_none() {
+        if let Some(colon) = self.next_significant(params_end, pred.start) {
+          if self.bytes[colon as usize] == b':' {
+            self.blank(colon..colon + 1);
+            annotation = Some(colon..pred.end);
+          }
+        }
+      } else if let Some(range) = &mut annotation {
+        range.end = range.end.max(pred.end);
+      }
+    }
+    if let Some(range) = annotation {
+      self.facts.returns.push((params_end, range));
+    }
+    ast_visitor::function_default(self, loc, function)
+  }
+
+  fn type_cast(&mut self, loc: &'ast Loc, expr: &'ast ast::expression::TypeCast<Loc, Loc>) -> R {
+    // `(x: T)`: the parentheses stay. The annotation's location reaches
+    // the closing parenthesis, so blank from the expression to the type's
+    // end.
+    let _ = loc;
+    self.expression(&expr.expression)?;
+    let from = self.start(&expr.annot.loc);
+    let ty = self.range(expr.annot.annotation.loc());
+    // The operand with any parentheses of its own: from the first byte
+    // after the cast's `(` to the last before the colon.
+    let open = self.start(loc);
+    if let (Some(start), Some(last)) = (
+      self.next_significant(open + 1, from),
+      self.prev_significant(from),
+    ) {
+      self.facts.casts.push(CastFact {
+        start,
+        end: last + 1,
+        kind: CastKind::As,
+        ty: ty.clone(),
+        cast_end: ty.end,
+      });
+    }
+    self.blank(from..ty.end);
+    Ok(())
+  }
+
+  fn as_expression(
+    &mut self,
+    loc: &'ast Loc,
+    expr: &'ast ast::expression::AsExpression<Loc, Loc>,
+  ) -> R {
+    self.expression(&expr.expression)?;
+    let ty = self.range(expr.annot.annotation.loc());
+    self.blank_postfix_operator(expr.expression.loc(), loc, CastKind::As, ty);
+    Ok(())
+  }
+
+  fn as_const_expression(
+    &mut self,
+    loc: &'ast Loc,
+    expr: &'ast ast::expression::AsConstExpression<Loc, Loc>,
+  ) -> R {
+    self.expression(&expr.expression)?;
+    let end = self.end(loc);
+    self.blank_postfix_operator(expr.expression.loc(), loc, CastKind::AsConst, end - 5..end);
+    Ok(())
+  }
+
+  fn ts_satisfies(
+    &mut self,
+    loc: &'ast Loc,
+    expr: &'ast ast::expression::TSSatisfies<Loc, Loc>,
+  ) -> R {
+    self.expression(&expr.expression)?;
+    let ty = self.range(expr.annot.annotation.loc());
+    self.blank_postfix_operator(expr.expression.loc(), loc, CastKind::Satisfies, ty);
+    Ok(())
+  }
+
+  fn class_element(&mut self, elem: &'ast ast::class::BodyElement<Loc, Loc>) -> R {
+    use ast::class::BodyElement as B;
+    match elem {
+      B::Property(prop) if matches!(prop.value, ast::class::property::Value::Declared) => {
+        self.blank_loc(&prop.loc);
+        Ok(())
+      },
+      B::PrivateField(prop) if matches!(prop.value, ast::class::property::Value::Declared) => {
+        self.blank_loc(&prop.loc);
+        Ok(())
+      },
+      B::DeclareMethod(method) => {
+        self.blank_loc(&method.loc);
+        Ok(())
+      },
+      B::IndexSignature(indexer) => {
+        self.blank_loc(&indexer.loc);
+        Ok(())
+      },
+      B::AbstractMethod(method) => {
+        self.unsupported("abstract methods", &method.loc);
+        Ok(())
+      },
+      B::AbstractProperty(prop) => {
+        self.unsupported("abstract properties", &prop.loc);
+        Ok(())
+      },
+      _ => ast_visitor::class_element_default(self, elem),
+    }
+  }
+
+  fn class_property(&mut self, prop: &'ast ast::class::Property<Loc, Loc>) -> R {
+    if let Some(variance) = &prop.variance {
+      let key = self.start(object_key_loc(&prop.key));
+      let start = self.start(&variance.loc);
+      self.facts.prefixes.push((key, start));
+    }
+    if prop.optional {
+      if let Some(end) = object_key_end(self, &prop.key) {
+        let len = self.bytes.len() as u32;
+        self.blank_question(end, len);
+      }
+    }
+    if prop.ts_accessibility.is_some() || prop.override_ || prop.definite {
+      self.unsupported("TypeScript class members", &prop.loc);
+      return Ok(());
+    }
+    if let ast::types::AnnotationOrHint::Available(annot) = &prop.annot {
+      let key = self.start(object_key_loc(&prop.key));
+      let range = self.range(&annot.loc);
+      self.facts.property_annotations.push((key, range));
+    }
+    ast_visitor::class_property_default(self, prop)
+  }
+
+  fn class_private_field(&mut self, prop: &'ast ast::class::PrivateField<Loc, Loc>) -> R {
+    if let Some(variance) = &prop.variance {
+      let key = self.start(&prop.key.loc);
+      let start = self.start(&variance.loc);
+      self.facts.prefixes.push((key, start));
+    }
+    if prop.optional {
+      let end = self.end(&prop.key.loc);
+      let len = self.bytes.len() as u32;
+      self.blank_question(end, len);
+    }
+    if prop.ts_accessibility.is_some() || prop.override_ || prop.definite {
+      self.unsupported("TypeScript class members", &prop.loc);
+      return Ok(());
+    }
+    if let ast::types::AnnotationOrHint::Available(annot) = &prop.annot {
+      let key = self.start(&prop.key.loc);
+      let range = self.range(&annot.loc);
+      self.facts.property_annotations.push((key, range));
+    }
+    ast_visitor::class_private_field_default(self, prop)
+  }
+
+  fn import_declaration(
+    &mut self,
+    loc: &'ast Loc,
+    decl: &'ast ast::statement::ImportDeclaration<Loc, Loc>,
+  ) -> R {
+    use ast::statement::ImportKind;
+    use ast::statement::import_declaration::Specifier;
+    let start = self.start(loc);
+    if decl.import_kind != ImportKind::ImportValue {
+      // `import type ...` / `import typeof ...`: blank the keyword after
+      // `import`.
+      let keyword = match decl.import_kind {
+        ImportKind::ImportType => "type",
+        _ => "typeof",
+      };
+      let len = self.bytes.len() as u32;
+      if let Some(at) = self.next_significant(start + "import".len() as u32, len) {
+        if self.source.as_bytes()[at as usize..].starts_with(keyword.as_bytes()) {
+          self.blank(at..at + keyword.len() as u32);
+          self.facts.type_only_imports.push(start);
+        } else {
+          self.unsupported("import kinds in this form", loc);
+        }
+      }
+    }
+    if let Some(Specifier::ImportNamedSpecifiers(specifiers)) = &decl.specifiers {
+      for specifier in specifiers {
+        if let (Some(kind), Some(kind_loc)) = (specifier.kind, &specifier.kind_loc) {
+          let keyword = self.range(kind_loc);
+          self.blank(keyword.clone());
+          let start = self.start(&specifier.remote.loc);
+          self.facts.type_only_specifiers.push(TypeOnlySpecifier {
+            start,
+            keyword: keyword.start,
+            typeof_: kind == ImportKind::ImportTypeof,
+          });
+        }
+      }
+    }
+    Ok(())
+  }
+
+  fn enum_declaration(
+    &mut self,
+    loc: &'ast Loc,
+    enum_: &'ast ast::statement::EnumDeclaration<Loc, Loc>,
+  ) -> R {
+    // `enum E of string {A = 'a', B}` -> `let  E=[         'a',  ]`: `let`
+    // over `enum`, and an array of the initializers, each at its offset. The
+    // lowering turns it back into the enum (see `FlowFacts::enums`).
+    use ast::statement::enum_declaration::{Member, MemberName};
+    let span = self.range(loc);
+    let id = self.range(&enum_.id.loc);
+    if self
+      .source
+      .as_bytes()
+      .get(span.start as usize..span.start as usize + 4)
+      != Some(b"enum")
+      || enum_.const_
+    {
+      self.unsupported("enums in this form", loc);
+      return Ok(());
+    }
+    let mut members = Vec::new();
+    // Bytes kept from the body: initializers and the commas between members.
+    let mut keep: Vec<Range<u32>> = Vec::new();
+    let mut previous_end: Option<u32> = None;
+    for member in enum_.body.members.iter() {
+      let (member_loc, name, init) = match member {
+        Member::BooleanMember(m) => (&m.loc, &m.id, Some(&m.init.0)),
+        Member::NumberMember(m) => (&m.loc, &m.id, Some(&m.init.0)),
+        Member::StringMember(m) => (&m.loc, &m.id, Some(&m.init.0)),
+        Member::BigIntMember(m) => (&m.loc, &m.id, Some(&m.init.0)),
+        Member::DefaultedMember(m) => (&m.loc, &m.id, None),
+      };
+      let MemberName::Identifier(ident) = name else {
+        self.unsupported("enum members named by strings", member_loc);
+        return Ok(());
+      };
+      let member_span = self.range(member_loc);
+      let id = self.range(&ident.loc);
+      if self.source[id.start as usize..id.end as usize].contains('\\') {
+        self.unsupported("enum members with escaped names", member_loc);
+        return Ok(());
+      }
+      if let Some(end) = previous_end {
+        if let Some(comma) = self.next_significant(end, member_span.start) {
+          if self.source.as_bytes()[comma as usize] == b',' {
+            keep.push(comma..comma + 1);
+          }
+        }
+      }
+      previous_end = Some(member_span.end);
+      let init = init.map(|loc| self.range(loc));
+      if let Some(init) = &init {
+        keep.push(init.clone());
+      }
+      members.push(EnumMemberFact {
+        span: member_span,
+        id,
+        init,
+      });
+    }
+    self.blank(span.start..id.start);
+    self.write(span.start, "let");
+    self.blank(id.end..span.end);
+    for range in &keep {
+      let (start, end) = (range.start as usize, range.end as usize);
+      self.bytes[start..end].copy_from_slice(&self.source.as_bytes()[start..end]);
+    }
+    let first_keep = keep.first().map_or(span.end - 1, |range| range.start);
+    let before = self.writable(id.end..first_keep);
+    let open = match before.as_slice() {
+      [eq, open, ..] => {
+        self.write(*eq, "=");
+        self.write(*open, "[");
+        *open
+      },
+      [eq] if members.is_empty() => {
+        // `enum E{}`: `=0`.
+        self.write(*eq, "=");
+        self.write(span.end - 1, "0");
+        self.facts.enums.push(EnumFact { span, id, members });
+        return Ok(());
+      },
+      _ => {
+        self.unsupported("enums in this form", loc);
+        return Ok(());
+      },
+    };
+    let last_keep = keep.last().map_or(open + 1, |range| range.end);
+    let after = self.writable(last_keep.max(open + 1)..span.end);
+    match after.as_slice() {
+      [close, .., semi] => {
+        self.write(*close, "]");
+        self.write(*semi, ";");
+      },
+      [close] => {
+        self.write(*close, "]");
+        let len = self.bytes.len() as u32;
+        let next = self
+          .next_significant(span.end, len)
+          .map(|i| self.bytes[i as usize]);
+        if matches!(
+          next,
+          Some(b'(' | b'[' | b'`' | b'+' | b'-' | b'/' | b'<' | b'.')
+        ) {
+          self.unsupported("enums in this form", loc);
+          return Ok(());
+        }
+      },
+      [] => {
+        self.unsupported("enums in this form", loc);
+        return Ok(());
+      },
+    }
+    self.facts.enums.push(EnumFact { span, id, members });
+    Ok(())
+  }
+
+  fn component_declaration(
+    &mut self,
+    loc: &'ast Loc,
+    component: &'ast ast::statement::ComponentDeclaration<Loc, Loc>,
+  ) -> R {
+    // `component C(...)` -> `function  C(...)`: same length, and each prop
+    // becomes a parameter.
+    let start = self.start(loc);
+    if component.async_
+      || self
+        .source
+        .as_bytes()
+        .get(start as usize..start as usize + 9)
+        != Some(b"component")
+    {
+      self.unsupported("component declarations in this form", loc);
+      return Ok(());
+    }
+    if component.body.is_none() {
+      self.blank_statement(loc);
+      return Ok(());
+    }
+    self.write(start, "function ");
+    use ast::statement::component_params::ParamName;
+    let mut props = Vec::new();
+    for param in component.params.params.iter() {
+      let (key, key_is_string) = match &param.name {
+        ParamName::Identifier(ident) => (self.range(&ident.loc), false),
+        ParamName::StringLiteral((loc, _)) => (self.range(loc), true),
+      };
+      if self.source[key.start as usize..key.end as usize].contains('\\') {
+        self.unsupported("component props with escapes in their names", loc);
+        return Ok(());
+      }
+      props.push(PropFact {
+        key,
+        key_is_string,
+        renamed: !param.shorthand,
+      });
+    }
+    let params_end = self.end(&component.params.loc);
+    self.facts.components.push(ComponentFact {
+      start,
+      params_end,
+      props,
+    });
+    ast_visitor::component_declaration_default(self, loc, component)
+  }
+
+  fn component_param(
+    &mut self,
+    param: &'ast ast::statement::component_params::Param<Loc, Loc>,
+  ) -> R {
+    use ast::statement::component_params::ParamName;
+    if !param.shorthand {
+      // `name as local` / `'name' as local`: keep only the local pattern.
+      let name_start = match &param.name {
+        ParamName::Identifier(ident) => self.start(&ident.loc),
+        ParamName::StringLiteral((loc, _)) => self.start(loc),
+      };
+      let local_start = self.start(param.local.loc());
+      self.blank(name_start..local_start);
+    }
+    ast_visitor::component_param_default(self, param)
+  }
+
+  fn function_param_pattern(&mut self, pattern: &'ast ast::pattern::Pattern<Loc, Loc>) -> R {
+    let saved = std::mem::replace(&mut self.in_param, true);
+    let result = ast_visitor::function_param_pattern_default(self, pattern);
+    self.in_param = saved;
+    result
+  }
+
+  fn component_param_pattern(&mut self, pattern: &'ast ast::pattern::Pattern<Loc, Loc>) -> R {
+    let saved = std::mem::replace(&mut self.in_param, true);
+    let result = ast_visitor::component_param_pattern_default(self, pattern);
+    self.in_param = saved;
+    result
+  }
+
+  fn component_type_param(
+    &mut self,
+    _param: &'ast ast::types::component_params::Param<Loc, Loc>,
+  ) -> R {
+    Ok(())
+  }
+
+  fn jsx_opening_element(&mut self, elem: &'ast ast::jsx::Opening<Loc, Loc>) -> R {
+    ast_visitor::jsx_opening_element_default(self, elem)
+  }
+
+  fn arrow_function(
+    &mut self,
+    loc: &'ast Loc,
+    function: &'ast ast::function::Function<Loc, Loc>,
+  ) -> R {
+    let suffixes_before = self.facts.binding_suffixes.len();
+    ast_visitor::arrow_function_default(self, loc, function)?;
+    self.arrow_param_spans(function, suffixes_before);
+    // JavaScript allows no line break between an arrow's parameters and
+    // `=>`, nor after `async` or `return` before an arrow. Flow allows them
+    // inside a return type or type parameters, so once those are blanked
+    // their line breaks become spaces.
+    if let Some(tparams) = &function.tparams {
+      let range = self.range(&tparams.loc);
+      // SWC starts the arrow at its type parameters (unless `async` comes
+      // first).
+      if self.start(loc) == range.start {
+        if let Some(open) = self.next_significant(range.end, self.bytes.len() as u32) {
+          self.facts.prefixes.push((open, range.start));
+        }
+      }
+      self.flatten(range, loc);
+    }
+    let params_end = self.end(&function.params.loc);
+    let len = self.bytes.len() as u32;
+    if let Some(arrow) = self.next_significant(params_end, len) {
+      self.flatten(params_end..arrow, loc);
+    }
+    Ok(())
+  }
+
+  fn pattern(
+    &mut self,
+    kind: Option<ast::VariableKind>,
+    pattern: &'ast ast::pattern::Pattern<Loc, Loc>,
+  ) -> R {
+    let in_param = std::mem::replace(&mut self.in_param, false);
+    let (annot, optional) = match pattern {
+      ast::pattern::Pattern::Object { inner, .. } => (Some(&inner.annot), inner.optional),
+      ast::pattern::Pattern::Array { inner, .. } => (Some(&inner.annot), inner.optional),
+      ast::pattern::Pattern::Identifier { inner, .. } => (Some(&inner.annot), inner.optional),
+      ast::pattern::Pattern::Expression { .. } => (None, false),
+    };
+    if let Some(annot) = annot {
+      let start = self.start(pattern.loc());
+      match annot {
+        ast::types::AnnotationOrHint::Available(annot) => {
+          let range = self.range(&annot.loc);
+          // `x?: T`: the binding ends before the `?`.
+          let mut suffix_start = range.start;
+          if optional {
+            if let Some(at) = self.prev_significant(range.start) {
+              if self.source.as_bytes()[at as usize] == b'?' {
+                suffix_start = at;
+              }
+            }
+          }
+          self.binding_suffix(start, suffix_start, range.end, in_param);
+          let end = self
+            .prev_significant(suffix_start)
+            .map_or(suffix_start, |i| i + 1);
+          self.facts.annotations.push(AnnotationFact {
+            start,
+            end,
+            annotation: Some(range),
+            optional,
+          });
+        },
+        ast::types::AnnotationOrHint::Missing(_) if optional => {
+          let end = self.end(pattern.loc());
+          if let Some(at) = self.prev_significant(end) {
+            if self.source.as_bytes()[at as usize] == b'?' {
+              self.binding_suffix(start, at, at + 1, in_param);
+              let end = self.prev_significant(at).map_or(at, |i| i + 1);
+              self.facts.annotations.push(AnnotationFact {
+                start,
+                end,
+                annotation: None,
+                optional: true,
+              });
+            }
+          }
+        },
+        ast::types::AnnotationOrHint::Missing(_) => {},
+      }
+    }
+    match pattern {
+      ast::pattern::Pattern::Object { inner, .. } if inner.optional => {
+        self.optional_pattern(pattern);
+      },
+      ast::pattern::Pattern::Array { inner, .. } if inner.optional => {
+        self.optional_pattern(pattern);
+      },
+      ast::pattern::Pattern::Identifier { inner, .. } if inner.optional => {
+        let from = self.end(&inner.name.loc);
+        let len = self.bytes.len() as u32;
+        self.blank_question(from, len);
+      },
+      _ => {},
+    }
+    ast_visitor::pattern_default(self, kind, pattern)
+  }
+}
+
+/// A match case body: an expression (match expressions) or a statement
+/// (match statements).
+trait MatchBody {
+  fn body_loc(&self) -> &Loc;
+  fn visit(&self, blanker: &mut Blanker<'_>);
+  fn is_block(&self) -> bool;
+}
+
+impl MatchBody for ast::expression::Expression<Loc, Loc> {
+  fn body_loc(&self) -> &Loc {
+    (**self).loc()
+  }
+  fn visit(&self, blanker: &mut Blanker<'_>) {
+    let Ok(()) = blanker.expression(self);
+  }
+  fn is_block(&self) -> bool {
+    false
+  }
+}
+
+impl MatchBody for ast::statement::Statement<Loc, Loc> {
+  fn body_loc(&self) -> &Loc {
+    (**self).loc()
+  }
+  fn visit(&self, blanker: &mut Blanker<'_>) {
+    let in_list = std::mem::replace(&mut blanker.in_list, false);
+    let Ok(()) = blanker.statement(self);
+    blanker.in_list = in_list;
+  }
+  fn is_block(&self) -> bool {
+    matches!(&**self, ast::statement::StatementInner::Block { .. })
+  }
+}
+
+impl Blanker<'_> {
+  /// `for (const x: T of y)`: Flow's parser accepts an annotation on a loop
+  /// head's binding, the SWC Flow parser (like Babel) rejects it, with the
+  /// `for...of` message for `for...in` too.
+  fn annotated_loop_head(&mut self, decl: &ast::statement::VariableDeclaration<Loc, Loc>) {
+    for declarator in decl.declarations.iter() {
+      let annot = match &declarator.id {
+        ast::pattern::Pattern::Object { inner, .. } => &inner.annot,
+        ast::pattern::Pattern::Array { inner, .. } => &inner.annot,
+        ast::pattern::Pattern::Identifier { inner, .. } => &inner.annot,
+        ast::pattern::Pattern::Expression { .. } => continue,
+      };
+      if let ast::types::AnnotationOrHint::Available(annot) = annot {
+        let start = self.start(declarator.id.loc());
+        let end = self.end(&annot.loc);
+        self.invalid(
+          "The left-hand side of a 'for...of' statement cannot use a type annotation",
+          start..end,
+        );
+      }
+    }
+  }
+
+  /// Rewrites a Flow `match` as an array of the argument and one arrow per
+  /// case, with the case's bindings as the arrow's parameters, so every
+  /// reference and binding keeps its scope:
+  ///
+  /// ```text
+  /// match (x) { 1 => a, {k: const v} if (v) => b }
+  /// [(x),  ({}=1) =>( a), ({k: v})=>((v), b)]
+  /// ```
+  ///
+  /// A constant pattern becomes the default of an empty object pattern
+  /// (`{}=1`), so it binds nothing and stays an expression. A statement
+  /// case's block becomes the arrow's body (with its guard as an `if`
+  /// around it), and a match statement becomes an expression statement.
+  /// `after_open_statement`: a match statement follows a statement that
+  /// could continue into it, so a `;` goes first. The text grows, so the
+  /// source carries an offset map. What has no
+  /// such form (bindings inside `|` alternatives, `as` or instance
+  /// patterns nested in another pattern, non-block statement bodies) is
+  /// unsupported.
+  fn convert_match<B: MatchBody>(
+    &mut self,
+    loc: &Loc,
+    m: &ast::match_::Match<Loc, Loc, B>,
+    statement: bool,
+    after_open_statement: bool,
+  ) {
+    let range = self.range(loc);
+    let keyword = self.range(&m.match_keyword_loc);
+    if self
+      .source
+      .as_bytes()
+      .get(keyword.start as usize..keyword.end as usize)
+      != Some(b"match")
+      || self.source.as_bytes().get(range.end as usize - 1) != Some(&b'}')
+    {
+      self.unsupported("match in this form", loc);
+      return;
+    }
+    // `[` would continue a previous statement that ends with an expression.
+    if after_open_statement {
+      self
+        .insertions
+        .push((keyword.start..keyword.start, ";".into()));
+    }
+    self.blank(keyword.clone());
+    self.write(keyword.start, "[");
+    let Ok(()) = self.expression(&m.arg);
+    // `(x) {` -> `(x),`
+    let len = self.bytes.len() as u32;
+    let mut at = self.end(m.arg.loc());
+    let open = loop {
+      match self.next_significant(at, len) {
+        Some(next) if self.bytes[next as usize] == b')' => at = next + 1,
+        Some(next) if self.bytes[next as usize] == b'{' => break next,
+        _ => {
+          self.unsupported("match in this form", loc);
+          return;
+        },
+      }
+    };
+    self.write(open, ",");
+    for case in m.cases.iter() {
+      if self.error.is_some() {
+        return;
+      }
+      if statement && !case.body.is_block() {
+        self.unsupported("match statement cases without a block", &case.loc);
+        return;
+      }
+      let pattern = self.range(case.pattern.loc());
+      // A leading `|` before the first alternative.
+      let mut pattern_start = pattern.start;
+      if let Some(bar) = self.prev_significant(pattern.start) {
+        if self.source.as_bytes()[bar as usize] == b'|' && bar > open {
+          self.blank(bar..bar + 1);
+          pattern_start = bar;
+        }
+      }
+      self
+        .insertions
+        .push((pattern_start..pattern_start, "(".into()));
+      if self.match_pattern(&case.pattern, true).is_err() {
+        self.unsupported("match patterns in this form", case.pattern.loc());
+        return;
+      }
+      let body = self.range(case.body.body_loc());
+      let after_pattern = match &case.guard {
+        Some(guard) => self.end(guard.loc()),
+        None => pattern.end,
+      };
+      // The guard's location excludes its parentheses.
+      let mut after_pattern = after_pattern;
+      while let Some(next) = self.next_significant(after_pattern, body.start) {
+        if self.source.as_bytes()[next as usize] != b')' {
+          break;
+        }
+        after_pattern = next + 1;
+      }
+      let Some(arrow) = self.find_token(after_pattern, body.start, "=>") else {
+        self.unsupported("match in this form", &case.loc);
+        return;
+      };
+      match &case.guard {
+        Some(guard) => {
+          let Some(if_kw) = self.find_token(pattern.end, self.start(guard.loc()), "if") else {
+            self.unsupported("match in this form", &case.loc);
+            return;
+          };
+          self.blank(if_kw..if_kw + 2);
+          let Ok(()) = self.expression(guard);
+          if statement {
+            // `P if (g) => {...}` -> `(P)=>{ if (g)    {...}}`
+            self
+              .insertions
+              .push((pattern.end..pattern.end, ")=>{".into()));
+            self.write(if_kw, "if");
+            self.blank(arrow..arrow + 2);
+          } else {
+            // `P if (g) => e` -> `(P)=>(   (g), e)`
+            self
+              .insertions
+              .push((pattern.end..pattern.end, ")=>(".into()));
+            self.write(arrow, ", ");
+          }
+        },
+        None => {
+          self.insertions.push((pattern.end..pattern.end, ")".into()));
+          if !statement {
+            self.insertions.push((arrow + 2..arrow + 2, "(".into()));
+          }
+        },
+      }
+      case.body.visit(self);
+      // The body's location excludes parentheses around it: the case ends
+      // after as many `)` as there are `(` between `=>` and the body.
+      let mut body = body;
+      let mut open_parens = 0;
+      let mut at = arrow + 2;
+      while let Some(next) = self.next_significant(at, body.start) {
+        if self.source.as_bytes()[next as usize] == b'(' {
+          open_parens += 1;
+        }
+        at = next + 1;
+      }
+      let len = self.bytes.len() as u32;
+      for _ in 0..open_parens {
+        match self.next_significant(body.end, len) {
+          Some(close) if self.source.as_bytes()[close as usize] == b')' => body.end = close + 1,
+          _ => break,
+        }
+      }
+      let close = match (&case.guard, statement) {
+        (Some(_), true) => "}",
+        (_, false) => ")",
+        (None, true) => "",
+      };
+      let len = self.bytes.len() as u32;
+      let comma = self
+        .next_significant(body.end, len)
+        .is_some_and(|i| self.bytes[i as usize] == b',');
+      let text = format!("{close}{}", if comma { "" } else { "," });
+      if !text.is_empty() {
+        self.insertions.push((body.end..body.end, text.into()));
+      }
+    }
+    self.write(range.end - 1, "]");
+    if statement {
+      self.insertions.push((range.end..range.end, ";".into()));
+    }
+  }
+
+  /// The offset of `token` as the next significant text after `from`
+  /// (before `limit`), if it is.
+  fn find_token(&self, from: u32, limit: u32, token: &str) -> Option<u32> {
+    let at = self.next_significant(from, limit)?;
+    self.source.as_bytes()[at as usize..]
+      .starts_with(token.as_bytes())
+      .then_some(at)
+  }
+
+  /// Rewrites a match pattern as a destructuring pattern (see
+  /// `convert_match`). `top`: the pattern is a whole case pattern (the
+  /// arrow's parameter list), where `as` and instance patterns may add a
+  /// parameter.
+  fn match_pattern(
+    &mut self,
+    pattern: &ast::match_pattern::MatchPattern<Loc, Loc>,
+    top: bool,
+  ) -> Result<(), ()> {
+    use ast::match_pattern::MatchPattern as P;
+    let range = self.range(pattern.loc());
+    match pattern {
+      P::WildcardPattern { .. } => {
+        if top {
+          self.blank(range);
+        } else {
+          self.insertions.push((range, "{}".into()));
+        }
+      },
+      P::NumberPattern { .. }
+      | P::BigIntPattern { .. }
+      | P::StringPattern { .. }
+      | P::BooleanPattern { .. }
+      | P::NullPattern { .. }
+      | P::UnaryPattern { .. }
+      | P::IdentifierPattern { .. }
+      | P::MemberPattern { .. } => {
+        self
+          .insertions
+          .push((range.start..range.start, "{}=".into()));
+      },
+      P::BindingPattern { inner, .. } => {
+        let id = self.start(&inner.id.loc);
+        self.blank(range.start..id);
+      },
+      P::ObjectPattern { inner, .. } => self.match_object(inner)?,
+      P::ArrayPattern { inner, .. } => {
+        for element in inner.elements.iter() {
+          self.match_pattern(&element.pattern, false)?;
+        }
+        if let Some(rest) = &inner.rest {
+          self.match_rest(rest);
+        }
+      },
+      P::OrPattern { inner, .. } => {
+        if !inner.patterns.iter().all(is_constant_pattern) {
+          return Err(());
+        }
+        // A leading `|` is part of the pattern.
+        if self.source.as_bytes()[range.start as usize] == b'|' {
+          self.blank(range.start..range.start + 1);
+        }
+        self
+          .insertions
+          .push((range.start..range.start, "{}=(".into()));
+        for pair in inner.patterns.windows(2) {
+          let from = self.end(pair[0].loc());
+          let to = self.start(pair[1].loc());
+          let bar = self.find_token(from, to, "|").ok_or(())?;
+          self.write(bar, ",");
+        }
+        self.insertions.push((range.end..range.end, ")".into()));
+      },
+      P::AsPattern { inner, .. } if top => {
+        self.match_pattern(&inner.pattern, true)?;
+        let from = self.end(inner.pattern.loc());
+        let as_kw = self.find_token(from, range.end, "as").ok_or(())?;
+        self.write(as_kw, ", ");
+        if let ast::match_pattern::as_pattern::Target::Binding { pattern, .. } = &inner.target {
+          let id = self.start(&pattern.id.loc);
+          let kind = self.next_significant(as_kw + 2, id).ok_or(())?;
+          self.blank(kind..id);
+        }
+      },
+      P::InstancePattern { inner, .. } if top => {
+        use ast::match_pattern::InstancePatternConstructor as C;
+        let constructor = match &inner.constructor {
+          C::IdentifierConstructor(ident) => self.range(&ident.loc),
+          C::MemberConstructor(member) => self.range(&member.loc),
+        };
+        self
+          .insertions
+          .push((constructor.start..constructor.start, "{}=".into()));
+        self
+          .insertions
+          .push((constructor.end..constructor.end, ",".into()));
+        self.match_object(&inner.properties.1)?;
+      },
+      P::AsPattern { .. } | P::InstancePattern { .. } => return Err(()),
+    }
+    Ok(())
+  }
+
+  fn match_object(
+    &mut self,
+    object: &ast::match_pattern::ObjectPattern<Loc, Loc>,
+  ) -> Result<(), ()> {
+    use ast::match_pattern::object_pattern::Property;
+    for property in object.properties.iter() {
+      match property {
+        Property::Valid { property, .. } => self.match_pattern(&property.pattern, false)?,
+        Property::InvalidShorthand { .. } => return Err(()),
+      }
+    }
+    if let Some(rest) = &object.rest {
+      self.match_rest(rest);
+    }
+    Ok(())
+  }
+
+  /// `...const rest` -> `...rest`; a bare `...` is blanked.
+  fn match_rest(&mut self, rest: &ast::match_pattern::RestPattern<Loc, Loc>) {
+    let range = self.range(&rest.loc);
+    match &rest.argument {
+      Some((_, binding)) => {
+        let id = self.start(&binding.id.loc);
+        self.blank(range.start + 3..id);
+      },
+      None => self.blank(range),
+    }
+  }
+
+  /// SWC reads arrow parameters as expressions and converts them, which
+  /// spans them differently from function parameters: an object or array
+  /// pattern does not cover its annotation, a name with an annotation and a
+  /// `?` or a default covers the annotation, and a rest element with an
+  /// annotation starts at `...`. This replaces the binding suffixes the
+  /// arrow's parameters recorded (from `suffixes_before` on).
+  fn arrow_param_spans(
+    &mut self,
+    function: &ast::function::Function<Loc, Loc>,
+    suffixes_before: usize,
+  ) {
+    let mut direct = Vec::new();
+    for param in function.params.params.iter() {
+      if let ast::function::Param::RegularParam {
+        argument, default, ..
+      } = param
+      {
+        direct.push((argument, default.is_some(), false));
+      }
+    }
+    if let Some(rest) = &function.params.rest {
+      direct.push((&rest.argument, false, true));
+    }
+    for (pattern, has_default, is_rest) in direct {
+      let start = self.start(pattern.loc());
+      let Some(index) = self.facts.binding_suffixes[suffixes_before..]
+        .iter()
+        .position(|s| s.start == start)
+        .map(|i| i + suffixes_before)
+      else {
+        continue;
+      };
+      let suffix = self.facts.binding_suffixes[index];
+      match pattern {
+        _ if is_rest => {
+          // The rest element starts at `...`.
+          if let Some(dots) = self.prev_significant(start) {
+            if self.source.as_bytes()[dots as usize] == b'.' {
+              self.facts.prefixes.push((start, dots - 2));
+            }
+          }
+        },
+        ast::pattern::Pattern::Identifier { inner, .. } => {
+          self.facts.binding_suffixes.remove(index);
+          let annotated = matches!(inner.annot, ast::types::AnnotationOrHint::Available(_));
+          if annotated && (inner.optional || has_default) {
+            let name = self.range(&inner.name.loc);
+            self
+              .facts
+              .name_spans
+              .push((name.start, name.end, suffix.extended));
+          }
+        },
+        _ => {
+          self.facts.binding_suffixes.remove(index);
+        },
+      }
+    }
+  }
+
+  /// `{a}?: T` / `[a]?: T` in a declaration signature: blank the `?` after
+  /// the closing bracket.
+  fn optional_pattern(&mut self, pattern: &ast::pattern::Pattern<Loc, Loc>) {
+    let range = self.range(pattern.loc());
+    // The pattern's location ends after its annotation; find the `?` after
+    // the matching bracket by scanning the significant bytes.
+    let mut depth = 0i32;
+    let mut i = range.start;
+    while i < range.end {
+      if let Some((_, end)) = self.comment_at(i) {
+        i = end;
+        continue;
+      }
+      match self.source.as_bytes()[i as usize] {
+        b'{' | b'[' | b'(' => depth += 1,
+        b'}' | b']' | b')' => {
+          depth -= 1;
+          if depth == 0 {
+            self.blank_question(i + 1, range.end);
+            return;
+          }
+        },
+        b'\'' | b'"' | b'`' => {
+          // Strings in default values: skip to the closing quote.
+          let quote = self.source.as_bytes()[i as usize];
+          i += 1;
+          while i < range.end && self.source.as_bytes()[i as usize] != quote {
+            if self.source.as_bytes()[i as usize] == b'\\' {
+              i += 1;
+            }
+            i += 1;
+          }
+        },
+        _ => {},
+      }
+      i += 1;
+    }
+  }
+}
+
+/// The end of a class property key, for the `?` that may follow it.
+fn object_key_end(
+  blanker: &Blanker<'_>,
+  key: &ast::expression::object::Key<Loc, Loc>,
+) -> Option<u32> {
+  Some(blanker.end(object_key_loc(key)))
+}
+
+fn object_key_loc(key: &ast::expression::object::Key<Loc, Loc>) -> &Loc {
+  use ast::expression::object::Key;
+  match key {
+    Key::Identifier(ident) => &ident.loc,
+    Key::StringLiteral((loc, _)) => loc,
+    Key::NumberLiteral((loc, _)) => loc,
+    Key::BigIntLiteral((loc, _)) => loc,
+    Key::PrivateName(name) => &name.loc,
+    Key::Computed(computed) => &computed.loc,
+  }
+}
+
+/// Whether a match pattern is a constant (a literal or a reference), with no
+/// bindings.
+fn is_constant_pattern(pattern: &ast::match_pattern::MatchPattern<Loc, Loc>) -> bool {
+  use ast::match_pattern::MatchPattern as P;
+  matches!(
+    pattern,
+    P::NumberPattern { .. }
+      | P::BigIntPattern { .. }
+      | P::StringPattern { .. }
+      | P::BooleanPattern { .. }
+      | P::NullPattern { .. }
+      | P::UnaryPattern { .. }
+      | P::IdentifierPattern { .. }
+      | P::MemberPattern { .. }
+  )
+}
+
+/// Whether a statement is Flow-only and blanked whole.
+fn is_blanked_statement(stmt: &ast::statement::Statement<Loc, Loc>) -> bool {
+  use ast::statement::StatementInner as S;
+  match &**stmt {
+    S::TypeAlias { .. }
+    | S::OpaqueType { .. }
+    | S::InterfaceDeclaration { .. }
+    | S::DeclareClass { .. }
+    | S::DeclareComponent { .. }
+    | S::DeclareEnum { .. }
+    | S::DeclareExportDeclaration { .. }
+    | S::DeclareFunction { .. }
+    | S::DeclareInterface { .. }
+    | S::DeclareModule { .. }
+    | S::DeclareModuleExports { .. }
+    | S::DeclareNamespace { .. }
+    | S::DeclareTypeAlias { .. }
+    | S::DeclareOpaqueType { .. }
+    | S::DeclareVariable { .. } => true,
+    S::ExportNamedDeclaration { inner, .. } => {
+      inner.export_kind == ast::statement::ExportKind::ExportType
+        || inner.declaration.as_ref().is_some_and(is_type_declaration)
+    },
+    S::ComponentDeclaration { inner, .. } => inner.body.is_none(),
+    _ => false,
+  }
+}
+
+/// Whether an exported declaration is type-only (`export type T = ...`,
+/// `export interface I {}`, `export opaque type O = ...`).
+fn is_type_declaration(stmt: &ast::statement::Statement<Loc, Loc>) -> bool {
+  use ast::statement::StatementInner as S;
+  matches!(
+    &**stmt,
+    S::TypeAlias { .. } | S::OpaqueType { .. } | S::InterfaceDeclaration { .. }
+  )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn js(source: &str) -> String {
+    let out = to_javascript(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
+    if out.map.is_none() {
+      assert_eq!(out.text.len(), source.len(), "{source}");
+    }
+    out.text
+  }
+
+  #[test]
+  fn blanks_annotations_and_type_declarations() {
+    for (flow, expected) in [
+      ("const x: number = 1;", "const x         = 1;"),
+      (
+        "function f(x: T, y?: U): V {}",
+        "function f(x   , y    )    {}",
+      ),
+      ("type A = B;\nlet z;", "           \nlet z;"),
+      ("f<T>(x); new C<T>();", "f   (x); new C   ();"),
+      (
+        "const g = <T>(x: T): T => x;",
+        "const g =    (x   )    => x;",
+      ),
+      ("const c = (x: any);", "const c = (x     );"),
+      ("const d = x as T;", "const d = x     ;"),
+      ("const e = (x) as T;", "const e = (x)     ;"),
+      (
+        "const h = (x): {\n a: T\n} => x;",
+        "const h = (x)            => x;",
+      ),
+      (
+        "() => {\nreturn <T,\n>(x) => x;}",
+        "() => {\nreturn      (x) => x;}",
+      ),
+      ("const e = ((x): T);", "const e = ((x)   );"),
+      ("const e = (x satisfies T);", "const e = (x            );"),
+      (
+        "class A<+T> extends B<T> implements I { +p: T; q?: number = 1; }",
+        "class A     extends B                 {  p   ; q          = 1; }",
+      ),
+      ("function f(this: T, x) {}", "function f(         x) {}"),
+      (
+        "function f(x): %checks { return !!x; }",
+        "function f(x)          { return !!x; }",
+      ),
+      ("export type {A} from 'a';", "                         "),
+      (
+        "import {type A, typeof B, C} from 'x';",
+        "import {     A,        B, C} from 'x';",
+      ),
+      ("import type D from 'y';", "import      D from 'y';"),
+      ("<C<T> a={1} />;", "<C    a={1} />;"),
+    ] {
+      assert_eq!(js(flow), expected, "{flow}");
+    }
+  }
+
+  #[test]
+  fn keeps_comments_and_line_breaks_inside_blanked_syntax() {
+    assert_eq!(
+      js("const x: /* c */ number\n = 1;"),
+      "const x  /* c */       \n = 1;"
+    );
+    assert_eq!(js("const x: { a: 'é' } = 1;"), "const x              = 1;");
+    assert_eq!(js("type A = {\u{2028}};"), "          \u{2028}  ");
+  }
+
+  #[test]
+  fn guards_the_next_statement_after_a_blanked_one() {
+    assert_eq!(js("a\ntype A = B\n(c)"), "a\n;         \n(c)");
+    assert_eq!(js("a;\ntype A = B\n(c)"), "a;\n          \n(c)");
+  }
+
+  #[test]
+  fn rewrites_enums_components_and_hooks() {
+    assert_eq!(js("enum E {A, B}"), "let  E=[ ,] ;");
+    assert_eq!(
+      js("enum E of string {A = 'a', B = 'b',\n}\n(x)"),
+      "let  E=[              'a',     'b']\n;\n(x)"
+    );
+    assert_eq!(js("enum E {}"), "let  E=[]");
+    assert_eq!(
+      js("component Foo(a: string, 'data-b' as b = 1, ...rest: R) renders Bar { return a; }"),
+      "function  Foo(a        ,             b = 1, ...rest   )             { return a; }"
+    );
+    let hook = to_javascript("hook useX(a: number) { return a; }").unwrap();
+    assert_eq!(hook.text, "function useX(a        ) { return a; }");
+    let map = hook.map.unwrap();
+    assert_eq!(map.original(0), 0);
+    assert_eq!(map.original(9), 5);
+    assert_eq!(map.original(hook.text.len() as u32), 34);
+  }
+
+  #[test]
+  fn rewrites_match_as_arrows_with_the_case_bindings() {
+    let out = |source: &str| to_javascript(source).unwrap().text;
+    assert_eq!(
+      out("const v = match (x) { 1 => 'a', _ => 'b' };"),
+      "const v = [     (x) , ({}=1) =>( 'a'), ( ) =>( 'b'), ];"
+    );
+    assert_eq!(
+      out("const v = match (x) { {k: const v} if (v > 1) => v, [const a, ...const r] => a };"),
+      "const v = [     (x) , ({k:       v})=>(    (v > 1) ,  v), ([      a, ...      r]) =>( a), ];"
+    );
+    assert_eq!(
+      out("const v = match (x) { | A.B | 'c' => 1 };"),
+      "const v = [     (x) , ({}=(  A.B , 'c')) =>( 1), ];"
+    );
+    assert_eq!(
+      out("match (x) {\n  1 => { f(); }\n  const y if (y) => { g(y); }\n}"),
+      "[     (x) ,\n  ({}=1) => { f(); },\n  (      y)=>{ if (y)    { g(y); }},\n];"
+    );
+    // A match statement after a statement that could continue.
+    assert_eq!(
+      out("a\nmatch (x) { _ => {} }"),
+      "a\n;[     (x) , ( ) => {}, ];"
+    );
+    let map = to_javascript("const v = match (x) { 1 => 'a' };")
+      .unwrap()
+      .map
+      .unwrap();
+    // `x` keeps its offset; `'a'` comes after the inserted `{}=` and `(`.
+    assert_eq!(map.original(17), 17);
+    assert_eq!(map.original(33), 27);
+  }
+}

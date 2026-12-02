@@ -1,0 +1,234 @@
+[
+  {
+    "source": "import * as stylex from '@stylexjs/stylex';\nconst s: Styles = stylex.create({root: {color: 'red'}});\nexport function f(this: T, x?: number, ...r: Array<R>): string %checks { return stylex.props(s.root).className ?? ''; }\n",
+    "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\n\n\n_inject2({\n    ltr: \".x1e2nbdu{color:red}\",\n    priority: 3000\n});\n\nexport function f(this: T, x?: number, ...r: Array<R>): string %checks { return ({\n    className: \"x1e2nbdu\"\n}).className ?? ''; }\n",
+    "map": {
+      "version": 3,
+      "file": "/app/a.js",
+      "sources": [
+        "/app/a.js"
+      ],
+      "sourcesContent": [
+        "import * as stylex from '@stylexjs/stylex';\nconst s: Styles = stylex.create({root: {color: 'red'}});\nexport function f(this: T, x?: number, ...r: Array<R>): string %checks { return stylex.props(s.root).className ?? ''; }\n"
+      ],
+      "names": [],
+      "mappings": "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACa;AACxD;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA,EAAoB,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACvH"
+    },
+    "metadata": [
+      [
+        "x1e2nbdu",
+        {
+          "ltr": ".x1e2nbdu{color:red}",
+          "rtl": null
+        },
+        3000.0
+      ]
+    ]
+  },
+  {
+    "source": "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: (color: string, size?: number): StyleObj => ({color, width: size})});\n",
+    "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\n\n_inject2({\n    ltr: \".x14rh7hd{color:var(--x-color)}\",\n    priority: 3000\n});\n\n_inject2({\n    ltr: \".x5lhr3w{width:var(--x-width)}\",\n    priority: 4000\n});\n\n_inject2({\n    ltr: \"@property --x-color { syntax: \\\"*\\\"; inherits: false;}\",\n    priority: 0\n});\n\n_inject2({\n    ltr: \"@property --x-width { syntax: \\\"*\\\"; inherits: false;}\",\n    priority: 0\n});\n\nexport const s = ({\n    root: (color: string, size?: number): StyleObj =>[\n            color !== undefined && {\n                kMwMTN: color != null ? \"x14rh7hd\" : \"\",\n                $$css: true\n            },\n            (size) !== undefined && {\n                kzqmXN: size != null ? \"x5lhr3w\" : \"\",\n                $$css: true\n            },\n            {\n                \"--x-color\": color != null ? color : undefined,\n                \"--x-width\": ((val)=>typeof val === \"number\" ? val + \"px\" : val != null ? val : undefined)(size)\n            }\n        ]\n});\n",
+    "map": {
+      "version": 3,
+      "file": "/app/a.js",
+      "sources": [
+        "/app/a.js"
+      ],
+      "sourcesContent": [
+        "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: (color: string, size?: number): StyleObj => ({color, width: size})});\n"
+      ],
+      "names": [],
+      "mappings": "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC3C;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,EAAyF,CAAC;AAC3G"
+    },
+    "metadata": [
+      [
+        "x14rh7hd",
+        {
+          "ltr": ".x14rh7hd{color:var(--x-color)}",
+          "rtl": null
+        },
+        3000.0
+      ],
+      [
+        "x5lhr3w",
+        {
+          "ltr": ".x5lhr3w{width:var(--x-width)}",
+          "rtl": null
+        },
+        4000.0
+      ],
+      [
+        "--x-color",
+        {
+          "ltr": "@property --x-color { syntax: \"*\"; inherits: false;}",
+          "rtl": null
+        },
+        0.0
+      ],
+      [
+        "--x-width",
+        {
+          "ltr": "@property --x-width { syntax: \"*\"; inherits: false;}",
+          "rtl": null
+        },
+        0.0
+      ]
+    ]
+  },
+  {
+    "source": "import * as stylex from '@stylexjs/stylex';\nimport type {StyleXStyles} from '@stylexjs/stylex';\nimport typeof React from 'react';\nimport {type A, typeof B} from './x';\ntype P = {+style?: StyleXStyles};\nopaque type O = string;\nexport type {P};\ninterface I { m(): void }\ndeclare var d: number;\nexport const s = stylex.create({root: {color: 'red'}});\n",
+    "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\nimport type {StyleXStyles} from '@stylexjs/stylex';\nimport typeof React from 'react';\nimport {type A, typeof B} from './x';\ntype P = {+style?: StyleXStyles};\nopaque type O = string;\nexport type {P};\ninterface I { m(): void }\ndeclare var d: number;\n\n_inject2({\n    ltr: \".x1e2nbdu{color:red}\",\n    priority: 3000\n});\n\nexport const s = ({\n    root: {\n        kMwMTN: \"x1e2nbdu\",\n        $$css: true\n    }\n});\n",
+    "map": {
+      "version": 3,
+      "file": "/app/a.js",
+      "sources": [
+        "/app/a.js"
+      ],
+      "sourcesContent": [
+        "import * as stylex from '@stylexjs/stylex';\nimport type {StyleXStyles} from '@stylexjs/stylex';\nimport typeof React from 'react';\nimport {type A, typeof B} from './x';\ntype P = {+style?: StyleXStyles};\nopaque type O = string;\nexport type {P};\ninterface I { m(): void }\ndeclare var d: number;\nexport const s = stylex.create({root: {color: 'red'}});\n"
+      ],
+      "names": [],
+      "mappings": "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC3C,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACnD,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACjC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACrC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACjC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACvB,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAChB,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACzB,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACtB;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA;AAAA;AAAA;AAAA,EAAqC,CAAC;AACvD"
+    },
+    "metadata": [
+      [
+        "x1e2nbdu",
+        {
+          "ltr": ".x1e2nbdu{color:red}",
+          "rtl": null
+        },
+        3000.0
+      ]
+    ]
+  },
+  {
+    "source": "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const a = (stylex.props(s.root): any);\nexport const b = stylex.props(s.root) as {...};\nexport const c = (stylex.props((s.root: any)));\n",
+    "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\n\n_inject2({\n    ltr: \".x1e2nbdu{color:red}\",\n    priority: 3000\n});\n\nconst s = ({\n    root: {\n        kMwMTN: \"x1e2nbdu\",\n        $$css: true\n    }\n});\nexport const a = (({\n    className: \"x1e2nbdu\"\n}): any);\nexport const b = ({\n    className: \"x1e2nbdu\"\n}) as {...};\nexport const c = (stylex.props((s.root: any)));\n",
+    "map": {
+      "version": 3,
+      "file": "/app/a.js",
+      "sources": [
+        "/app/a.js"
+      ],
+      "sourcesContent": [
+        "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const a = (stylex.props(s.root): any);\nexport const b = stylex.props(s.root) as {...};\nexport const c = (stylex.props((s.root: any)));\n"
+      ],
+      "names": [],
+      "mappings": "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC3C;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA;AAAA;AAAA;AAAA,EAAqC,CAAC;AAChD,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA,EAAoB,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC7C,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA,EAAoB,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC/C,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC/C"
+    },
+    "metadata": [
+      [
+        "x1e2nbdu",
+        {
+          "ltr": ".x1e2nbdu{color:red}",
+          "rtl": null
+        },
+        3000.0
+      ]
+    ]
+  },
+  {
+    "source": "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create<{...}>({root: {color: 'red'}});\nexport const g = <T>(x: T): T => x;\nexport class C<+T> extends B<T> implements I { +p: T; declare r: string; m<U>(u: U): U { return u; } }\nexport const n = new C<string>();\n",
+    "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\n\n_inject2({\n    ltr: \".x1e2nbdu{color:red}\",\n    priority: 3000\n});\n\nexport const s = ({\n    root: {\n        kMwMTN: \"x1e2nbdu\",\n        $$css: true\n    }\n});\nexport const g = <T>(x: T): T => x;\nexport class C<+T> extends B<T> implements I { +p: T; declare r: string; m<U>(u: U): U { return u; } }\nexport const n = new C<string>();\n",
+    "map": {
+      "version": 3,
+      "file": "/app/a.js",
+      "sources": [
+        "/app/a.js"
+      ],
+      "sourcesContent": [
+        "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create<{...}>({root: {color: 'red'}});\nexport const g = <T>(x: T): T => x;\nexport class C<+T> extends B<T> implements I { +p: T; declare r: string; m<U>(u: U): U { return u; } }\nexport const n = new C<string>();\n"
+      ],
+      "names": [],
+      "mappings": "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC3C;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA;AAAA;AAAA;AAAA,EAA4C,CAAC;AAC9D,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACnC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACtG,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACjC"
+    },
+    "metadata": [
+      [
+        "x1e2nbdu",
+        {
+          "ltr": ".x1e2nbdu{color:red}",
+          "rtl": null
+        },
+        3000.0
+      ]
+    ]
+  },
+  {
+    "source": "import * as stylex from '@stylexjs/stylex';\nenum E {A, B}\nenum F of string {X = 'x'}\nconst s = stylex.create({root: {color: 'red'}});\nexport component Box(label: string, 'data-x' as x?: string = 'y', ...rest: Props) renders Node { return <div {...stylex.props(s.root)} data-x={x}>{label}</div>; }\nexport hook useBox(x: number): string { return stylex.props(s.root).className ?? ''; }\n",
+    "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\nenum E {A, B}\nenum F of string {X = 'x'}\n\n\n_inject2({\n    ltr: \".x1e2nbdu{color:red}\",\n    priority: 3000\n});\n\nexport component Box(label: string, 'data-x' as x?: string = 'y', ...rest: Props) renders Node { return <div   className=\"x1e2nbdu\" data-x={x}>{label}</div>; }\nexport hook useBox(x: number): string { return ({\n    className: \"x1e2nbdu\"\n}).className ?? ''; }\n",
+    "map": {
+      "version": 3,
+      "file": "/app/a.js",
+      "sources": [
+        "/app/a.js"
+      ],
+      "sourcesContent": [
+        "import * as stylex from '@stylexjs/stylex';\nenum E {A, B}\nenum F of string {X = 'x'}\nconst s = stylex.create({root: {color: 'red'}});\nexport component Box(label: string, 'data-x' as x?: string = 'y', ...rest: Props) renders Node { return <div {...stylex.props(s.root)} data-x={x}>{label}</div>; }\nexport hook useBox(x: number): string { return stylex.props(s.root).className ?? ''; }\n"
+      ],
+      "names": [],
+      "mappings": "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC3C,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACb,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACsB;AAChD;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAA0B,CAAC,uBAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAClK,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA,EAAoB,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACtF"
+    },
+    "metadata": [
+      [
+        "x1e2nbdu",
+        {
+          "ltr": ".x1e2nbdu{color:red}",
+          "rtl": null
+        },
+        3000.0
+      ]
+    ]
+  },
+  {
+    "source": "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const j = <List<Item> {...stylex.props(s.root)} />;\nexport const h = (x): {\n  a: string,\n} => ({a: stylex.props(s.root).className ?? ''});\n",
+    "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\n\n\n_inject2({\n    ltr: \".x1e2nbdu{color:red}\",\n    priority: 3000\n});\n\nexport const j = <List<Item>   className=\"x1e2nbdu\" />;\nexport const h = (x): {\n  a: string,\n} => ({a: ({\n    className: \"x1e2nbdu\"\n}).className ?? ''});\n",
+    "map": {
+      "version": 3,
+      "file": "/app/a.js",
+      "sources": [
+        "/app/a.js"
+      ],
+      "sourcesContent": [
+        "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const j = <List<Item> {...stylex.props(s.root)} />;\nexport const h = (x): {\n  a: string,\n} => ({a: stylex.props(s.root).className ?? ''});\n"
+      ],
+      "names": [],
+      "mappings": "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACK;AAChD;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAA0B,CAAC,uBAAC,CAAC,CAAC;AAC1D,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACvB,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACZ,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA,EAAoB,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACjD"
+    },
+    "metadata": [
+      [
+        "x1e2nbdu",
+        {
+          "ltr": ".x1e2nbdu{color:red}",
+          "rtl": null
+        },
+        3000.0
+      ]
+    ]
+  },
+  {
+    "source": "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}})\ntype T = number\n;[s].forEach(x => x);\nexport const v = stylex.props(s.root);\n",
+    "code": "\nimport _inject from \"@stylexjs/stylex/lib/stylex-inject\";\n\nvar _inject2 = _inject;\n\nimport * as stylex from '@stylexjs/stylex';\n\n_inject2({\n    ltr: \".x1e2nbdu{color:red}\",\n    priority: 3000\n});\n\nconst s = ({\n    root: {\n        kMwMTN: \"x1e2nbdu\",\n        $$css: true\n    }\n})\ntype T = number\n;[s].forEach(x => x);\nexport const v = ({\n    className: \"x1e2nbdu\"\n});\n",
+    "map": {
+      "version": 3,
+      "file": "/app/a.js",
+      "sources": [
+        "/app/a.js"
+      ],
+      "sourcesContent": [
+        "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}})\ntype T = number\n;[s].forEach(x => x);\nexport const v = stylex.props(s.root);\n"
+      ],
+      "names": [],
+      "mappings": "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAC3C;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA;AAAA;AAAA;AAAA,EAAqC;AAC/C,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACf,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACrB,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AAAA;AAAA,EAAoB,CAAC;AACtC"
+    },
+    "metadata": [
+      [
+        "x1e2nbdu",
+        {
+          "ltr": ".x1e2nbdu{color:red}",
+          "rtl": null
+        },
+        3000.0
+      ]
+    ]
+  }
+]

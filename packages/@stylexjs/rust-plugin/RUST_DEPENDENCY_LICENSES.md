@@ -62,6 +62,8 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 | dragonbox_ecma 0.1.12 | Apache-2.0 WITH LLVM-exception OR BSL-1.0 | 59d8f0ba, a796d573, 68440691 |
 | dtoa 1.0.10 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | dtoa-short 0.3.5 | MPL-2.0 | a7fae6cb |
+| dupe 0.9.1 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
+| dupe_derive 0.9.1 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | either 1.19.0 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | endian-type 0.2.0 | MIT | fe2a9817 |
 | env_logger 0.10.2 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
@@ -74,6 +76,8 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 | fixedbitset 0.5.7 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | flate2 1.1.5 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | float-cmp 0.10.0 | MIT | fe2a9817 |
+| flow_data_structure_wrapper 0.0.0 | MIT | fe2a9817 |
+| flow_parser 0.0.0 | MIT | fe2a9817 |
 | fnv 1.0.7 | Apache-2.0 / MIT | fe2a9817, 59d8f0ba |
 | foldhash 0.2.0 | Zlib | 444399c3 |
 | form_urlencoded 1.2.2 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
@@ -131,6 +135,9 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 | litemap 0.8.3 | Unicode-3.0 | 4bea89d5 |
 | lock_api 0.4.14 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | log 0.4.34 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
+| logos 0.16.1 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
+| logos-codegen 0.16.1 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
+| logos-derive 0.16.1 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | memchr 2.8.3 | Unlicense OR MIT | fe2a9817, 2069c208, 7e7a2c78 |
 | mimalloc 0.1.52 | MIT | fe2a9817 |
 | miniz_oxide 0.8.5 | MIT OR Zlib OR Apache-2.0 | fe2a9817, 59d8f0ba, 444399c3 |
@@ -229,34 +236,35 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 | slab 0.4.12 | MIT | fe2a9817 |
 | smallvec 1.16.4 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | smawk 0.3.3 | MIT | fe2a9817 |
+| smol_str 0.3.7 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | stable_deref_trait 1.2.1 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | stacker 0.1.25 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | static_assertions 1.1.0 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | string_enum 1.0.2 | Apache-2.0 | 59d8f0ba |
 | strsim 0.11.1 | MIT | fe2a9817 |
-| stylex_ast 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_atoms 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_constants 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_css 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_css_parser 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_diagnostics 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_enums 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_evaluator 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_js 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_macros 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_nested_config 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_path_resolver 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_regex 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_ast 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_atoms 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_constants 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_css 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_css_parser 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_diagnostics 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_enums 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_evaluator 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_js 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_macros 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_nested_config 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_path_resolver 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_regex 0.19.2 | MIT | fe2a9817, 7712113a |
 | stylex_rust_compiler 0.19.1 | MIT | fe2a9817 |
-| stylex_state 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_state_index 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_structures 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_state 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_state_index 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_structures 0.19.2 | MIT | fe2a9817, 7712113a |
 | stylex_styleq 0.19.2 | MIT | fe2a9817 |
-| stylex_swc_core 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_transform 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_types 0.19.2 | MIT | fe2a9817, b31dab0e |
-| stylex_utils 0.19.2 | MIT | fe2a9817, b31dab0e |
+| stylex_swc_core 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_transform 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_types 0.19.2 | MIT | fe2a9817, 7712113a |
+| stylex_utils 0.19.2 | MIT | fe2a9817, 7712113a |
 | swc_allocator 5.0.1 | Apache-2.0 | 59d8f0ba |
 | swc_atoms 10.0.1 | Apache-2.0 | 59d8f0ba |
 | swc_common 27.0.0 | Apache-2.0 | 59d8f0ba |
@@ -352,7 +360,7 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 
 ## Text fe2a9817
 
-Packages: adler2 2.0.0, ahash 0.8.12, aho-corasick 1.1.5, allocator-api2 0.2.21, anyhow 1.0.104, arrayvec 0.7.8, ascii 1.1.0, base64 0.22.1, bit-set 0.8.0, bit-vec 0.8.0, bitflags 2.13.2, bitvec 1.1.1, block-buffer 0.10.4, bstr 1.12.1, bumpalo 3.20.3, bytecount 0.6.9, byteorder 1.5.0, bytes 1.12.1, castaway 0.2.4, cfg-if 1.0.5, compact_str 0.10.0, compact_str 0.7.1, concurrent_lru 0.2.0, convert_case 0.10.0, convert_case 0.12.0, cow-utils 0.1.3, cpufeatures 0.2.17, crc32fast 1.5.0, crossbeam-utils 0.8.21, crypto-common 0.1.6, ctor 1.0.13, darling 0.20.11, darling_core 0.20.11, darling_macro 0.20.11, dashmap 6.2.1, data-encoding 2.11.1, derive_builder 0.20.2, derive_builder_core 0.20.2, derive_builder_macro 0.20.2, derive_more 2.1.1, derive_more-impl 2.1.1, digest 0.10.7, displaydoc 0.2.7, dtoa 1.0.10, either 1.19.0, endian-type 0.2.0, env_logger 0.10.2, equivalent 1.0.3, errno 0.3.14, escape-simd 0.1.1, fancy-regex 0.19.2, fastrand 2.3.0, fixedbitset 0.5.7, flate2 1.1.5, float-cmp 0.10.0, fnv 1.0.7, form_urlencoded 1.2.2, funty 2.0.0, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, generic-array 0.14.9, globset 0.4.18, halfbrown 0.4.0, hashbrown 0.14.5, hashbrown 0.16.1, hashbrown 0.17.1, heck 0.5.0, hermit-abi 0.4.0, hermit-abi 0.5.3, ident_case 1.0.1, idna 1.1.0, idna_adapter 1.2.2, if_chain 1.0.3, indexmap 2.14.2, is-terminal 0.4.15, itertools 0.15.0, itoa 1.0.18, json-escape-simd 3.1.3, json-strip-comments 3.1.0, libc 0.2.191, libmimalloc-sys 0.1.49, link-section 0.19.3, linktime-proc-macro 0.2.3, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.34, memchr 2.8.3, mimalloc 0.1.52, miniz_oxide 0.8.5, new_debug_unreachable 1.0.6, nibble_vec 0.1.0, nohash-hasher 0.2.0, nonmax 0.5.5, num_cpus 1.17.0, num-bigint 0.4.8, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, outref 0.5.2, oxc_index 5.0.1, package-json 0.5.0, parking_lot 0.12.5, parking_lot_core 0.9.12, pathdiff 0.2.3, percent-encoding 2.3.2, petgraph 0.7.1, phf 0.11.3, phf 0.14.0, phf_generator 0.11.3, phf_generator 0.14.0, phf_macros 0.11.3, phf_macros 0.14.0, phf_shared 0.11.3, phf_shared 0.14.0, pin-project-lite 0.2.17, postcss_value_parser 0.19.2, pretty_env_logger 0.5.0, proc-macro2 1.0.107, psm 0.1.32, quote 1.0.47, radium 0.7.0, radix_trie 0.3.0, rand 0.8.8, rand_core 0.6.4, redox_syscall 0.5.18, ref-cast 1.0.25, ref-cast-impl 1.0.25, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11, regress 0.11.1, regress 0.12.0, rustc-hash 2.1.3, rustix 1.1.4, rustversion 1.0.23, scoped-tls 1.0.1, scopeguard 1.2.0, semver 1.0.28, seq-macro 0.3.6, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, sha1 0.10.6, simd-adler32 0.3.8, simd-json 0.18.1, simdutf8 0.1.5, siphasher 1.0.4, slab 0.4.12, smallvec 1.16.4, smawk 0.3.3, stable_deref_trait 1.2.1, stacker 0.1.25, static_assertions 1.1.0, strsim 0.11.1, stylex_ast 0.19.2, stylex_atoms 0.19.2, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_diagnostics 0.19.2, stylex_enums 0.19.2, stylex_evaluator 0.19.2, stylex_frontend_oxc 0.19.2, stylex_js 0.19.2, stylex_macros 0.19.2, stylex_nested_config 0.19.2, stylex_path_resolver 0.19.2, stylex_regex 0.19.2, stylex_rust_compiler 0.19.1, stylex_state 0.19.2, stylex_state_index 0.19.2, stylex_structures 0.19.2, stylex_styleq 0.19.2, stylex_swc_core 0.19.2, stylex_transform 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, syn 2.0.119, syn 3.0.9, synstructure 0.14.0, tap 1.0.1, termcolor 1.4.1, textwrap 0.16.2, thiserror 2.0.21, thiserror-impl 2.0.21, tikv-jemalloc-sys 0.5.4+5.3.0-patched, tikv-jemallocator 0.5.4, tracing 0.1.44, tracing-attributes 0.1.31, tracing-core 0.1.36, triomphe 0.1.17, typenum 1.19.0, unicode-id-start 1.5.0, unicode-ident 1.0.27, unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6, url 2.5.8, utf_types 1.0.0, utf16_iter 1.1.0, utf8_iter 1.1.0, uuid 1.29.0, value-trait 0.12.1, winapi-util 0.1.11, write16 1.0.0, wyz 0.5.1, zerocopy 0.8.63, zerocopy-derive 0.8.63, zmij 1.0.23, zmij_ecma 1.0.23, base64-simd 0.8.0, fast-glob 1.0.0, nodejs-built-in-modules 1.0.0, oxc_allocator 0.158.0, oxc_ast 0.158.0, oxc_ast_macros 0.158.0, oxc_ast_visit 0.158.0, oxc_codegen 0.158.0, oxc_data_structures 0.158.0, oxc_diagnostics 0.158.0, oxc_ecmascript 0.158.0, oxc_estree 0.158.0, oxc_parser 0.158.0, oxc_regular_expression 0.158.0, oxc_resolver 11.24.3, oxc_semantic 0.158.0, oxc_span 0.158.0, oxc_str 0.158.0, oxc_syntax 0.158.0, vsimd 0.8.0
+Packages: adler2 2.0.0, ahash 0.8.12, aho-corasick 1.1.5, allocator-api2 0.2.21, anyhow 1.0.104, arrayvec 0.7.8, ascii 1.1.0, base64 0.22.1, bit-set 0.8.0, bit-vec 0.8.0, bitflags 2.13.2, bitvec 1.1.1, block-buffer 0.10.4, bstr 1.12.1, bumpalo 3.20.3, bytecount 0.6.9, byteorder 1.5.0, bytes 1.12.1, castaway 0.2.4, cfg-if 1.0.5, compact_str 0.10.0, compact_str 0.7.1, concurrent_lru 0.2.0, convert_case 0.10.0, convert_case 0.12.0, cow-utils 0.1.3, cpufeatures 0.2.17, crc32fast 1.5.0, crossbeam-utils 0.8.21, crypto-common 0.1.6, ctor 1.0.13, darling 0.20.11, darling_core 0.20.11, darling_macro 0.20.11, dashmap 6.2.1, data-encoding 2.11.1, derive_builder 0.20.2, derive_builder_core 0.20.2, derive_builder_macro 0.20.2, derive_more 2.1.1, derive_more-impl 2.1.1, digest 0.10.7, displaydoc 0.2.7, dtoa 1.0.10, dupe 0.9.1, dupe_derive 0.9.1, either 1.19.0, endian-type 0.2.0, env_logger 0.10.2, equivalent 1.0.3, errno 0.3.14, escape-simd 0.1.1, fancy-regex 0.19.2, fastrand 2.3.0, fixedbitset 0.5.7, flate2 1.1.5, float-cmp 0.10.0, flow_data_structure_wrapper 0.0.0, flow_parser 0.0.0, fnv 1.0.7, form_urlencoded 1.2.2, funty 2.0.0, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, generic-array 0.14.9, globset 0.4.18, halfbrown 0.4.0, hashbrown 0.14.5, hashbrown 0.16.1, hashbrown 0.17.1, heck 0.5.0, hermit-abi 0.4.0, hermit-abi 0.5.3, ident_case 1.0.1, idna 1.1.0, idna_adapter 1.2.2, if_chain 1.0.3, indexmap 2.14.2, is-terminal 0.4.15, itertools 0.15.0, itoa 1.0.18, json-escape-simd 3.1.3, json-strip-comments 3.1.0, libc 0.2.191, libmimalloc-sys 0.1.49, link-section 0.19.3, linktime-proc-macro 0.2.3, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.34, logos 0.16.1, logos-codegen 0.16.1, logos-derive 0.16.1, memchr 2.8.3, mimalloc 0.1.52, miniz_oxide 0.8.5, new_debug_unreachable 1.0.6, nibble_vec 0.1.0, nohash-hasher 0.2.0, nonmax 0.5.5, num_cpus 1.17.0, num-bigint 0.4.8, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, outref 0.5.2, oxc_index 5.0.1, package-json 0.5.0, parking_lot 0.12.5, parking_lot_core 0.9.12, pathdiff 0.2.3, percent-encoding 2.3.2, petgraph 0.7.1, phf 0.11.3, phf 0.14.0, phf_generator 0.11.3, phf_generator 0.14.0, phf_macros 0.11.3, phf_macros 0.14.0, phf_shared 0.11.3, phf_shared 0.14.0, pin-project-lite 0.2.17, postcss_value_parser 0.19.2, pretty_env_logger 0.5.0, proc-macro2 1.0.107, psm 0.1.32, quote 1.0.47, radium 0.7.0, radix_trie 0.3.0, rand 0.8.8, rand_core 0.6.4, redox_syscall 0.5.18, ref-cast 1.0.25, ref-cast-impl 1.0.25, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11, regress 0.11.1, regress 0.12.0, rustc-hash 2.1.3, rustix 1.1.4, rustversion 1.0.23, scoped-tls 1.0.1, scopeguard 1.2.0, semver 1.0.28, seq-macro 0.3.6, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, sha1 0.10.6, simd-adler32 0.3.8, simd-json 0.18.1, simdutf8 0.1.5, siphasher 1.0.4, slab 0.4.12, smallvec 1.16.4, smawk 0.3.3, smol_str 0.3.7, stable_deref_trait 1.2.1, stacker 0.1.25, static_assertions 1.1.0, strsim 0.11.1, stylex_ast 0.19.2, stylex_atoms 0.19.2, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_diagnostics 0.19.2, stylex_enums 0.19.2, stylex_evaluator 0.19.2, stylex_frontend_oxc 0.19.2, stylex_js 0.19.2, stylex_macros 0.19.2, stylex_nested_config 0.19.2, stylex_path_resolver 0.19.2, stylex_regex 0.19.2, stylex_rust_compiler 0.19.1, stylex_state 0.19.2, stylex_state_index 0.19.2, stylex_structures 0.19.2, stylex_styleq 0.19.2, stylex_swc_core 0.19.2, stylex_transform 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, syn 2.0.119, syn 3.0.9, synstructure 0.14.0, tap 1.0.1, termcolor 1.4.1, textwrap 0.16.2, thiserror 2.0.21, thiserror-impl 2.0.21, tikv-jemalloc-sys 0.5.4+5.3.0-patched, tikv-jemallocator 0.5.4, tracing 0.1.44, tracing-attributes 0.1.31, tracing-core 0.1.36, triomphe 0.1.17, typenum 1.19.0, unicode-id-start 1.5.0, unicode-ident 1.0.27, unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6, url 2.5.8, utf_types 1.0.0, utf16_iter 1.1.0, utf8_iter 1.1.0, uuid 1.29.0, value-trait 0.12.1, winapi-util 0.1.11, write16 1.0.0, wyz 0.5.1, zerocopy 0.8.63, zerocopy-derive 0.8.63, zmij 1.0.23, zmij_ecma 1.0.23, base64-simd 0.8.0, fast-glob 1.0.0, nodejs-built-in-modules 1.0.0, oxc_allocator 0.158.0, oxc_ast 0.158.0, oxc_ast_macros 0.158.0, oxc_ast_visit 0.158.0, oxc_codegen 0.158.0, oxc_data_structures 0.158.0, oxc_diagnostics 0.158.0, oxc_ecmascript 0.158.0, oxc_estree 0.158.0, oxc_parser 0.158.0, oxc_regular_expression 0.158.0, oxc_resolver 11.24.3, oxc_semantic 0.158.0, oxc_span 0.158.0, oxc_str 0.158.0, oxc_syntax 0.158.0, vsimd 0.8.0
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -443,6 +451,8 @@ derive_more 2.1.1, derive_more-impl 2.1.1:
   Copyright (c) 2016 Jelte Fennema
 digest 0.10.7:
   Copyright (c) 2017 Artyom Pavlov
+dupe 0.9.1, dupe_derive 0.9.1, flow_data_structure_wrapper 0.0.0, flow_parser 0.0.0, stylex_rust_compiler 0.19.1:
+  Copyright (c) Meta Platforms, Inc. and affiliates.
 either 1.19.0, endian-type 0.2.0, itertools 0.15.0, petgraph 0.7.1:
   Copyright (c) 2015
 env_logger 0.10.2:
@@ -500,6 +510,8 @@ libmimalloc-sys 0.1.49:
   Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen
 lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12:
   Copyright (c) 2016 The Rust Project Developers
+logos 0.16.1, logos-codegen 0.16.1, logos-derive 0.16.1:
+  Copyright (c) 2018 Maciej Hirsz <maciej.hirsz@gmail.com>
 miniz_oxide 0.8.5:
   Copyright 2013-2014 RAD Game Tools and Valve Software
   Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
@@ -565,8 +577,6 @@ strsim 0.11.1:
   Copyright (c) 2018 Akash Kurdekar
 stylex_ast 0.19.2, stylex_atoms 0.19.2, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_diagnostics 0.19.2, stylex_enums 0.19.2, stylex_evaluator 0.19.2, stylex_frontend_oxc 0.19.2, stylex_js 0.19.2, stylex_macros 0.19.2, stylex_nested_config 0.19.2, stylex_path_resolver 0.19.2, stylex_regex 0.19.2, stylex_state 0.19.2, stylex_state_index 0.19.2, stylex_structures 0.19.2, stylex_swc_core 0.19.2, stylex_transform 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2:
   Copyright (c) 2024 Vladislav Buinovski
-stylex_rust_compiler 0.19.1:
-  Copyright (c) Meta Platforms, Inc. and affiliates.
 stylex_styleq 0.19.2:
   Copyright (c) Nicolas Gallagher
 synstructure 0.14.0:
@@ -596,7 +606,7 @@ zerocopy 0.8.63, zerocopy-derive 0.8.63:
 
 ## Text 59d8f0ba
 
-Packages: adler2 2.0.0, ahash 0.8.12, allocator-api2 0.2.21, anyhow 1.0.104, arrayvec 0.7.8, ascii 1.1.0, base64 0.22.1, bit-set 0.8.0, bit-vec 0.8.0, bitflags 2.13.2, block-buffer 0.10.4, bstr 1.12.1, bumpalo 3.20.3, bytecount 0.6.9, cfg-if 1.0.5, cpufeatures 0.2.17, crc32fast 1.5.0, crossbeam-utils 0.8.21, crypto-common 0.1.6, ctor 1.0.13, debugid 0.8.0, derive_builder 0.20.2, derive_builder_core 0.20.2, derive_builder_macro 0.20.2, digest 0.10.7, displaydoc 0.2.7, dragonbox_ecma 0.1.12, dtoa 1.0.10, either 1.19.0, env_logger 0.10.2, equivalent 1.0.3, errno 0.3.14, escape-simd 0.1.1, fastrand 2.3.0, fixedbitset 0.5.7, flate2 1.1.5, fnv 1.0.7, form_urlencoded 1.2.2, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, halfbrown 0.4.0, hashbrown 0.14.5, hashbrown 0.16.1, hashbrown 0.17.1, heck 0.5.0, hermit-abi 0.4.0, hermit-abi 0.5.3, hstr 4.0.3, humantime 2.1.0, idna 1.1.0, idna_adapter 1.2.2, if_chain 1.0.3, indexmap 2.14.2, is-macro 0.3.8, itertools 0.15.0, itoa 1.0.18, json-escape-simd 3.1.3, libc 0.2.191, link-section 0.19.3, linktime-proc-macro 0.2.3, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.34, miniz_oxide 0.8.5, nohash-hasher 0.2.0, num_cpus 1.17.0, num-bigint 0.4.8, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, oxc_index 5.0.1, par-iter 2.0.0, parking_lot 0.12.5, parking_lot_core 0.9.12, pathdiff 0.2.3, percent-encoding 2.3.2, petgraph 0.7.1, pin-project-lite 0.2.17, pretty_env_logger 0.5.0, proc-macro2 1.0.107, psm 0.1.32, quote 1.0.47, radix_fmt 1.0.0, rand 0.8.8, rand_core 0.6.4, ref-cast 1.0.25, ref-cast-impl 1.0.25, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11, regress 0.11.1, regress 0.12.0, rustc-hash 2.1.3, rustix 1.1.4, rustversion 1.0.23, ryu 1.0.23, ryu-js 1.0.3, scoped-tls 1.0.1, scopeguard 1.2.0, self_cell 1.3.0, semver 1.0.28, seq-macro 0.3.6, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, sha1 0.10.6, simd-json 0.18.1, simdutf8 0.1.5, siphasher 1.0.4, smallvec 1.16.4, stable_deref_trait 1.2.1, stacker 0.1.25, static_assertions 1.1.0, syn 2.0.119, syn 3.0.9, thiserror 2.0.21, thiserror-impl 2.0.21, tikv-jemalloc-sys 0.5.4+5.3.0-patched, tikv-jemallocator 0.5.4, triomphe 0.1.17, typenum 1.19.0, unicode-id-start 1.5.0, unicode-ident 1.0.27, unicode-linebreak 0.1.5, unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6, url 2.5.8, utf_types 1.0.0, utf16_iter 1.1.0, utf8_iter 1.1.0, uuid 1.29.0, value-trait 0.12.1, windows 0.62.2, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, windows_i686_gnu 0.52.6, windows_i686_gnullvm 0.52.6, windows_i686_msvc 0.52.6, windows_x86_64_gnu 0.52.6, windows_x86_64_gnullvm 0.52.6, windows_x86_64_msvc 0.52.6, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.59.0, windows-sys 0.61.2, windows-targets 0.52.6, windows-threading 0.2.1, write16 1.0.0, zerocopy 0.8.63, zerocopy-derive 0.8.63, ast_node 7.0.0, better_scoped_tls 1.0.1, bytes-str 0.2.9, from_variant 3.0.0, murmur2 0.1.0, par-core 2.0.0, string_enum 1.0.2, swc_allocator 5.0.1, swc_atoms 10.0.1, swc_common 27.0.0, swc_compiler_base 67.0.0, swc_config 6.0.1, swc_config_macro 1.0.1, swc_core 84.0.3, swc_ecma_ast 30.0.2, swc_ecma_codegen 33.0.0, swc_ecma_codegen_macros 2.0.2, swc_ecma_hooks 2.0.0, swc_ecma_minifier 64.0.4, swc_ecma_parser 47.0.1, swc_ecma_transforms_base 51.0.1, swc_ecma_transforms_optimization 54.0.1, swc_ecma_transforms_react 57.0.2, swc_ecma_transforms_typescript 57.0.3, swc_ecma_utils 36.1.0, swc_ecma_visit 30.0.0, swc_eq_ignore_macros 1.0.1, swc_macros_common 1.0.1, swc_malloc 1.2.5, swc_visit 2.0.2
+Packages: adler2 2.0.0, ahash 0.8.12, allocator-api2 0.2.21, anyhow 1.0.104, arrayvec 0.7.8, ascii 1.1.0, base64 0.22.1, bit-set 0.8.0, bit-vec 0.8.0, bitflags 2.13.2, block-buffer 0.10.4, bstr 1.12.1, bumpalo 3.20.3, bytecount 0.6.9, cfg-if 1.0.5, cpufeatures 0.2.17, crc32fast 1.5.0, crossbeam-utils 0.8.21, crypto-common 0.1.6, ctor 1.0.13, debugid 0.8.0, derive_builder 0.20.2, derive_builder_core 0.20.2, derive_builder_macro 0.20.2, digest 0.10.7, displaydoc 0.2.7, dragonbox_ecma 0.1.12, dtoa 1.0.10, dupe 0.9.1, dupe_derive 0.9.1, either 1.19.0, env_logger 0.10.2, equivalent 1.0.3, errno 0.3.14, escape-simd 0.1.1, fastrand 2.3.0, fixedbitset 0.5.7, flate2 1.1.5, fnv 1.0.7, form_urlencoded 1.2.2, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, halfbrown 0.4.0, hashbrown 0.14.5, hashbrown 0.16.1, hashbrown 0.17.1, heck 0.5.0, hermit-abi 0.4.0, hermit-abi 0.5.3, hstr 4.0.3, humantime 2.1.0, idna 1.1.0, idna_adapter 1.2.2, if_chain 1.0.3, indexmap 2.14.2, is-macro 0.3.8, itertools 0.15.0, itoa 1.0.18, json-escape-simd 3.1.3, libc 0.2.191, link-section 0.19.3, linktime-proc-macro 0.2.3, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.34, logos 0.16.1, logos-codegen 0.16.1, logos-derive 0.16.1, miniz_oxide 0.8.5, nohash-hasher 0.2.0, num_cpus 1.17.0, num-bigint 0.4.8, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, oxc_index 5.0.1, par-iter 2.0.0, parking_lot 0.12.5, parking_lot_core 0.9.12, pathdiff 0.2.3, percent-encoding 2.3.2, petgraph 0.7.1, pin-project-lite 0.2.17, pretty_env_logger 0.5.0, proc-macro2 1.0.107, psm 0.1.32, quote 1.0.47, radix_fmt 1.0.0, rand 0.8.8, rand_core 0.6.4, ref-cast 1.0.25, ref-cast-impl 1.0.25, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11, regress 0.11.1, regress 0.12.0, rustc-hash 2.1.3, rustix 1.1.4, rustversion 1.0.23, ryu 1.0.23, ryu-js 1.0.3, scoped-tls 1.0.1, scopeguard 1.2.0, self_cell 1.3.0, semver 1.0.28, seq-macro 0.3.6, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, sha1 0.10.6, simd-json 0.18.1, simdutf8 0.1.5, siphasher 1.0.4, smallvec 1.16.4, smol_str 0.3.7, stable_deref_trait 1.2.1, stacker 0.1.25, static_assertions 1.1.0, syn 2.0.119, syn 3.0.9, thiserror 2.0.21, thiserror-impl 2.0.21, tikv-jemalloc-sys 0.5.4+5.3.0-patched, tikv-jemallocator 0.5.4, triomphe 0.1.17, typenum 1.19.0, unicode-id-start 1.5.0, unicode-ident 1.0.27, unicode-linebreak 0.1.5, unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6, url 2.5.8, utf_types 1.0.0, utf16_iter 1.1.0, utf8_iter 1.1.0, uuid 1.29.0, value-trait 0.12.1, windows 0.62.2, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, windows_i686_gnu 0.52.6, windows_i686_gnullvm 0.52.6, windows_i686_msvc 0.52.6, windows_x86_64_gnu 0.52.6, windows_x86_64_gnullvm 0.52.6, windows_x86_64_msvc 0.52.6, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.59.0, windows-sys 0.61.2, windows-targets 0.52.6, windows-threading 0.2.1, write16 1.0.0, zerocopy 0.8.63, zerocopy-derive 0.8.63, ast_node 7.0.0, better_scoped_tls 1.0.1, bytes-str 0.2.9, from_variant 3.0.0, murmur2 0.1.0, par-core 2.0.0, string_enum 1.0.2, swc_allocator 5.0.1, swc_atoms 10.0.1, swc_common 27.0.0, swc_compiler_base 67.0.0, swc_config 6.0.1, swc_config_macro 1.0.1, swc_core 84.0.3, swc_ecma_ast 30.0.2, swc_ecma_codegen 33.0.0, swc_ecma_codegen_macros 2.0.2, swc_ecma_hooks 2.0.0, swc_ecma_minifier 64.0.4, swc_ecma_parser 47.0.1, swc_ecma_transforms_base 51.0.1, swc_ecma_transforms_optimization 54.0.1, swc_ecma_transforms_react 57.0.2, swc_ecma_transforms_typescript 57.0.3, swc_ecma_utils 36.1.0, swc_ecma_visit 30.0.0, swc_eq_ignore_macros 1.0.1, swc_macros_common 1.0.1, swc_malloc 1.2.5, swc_visit 2.0.2
 
                               Apache License
                         Version 2.0, January 2004
@@ -808,6 +818,8 @@ ast_node 7.0.0, better_scoped_tls 1.0.1, from_variant 3.0.0, murmur2 0.1.0, stri
 futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34:
   Copyright (c) 2016 Alex Crichton
   Copyright (c) 2017 The Tokio Authors
+logos 0.16.1, logos-codegen 0.16.1, logos-derive 0.16.1:
+  Copyright 2018 Maciej Hirsz <maciej.hirsz@gmail.com>
 oxc_index 5.0.1:
   Copyright 2016 The Miri Developers
 pathdiff 0.2.3:
@@ -909,7 +921,7 @@ icu_collator 2.3.1, icu_collator_data 2.3.0, icu_collections 2.3.0, icu_locale_c
   Copyright © 2020-2024 Unicode, Inc.
 ```
 
-## Text b31dab0e
+## Text 7712113a
 
 Packages: stylex_ast 0.19.2, stylex_atoms 0.19.2, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_diagnostics 0.19.2, stylex_enums 0.19.2, stylex_evaluator 0.19.2, stylex_frontend_oxc 0.19.2, stylex_js 0.19.2, stylex_macros 0.19.2, stylex_nested_config 0.19.2, stylex_path_resolver 0.19.2, stylex_regex 0.19.2, stylex_state 0.19.2, stylex_state_index 0.19.2, stylex_structures 0.19.2, stylex_swc_core 0.19.2, stylex_transform 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2
 
@@ -959,6 +971,23 @@ The oxc front end's printer
 ([`crates/stylex-frontend-oxc/src/print/emit`](./stylex-frontend-oxc/src/print/emit))
 reproduces `swc_ecma_codegen` 33.0.0's output byte for byte, so its layout rules
 follow that crate's emitter.
+
+The oxc binder's TypeScript namespace pass
+([`crates/stylex-frontend-oxc/src/bind/namespace.rs`](./stylex-frontend-oxc/src/bind/namespace.rs))
+is a port of `swc_ecma_transforms_base` 51.0.1's `resolver/typescript.rs`, so
+the oxc front end binds namespaces as SWC's resolver does.
+
+## Flow
+
+- **Upstream:** <https://github.com/facebook/flow>
+- **Copyright (c) Meta Platforms, Inc. and affiliates.**
+- **Licence:** MIT, text at
+  [crates/flow-parser/LICENSE](./flow-parser/LICENSE)
+
+[`crates/flow-parser`](./flow-parser) and
+[`crates/flow-data-structure-wrapper`](./flow-data-structure-wrapper) are
+Flow's Rust parser, vendored with small changes (see `PROVENANCE.md`). The oxc
+front end parses Flow files with it.
 
 ## Everything else
 

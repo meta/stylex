@@ -1,0 +1,15 @@
+# Vendored from facebook/flow rust_port/crates/flow_data_structure_wrapper at
+# 55c4b600 (MIT, see LICENSE and ../PROVENANCE.md). Only `smol_str`, the one
+# module flow_parser uses, is kept.
+
+[package]
+name = "flow_data_structure_wrapper"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+dupe = "0.9.1"
+serde = { workspace = true, features = ["derive", "rc"] }
+smol_str = "0.3.7"

@@ -20,6 +20,9 @@ oxc_semantic = "=0.158.0"
 oxc_codegen = "=0.158.0"
 oxc_diagnostics = "=0.158.0"
 dragonbox_ecma = "0.1.12"
+# Flow's parser (crates/flow-parser): Flow input is read with it and its
+# Flow-only syntax blanked before oxc parses it (src/flow.rs).
+flow_parser = { path = "../flow-parser" }
 rustc-hash = { workspace = true }
 indexmap = "2.10.0"
 unicode-width = "0.2.1"

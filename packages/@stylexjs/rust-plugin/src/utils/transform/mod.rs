@@ -553,8 +553,9 @@ fn transform_on_stack<'a>(
     let maps = options.bool_option("sourceMaps", false);
 
     let started = std::time::Instant::now();
-    let text: &str = allocator.alloc_str(&text_to_parse(source, dialect));
+    let text: &str = allocator.alloc_str(source);
     let parsed = crate::utils::parser::parse(allocator, text, dialect, source_type)?;
+    let flow = parsed.flow;
     let mut program = parsed.program;
     let resolved_source_type = match parsed.source_type {
         stylex_frontend_oxc::SourceType::Script => SourceType::Script,
@@ -580,6 +581,11 @@ fn transform_on_stack<'a>(
     let typescript = matches!(dialect, Dialect::TypeScript | Dialect::Tsx);
     let bindings = stylex_frontend_oxc::bind::Bindings::new(&program, typescript);
     stylex_frontend_oxc::bind::write_contexts(&program, &bindings);
+    // Flow input read through Flow's parser: its types back as opaque types, and
+    // SWC's spans (after binding, which sees the JavaScript).
+    if let Some(flow) = &flow {
+        stylex_frontend_oxc::flow_ast::apply(&mut program, allocator, text, flow);
+    }
     phase_timing::add(phase_timing::BIND, started);
 
     // The authored program, parsed again from the text and bound the same way, when the
@@ -680,15 +686,6 @@ fn transform_on_stack<'a>(
         warnings: core_warnings,
         source_map,
     })
-}
-
-/// The text oxc parses for `source`: the hook for a front end that rewrites
-/// the input first (Flow, whose types oxc cannot read). The emitter splices its
-/// edits into `source` at the parse's byte offsets, so a rewrite must keep the
-/// offset of every byte the compiler can change or copy (Flow types blanked to
-/// whitespace of the same length, for example). Today the text is `source`.
-fn text_to_parse(source: &str, _dialect: Dialect) -> std::borrow::Cow<'_, str> {
-    std::borrow::Cow::Borrowed(source)
 }
 
 /// When the emitter reparses its output to check it reproduces the compiled

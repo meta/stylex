@@ -183,8 +183,8 @@ fn recursive_bodies_are_counted_in_methods_arrows_and_catches() {
     on_driver_stack(|| {
         for (prefix, suffix, filename) in [
             ("class C{constructor(){", "}}", "resource.js"),
-            ("class C{m(): {x:number}{", "}}", "resource.ts"),
-            ("const obj={m(): {x:number}{", "}};", "resource.ts"),
+            ("class C{m(): {x:number}{", "}}", "resource.js"),
+            ("const obj={m(): {x:number}{", "}};", "resource.js"),
             ("const f=()=>{", "};", "resource.js"),
             ("try{}catch(e){", "}", "resource.js"),
             ("namespace N{", "}", "resource.ts"),
@@ -378,13 +378,18 @@ fn dangling_else_labels_asi_and_typed_headers_keep_real_structure() {
         ] {
             assert_accepted_and_walked(source, "shape.js");
         }
-        // Typed headers (Flow-only shapes need the Flow front end).
+        // Typed headers, in Flow and in TypeScript.
         for source in [
             "function f(x:{a:number}):{a:number}{if(x)return x;else return x;}",
             "class C{m():{a:number}{if(a)f();}constructor(){while(a)f();}}",
         ] {
+            assert_accepted_and_walked(source, "shape.js");
             assert_accepted_and_walked(source, "shape.ts");
         }
+        assert_accepted_and_walked(
+            "type T={|+a:?number|};function f<T: T>(a:T):T{if(a)return a;else return a;}",
+            "shape.js",
+        );
         assert_accepted_and_walked(
             "function f<T extends (a:T)=>T>(x:T):T{if(x)return x;return x;}",
             "shape.ts",
@@ -399,8 +404,9 @@ fn default_decorators_enums_and_resource_management_are_enabled() {
             assert!(parse("@dec class C{@dec m(){if(a)f();}}", filename, false).is_ok());
             assert!(parse("{using x=f();}", filename, false).is_ok());
         }
-        // A Flow enum in `.js` needs the Flow front end.
-        assert!(parse("enum E{A='red'}", "grammar.ts", false).is_ok());
+        for filename in ["grammar.js", "grammar.ts"] {
+            assert!(parse("enum E{A='red'}", filename, false).is_ok());
+        }
         assert!(parse("with(Math){var x=max(1,2);} var y=010;", "script.js", true).is_ok());
     });
 }
