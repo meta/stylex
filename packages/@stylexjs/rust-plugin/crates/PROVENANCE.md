@@ -142,3 +142,34 @@ These change no output.
   class names, `transform_value`, `createTheme` variables) avoids the formatter
   and re-encoding.
 - `stylex-transform`: `stylex_create_set` sizes its maps up front.
+
+# Vendored Flow parser crates
+
+`flow-parser` and `flow-data-structure-wrapper` are Flow's Rust parser from
+[facebook/flow](https://github.com/facebook/flow) (MIT; see each crate's
+`LICENSE` and `NOTICE.md`), `rust_port/crates/flow_parser` and
+`rust_port/crates/flow_data_structure_wrapper` at commit
+`55c4b600e47edaac4fc8ed087bbaea599f3c77ec`. The oxc front end uses them to
+read Flow before it blanks Flow-only syntax
+(`stylex-frontend-oxc/src/flow.rs`).
+
+- `flow_parser/src`, every file sorted and hashed (`sha256sum` of the
+  `sha256sum` list): `9820d745aab9945ee3b52060c68e8728bb93ba63a55529468a6512e7fbab51d4`
+- `flow_data_structure_wrapper/src/smol_str.rs` sha256
+  `92c6e7ee3f9b3fb16f91f076265d0decdb19af8e031f0ac5d2b987e900e4cc7f`
+
+Changes:
+
+- Left out of `flow-parser`: the ESTree translator (`estree_translator.rs`),
+  the polymorphic AST mapper and its test, `parse_to_json`, the `parse_test262`
+  binary, and the tests that need Buck resources or the translator
+  (`assertion_loc_test.rs`, `parser_integration_tests.rs`). So the crate does
+  not depend on `serde_json` or `buck-resources`.
+- `flow-data-structure-wrapper` keeps only `smol_str.rs`, the one module the
+  parser uses, so it does not depend on `im`, `rpds` or `parking_lot`.
+- The never type `!` (nightly only) is spelled `std::convert::Infallible` in
+  `ast_visitor.rs` and `comment_attachment.rs`, so the crates build on stable
+  Rust.
+- Two imports only `parse_to_json` used are removed from `main_parser.rs`.
+- The manifests are written for this workspace (`serde` from the workspace).
+  Code is otherwise unchanged.

@@ -1,0 +1,18 @@
+# Vendored from facebook/flow rust_port/crates/flow_parser at 55c4b600 (MIT,
+# see LICENSE and ../PROVENANCE.md). The ESTree translator, the polymorphic
+# AST mapper, the JSON entry points and the test262 binary are left out.
+
+[package]
+name = "flow_parser"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+dupe = "0.9.1"
+flow_data_structure_wrapper = { path = "../flow-data-structure-wrapper" }
+hashbrown = "0.17.1"
+logos = "0.16.1"
+regex = "1.13.1"
+serde = { workspace = true, features = ["derive", "rc"] }

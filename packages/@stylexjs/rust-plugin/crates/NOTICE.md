@@ -50,6 +50,18 @@ The oxc binder's TypeScript namespace pass
 is a port of `swc_ecma_transforms_base` 51.0.1's `resolver/typescript.rs`, so
 the oxc front end binds namespaces as SWC's resolver does.
 
+## Flow
+
+- **Upstream:** <https://github.com/facebook/flow>
+- **Copyright (c) Meta Platforms, Inc. and affiliates.**
+- **Licence:** MIT, text at
+  [crates/flow-parser/LICENSE](./flow-parser/LICENSE)
+
+[`crates/flow-parser`](./flow-parser) and
+[`crates/flow-data-structure-wrapper`](./flow-data-structure-wrapper) are
+Flow's Rust parser, vendored with small changes (see `PROVENANCE.md`). The oxc
+front end parses Flow files with it.
+
 ## Everything else
 
 Registry dependencies carry their own licence files; `Cargo.lock` records their
