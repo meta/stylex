@@ -175,10 +175,6 @@ struct Scanner<'s> {
   src: &'s [u8],
   pos: usize,
   jsx: bool,
-  /// Count brackets in JSX text (see `stack_for_text_brackets`).
-  count_text: bool,
-  /// The most units open at once so far.
-  max_units: usize,
   frames: Vec<Frame>,
   /// The run and the `else` chain of the top level.
   top_run: usize,
@@ -472,7 +468,6 @@ impl Scanner<'_> {
       },
       // Brackets in text count too, so input read as JSX here but parsed as
       // code is still bounded.
-      b'(' | b'[' | b')' | b']' if !self.count_text => self.pos += 1,
       b'(' => {
         self.pos += 1;
         self.push_frame(FrameKind::Paren, true);
@@ -699,7 +694,6 @@ impl Scanner<'_> {
           self.code_step();
         },
       }
-      self.max_units = self.max_units.max(self.units);
       if self.exceeded() {
         return Err(self.pos.min(len));
       }
@@ -767,50 +761,11 @@ pub(crate) fn scan(source: &str, jsx: bool) -> Result<(), usize> {
   if source.len() <= budget / PARSE_BYTES_PER_BYTE {
     return Ok(());
   }
-  scanner(source, jsx, SCAN_LIMIT.min(budget / PARSE_BYTES), true).run()
-}
-
-/// The most stack, in bytes, a parse may be given to take input [`scan`]
-/// refused only for its brackets in JSX text.
-const MAX_GROWN_STACK: usize = 1 << 30;
-
-/// For input [`scan`] refuses only because of brackets in JSX text (prose
-/// such as `:(` repeated thousands of times in one element), the stack that
-/// parsing it needs, in bytes. Such text never nests for the parser, but the
-/// scan counts it in case its JSX reading of the input is wrong; a parse on a
-/// stack sized for every unit the scan counts stays within it either way.
-/// `None` when the input nests past the limits without that text, or would
-/// need more than `MAX_GROWN_STACK`.
-pub(crate) fn stack_for_text_brackets(source: &str, jsx: bool) -> Option<usize> {
-  if !jsx {
-    return None;
-  }
-  let limit = SCAN_LIMIT.min(stack_budget() / PARSE_BYTES);
-  scanner(source, jsx, limit, false).run().ok()?;
-  let mut measure = scanner(source, jsx, usize::MAX, true);
-  measure.run().ok()?;
-  let bytes = measure
-    .max_units
-    .checked_add(1)?
-    .checked_mul(PARSE_BYTES)?
-    // The stack the binder and the lowering plan for (see `Depth`).
-    .checked_add(STACK_BUDGET)?;
-  (bytes <= MAX_GROWN_STACK).then_some(bytes)
-}
-
-/// [`scan`] on a stack of `bytes` that [`stack_for_text_brackets`] asked for.
-pub(crate) fn scan_on_grown_stack(source: &str, jsx: bool, bytes: usize) -> Result<(), usize> {
-  let limit = bytes.saturating_sub(STACK_BUDGET) / PARSE_BYTES;
-  scanner(source, jsx, limit, true).run()
-}
-
-fn scanner(source: &str, jsx: bool, limit: usize, count_text: bool) -> Scanner<'_> {
+  let limit = SCAN_LIMIT.min(budget / PARSE_BYTES);
   Scanner {
     src: source.as_bytes(),
     pos: 0,
     jsx,
-    count_text,
-    max_units: 0,
     frames: Vec::new(),
     top_run: 0,
     top_chain: 0,
@@ -822,6 +777,7 @@ fn scanner(source: &str, jsx: bool, limit: usize, count_text: bool) -> Scanner<'
     after_dot: false,
     line_break: false,
   }
+  .run()
 }
 
 /// Statements and expressions open on the current path, for the AST walk

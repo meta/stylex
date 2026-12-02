@@ -199,34 +199,6 @@ fn parse(
   source_type: SourceType,
   bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
   checks: bool,
-  phases: Option<&mut Phases>,
-) -> Result<(ir::Module, SourceType, bool), ParseError> {
-  let source: &str = &file.src;
-  if checks {
-    if let Err(at) = limits::scan(source, has_jsx(dialect)) {
-      // Prose brackets in JSX text are not nesting: parse such input on a
-      // stack sized for the scan's count instead of refusing it.
-      let Some(bytes) = limits::stack_for_text_brackets(source, has_jsx(dialect)) else {
-        return Err(ParseError::resource_limit(at, at));
-      };
-      return stacker::grow(bytes, || {
-        limits::scan_on_grown_stack(source, has_jsx(dialect), bytes)
-          .map_err(|at| ParseError::resource_limit(at, at))?;
-        parse_scanned(file, comments, dialect, source_type, bind, checks, phases)
-      });
-    }
-  }
-  parse_scanned(file, comments, dialect, source_type, bind, checks, phases)
-}
-
-/// `parse` after the stack bounds were checked.
-fn parse_scanned(
-  file: &SourceFile,
-  comments: &SingleThreadedComments,
-  dialect: Dialect,
-  source_type: SourceType,
-  bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
-  checks: bool,
   mut phases: Option<&mut Phases>,
 ) -> Result<(ir::Module, SourceType, bool), ParseError> {
   let mut clock = phases.as_ref().map(|_| std::time::Instant::now());
@@ -240,6 +212,9 @@ fn parse_scanned(
   };
   let allocator = Allocator::default();
   let source: &str = &file.src;
+  if checks {
+    limits::scan(source, has_jsx(dialect)).map_err(|at| ParseError::resource_limit(at, at))?;
+  }
   let ret = oxc_parser::Parser::new(&allocator, source, oxc_source_type(dialect, source_type))
     .with_options(parse_options(bind.is_some()))
     .with_config(oxc_parser::config::TokensParserConfig)

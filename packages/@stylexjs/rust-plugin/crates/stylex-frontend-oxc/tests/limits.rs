@@ -134,24 +134,3 @@ fn shallow_input_parses() {
     common::oxc_module_check(&flat, Dialect::JavaScript).unwrap();
   });
 }
-
-#[test]
-fn prose_brackets_in_jsx_text_parse_on_a_grown_stack() {
-  // `:(` thousands of times in one element is text, not nesting: the scan
-  // counts it, so the parse gets a stack sized for the count instead of a
-  // resource-limit error. Real nesting past the limits still stops.
-  on_stack(16 << 20, || {
-    for dialect in [Dialect::JavaScript, Dialect::Tsx] {
-      let text = format!(
-        "{}x = <p>{}</p>;\n",
-        "a = 1;\n".repeat(30_000),
-        "sad :( ".repeat(60_000),
-      );
-      if let Err(error) = common::oxc_module_check(&text, dialect) {
-        panic!("{dialect:?}: {error}");
-      }
-      let code = format!("x = <p>{{{}1{}}}</p>;", "(".repeat(200_000), ")".repeat(200_000));
-      assert_limited(dialect, &code);
-    }
-  });
-}
