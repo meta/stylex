@@ -68,3 +68,21 @@ fn raw_jsx_text_brackets_fall_back_to_swc_in_every_grammar() {
         assert_eq!(oxc.code, swc.code, "{filename}");
     }
 }
+
+/// Flow type arguments are valid JavaScript with another meaning; Flow input
+/// must still compile its StyleX calls (code and rules) as SWC does.
+#[cfg(feature = "frontend-swc")]
+#[test]
+fn flow_type_arguments_compile_like_swc() {
+    for source in [
+        "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.create<T>({root: {color: 'red'}}).root;",
+        "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create<A, B>({root: {color: 'blue'}});",
+        "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create<T>({root: {color: 'green'}});",
+    ] {
+        let swc = transform_source(source, "a.js", &options(Some("swc"))).unwrap();
+        let oxc = transform_source(source, "a.js", &options(Some("oxc"))).unwrap();
+        assert_eq!(oxc.code, swc.code, "{source}");
+        assert_eq!(oxc.metadata_stylex, swc.metadata_stylex, "{source}");
+        assert!(!swc.metadata_stylex.is_empty(), "{source}");
+    }
+}
