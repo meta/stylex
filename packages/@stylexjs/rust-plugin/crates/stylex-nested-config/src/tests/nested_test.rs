@@ -1,5 +1,5 @@
-//! Tests for the nested-config converters. Inputs are written as SWC objects and
-//! converted the way the transform converts evaluated values.
+//! Tests for the nested-config converters. Inputs are written as object
+//! literals and converted the way the transform converts evaluated values.
 
 use crate::nested::{
   NestedVarsValue, flatten_nested_consts_config, flatten_nested_overrides_config, is_vars_leaf,
@@ -7,29 +7,24 @@ use crate::nested::{
   to_vars_config_value, value_with_default_to_node,
 };
 use indexmap::IndexMap;
-use stylex_ast::ast::convertors::create_number_expr;
-use stylex_ast::ast::factories::{create_key_value_prop, create_object_lit, create_string_lit};
 use stylex_ast::ast::values::Numbering;
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
+use stylex_oxc_ast::{ast::Expression, testing::parse_expr};
 use stylex_structures::base_css_type::BaseCSSType;
 use stylex_structures::nested::{NestedConstsValue, NestedStringValue};
 use stylex_values::{Object, Value};
-use swc_core::ecma::ast::{Expr, Lit, ObjectLit};
 
 // ---------- helpers ----------
 
-fn obj(props: Vec<(&str, Expr)>) -> ObjectLit {
-  create_object_lit(
-    props
-      .into_iter()
-      .map(|(k, v)| create_key_value_prop(k, v))
-      .collect(),
-  )
-}
-
-/// The folded object an evaluated object literal stands for.
-fn object(o: &ObjectLit) -> Object {
-  Numbering::default().object(o)
+/// The folded object the object literal `source` stands for.
+fn object(source: &str) -> Object {
+  match parse_expr(&format!("({source})")) {
+    Expression::ParenthesizedExpression(paren) => match &paren.expression {
+      Expression::ObjectExpression(o) => Numbering::default().object(o),
+      other => panic!("`{source}` is not an object literal: {other:?}"),
+    },
+    other => panic!("`{source}` did not parse parenthesized: {other:?}"),
+  }
 }
 
 fn simple_css_type() -> BaseCSSType {
@@ -81,12 +76,8 @@ fn flatten_nested_overrides_config_csstype_uses_value_with_default() {
 
 #[test]
 fn object_to_nested_vars_filters_unsupported_value_types() {
-  // Expr::Ident is not supported → filter_map returns None.
-  let o = obj(vec![(
-    "a",
-    Expr::Ident(stylex_ast::ast::factories::create_ident("oops")),
-  )]);
-  let m = object_to_nested_vars_config(&object(&o));
+  // An identifier is not supported → filter_map returns None.
+  let m = object_to_nested_vars_config(&object("{ a: oops }"));
   assert!(m.is_empty());
 }
 
@@ -107,15 +98,10 @@ fn value_with_default_to_node_number_emits_string() {
 
 #[test]
 fn vars_config_handles_literal_value_kinds_via_conditional_object() {
-  // `{ default, @… }` is conditional; the @-values hit the Lit::Num/Bool/Null arms.
-  let inner = obj(vec![
-    ("default", Expr::Lit(create_string_lit("d"))),
-    ("@media a", Expr::Lit(create_number_lit_2(3.0))),
-    ("@media b", Expr::Lit(create_bool_lit())),
-    ("@media c", Expr::Lit(create_null_lit())),
-  ]);
-  let outer = obj(vec![("a", Expr::Object(inner))]);
-  let m = object_to_nested_vars_config(&object(&outer));
+  // `{ default, @… }` is conditional; the @-values hit the number/boolean/null arms.
+  let m = object_to_nested_vars_config(&object(
+    r#"{ a: { default: "d", "@media a": 3, "@media b": true, "@media c": null } }"#,
+  ));
   let Some(NestedVarsValue::Conditional(map)) = m.get("a") else {
     panic!("expected a conditional value");
   };
@@ -140,15 +126,7 @@ fn vars_config_handles_literal_value_kinds_via_conditional_object() {
 #[test]
 fn vars_config_handles_unsupported_value_via_conditional_nested_value() {
   // Ident inside the conditional → falls into the `_ =>` arm (empty string).
-  let inner = obj(vec![
-    ("default", Expr::Lit(create_string_lit("d"))),
-    (
-      "@media x",
-      Expr::Ident(stylex_ast::ast::factories::create_ident("ident")),
-    ),
-  ]);
-  let outer = obj(vec![("a", Expr::Object(inner))]);
-  let m = object_to_nested_vars_config(&object(&outer));
+  let m = object_to_nested_vars_config(&object(r#"{ a: { default: "d", "@media x": ident } }"#));
   let Some(NestedVarsValue::Conditional(map)) = m.get("a") else {
     panic!("expected a conditional value");
   };
@@ -156,20 +134,6 @@ fn vars_config_handles_unsupported_value_via_conditional_nested_value() {
     map.get("@media x"),
     Some(&NestedVarsValue::Str(String::new()))
   );
-}
-
-// ---------- small literal helpers ----------
-
-fn create_number_lit_2(value: f64) -> Lit {
-  stylex_ast::ast::factories::create_number_lit(value)
-}
-
-fn create_bool_lit() -> Lit {
-  stylex_ast::ast::factories::create_boolean_lit(true)
-}
-
-fn create_null_lit() -> Lit {
-  stylex_ast::ast::factories::create_null_lit()
 }
 
 // ---------- additional coverage ----------
@@ -220,9 +184,7 @@ fn flatten_nested_consts_leaf_panics_for_namespace() {
 #[test]
 fn object_to_nested_string_config_skips_non_str_non_object() {
   // Number lit isn't supported in string-only nesting → filtered.
-  let inner = obj(vec![("nope", create_number_expr(1.0))]);
-  let outer = obj(vec![("n", Expr::Object(inner))]);
-  let m = object_to_nested_string_config(&object(&outer));
+  let m = object_to_nested_string_config(&object("{ n: { nope: 1 } }"));
   // The outer key still maps to a Namespace; only the inner entry is filtered.
   if let Some(NestedStringValue::Namespace(map)) = m.get("n") {
     assert!(!map.contains_key("nope"));
@@ -233,11 +195,7 @@ fn object_to_nested_string_config_skips_non_str_non_object() {
 
 #[test]
 fn object_to_nested_consts_config_skips_unsupported_value_types() {
-  let outer = obj(vec![(
-    "x",
-    Expr::Ident(stylex_ast::ast::factories::create_ident("oops")),
-  )]);
-  let m = object_to_nested_consts_config(&object(&outer));
+  let m = object_to_nested_consts_config(&object("{ x: oops }"));
   assert!(m.is_empty());
 }
 
