@@ -106,6 +106,15 @@ pub fn parse_module(
   if let Some(error) = ret.diagnostics.first() {
     return Err(lower::parse_error(error, source.len()));
   }
+  if dialect == Dialect::Flow {
+    if let Some(span) = flow_ambiguity(&ret.program) {
+      return Err(ParseError {
+        message: "Flow type arguments read as comparisons in JavaScript".into(),
+        start: span.start as usize,
+        end: span.end as usize,
+      });
+    }
+  }
   let resolved = if ret.program.source_type.is_module() {
     SourceType::Module
   } else {
@@ -205,4 +214,59 @@ pub fn parse_expr(
     comments,
   );
   Ok(Box::new(lowered))
+}
+
+/// Flow call type arguments (`f<T>(x)`) are valid JavaScript with another
+/// meaning (`(f < T) > (x)`), so oxc accepts them silently. For Flow input,
+/// that shape is refused here so the file goes to the SWC Flow parser, which
+/// reads it as Babel's Flow parser does.
+fn flow_ambiguity(program: &oxc_ast::ast::Program<'_>) -> Option<oxc_span::Span> {
+  use oxc_ast::ast::{BinaryExpression, Expression};
+  use oxc_ast_visit::Visit;
+  use oxc_syntax::operator::BinaryOperator;
+
+  #[derive(Default)]
+  struct Finder(Option<oxc_span::Span>);
+  impl<'a> Visit<'a> for Finder {
+    fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
+      if self.0.is_none()
+        && it.operator == BinaryOperator::GreaterThan
+        && matches!(it.right, Expression::ParenthesizedExpression(_))
+        && matches!(&it.left, Expression::BinaryExpression(left) if left.operator == BinaryOperator::LessThan)
+      {
+        self.0 = Some(it.span);
+        return;
+      }
+      oxc_ast_visit::walk::walk_binary_expression(self, it);
+    }
+  }
+  let mut finder = Finder::default();
+  finder.visit_program(program);
+  finder.0
+}
+
+#[cfg(test)]
+mod flow_ambiguity_tests {
+  use super::*;
+  use swc_core::common::{FileName, SourceMap, sync::Lrc};
+
+  fn parse(source: &str, dialect: Dialect) -> bool {
+    let cm: Lrc<SourceMap> = Default::default();
+    let file = cm.new_source_file(FileName::Anon.into(), source.to_owned());
+    parse_module(
+      &file,
+      &SingleThreadedComments::default(),
+      dialect,
+      SourceType::Module,
+      None,
+    )
+    .is_ok()
+  }
+
+  #[test]
+  fn flow_call_type_arguments_go_to_the_flow_parser() {
+    assert!(!parse("t.color<string>(value);", Dialect::Flow));
+    assert!(parse("t.color<string>(value);", Dialect::JavaScript));
+    assert!(parse("a < b; c > (d);", Dialect::Flow));
+  }
 }
