@@ -357,8 +357,26 @@ pub(crate) struct CallExpressionState {
 }
 
 impl CallExpressionState {
+  /// The registry key of a call. A generated call (DUMMY span) is keyed by
+  /// its whole structure; an authored one by its span, callee and argument
+  /// count, which tell apart any calls that could share a span, without
+  /// hashing the arguments (every call of the module is registered, and a
+  /// call's arguments hold every call nested in it).
+  fn registry_key(call: &CallExpr) -> (u128, Span) {
+    if call.span.is_dummy() {
+      return (stable_hash_unspanned_call(call), call.span);
+    }
+    let callee = match &call.callee {
+      Callee::Expr(expr) => stable_hash_unspanned(expr),
+      Callee::Super(_) => 1,
+      Callee::Import(_) => 2,
+    };
+    let arity = call.args.len() as u128;
+    (callee.rotate_left(17) ^ arity.wrapping_mul(0x9e37_79b9_7f4a_7c15), call.span)
+  }
+
   fn add_call_expression(&mut self, call_expr: &CallExpr) {
-    let key = (stable_hash_unspanned_call(call_expr), call_expr.span);
+    let key = Self::registry_key(call_expr);
 
     if let Some(replaced) = self
       .all_call_expressions
@@ -410,8 +428,8 @@ impl CallExpressionState {
       })
   }
 
-  fn replace_call_expression(&mut self, call: &CallExpr, call_key: u128, ast: &Expr) {
-    if let Some(removed) = self.all_call_expressions.remove(&(call_key, call.span))
+  fn replace_call_expression(&mut self, call: &CallExpr, ast: &Expr) {
+    if let Some(removed) = self.all_call_expressions.remove(&Self::registry_key(call))
       && let Some(removed) = Self::callee_member(&removed)
     {
       self.release_member(removed);
@@ -625,6 +643,8 @@ struct DeclarationInitializer {
 #[derive(Clone, Debug)]
 pub struct StateManager {
   evaluation_heap: Rc<std::cell::RefCell<EvaluationHeap>>,
+  /// `import_path_resolver` answers, by importing file and import path.
+  import_resolutions: Rc<std::cell::RefCell<FxHashMap<String, ImportPathResolution>>>,
   pub(crate) plugin_pass: PluginPass,
 
   /// The source file the compiler parsed, when the host makes it available.
@@ -755,6 +775,7 @@ impl StateManager {
     Self {
       plugin_pass: PluginPass::default(),
       evaluation_heap: Rc::default(),
+      import_resolutions: Rc::default(),
       kept_function_maps: Vec::new(),
       kept_function_map_addresses: FxHashSet::default(),
       input_source_file: None,
@@ -1763,6 +1784,30 @@ impl StateManager {
     import_path: &str,
     package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
   ) -> ImportPathResolution {
+    // Without a host resolver, the answer depends only on the import path
+    // and the filesystem, so it is computed once per transform.
+    let memoize = self.options.core.import_resolver.is_none();
+    let key = memoize.then(|| format!("{} {import_path}", self.get_filename()));
+    if let Some(key) = &key
+      && let Some(resolution) = self.import_resolutions.borrow().get(key)
+    {
+      return resolution.clone();
+    }
+    let resolution = self.resolve_import_path(import_path, package_json_seen);
+    if let Some(key) = key {
+      self
+        .import_resolutions
+        .borrow_mut()
+        .insert(key, resolution.clone());
+    }
+    resolution
+  }
+
+  fn resolve_import_path(
+    &self,
+    import_path: &str,
+    package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
+  ) -> ImportPathResolution {
     let source_file_path = self.get_filename();
 
     if source_file_path.is_empty() {
@@ -2272,9 +2317,7 @@ impl StateManager {
       self.replace_top_level_expr(position, ast.clone(), Some(call_key()));
     }
 
-    self
-      .call_expressions
-      .replace_call_expression(call, call_key(), ast);
+    self.call_expressions.replace_call_expression(call, ast);
   }
 
   fn add_style(&mut self, metadata: MetaData) {

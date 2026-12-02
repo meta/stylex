@@ -58,11 +58,7 @@ fn callee_span_prefilter_forgets_a_replaced_real_site() {
   let actual = member(Span::new(BytePos(10), BytePos(20)));
   let call = call(&actual, Span::new(BytePos(10), BytePos(22)));
   index.add_call_expression(&call);
-  index.replace_call_expression(
-    &call,
-    stylex_utils::hash::stable_hash_unspanned_call(&call),
-    &Expr::Ident(create_ident("result")),
-  );
+  index.replace_call_expression(&call, &Expr::Ident(create_ident("result")));
   assert!(!index.is_member_callee(&actual));
   assert_eq!(
     index.member_hash_queries.get(),
