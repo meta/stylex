@@ -780,6 +780,10 @@ const shorthands: $ReadOnly<{ [key: string]: (TStyleValue) => TReturn }> = {
     ['transitionProperty', null],
     ['transitionTimingFunction', null],
   ],
+  whiteSpace: (value: TStyleValue): TReturn => [
+    ['whiteSpace', value],
+    ['textWrapMode', null],
+  ],
 };
 
 const aliases = {
