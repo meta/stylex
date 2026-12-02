@@ -103,7 +103,12 @@ impl FrontEnd {
             })?,
             None => match ["STYLEX_PARSER", "STYLEX_FRONT_END"]
                 .into_iter()
-                .find_map(|key| std::env::var(key).ok().map(|value| (key, value)))
+                .find_map(|key| {
+                    std::env::var(key)
+                        .ok()
+                        .filter(|value| !value.is_empty())
+                        .map(|value| (key, value))
+                })
             {
                 Some((key, value)) => Self::parse(&value).ok_or_else(|| {
                     anyhow::anyhow!("{key} must be \"swc\" or \"oxc\", got {value:?}")

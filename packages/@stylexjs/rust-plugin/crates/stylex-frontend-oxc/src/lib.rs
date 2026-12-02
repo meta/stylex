@@ -324,6 +324,15 @@ pub fn parse_expr(
   if let Some(error) = ret.diagnostics.first() {
     return Err(shift(lower::parse_error(error, wrapped.len())));
   }
+  if dialect == Dialect::Flow {
+    if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
+      return Err(shift(ParseError {
+        message: "Flow type arguments read as comparisons in JavaScript".into(),
+        start: span.start as usize,
+        end: span.end as usize,
+      }));
+    }
+  }
   {
     use oxc_ast_visit::Visit;
     // Only the depth bound counts here: an expression gets no module or
@@ -358,6 +367,7 @@ pub fn parse_expr(
   let tokens = &ret.tokens[1..ret.tokens.len().saturating_sub(1).max(1)];
   let base = file.start_pos.0 - 1;
   let mut lowerer = lower::Lowerer::new(&wrapped, base, dialect, tokens);
+  lowerer.flow_guard = dialect == Dialect::Flow;
   let lowered = lowerer.lower_expr(&paren.expression).map_err(shift)?;
   let jsx_string_ends = lowerer.jsx_string_ends.take();
   comments::attach(

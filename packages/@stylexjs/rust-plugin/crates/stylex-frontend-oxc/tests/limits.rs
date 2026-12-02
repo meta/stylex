@@ -134,3 +134,24 @@ fn shallow_input_parses() {
     common::oxc_module_check(&flat, Dialect::JavaScript).unwrap();
   });
 }
+
+#[test]
+fn a_generic_arrow_the_scan_cannot_classify_is_counted_as_code() {
+  // A comment or a `const` modifier inside `<T,>` made the scan read the
+  // arrow as JSX and skip its body; its unary chain must still stop.
+  on_stack(16 << 20, || {
+    for head in ["<T/**/,>", "<T // c\n,>", "<const T,>", "<T = U>"] {
+      let src = format!("const f = {head}(p) => {}p;", "!".repeat(200_000));
+      assert_limited(Dialect::Tsx, &src);
+    }
+  });
+}
+
+#[test]
+fn flow_type_arguments_are_refused_in_an_expression_too() {
+  for src in ["f<T>(x)", "f< T >( x )", "f<T>`x`"] {
+    let error = common::oxc_expr(src, Dialect::Flow).unwrap_err();
+    assert!(error.contains("Flow type arguments"), "{src}: {error}");
+  }
+  common::oxc_expr("a < b > (c)", Dialect::JavaScript).unwrap();
+}

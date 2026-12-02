@@ -102,3 +102,5 @@ export function processStylexRules(
   rules: readonly Rule[],
   options?: ProcessOptions | boolean,
 ): string;
+/** The parsers this build includes (`parser` option values), default first. */
+export function parsers(): Parser[];

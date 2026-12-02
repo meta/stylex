@@ -1642,3 +1642,26 @@ test('the parser option picks a built parser and gives the same output', () => {
     /options\.parser must be "swc" or "oxc"/,
   );
 });
+
+test('STYLEX_PARSER picks the parser when the option is absent, and is checked', () => {
+  const { spawnSync } = require('node:child_process');
+  const run = (env, options) =>
+    spawnSync(
+      process.execPath,
+      [
+        '-e',
+        `const { transformSync } = require(${JSON.stringify(path.join(__dirname, '..'))});
+         try {
+           transformSync('const a = 1;', { filename: '/x/a.js', ...${JSON.stringify(options)} });
+           process.stdout.write('ok');
+         } catch (error) {
+           process.stdout.write(String(error.message));
+         }`,
+      ],
+      { env: { ...process.env, STYLEX_FRONT_END: '', ...env }, encoding: 'utf8' },
+    ).stdout;
+  for (const name of parsers()) assert.equal(run({ STYLEX_PARSER: name }, {}), 'ok');
+  assert.match(run({ STYLEX_PARSER: 'babel' }, {}), /STYLEX_PARSER must be "swc" or "oxc"/);
+  // The option wins over the environment.
+  assert.equal(run({ STYLEX_PARSER: 'babel' }, { parser: parsers()[0] }), 'ok');
+});

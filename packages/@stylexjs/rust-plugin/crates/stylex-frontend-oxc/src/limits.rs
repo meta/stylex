@@ -411,13 +411,43 @@ impl Scanner<'_> {
     if !(next.is_ascii_alphabetic() || next == b'_' || next == b'$' || next >= 0x80) {
       return false;
     }
-    // `<T,>(…)` and `<T extends U>(…)` are generic arrows in TSX.
-    let end = self.word_end(self.pos + 1);
-    let mut at = end;
-    while self.src.get(at).is_some_and(|c| c.is_ascii_whitespace()) {
-      at += 1;
+    // `<T,>(…)`, `<T extends U>(…)` and `<const T,>(…)` are generic arrows
+    // in TSX. Reading one as JSX would leave its body uncounted, so any doubt
+    // (a comment, `=`, a `const` modifier) reads as code, which the scan counts.
+    let mut end = self.word_end(self.pos + 1);
+    let mut at = self.skip_trivia(end);
+    if &self.src[self.pos + 1..end] == b"const" && at > end {
+      end = self.word_end(at);
+      if end == at {
+        return false;
+      }
+      at = self.skip_trivia(end);
     }
-    !(self.src.get(at) == Some(&b',') || (at > end && self.src[at..].starts_with(b"extends")))
+    !(matches!(self.src.get(at), Some(b',' | b'='))
+      || self.src[end..at].contains(&b'/')
+      || (at > end && self.src[at..].starts_with(b"extends")))
+  }
+
+  /// The first offset at or after `at` that is not whitespace or a comment.
+  fn skip_trivia(&self, mut at: usize) -> usize {
+    loop {
+      match (self.src.get(at), self.src.get(at + 1)) {
+        (Some(c), _) if c.is_ascii_whitespace() => at += 1,
+        (Some(b'/'), Some(b'/')) => {
+          while self.src.get(at).is_some_and(|&c| c != b'\n') {
+            at += 1;
+          }
+        },
+        (Some(b'/'), Some(b'*')) => {
+          at += 2;
+          while at < self.src.len() && !self.src[at..].starts_with(b"*/") {
+            at += 1;
+          }
+          at = (at + 2).min(self.src.len());
+        },
+        _ => return at,
+      }
+    }
   }
 
   fn jsx_step(&mut self, in_tag: bool) {

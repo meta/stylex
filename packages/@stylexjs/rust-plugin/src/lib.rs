@@ -1,5 +1,8 @@
 //! Native StyleX compiler, matching the JavaScript Babel plugin.
 
+#[cfg(not(any(feature = "frontend-swc", feature = "frontend-oxc")))]
+compile_error!("build at least one parser: cargo feature `frontend-swc` or `frontend-oxc`");
+
 mod shared;
 mod stylesheet;
 mod utils;
