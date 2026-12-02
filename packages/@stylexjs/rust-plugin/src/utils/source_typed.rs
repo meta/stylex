@@ -1371,10 +1371,22 @@ impl TypedPlanner<'_> {
         }
     }
     fn insert(&mut self, position: usize, items: &[Root<'_>]) -> Result<TextEdit> {
-        self.unguided = true;
         let mut code = String::from("\n");
         for item in items {
-            code.push_str(&self.generated(*item)?);
+            let text = self.generated(*item)?;
+            // Generated imports and `const`s print as whole statements ending
+            // in `;`, and `list` terminates the statement before them; any
+            // other inserted item leaves the output to the check.
+            let self_contained = matches!(
+                item,
+                Root::Module(ModuleItem::ModuleDecl(ModuleDecl::Import(_)))
+                    | Root::Module(ModuleItem::Stmt(Stmt::Decl(Decl::Var(_))))
+                    | Root::Statement(Stmt::Decl(Decl::Var(_)))
+            ) && text.trim_end().ends_with(';');
+            if !self_contained {
+                self.unguided = true;
+            }
+            code.push_str(&text);
             code.push('\n');
         }
         Ok(TextEdit {

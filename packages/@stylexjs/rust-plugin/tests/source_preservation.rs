@@ -1220,3 +1220,24 @@ export const C = ({{list}}: {{list: any}}) => (
         }
     }
 }
+
+#[test]
+fn statement_boundaries_stay_put_after_unbraced_bodies_and_removed_statements() {
+    for body in [
+        "if (cond) touch()\n  stylex.props(s.a)",
+        "if (cond) {} else touch()\n  stylex.props(s.a)",
+        "for (;;) touch()\n  stylex.props(s.a)",
+        "while (cond) touch()\n  stylex.props(s.a)",
+        "label: touch()\n  stylex.props(s.a)",
+        "touch();\n  const unused = stylex.create({b: {color: 'blue'}})\n  stylex.props(s.a)",
+        "touch()\n  const unused = stylex.create({b: {color: 'blue'}})\n  stylex.props(s.a)",
+        "touch();\n  stylex.props(s.a)",
+    ] {
+        let source = format!(
+            "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({{a: {{color: 'red'}}}});\nexport function f(cond) {{\n  {body}\n}}\n"
+        );
+        for code in transform_checked(&source, "/x/asi.js") {
+            assert!(!code.contains("touch()\n  ("), "{body}: {code}");
+        }
+    }
+}

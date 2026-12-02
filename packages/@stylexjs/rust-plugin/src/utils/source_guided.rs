@@ -238,45 +238,126 @@ impl TypedPlanner<'_> {
     }
 }
 
-/// Finds statements followed, in the same list, by a statement whose edited
-/// text starts with a token that would continue them.
+/// Finds statements whose edited text starts with a token that would continue
+/// the nearest statement before them that survives.
 struct AsiGuard<'p, 'a> {
     planner: &'p TypedPlanner<'a>,
     /// New text of each edit, by start offset, for edits that start risky.
     texts: &'p HashMap<usize, &'p str>,
+    /// Every non-empty edit, sorted by start.
+    edits: &'p [&'p TextEdit],
     terminators: Vec<usize>,
+    /// A predecessor was rewritten whole: leave the boundary to the check.
+    unchecked: bool,
 }
 
 impl AsiGuard<'_, '_> {
-    fn check(&mut self, previous: Root<'_>, next: Span) {
-        let Ok(next) = source_range(self.planner.file, next) else {
-            return;
-        };
-        let Some(text) = self.texts.get(&next.start) else {
-            return;
-        };
-        let Ok(range) = self.planner.statement_range(previous, next.start) else {
-            return;
-        };
-        if self.planner.needs_asi_terminator(previous, &range, text) {
-            self.terminators.push(range.end);
+    /// The edit that covers all of `range`, if any.
+    fn covering(&self, range: &Range<usize>) -> Option<&TextEdit> {
+        let index = self.edits.partition_point(|edit| edit.start <= range.start);
+        self.edits[..index]
+            .iter()
+            .rev()
+            .find(|edit| edit.start <= range.start && range.end <= edit.end)
+            .copied()
+    }
+
+    fn check(&mut self, list: &[Root<'_>]) {
+        for next in 1..list.len() {
+            let Ok(start) = source_range(self.planner.file, list[next].span()) else {
+                continue;
+            };
+            let Some(text) = self.texts.get(&start.start) else {
+                continue;
+            };
+            let mut previous = next;
+            while previous > 0 {
+                previous -= 1;
+                let limit = source_range(self.planner.file, list[previous + 1].span())
+                    .map_or(start.start, |range| range.start);
+                let Ok(range) = self.planner.statement_range(list[previous], limit) else {
+                    self.unchecked = true;
+                    break;
+                };
+                match self.covering(&range) {
+                    // Removed (comments may stay): look further back.
+                    Some(edit) if is_trivia(&edit.new_text) => continue,
+                    Some(_) => {
+                        self.unchecked = true;
+                        break;
+                    }
+                    None => {
+                        let source = &self.planner.file.src[range.clone()];
+                        if !source.trim_end().ends_with(';')
+                            && ends_with_expression(list[previous])
+                            && starts_risky(text)
+                        {
+                            self.terminators.push(range.end);
+                        }
+                        break;
+                    }
+                }
+            }
         }
     }
 }
 
 impl Visit for AsiGuard<'_, '_> {
     fn visit_module_items(&mut self, items: &[ModuleItem]) {
-        for pair in items.windows(2) {
-            self.check(Root::Module(&pair[0]), pair[1].span());
-        }
+        self.check(&items.iter().map(Root::Module).collect::<Vec<_>>());
         items.visit_children_with(self);
     }
 
     fn visit_stmts(&mut self, statements: &[Stmt]) {
-        for pair in statements.windows(2) {
-            self.check(Root::Statement(&pair[0]), pair[1].span());
-        }
+        self.check(&statements.iter().map(Root::Statement).collect::<Vec<_>>());
         statements.visit_children_with(self);
+    }
+}
+
+/// Whether `text` holds only whitespace and comments.
+fn is_trivia(text: &str) -> bool {
+    let mut rest = text.trim_start();
+    while !rest.is_empty() {
+        if let Some(line) = rest.strip_prefix("//") {
+            rest = line.find('\n').map_or("", |end| &line[end..]).trim_start();
+        } else if let Some(block) = rest.strip_prefix("/*") {
+            match block.find("*/") {
+                Some(end) => rest = block[end + 2..].trim_start(),
+                None => return false,
+            }
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a statement's last token can be continued by `(`, `[`, a template,
+/// a regex or a sign on the next line: it ends in an expression, directly or
+/// through an unbraced body (`if (a) b()`, `for (;;) c()`, `x: d()`).
+fn ends_with_expression(root: Root<'_>) -> bool {
+    fn statement(stmt: &Stmt) -> bool {
+        match stmt {
+            Stmt::Expr(_) | Stmt::Throw(_) | Stmt::Decl(Decl::Var(_)) => true,
+            Stmt::Decl(Decl::Using(_)) => true,
+            Stmt::Return(returned) => returned.arg.is_some(),
+            Stmt::If(branch) => statement(branch.alt.as_deref().unwrap_or(&branch.cons)),
+            Stmt::For(looped) => statement(&looped.body),
+            Stmt::ForIn(looped) => statement(&looped.body),
+            Stmt::ForOf(looped) => statement(&looped.body),
+            Stmt::While(looped) => statement(&looped.body),
+            Stmt::With(with) => statement(&with.body),
+            Stmt::Labeled(labeled) => statement(&labeled.body),
+            _ => false,
+        }
+    }
+    match root {
+        Root::Module(ModuleItem::ModuleDecl(ModuleDecl::ExportDefaultExpr(_))) => true,
+        Root::Module(ModuleItem::ModuleDecl(ModuleDecl::ExportDecl(export))) => {
+            matches!(export.decl, Decl::Var(_) | Decl::Using(_))
+        }
+        Root::Module(ModuleItem::ModuleDecl(_)) => false,
+        Root::Module(ModuleItem::Stmt(stmt)) | Root::Statement(stmt) => statement(stmt),
     }
 }
 
@@ -291,7 +372,7 @@ impl TypedPlanner<'_> {
     /// An edit that makes a statement start with `(`, `[`, a template, a
     /// regex or a sign would continue the statement before it when that one
     /// has no semicolon: add one, as `list` does for items it moves.
-    pub(super) fn terminate_before_risky_starts(&self, original: &Module, edits: &mut Vec<TextEdit>) {
+    pub(super) fn terminate_before_risky_starts(&mut self, original: &Module, edits: &mut Vec<TextEdit>) {
         let texts: HashMap<usize, &str> = edits
             .iter()
             .filter(|edit| edit.end > edit.start && starts_risky(&edit.new_text))
@@ -300,13 +381,20 @@ impl TypedPlanner<'_> {
         if texts.is_empty() {
             return;
         }
+        let mut sorted: Vec<&TextEdit> = edits.iter().filter(|edit| edit.end > edit.start).collect();
+        sorted.sort_by_key(|edit| (edit.start, std::cmp::Reverse(edit.end)));
         let mut guard = AsiGuard {
             planner: self,
             texts: &texts,
+            edits: &sorted,
             terminators: Vec::new(),
+            unchecked: false,
         };
         original.visit_with(&mut guard);
-        let mut terminators = guard.terminators;
+        let (mut terminators, unchecked) = (guard.terminators, guard.unchecked);
+        if unchecked {
+            self.unguided = true;
+        }
         let existing: HashSet<usize> = edits
             .iter()
             .filter(|edit| edit.start == edit.end && edit.new_text == ";")

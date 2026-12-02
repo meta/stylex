@@ -75,7 +75,7 @@ function run(engine, coverage) {
   const result = spawnSync(process.execPath, args, {
     cwd: babelRoot,
     // Every emitted file is reparsed and checked against the compiled module.
-    env: { STYLEX_VERIFY_OUTPUT: '1', ...process.env },
+    env: { ...process.env, STYLEX_VERIFY_OUTPUT: '1' },
     stdio: 'inherit',
   });
   return { status: result.status == null ? 1 : result.status, results };
