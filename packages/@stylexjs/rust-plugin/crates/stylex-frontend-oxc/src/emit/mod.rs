@@ -881,13 +881,16 @@ pub fn check_output(
 ) -> Result<()> {
   use oxc_span::ContentEq;
   let allocator = Allocator::default();
-  let ret = oxc_parser::Parser::new(&allocator, code, source_type)
-    .with_options(oxc_parser::ParseOptions {
+  let ret = crate::parse_source(
+    &allocator,
+    code,
+    source_type,
+    oxc_parser::ParseOptions {
       preserve_parens: false,
       enable_ident_hashes: true,
       ..oxc_parser::ParseOptions::default()
-    })
-    .parse();
+    },
+  );
   if let Some(error) = ret.diagnostics.first() {
     return Err(anyhow!("emitted code does not parse: {}", error.message));
   }

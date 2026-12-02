@@ -260,7 +260,13 @@ fn transform_on_large_stack(
     crate::utils::parser::check_parser(&options.additional_options)?;
     render::install_core_hooks();
     stacker::maybe_grow(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, || {
-        isolated(|| with_arena(|allocator| transform_on_stack(allocator, source, filename, options, host)))
+        isolated(|| {
+            with_arena(|arena| {
+                stylex_state::callback_scope::with_callback_scope(arena, |allocator, scope| {
+                    transform_on_stack(allocator, scope, source, filename, options, host)
+                })
+            })
+        })
     })
 }
 
@@ -268,35 +274,43 @@ thread_local! {
     /// The arena this thread's transforms parse into, kept between files and reset before
     /// each (`Allocator::reset` keeps its largest chunk). A transform nested in another one
     /// (a host callback that compiles a file) finds it taken and uses a fresh arena.
-    static ARENA: RefCell<Option<Allocator>> = const { RefCell::new(None) };
+    static ARENA: RefCell<Option<Rc<Allocator>>> = const { RefCell::new(None) };
 }
 
 /// Runs `work` with this thread's arena, reset. Nothing `work` returns can borrow the arena
-/// (the output is owned), and the compiler callbacks a host holds refuse once the transform
-/// returns (`stylex_evaluator::callback_scope`), so reusing the memory for the next file is
-/// sound.
-fn with_arena<R>(work: impl FnOnce(&Allocator) -> R) -> R {
-    struct Return(Option<Allocator>);
+/// (the output is owned). Compiler callbacks the host keeps hold the arena
+/// (`stylex_state::callback_scope`): an arena they hold is left to them, and the next
+/// transform gets a fresh one.
+fn with_arena<R>(work: impl FnOnce(&Rc<Allocator>) -> R) -> R {
+    struct Return(Option<Rc<Allocator>>);
     impl Drop for Return {
         fn drop(&mut self) {
-            if let Some(allocator) = self.0.take() {
-                // A nested transform's arena is dropped; the outer one is put back.
-                let _ = ARENA.try_with(|slot| {
-                    let mut slot = slot.borrow_mut();
-                    if slot.is_none() {
-                        *slot = Some(allocator);
-                    }
-                });
+            let Some(mut arena) = self.0.take() else {
+                return;
+            };
+            // Shared with compiler functions the host holds: theirs now.
+            if Rc::get_mut(&mut arena).is_none() {
+                return;
             }
+            // A nested transform's arena is dropped; the outer one is put back.
+            let _ = ARENA.try_with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(arena);
+                }
+            });
         }
     }
-    let mut allocator = ARENA
+    let mut arena = ARENA
         .try_with(|slot| slot.borrow_mut().take())
         .ok()
         .flatten()
         .unwrap_or_default();
-    allocator.reset();
-    let guard = Return(Some(allocator));
+    match Rc::get_mut(&mut arena) {
+        Some(allocator) => allocator.reset(),
+        None => arena = Rc::default(),
+    }
+    let guard = Return(Some(arena));
     work(guard.0.as_ref().expect("the arena is held for the transform"))
 }
 
@@ -512,8 +526,9 @@ fn core_error(
     crate::utils::diagnostics::Diagnostic::syntax(message.to_owned(), span).into_error()
 }
 
-fn transform_on_stack(
-    allocator: &Allocator,
+fn transform_on_stack<'a>(
+    allocator: &'a Allocator,
+    scope: stylex_state::callback_scope::CallbackScope<'a>,
     source: &str,
     filename: &str,
     options: &StyleXTransformOptions,
@@ -600,22 +615,20 @@ fn transform_on_stack(
     let source_file = SourceFile::new(FileName::Real(PathBuf::from(filename)), source);
     let (compiled, core_warnings) = warnings::collect(|| {
         let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
-        stylex_state::callback_scope::with_callback_scope(allocator, |scope| {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut core = StyleXTransform::new(allocator, plugin_pass, &mut params);
-                core.state.set_callback_scope(scope);
-                core.state.set_input_source_file(Arc::clone(&source_file));
-                core.transform_program(&mut program);
-                core.state.replay_queued_evaluation_effects();
-                let metadata = core
-                    .state
-                    .reported_rules()
-                    .iter()
-                    .map(metadata_entry)
-                    .collect::<Vec<_>>();
-                (metadata, std::mem::take(&mut core.emit_log))
-            }))
-        })
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut core = StyleXTransform::new(allocator, plugin_pass, &mut params);
+            core.state.set_callback_scope(scope);
+            core.state.set_input_source_file(Arc::clone(&source_file));
+            core.transform_program(&mut program);
+            core.state.replay_queued_evaluation_effects();
+            let metadata = core
+                .state
+                .reported_rules()
+                .iter()
+                .map(metadata_entry)
+                .collect::<Vec<_>>();
+            (metadata, std::mem::take(&mut core.emit_log))
+        }))
     });
     phase_timing::add(phase_timing::CORE, started);
     let (metadata_stylex, emit_log) = match compiled {

@@ -4,6 +4,7 @@ pub(crate) mod host;
 #[cfg(feature = "node")]
 pub(crate) mod js_host;
 pub(crate) mod js_literal;
+mod nesting;
 pub(crate) mod parser;
 mod transform;
 

@@ -81,8 +81,29 @@ pub(crate) fn parse<'a>(
     source_type: SourceType,
 ) -> Result<ParsedProgram<'a>> {
     stacker::maybe_grow(PARSER_STACK_RED_ZONE, PARSER_STACK_SIZE, || {
-        stylex_frontend_oxc::parse_program(allocator, source, dialect, source_type.front_end())
-            .map_err(parse_failure)
+        let parsed =
+            stylex_frontend_oxc::parse_program(allocator, source, dialect, source_type.front_end())
+                .map_err(parse_failure)?;
+        if let Some(error) = super::nesting::check(&parsed.program) {
+            return Err(Diagnostic::parse(
+                error.message(),
+                DiagnosticRange {
+                    start: error.span.start as usize,
+                    end: error.span.end as usize,
+                },
+            )
+            .into_error());
+        }
+        if parsed.past_bounds {
+            // Past the walk's bounds yet within every nesting budget: the parser stack.
+            let end = source.len();
+            return Err(Diagnostic::parse(
+                stack_limit_message(),
+                DiagnosticRange { start: end, end },
+            )
+            .into_error());
+        }
+        Ok(parsed)
     })
 }
 

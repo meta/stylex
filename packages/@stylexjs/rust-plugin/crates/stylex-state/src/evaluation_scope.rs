@@ -259,6 +259,8 @@ impl<'a> StateManager<'a> {
   ) -> EvaluationSnapshot<'a> {
     let mut small = StateManager::new(self.allocator(), StyleXOptions::default());
     small.ctxt_gen = self.ctxt_gen.clone();
+    // A callback run from this state may hand the host callbacks of its own.
+    small.callback_scope = self.callback_scope.clone();
 
     small.options = self.options.clone();
 

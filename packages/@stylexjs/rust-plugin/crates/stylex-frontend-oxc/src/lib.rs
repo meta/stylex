@@ -556,25 +556,105 @@ pub struct ParsedProgram<'a> {
   pub program: oxc_ast::ast::Program<'a>,
   pub tokens: oxc_allocator::Vec<'a, oxc_parser::Token>,
   pub source_type: SourceType,
+  /// Past the bounds the compiler walks (`limits::scan`): parsed only so the
+  /// caller can report the nesting budget it exceeds. No early-error walk ran.
+  pub past_bounds: bool,
 }
 
 /// Parses `source` into `allocator` with the checks `parse_module` makes
 /// (resource bounds, the errors the SWC parser reports, early errors and the
 /// Flow guard), without lowering. Identifiers carry name hashes; contexts
 /// come from [`bind::Bindings`] and [`bind::write_contexts`].
+
+/// How many raw `>` or `}` characters in JSX text a parse tolerates (each costs a reparse).
+const MAX_RAW_JSX_TEXT_CHARS: usize = 64;
+
+/// The offset of a raw `>` or `}` in JSX text that oxc refused (Babel 7 accepts them as text).
+fn raw_jsx_text_char(error: &oxc_diagnostics::OxcDiagnostic, text: &str) -> Option<usize> {
+  if !error.message.starts_with("Unexpected token. Did you mean `{'") {
+    return None;
+  }
+  let at = error.labels.first()?.offset() as usize;
+  matches!(text.as_bytes().get(at), Some(b'>' | b'}')).then_some(at)
+}
+
+/// Parses `source` with oxc. A raw `>` or `}` in JSX text, which Babel 7 reads as text and oxc
+/// refuses, is parsed as a plain text character of the same width; the JSX texts then take
+/// their values back from `source`, so spans and values are the authored ones.
+pub(crate) fn parse_source<'a>(
+  allocator: &'a Allocator,
+  source: &'a str,
+  source_type: oxc_span::SourceType,
+  options: oxc_parser::ParseOptions,
+) -> oxc_parser::ParserReturn<'a> {
+  let mut text = source;
+  let mut masked: Option<String> = None;
+  let mut tolerated = 0;
+  loop {
+    let ret = oxc_parser::Parser::new(allocator, text, source_type)
+      .with_options(options)
+      .with_config(oxc_parser::config::TokensParserConfig)
+      .parse();
+    if source_type.is_jsx() && tolerated < MAX_RAW_JSX_TEXT_CHARS {
+      if let Some(at) = ret.diagnostics.iter().find_map(|error| raw_jsx_text_char(error, text)) {
+        let buffer = masked.get_or_insert_with(|| source.to_owned());
+        buffer.replace_range(at..at + 1, "x");
+        text = allocator.alloc_str(buffer);
+        tolerated += 1;
+        continue;
+      }
+    }
+    let mut ret = ret;
+    if masked.is_some() {
+      use oxc_ast_visit::VisitMut;
+      struct Restore<'a>(&'a str);
+      impl<'a> VisitMut<'a> for Restore<'a> {
+        fn visit_jsx_text(&mut self, it: &mut oxc_ast::ast::JSXText<'a>) {
+          let authored = &self.0[it.span.start as usize..it.span.end as usize];
+          it.value = authored.into();
+          it.raw = Some(authored.into());
+        }
+      }
+      Restore(source).visit_program(&mut ret.program);
+      ret.program.source_text = source;
+    }
+    return ret;
+  }
+}
+
 pub fn parse_program<'a>(
   allocator: &'a Allocator,
   source: &'a str,
   dialect: Dialect,
   source_type: SourceType,
 ) -> Result<ParsedProgram<'a>, ParseError> {
-  limits::scan(source, has_jsx(dialect)).map_err(|at| ParseError::resource_limit(at, at))?;
-  let ret = oxc_parser::Parser::new(allocator, source, oxc_source_type(dialect, source_type))
-    .with_options(parse_options(true))
-    .with_config(oxc_parser::config::TokensParserConfig)
-    .parse();
+  // Input past the bounds the compiler walks is still parsed when the parser
+  // alone can read it, so the caller can report which nesting budget it
+  // exceeds; nothing else walks it.
+  let past_bounds = match limits::scan(source, has_jsx(dialect)) {
+    Ok(()) => false,
+    Err(_) => {
+      limits::scan_parse_only(source, has_jsx(dialect))
+        .map_err(|at| ParseError::resource_limit(at, at))?;
+      true
+    },
+  };
+  let ret = parse_source(
+    allocator,
+    source,
+    oxc_source_type(dialect, source_type),
+    parse_options(true),
+  );
   if let Some(error) = ret.diagnostics.iter().find(|error| !swc_accepts(error)) {
-    return Err(lower::parse_error(error, source.len()));
+    return Err(parse_error(error, source.len()));
+  }
+  if past_bounds {
+    return Ok(ParsedProgram {
+      program: ret.program,
+      tokens: ret.tokens,
+      source_type: SourceType::Module,
+      past_bounds,
+    });
   }
   if dialect == Dialect::Flow {
     if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
@@ -590,11 +670,15 @@ pub fn parse_program<'a>(
     let mut early =
       early_errors::EarlyErrors::new(source, dialect, ret.program.source_type.is_module());
     early.visit_program(&ret.program);
-    if let Some(span) = early.depth.exceeded {
-      return Err(ParseError::resource_limit(
-        span.start as usize,
-        span.end as usize,
-      ));
+    if early.depth.exceeded.is_some() {
+      // Past the bounds of the walks after parsing: the caller reports the
+      // nesting budget the program exceeds.
+      return Ok(ParsedProgram {
+        program: ret.program,
+        tokens: ret.tokens,
+        source_type: SourceType::Module,
+        past_bounds: true,
+      });
     }
     if let Some((message, span)) = early.error {
       return Err(ParseError {
@@ -613,6 +697,7 @@ pub fn parse_program<'a>(
     program: ret.program,
     tokens: ret.tokens,
     source_type: resolved,
+    past_bounds: false,
   })
 }
 
@@ -624,12 +709,14 @@ pub fn parse_printed_program<'a>(
   dialect: Dialect,
   source_type: SourceType,
 ) -> Result<ParsedProgram<'a>, ParseError> {
-  let ret = oxc_parser::Parser::new(allocator, source, oxc_source_type(dialect, source_type))
-    .with_options(parse_options(true))
-    .with_config(oxc_parser::config::TokensParserConfig)
-    .parse();
+  let ret = parse_source(
+    allocator,
+    source,
+    oxc_source_type(dialect, source_type),
+    parse_options(true),
+  );
   if let Some(error) = ret.diagnostics.iter().find(|error| !swc_accepts(error)) {
-    return Err(lower::parse_error(error, source.len()));
+    return Err(parse_error(error, source.len()));
   }
   let resolved = if ret.program.source_type.is_module() {
     SourceType::Module
@@ -640,5 +727,20 @@ pub fn parse_printed_program<'a>(
     program: ret.program,
     tokens: ret.tokens,
     source_type: resolved,
+    past_bounds: false,
   })
+}
+
+/// A parse diagnostic as a [`ParseError`] (its first label's range, clamped to the text).
+pub(crate) fn parse_error(error: &oxc_diagnostics::OxcDiagnostic, len: usize) -> ParseError {
+  let (start, end) = error
+    .labels
+    .first()
+    .map(|label| (label.offset(), label.offset() + label.len()))
+    .unwrap_or((0, 0));
+  ParseError {
+    message: error.message.to_string(),
+    start: (start as usize).min(len),
+    end: (end as usize).min(len),
+  }
 }

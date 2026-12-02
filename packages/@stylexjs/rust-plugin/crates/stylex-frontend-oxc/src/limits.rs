@@ -833,7 +833,17 @@ pub(crate) fn scan(source: &str, jsx: bool) -> Result<(), usize> {
   if source.len() <= budget / PARSE_BYTES_PER_BYTE {
     return Ok(());
   }
-  let limit = SCAN_LIMIT.min(budget / PARSE_BYTES);
+  scan_to(source, jsx, SCAN_LIMIT.min(budget / PARSE_BYTES))
+}
+
+/// Like [`scan`], for the parse alone: input past `scan` that the parser can
+/// still read on the stack budget. The compiler parses it only to report which
+/// nesting budget it exceeds; no other walk runs on it.
+pub(crate) fn scan_parse_only(source: &str, jsx: bool) -> Result<(), usize> {
+  scan_to(source, jsx, stack_budget() / PARSE_BYTES)
+}
+
+fn scan_to(source: &str, jsx: bool, limit: usize) -> Result<(), usize> {
   Scanner {
     src: source.as_bytes(),
     pos: 0,

@@ -1019,15 +1019,16 @@ impl<'a> StateManager<'a> {
     }
   }
 
-  /// Keeps the compiler callbacks this transform hands its host in `scope`, so the host can
-  /// call them until the transform returns.
+  /// Registers the compiler callbacks this transform hands its host in `scope`, which keeps
+  /// the arena alive for them.
   pub fn set_callback_scope(&mut self, scope: crate::callback_scope::CallbackScope<'a>) {
     self.callback_scope = Some(scope);
   }
 
-  /// The scope compiler callbacks handed to the host are kept in, when the transform has one.
-  pub fn callback_scope(&self) -> Option<crate::callback_scope::CallbackScope<'a>> {
-    self.callback_scope
+  /// The scope compiler callbacks handed to the host are registered in, when the transform
+  /// has one.
+  pub fn callback_scope(&self) -> Option<&crate::callback_scope::CallbackScope<'a>> {
+    self.callback_scope.as_ref()
   }
 
   /// The embedding host, when the transform runs under one (see `StyleXOptionsParams::host_environment`).

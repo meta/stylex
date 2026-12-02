@@ -3,90 +3,93 @@ use std::{cell::Cell, rc::Rc};
 use stylex_oxc_ast::allocator::Allocator;
 use stylex_structures::stylex_env::HostValue;
 
-use super::{CALLBACK_SCOPE_ENDED, with_callback_scope};
+use super::with_callback_scope;
 
 #[test]
-fn a_callback_runs_during_its_scope_and_refuses_after() {
-  let allocator = Allocator::default();
-  let text: &str = allocator.alloc_str("borrowed from the arena");
+fn a_callback_runs_during_and_after_its_transform() {
+  let arena = Rc::new(Allocator::default());
   let calls = Rc::new(Cell::new(0));
-  let registered = with_callback_scope(&allocator, |scope| {
+  let registered = with_callback_scope(&arena, |allocator, scope| {
+    let text: &str = allocator.alloc_str("borrowed from the arena");
     let seen = Rc::clone(&calls);
     let function = scope.register(Rc::new(move |_this, _args| {
       seen.set(seen.get() + 1);
       Ok(HostValue::String(text.to_owned()))
     }));
-    // During the transform: runs and reads arena memory.
-    let result = function(&HostValue::Undefined, &[]).expect("the scope is open");
+    // During the transform.
+    let result = function(&HostValue::Undefined, &[]).expect("callable");
     assert_eq!(result, HostValue::String("borrowed from the arena".to_owned()));
     function
   });
-  assert_eq!(calls.get(), 1);
-  // After the transform: refuses without running the callback.
-  let failure = registered(&HostValue::Undefined, &[]).expect_err("the scope has ended");
-  assert_eq!(failure.error.message, CALLBACK_SCOPE_ENDED);
-  assert_eq!(calls.get(), 1);
+  // After the transform, even with the caller's handle on the arena gone.
+  drop(arena);
+  let result = registered(&HostValue::Undefined, &[]).expect("still callable");
+  assert_eq!(result, HostValue::String("borrowed from the arena".to_owned()));
+  assert_eq!(calls.get(), 2);
 }
 
 #[test]
-fn ending_a_scope_drops_its_callbacks_inside_it() {
-  struct Probe(Rc<Cell<bool>>);
-  impl Drop for Probe {
-    fn drop(&mut self) {
-      self.0.set(true);
-    }
-  }
-  let allocator = Allocator::default();
-  let dropped = Rc::new(Cell::new(false));
-  with_callback_scope(&allocator, |scope| {
-    let probe = Probe(Rc::clone(&dropped));
-    let _function = scope.register(Rc::new(move |_this, _args| {
-      let _ = &probe;
-      Ok(HostValue::Undefined)
-    }));
-    assert!(!dropped.get());
+fn the_arena_is_freed_once_every_function_is_dropped() {
+  let arena = Rc::new(Allocator::default());
+  let weak = Rc::downgrade(&arena);
+  let (first, second) = with_callback_scope(&arena, |allocator, scope| {
+    let value: &u32 = allocator.alloc(7);
+    let first = scope.register(Rc::new(move |_this, _args| Ok(HostValue::Number(*value as f64))));
+    let second = scope.register(Rc::new(|_this, _args| Ok(HostValue::Null)));
+    (first, second)
   });
-  assert!(dropped.get());
+  drop(arena);
+  // The functions keep the arena.
+  assert!(weak.upgrade().is_some());
+  assert_eq!(first(&HostValue::Undefined, &[]).ok(), Some(HostValue::Number(7.0)));
+  drop(first);
+  assert!(weak.upgrade().is_some());
+  drop(second);
+  // Every holder is gone: the arena is freed.
+  assert!(weak.upgrade().is_none());
 }
 
 #[test]
-fn scopes_nest_and_each_refuses_once_it_ends() {
-  let allocator = Allocator::default();
-  with_callback_scope(&allocator, |outer| {
-    let outer_function = outer.register(Rc::new(|_this, _args| Ok(HostValue::Bool(true))));
-    let inner_function = with_callback_scope(&allocator, |inner| {
-      let function = inner.register(Rc::new(|_this, _args| Ok(HostValue::Bool(false))));
-      assert_eq!(function(&HostValue::Undefined, &[]).ok(), Some(HostValue::Bool(false)));
-      function
+fn an_arena_nothing_escaped_from_can_be_reset_for_reuse() {
+  let mut arena = Rc::new(Allocator::default());
+  with_callback_scope(&arena, |allocator, _scope| {
+    allocator.alloc_str("scratch");
+  });
+  // No function holds it: the caller gets it back to reset.
+  Rc::get_mut(&mut arena).expect("unique").reset();
+  // A function that escaped makes it shared: no reset.
+  let kept = with_callback_scope(&arena, |_allocator, scope| {
+    scope.register(Rc::new(|_this, _args| Ok(HostValue::Null)))
+  });
+  assert!(Rc::get_mut(&mut arena).is_none());
+  drop(kept);
+  assert!(Rc::get_mut(&mut arena).is_some());
+}
+
+#[test]
+fn nested_transforms_keep_their_own_arenas() {
+  let outer = Rc::new(Allocator::default());
+  let inner = Rc::new(Allocator::default());
+  let inner_weak = Rc::downgrade(&inner);
+  let (outer_function, inner_function) = with_callback_scope(&outer, |allocator, scope| {
+    let outer_text: &str = allocator.alloc_str("outer");
+    let inner_function = with_callback_scope(&inner, |allocator, scope| {
+      let inner_text: &str = allocator.alloc_str("inner");
+      scope.register(Rc::new(move |_this, _args| Ok(HostValue::String(inner_text.into()))))
     });
-    assert!(inner_function(&HostValue::Undefined, &[]).is_err());
-    assert_eq!(
-      outer_function(&HostValue::Undefined, &[]).ok(),
-      Some(HostValue::Bool(true))
-    );
+    let outer_function =
+      scope.register(Rc::new(move |_this, _args| Ok(HostValue::String(outer_text.into()))));
+    (outer_function, inner_function)
   });
-}
-
-#[test]
-fn registering_after_the_scope_ended_refuses() {
-  let allocator = Allocator::default();
-  let scope = with_callback_scope(&allocator, |scope| scope);
-  assert!(!scope.is_open());
-  let function = scope.register(Rc::new(|_this, _args| Ok(HostValue::Null)));
-  assert!(function(&HostValue::Undefined, &[]).is_err());
-}
-
-#[test]
-fn a_scope_ends_when_its_transform_unwinds() {
-  let allocator = Allocator::default();
-  let mut kept = None;
-  let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-    with_callback_scope(&allocator, |scope| {
-      kept = Some(scope.register(Rc::new(|_this, _args| Ok(HostValue::Null))));
-      panic!("the transform failed");
-    })
-  }));
-  assert!(unwound.is_err());
-  let function = kept.expect("registered before the failure");
-  assert!(function(&HostValue::Undefined, &[]).is_err());
+  drop((outer, inner));
+  assert_eq!(
+    inner_function(&HostValue::Undefined, &[]).ok(),
+    Some(HostValue::String("inner".into()))
+  );
+  assert_eq!(
+    outer_function(&HostValue::Undefined, &[]).ok(),
+    Some(HostValue::String("outer".into()))
+  );
+  drop(inner_function);
+  assert!(inner_weak.upgrade().is_none());
 }

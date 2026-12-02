@@ -78,11 +78,11 @@ test('unframed validation errors use Babel error constructors', () => {
   for (const engine of ['direct', 'facade']) {
     assert.deepEqual(capture(engine, framed, {}), expected, `${engine}: framed diagnostic`);
   }
-  // The native parser is SWC, so only the SyntaxError, code and frame are compared.
+  // The native parser is oxc, so only the SyntaxError, code and frame are compared.
   const parsed = capture('direct', 'const = ;', {});
   assert.equal(parsed.kind, 'SyntaxError');
   assert.equal(parsed.code, 'BABEL_PARSE_ERROR');
-  assert.ok(parsed.message.startsWith(`${filename}: Unexpected token \`=\`. Expected yield, an identifier, [ or { (1:6)`));
+  assert.ok(parsed.message.startsWith(`${filename}: Unexpected token (1:6)`));
   assert.ok(parsed.message.includes('> 1 | const = ;'));
 });
 
@@ -1625,10 +1625,9 @@ test('an input source map leaves the debug label as Babel writes it', () => {
   );
 });
 
-test('the parser option picks a built parser and gives the same output', () => {
+test('the parser option accepts only oxc and refuses the removed SWC parser', () => {
   const available = parsers();
-  assert.ok(available.length > 0);
-  for (const name of available) assert.ok(name === 'swc' || name === 'oxc', name);
+  assert.deepEqual(available, ['oxc']);
   const source = `${header}export const s = stylex.create({ a: { color: 'red' } });`;
   const outputs = available.map((parser) =>
     transformSync(source, { filename: appFile('parser.js'), parser }),
@@ -1637,9 +1636,17 @@ test('the parser option picks a built parser and gives the same output', () => {
     assert.equal(output.code, outputs[0].code);
     assert.deepEqual(output.metadata, outputs[0].metadata);
   }
+  assert.equal(
+    transformSync(source, { filename: appFile('parser.js') }).code,
+    outputs[0].code,
+  );
   assert.throws(
     () => transformSync(source, { filename: appFile('parser.js'), parser: 'babel' }),
-    /options\.parser must be "swc" or "oxc"/,
+    /options\.parser must be "oxc"/,
+  );
+  assert.throws(
+    () => transformSync(source, { filename: appFile('parser.js'), parser: 'swc' }),
+    /SWC front end was removed/,
   );
 });
 
@@ -1661,7 +1668,8 @@ test('STYLEX_PARSER picks the parser when the option is absent, and is checked',
       { env: { ...process.env, STYLEX_FRONT_END: '', ...env }, encoding: 'utf8' },
     ).stdout;
   for (const name of parsers()) assert.equal(run({ STYLEX_PARSER: name }, {}), 'ok');
-  assert.match(run({ STYLEX_PARSER: 'babel' }, {}), /STYLEX_PARSER must be "swc" or "oxc"/);
+  assert.match(run({ STYLEX_PARSER: 'babel' }, {}), /STYLEX_PARSER must be "oxc"/);
+  assert.match(run({ STYLEX_PARSER: 'swc' }, {}), /SWC front end was removed/);
   // The option wins over the environment.
   assert.equal(run({ STYLEX_PARSER: 'babel' }, { parser: parsers()[0] }), 'ok');
 });
