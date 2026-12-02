@@ -1,60 +1,66 @@
 use indexmap::IndexMap;
 use std::rc::Rc;
 
-use swc_core::{
-  common::DUMMY_SP,
-  ecma::ast::{CallExpr, Callee, Expr, ExprOrSpread, Lit, MemberExpr, MemberProp, Number},
+use stylex_oxc_ast::{
+  CloneKeep, DUMMY_SP,
+  ast::{Argument, CallExpression, Expression, MemberExpression},
+  span::{GetSpanMut, Span},
+  testing::test_allocator,
 };
 
-use stylex_ast::ast::factories::{create_ident, create_ident_name};
+use stylex_ast::ast::convertors::create_number_expr;
+use stylex_ast::ast::factories::{
+  arena_box, create_call_expr, create_expr_or_spread, create_ident, create_member_call_expr,
+  create_static_member_expr,
+};
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
 use stylex_types::structures::injectable_style::InjectableStyle;
 
 use crate::state_manager::StateManager;
-use crate::tests::prelude::{object_expr, test_state as state};
+use crate::tests::prelude::{builder, object_expr, test_state as state};
 use crate::types::InjectableStylesMap;
 
-fn member(object: &str, property: &str) -> MemberExpr {
-  MemberExpr {
-    span: DUMMY_SP,
-    obj: Box::new(Expr::Ident(create_ident(object))),
-    prop: MemberProp::Ident(create_ident_name(property)),
-  }
+fn ident_expr(name: &str) -> Expression<'static> {
+  let b = builder();
+  Expression::Identifier(arena_box(b, create_ident(b, name)))
 }
 
-fn number_arg(value: f64) -> ExprOrSpread {
-  ExprOrSpread {
-    spread: None,
-    expr: Box::new(Expr::Lit(Lit::Num(Number {
-      span: DUMMY_SP,
-      value,
-      raw: None,
-    }))),
-  }
+fn member(object: &str, property: &str) -> MemberExpression<'static> {
+  create_static_member_expr(builder(), ident_expr(object), property)
 }
 
-fn call_of(callee: Callee, args: Vec<ExprOrSpread>) -> CallExpr {
-  CallExpr {
-    span: DUMMY_SP,
-    callee,
-    args,
-    type_args: None,
-    ctxt: Default::default(),
-  }
+fn member_at(object: &str, property: &str, span: Span) -> MemberExpression<'static> {
+  let mut member = member(object, property);
+  *member.span_mut() = span;
+  member
 }
 
-fn member_call(object: &str, property: &str, args: Vec<ExprOrSpread>) -> CallExpr {
-  call_of(
-    Callee::Expr(Box::new(Expr::Member(member(object, property)))),
-    args,
-  )
+fn copy(member: &MemberExpression<'static>) -> MemberExpression<'static> {
+  member.clone_keep(test_allocator())
 }
 
-fn plain_call(name: &str) -> CallExpr {
-  call_of(
-    Callee::Expr(Box::new(Expr::Ident(create_ident(name)))),
-    vec![],
-  )
+fn number_arg(value: f64) -> Argument<'static> {
+  create_expr_or_spread(create_number_expr(builder(), value))
+}
+
+fn call_of(callee: Expression<'static>, args: Vec<Argument<'static>>) -> CallExpression<'static> {
+  create_call_expr(builder(), callee, args)
+}
+
+fn member_call(
+  object: &str,
+  property: &str,
+  args: Vec<Argument<'static>>,
+) -> CallExpression<'static> {
+  create_member_call_expr(builder(), member(object, property), args)
+}
+
+fn plain_call(name: &str) -> CallExpression<'static> {
+  call_of(ident_expr(name), vec![])
+}
+
+fn call_expr(call: CallExpression<'static>) -> Expression<'static> {
+  Expression::CallExpression(arena_box(builder(), call))
 }
 
 fn one_style() -> InjectableStylesMap {
@@ -72,7 +78,11 @@ fn one_style() -> InjectableStylesMap {
   styles
 }
 
-fn replace(state: &mut StateManager, call: &CallExpr, ast: &Expr) {
+fn replace(
+  state: &mut StateManager<'static>,
+  call: &CallExpression<'static>,
+  ast: &Expression<'static>,
+) {
   state.register_styles(call, &one_style(), ast, None);
 }
 
@@ -109,8 +119,7 @@ fn a_callee_is_recognised_wherever_the_call_was_written() {
   let mut state = state();
   let mut call = member_call("stylex", "create", vec![]);
 
-  call.span =
-    swc_core::common::Span::new(swc_core::common::BytePos(10), swc_core::common::BytePos(30));
+  call.span = Span::new(10, 30);
   state.add_call_expression(&call);
 
   assert!(state.is_member_call_callee(&member("stylex", "create")));
@@ -118,17 +127,11 @@ fn a_callee_is_recognised_wherever_the_call_was_written() {
 
 #[test]
 fn callee_sites_distinguish_an_earlier_value_read_from_a_later_call() {
-  use swc_core::common::{BytePos, Span};
   let mut state = state();
-  let mut value_read = member("env", "double");
-  value_read.span = Span::new(BytePos(10), BytePos(20));
-  let mut callee = value_read.clone();
-  callee.span = Span::new(BytePos(30), BytePos(40));
-  let mut call = call_of(
-    Callee::Expr(Box::new(Expr::Member(callee.clone()))),
-    vec![number_arg(3.0)],
-  );
-  call.span = Span::new(BytePos(30), BytePos(43));
+  let value_read = member_at("env", "double", Span::new(10, 20));
+  let callee = member_at("env", "double", Span::new(30, 40));
+  let mut call = call_of(Expression::from(copy(&callee)), vec![number_arg(3.0)]);
+  call.span = Span::new(30, 43);
   state.add_call_expression(&call);
   assert!(
     !state.is_member_call_callee(&value_read),
@@ -143,22 +146,16 @@ fn callee_sites_distinguish_an_earlier_value_read_from_a_later_call() {
 
 #[test]
 fn callee_sites_equal_calls_at_distinct_spans_release_only_their_own_site() {
-  use swc_core::common::{BytePos, Span};
   let mut state = state();
-  let mut first_member = member("env", "double");
-  first_member.span = Span::new(BytePos(10), BytePos(20));
-  let mut second_member = first_member.clone();
-  second_member.span = Span::new(BytePos(30), BytePos(40));
-  let mut first = call_of(
-    Callee::Expr(Box::new(Expr::Member(first_member.clone()))),
-    vec![number_arg(3.0)],
-  );
-  first.span = Span::new(BytePos(10), BytePos(23));
+  let first_member = member_at("env", "double", Span::new(10, 20));
+  let second_member = member_at("env", "double", Span::new(30, 40));
+  let mut first = call_of(Expression::from(copy(&first_member)), vec![number_arg(3.0)]);
+  first.span = Span::new(10, 23);
   let mut second = call_of(
-    Callee::Expr(Box::new(Expr::Member(second_member.clone()))),
+    Expression::from(copy(&second_member)),
     vec![number_arg(3.0)],
   );
-  second.span = Span::new(BytePos(30), BytePos(43));
+  second.span = Span::new(30, 43);
   state.add_call_expression(&first);
   state.add_call_expression(&second);
   assert!(state.is_member_call_callee(&first_member));
@@ -172,13 +169,12 @@ fn callee_sites_equal_calls_at_distinct_spans_release_only_their_own_site() {
 
 #[test]
 fn callee_sites_unrecorded_equal_call_cannot_release_a_recorded_site() {
-  use swc_core::common::{BytePos, Span};
   let mut state = state();
   let mut recorded = member_call("env", "double", vec![number_arg(3.0)]);
-  recorded.span = Span::new(BytePos(10), BytePos(23));
+  recorded.span = Span::new(10, 23);
   state.add_call_expression(&recorded);
-  let mut unrecorded = recorded.clone();
-  unrecorded.span = Span::new(BytePos(30), BytePos(43));
+  let mut unrecorded = recorded.clone_keep(test_allocator());
+  unrecorded.span = Span::new(30, 43);
   replace(&mut state, &unrecorded, &object_expr());
   assert!(state.is_member_call_callee(&member("env", "double")));
 }
@@ -226,7 +222,7 @@ fn replacing_a_call_with_a_call_records_the_new_callee() {
   replace(
     &mut state,
     &call,
-    &Expr::Call(member_call("runtime", "inject", vec![])),
+    &call_expr(member_call("runtime", "inject", vec![])),
   );
 
   assert!(!state.is_member_call_callee(&member("stylex", "create")));
@@ -251,16 +247,9 @@ fn replacing_a_call_the_index_never_held_changes_nothing() {
 #[test]
 fn a_member_read_off_a_call_is_a_callee_too() {
   let mut state = state();
-  let nested = MemberExpr {
-    span: DUMMY_SP,
-    obj: Box::new(Expr::Call(plain_call("factory"))),
-    prop: MemberProp::Ident(create_ident_name("create")),
-  };
+  let nested = create_static_member_expr(builder(), call_expr(plain_call("factory")), "create");
 
-  state.add_call_expression(&call_of(
-    Callee::Expr(Box::new(Expr::Member(nested.clone()))),
-    vec![],
-  ));
+  state.add_call_expression(&call_of(Expression::from(copy(&nested)), vec![]));
 
   assert!(state.is_member_call_callee(&nested));
 }
@@ -268,7 +257,7 @@ fn a_member_read_off_a_call_is_a_callee_too() {
 #[test]
 fn a_callee_held_by_a_thousand_calls_survives_all_but_the_last() {
   let mut state = state();
-  let calls: Vec<CallExpr> = (0..1_000)
+  let calls: Vec<CallExpression<'static>> = (0..1_000)
     .map(|index| member_call("stylex", "create", vec![number_arg(f64::from(index))]))
     .collect();
 
@@ -288,11 +277,9 @@ fn a_callee_held_by_a_thousand_calls_survives_all_but_the_last() {
 
 #[test]
 fn a_call_on_super_records_no_member() {
-  use swc_core::ecma::ast::Super;
-
   let mut state = state();
 
-  state.add_call_expression(&call_of(Callee::Super(Super { span: DUMMY_SP }), vec![]));
+  state.add_call_expression(&call_of(Expression::new_super(DUMMY_SP, builder()), vec![]));
 
   assert!(!state.is_member_call_callee(&member("stylex", "create")));
 }

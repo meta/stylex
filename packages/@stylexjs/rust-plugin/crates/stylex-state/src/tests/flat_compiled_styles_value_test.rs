@@ -2,18 +2,14 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use swc_core::{
-  common::DUMMY_SP,
-  ecma::ast::{Expr, Lit, Str},
-};
-
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
 use stylex_structures::base_css_type::BaseCSSType;
 use stylex_types::structures::injectable_style::InjectableStyle;
 
+use crate::tests::prelude::expr_ref;
 use crate::{flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles};
 
-fn string_value(value: &str) -> FlatCompiledStylesValue {
+fn string_value(value: &str) -> FlatCompiledStylesValue<'static> {
   FlatCompiledStylesValue::String(value.to_string())
 }
 
@@ -32,19 +28,15 @@ fn css_type() -> BaseCSSType {
   }
 }
 
-fn tuple_value() -> FlatCompiledStylesValue {
+fn tuple_value() -> FlatCompiledStylesValue<'static> {
   FlatCompiledStylesValue::Tuple(
     "--x1abcdef".to_string(),
-    Box::new(Expr::Lit(Lit::Str(Str {
-      span: DUMMY_SP,
-      value: "red".into(),
-      raw: None,
-    }))),
+    expr_ref("'red'"),
     Some(css_type()),
   )
 }
 
-fn object_value() -> FlatCompiledStyles {
+fn object_value() -> FlatCompiledStyles<'static> {
   let mut values = FlatCompiledStyles::new();
 
   values.insert(
@@ -55,7 +47,7 @@ fn object_value() -> FlatCompiledStyles {
   values
 }
 
-fn every_variant() -> Vec<FlatCompiledStylesValue> {
+fn every_variant() -> Vec<FlatCompiledStylesValue<'static>> {
   vec![
     string_value("x1e2nbdu"),
     FlatCompiledStylesValue::Number(0.5),
@@ -69,7 +61,7 @@ fn every_variant() -> Vec<FlatCompiledStylesValue> {
   ]
 }
 
-fn count_answering(accessor: impl Fn(&FlatCompiledStylesValue) -> bool) -> usize {
+fn count_answering(accessor: impl Fn(&FlatCompiledStylesValue<'static>) -> bool) -> usize {
   every_variant()
     .iter()
     .filter(|value| accessor(value))
