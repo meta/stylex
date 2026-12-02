@@ -1,23 +1,18 @@
 //! Source-backed mutation inputs must follow verified object writes, not every escape.
 use super::ModuleBindingsCollector;
 use crate::transform::tests::prelude::resolved_module;
-use swc_core::{
-  common::{GLOBALS, Globals},
-  ecma::visit::VisitWith,
-};
+use stylex_oxc_ast::visit::Visit;
 fn mutates(source: &str, name: &str) -> bool {
-  GLOBALS.set(&Globals::default(), || {
-    let module = resolved_module(source);
-    let mut collector = ModuleBindingsCollector::writes_only();
-    module.visit_with(&mut collector);
-    let writes = collector.take_binding_writes();
-    writes
-      .mutations
-      .iter()
-      .chain(&writes.deep_mutations)
-      .chain(&writes.reassignments)
-      .any(|id| id.0.as_ref() == name)
-  })
+  let program = resolved_module(source);
+  let mut collector = ModuleBindingsCollector::writes_only();
+  collector.visit_program(&program);
+  let writes = collector.take_binding_writes();
+  writes
+    .mutations
+    .iter()
+    .chain(&writes.deep_mutations)
+    .chain(&writes.reassignments)
+    .any(|id| id.0.as_str() == name)
 }
 #[test]
 fn known_writes_follow_member_aliases_and_cached_projections() {
