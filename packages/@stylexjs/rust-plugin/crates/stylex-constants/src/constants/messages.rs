@@ -41,15 +41,6 @@ pub fn unbound_call_value(fn_name: &str) -> String {
   format!("{}() calls must be bound to a bare variable.", fn_name)
 }
 
-/// Rust-only: the printer drops parentheses around TS assertions, so
-/// `(create({…}) as Styles).root` would print as `create() as Styles.root`.
-pub fn type_asserted_call_value(fn_name: &str) -> String {
-  format!(
-    "{}() cannot be written inside a type assertion. Bind the call to a variable and assert the variable.",
-    fn_name
-  )
-}
-
 pub fn cannot_generate_hash(fn_name: &str) -> String {
   format!(
     "Unable to generate hash for {}(). Check that the file has a valid extension and that unstable_moduleResolution is configured.",

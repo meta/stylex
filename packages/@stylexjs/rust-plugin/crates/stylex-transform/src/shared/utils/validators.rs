@@ -24,7 +24,7 @@ use stylex_constants::constants::{
   messages::{
     NO_OBJECT_SPREADS, ONLY_NAMED_PARAMETERS_IN_DYNAMIC_STYLE_FUNCTIONS, SPREAD_NOT_SUPPORTED,
     illegal_argument_length, non_export_named_declaration, non_static_value, non_style_object,
-    type_asserted_call_value, unbound_call_value,
+    unbound_call_value,
   },
 };
 use stylex_diagnostics::code_frame::{
@@ -313,16 +313,6 @@ pub(crate) fn validate_stylex_create<'a>(call: &CallExpr<'a>, state: &mut StateM
     build_code_frame_error_and_panic_at(
       &call_expression(call, state.allocator()),
       &unbound_call_value(STYLEX_CREATE),
-      state,
-    );
-  }
-
-  // Refused here though the reference compiles it: the printer can't write it back (see
-  // `type_asserted_call_value`). The shipped compiler strips types first.
-  if state.is_type_asserted_call(call) {
-    build_code_frame_error_and_panic_at(
-      &call_expression(call, state.allocator()),
-      &type_asserted_call_value(STYLEX_CREATE),
       state,
     );
   }

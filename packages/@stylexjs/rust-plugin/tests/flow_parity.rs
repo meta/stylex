@@ -213,3 +213,21 @@ fn rewritten_jsx_elements_keep_flow_attributes() {
     assert!(code.contains("use(t as ?number);"), "{code}");
     assert!(code.contains("className=\"x1e2nbdu\""), "{code}");
 }
+
+/// `create()` under a cast (`stylex.create({...}) as T`, `(stylex.create({...}): T)`)
+/// compiles, as in Babel; the emitter splices the call and keeps the cast.
+#[test]
+fn cast_create_calls_compile() {
+    let flow = format!(
+        "{DOCBLOCK}import * as stylex from 'stylex';\nexport const s = stylex.create({{root: {{color: 'red'}}}}) as Readonly<{{root: X}}>;\nexport default (stylex.create({{a: {{color: 'blue'}}}}): Foo);\nexport const r = (stylex.create({{b: {{color: 'green'}}}}) as S).b;\n"
+    );
+    let code = compile(&flow, "/app/a.js", serde_json::json!({}));
+    assert!(code.contains("}) as Readonly<{root: X}>;"), "{code}");
+    assert!(code.contains("}): Foo);"), "{code}");
+    assert!(code.contains("}) as S).b;"), "{code}");
+    assert!(!code.contains("stylex.create"), "{code}");
+    let typescript = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: {color: 'red'}}) satisfies S;\nexport const r = (stylex.create({b: {color: 'green'}}) as S).b;\n";
+    let code = compile(typescript, "/app/a.ts", serde_json::json!({}));
+    assert!(code.contains("}) satisfies S;"), "{code}");
+    assert!(!code.contains("stylex.create"), "{code}");
+}
