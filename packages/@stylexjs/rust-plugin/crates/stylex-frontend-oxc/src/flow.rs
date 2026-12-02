@@ -2239,28 +2239,33 @@ impl Blanker<'_> {
           self.match_rest(rest);
         }
       },
-      P::OrPattern { inner, .. } => {
-        if !inner.patterns.iter().all(is_constant_pattern) {
-          return Err(());
-        }
-        // A leading `|` is part of the pattern.
-        if self.source.as_bytes()[range.start as usize] == b'|' {
-          self.blank(range.start..range.start + 1);
-        }
+      P::OrPattern { .. } => {
+        // Alternatives bind nothing (Flow rejects bindings in them): the
+        // pattern becomes the default of an empty object pattern, a
+        // sequence of the alternatives as values.
         self
           .insertions
           .push((range.start..range.start, "{}=(".into()));
-        for pair in inner.patterns.windows(2) {
-          let from = self.end(pair[0].loc());
-          let to = self.start(pair[1].loc());
-          let bar = self.find_token(from, to, "|").ok_or(())?;
-          self.write(bar, ",");
-        }
+        self.match_value(pattern, false)?;
         self.insertions.push((range.end..range.end, ")".into()));
       },
       P::AsPattern { inner, .. } if top => {
         self.match_pattern(&inner.pattern, true)?;
-        let from = self.end(inner.pattern.loc());
+        let mut from = self.end(inner.pattern.loc());
+        // `(P) as x`: the parentheses go, a pattern list cannot hold them.
+        let mut start = self.start(inner.pattern.loc());
+        while let Some(close) = self.find_token(from, range.end, ")") {
+          let open = self
+            .prev_significant(start)
+            .filter(|&open| open >= range.start && self.source.as_bytes()[open as usize] == b'(');
+          let Some(open) = open else {
+            return Err(());
+          };
+          self.blank(open..open + 1);
+          self.blank(close..close + 1);
+          start = open;
+          from = close + 1;
+        }
         let as_kw = self.find_token(from, range.end, "as").ok_or(())?;
         self.write(as_kw, ", ");
         if let ast::match_pattern::as_pattern::Target::Binding { pattern, .. } = &inner.target {
@@ -2284,6 +2289,88 @@ impl Blanker<'_> {
         self.match_object(&inner.properties.1)?;
       },
       P::AsPattern { .. } | P::InstancePattern { .. } => return Err(()),
+    }
+    Ok(())
+  }
+
+  /// Rewrites a match pattern that binds nothing (an `|` alternative) as
+  /// the value it matches: constants stay, `_` becomes `0`, arrays and
+  /// objects hold their elements' values, a bare `...` is blanked, and
+  /// alternatives are joined by `,` in a parenthesized sequence.
+  fn match_value(
+    &mut self,
+    pattern: &ast::match_pattern::MatchPattern<Loc, Loc>,
+    nested: bool,
+  ) -> Result<(), ()> {
+    use ast::match_pattern::MatchPattern as P;
+    let range = self.range(pattern.loc());
+    match pattern {
+      P::WildcardPattern { .. } => {
+        let at = self.next_significant(range.start, range.end).ok_or(())?;
+        if self.source.as_bytes()[at as usize] != b'_' || at + 1 != range.end {
+          return Err(());
+        }
+        self.write(at, "0");
+      },
+      P::NumberPattern { .. }
+      | P::BigIntPattern { .. }
+      | P::StringPattern { .. }
+      | P::BooleanPattern { .. }
+      | P::NullPattern { .. }
+      | P::UnaryPattern { .. }
+      | P::IdentifierPattern { .. }
+      | P::MemberPattern { .. } => {},
+      P::ArrayPattern { inner, .. } => {
+        for element in inner.elements.iter() {
+          self.match_value(&element.pattern, true)?;
+        }
+        if let Some(rest) = &inner.rest {
+          if rest.argument.is_some() {
+            return Err(());
+          }
+          self.blank(self.range(&rest.loc));
+        }
+      },
+      P::ObjectPattern { inner, .. } => {
+        use ast::match_pattern::object_pattern::Property;
+        for property in inner.properties.iter() {
+          match property {
+            Property::Valid { property, .. } if !property.shorthand => {
+              self.match_value(&property.pattern, true)?
+            },
+            _ => return Err(()),
+          }
+        }
+        if let Some(rest) = &inner.rest {
+          if rest.argument.is_some() {
+            return Err(());
+          }
+          self.blank(self.range(&rest.loc));
+        }
+      },
+      P::OrPattern { inner, .. } => {
+        // A leading `|` is part of the pattern.
+        if self.source.as_bytes()[range.start as usize] == b'|' {
+          self.blank(range.start..range.start + 1);
+        }
+        // Inside an array or object, the sequence needs parentheses.
+        if nested {
+          self.insertions.push((range.start..range.start, "(".into()));
+          self.insertions.push((range.end..range.end, ")".into()));
+        }
+        for alternative in inner.patterns.iter() {
+          self.match_value(alternative, true)?;
+        }
+        for pair in inner.patterns.windows(2) {
+          let from = self.end(pair[0].loc());
+          let to = self.start(pair[1].loc());
+          let bar = self.find_token(from, to, "|").ok_or(())?;
+          self.write(bar, ",");
+        }
+      },
+      P::BindingPattern { .. } | P::AsPattern { .. } | P::InstancePattern { .. } => {
+        return Err(());
+      },
     }
     Ok(())
   }
@@ -2435,23 +2522,6 @@ fn object_key_loc(key: &ast::expression::object::Key<Loc, Loc>) -> &Loc {
     Key::PrivateName(name) => &name.loc,
     Key::Computed(computed) => &computed.loc,
   }
-}
-
-/// Whether a match pattern is a constant (a literal or a reference), with no
-/// bindings.
-fn is_constant_pattern(pattern: &ast::match_pattern::MatchPattern<Loc, Loc>) -> bool {
-  use ast::match_pattern::MatchPattern as P;
-  matches!(
-    pattern,
-    P::NumberPattern { .. }
-      | P::BigIntPattern { .. }
-      | P::StringPattern { .. }
-      | P::BooleanPattern { .. }
-      | P::NullPattern { .. }
-      | P::UnaryPattern { .. }
-      | P::IdentifierPattern { .. }
-      | P::MemberPattern { .. }
-  )
 }
 
 /// Whether a statement is Flow-only and blanked whole.

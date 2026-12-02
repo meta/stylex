@@ -23,7 +23,8 @@ fn compile(source: &str, filename: &str, extra: serde_json::Value) -> String {
 }
 
 const DOCBLOCK: &str = "/**\n * @flow strict-local\n */\n";
-const STYLES: &str = "import * as stylex from 'stylex';\nconst styles = stylex.create({root: {color: 'red'}});\n";
+const STYLES: &str =
+    "import * as stylex from 'stylex';\nconst styles = stylex.create({root: {color: 'red'}});\n";
 
 /// oxc reports any parse error in a file whose first comment says `@flow` as
 /// "Flow is not supported". That hid the raw `>` and `}` in JSX text the
@@ -93,13 +94,22 @@ fn flow_input_keeps_style_lines() {
     );
     let lines = |code: &str| -> Vec<String> {
         code.match_indices("Foo.js:")
-            .map(|(at, _)| code[at..].chars().take_while(|c| *c != '"' && *c != ';').collect())
+            .map(|(at, _)| {
+                code[at..]
+                    .chars()
+                    .take_while(|c| *c != '"' && *c != ';')
+                    .collect()
+            })
             .collect()
     };
     let expected = lines(&plain);
     assert!(expected.contains(&"Foo.js:6".to_owned()), "{plain}");
     assert!(expected.contains(&"Foo.js:7".to_owned()), "{plain}");
-    for head in ["", "hook useX(): number { return 1; }\n", "const m = (x: number) => match (x) { 1 => 'a', _ => 'b' };\n"] {
+    for head in [
+        "",
+        "hook useX(): number { return 1; }\n",
+        "const m = (x: number) => match (x) { 1 => 'a', _ => 'b' };\n",
+    ] {
         let flow = compile(
             &format!("{DOCBLOCK}{styles}{head}export default component Foo() {{\n  return <div {{...stylex.props(styles.root, styles.other)}} />;\n}}\nexport const o = styles.other;\n"),
             "/app/Foo.js",
@@ -116,9 +126,62 @@ fn added_imports_stay_ahead_of_leading_declarations() {
     let source = format!(
         "{DOCBLOCK}// Rows.\ntype Row = {{a: number}};\nimport * as stylex from 'stylex';\nconst styles = stylex.create({{root: {{color: 'red'}}}});\nexport default component Foo() {{\n  return <div {{...stylex.props(styles.root)}} />;\n}}\n"
     );
-    let code = compile(&source, "/app/Foo.js", serde_json::json!({"dev": true, "runtimeInjection": true}));
-    let import = code.find("import _inject").unwrap_or_else(|| panic!("{code}"));
+    let code = compile(
+        &source,
+        "/app/Foo.js",
+        serde_json::json!({"dev": true, "runtimeInjection": true}),
+    );
+    let import = code
+        .find("import _inject")
+        .unwrap_or_else(|| panic!("{code}"));
     let row = code.find("type Row").unwrap_or_else(|| panic!("{code}"));
     assert!(import < row, "{code}");
     assert!(code.find("// Rows.").unwrap() < import, "{code}");
+}
+
+/// `match` cases with alternatives that bind nothing but are not all
+/// constants (wildcards, arrays, objects, a leading `|`), and `as` over a
+/// parenthesized pattern, compile, and the `match` stays as written.
+#[test]
+fn match_alternatives_without_bindings_compile() {
+    for (cases, written) in [
+        ("E.A => 1,\n    E.B | _ => 2,", "E.B | _ => 2"),
+        (
+            "[true, _] | [false, null] => 1,\n    [false, const d] if (d < 0) => 2,\n    _ => 3,",
+            "[true, _] | [false, null] => 1",
+        ),
+        (
+            "E.A =>\n      1,\n    | E.B\n    | E.C => 2,\n    _ => 3,",
+            "| E.B\n    | E.C => 2",
+        ),
+        (
+            "'pen' => 1,\n    ('box' | 'circle') as shape => shape,\n    _ => 3,",
+            "('box' | 'circle') as shape => shape",
+        ),
+        (
+            "{kind: 'a', ...} | {kind: 'b', x: _} => 1,\n    _ => 2,",
+            "{kind: 'a', ...} | {kind: 'b', x: _} => 1",
+        ),
+        (
+            "-1 | 0n | 'x' | true | null | undefined => 1,\n    _ => 2,",
+            "-1 | 0n | 'x' | true | null | undefined => 1",
+        ),
+        (
+            "[1 | 2, _] | {a: 'x' | 'y'} => 1,\n    [const a, _] => a,\n    _ => 2,",
+            "[1 | 2, _] | {a: 'x' | 'y'} => 1",
+        ),
+    ] {
+        let source = format!(
+            "{DOCBLOCK}{STYLES}export component C(k: mixed) {{\n  const v = match (k) {{\n    {cases}\n  }};\n  return <div {{...stylex.props(styles.root)}} data-v={{v}} />;\n}}\n"
+        );
+        let code = compile(&source, "/app/C.js", serde_json::json!({}));
+        assert!(code.contains(written), "{code}");
+        assert!(code.contains("className=\"x1e2nbdu\""), "{code}");
+    }
+    let statement = format!(
+        "{DOCBLOCK}{STYLES}export function f(k: mixed): string {{\n  match (k) {{\n    [1, _] | [2, _] => {{\n      return stylex.props(styles.root).className ?? '';\n    }}\n    _ => {{}}\n  }}\n  return '';\n}}\n"
+    );
+    let code = compile(&statement, "/app/f.js", serde_json::json!({}));
+    assert!(code.contains("[1, _] | [2, _] => {"), "{code}");
+    assert!(!code.contains("stylex.props"), "{code}");
 }

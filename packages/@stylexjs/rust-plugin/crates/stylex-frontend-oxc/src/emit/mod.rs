@@ -785,7 +785,10 @@ pub(crate) fn list_edits(
     }
     after.push(Entry::Kept(i));
   }
-  let tail_from = list.items.last().map_or(list.end, |last| last.span.end as usize);
+  let tail_from = list
+    .items
+    .last()
+    .map_or(list.end, |last| last.span.end as usize);
   for (stmt, pos) in inserted_in(tail_from, list.end) {
     after.push(Entry::New(stmt, pos));
     placed += 1;
@@ -894,7 +897,11 @@ pub(crate) fn list_edits(
   };
   // A point between items (not an item's start or the list's end).
   let between = |pos: usize| {
-    pos != list.end && !list.items.iter().any(|item| item.span.start as usize == pos)
+    pos != list.end
+      && !list
+        .items
+        .iter()
+        .any(|item| item.span.start as usize == pos)
   };
   for (entry, index) in after.iter().zip(&generated_at) {
     match entry {

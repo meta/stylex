@@ -40,7 +40,8 @@ pub struct FrontEndHooks {
   /// file that oxc rejects), as the compiler read it: spans are offsets in
   /// `text`, and types are kept only as opaque ones. `None` when the front
   /// end cannot read it either.
-  pub parse_flow: Option<for<'a> fn(allocator: &'a Allocator, text: &'a str) -> Option<Program<'a>>>,
+  pub parse_flow:
+    Option<for<'a> fn(allocator: &'a Allocator, text: &'a str) -> Option<Program<'a>>>,
 }
 
 /// Reads `text` as Flow with the installed front end (see
