@@ -109,6 +109,101 @@ describe('@stylexjs/babel-plugin', () => {
         `);
       });
 
+      test('text-wrap shorthand and longhands', () => {
+        const { code, metadata } = transform(
+          `
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            shorthand: {
+              textWrap: 'balance',
+            },
+            longhands: {
+              textWrapMode: 'nowrap',
+              textWrapStyle: 'pretty',
+            }
+          });
+        `,
+          { styleResolution: 'application-order', enableMinifiedKeys: false },
+        );
+        const rules = metadata.stylex.map(([, rule, priority]) => [
+          rule.ltr,
+          priority,
+        ]);
+        expect(rules).toEqual(
+          expect.arrayContaining([
+            [expect.stringContaining('{text-wrap:balance}'), 2000],
+            [expect.stringContaining('{text-wrap-mode:nowrap}'), 3000],
+            [expect.stringContaining('{text-wrap-style:pretty}'), 3000],
+          ]),
+        );
+        expect(code).toContain('textWrapMode: null');
+        expect(code).toContain('textWrapStyle: null');
+      });
+
+      test('white-space and conditional text-wrap share a priority group', () => {
+        const { metadata } = transform(`
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            hover: {
+              whiteSpace: 'pre',
+              textWrap: {
+                default: null,
+                ':hover': 'wrap',
+              },
+            },
+            media: {
+              whiteSpace: 'nowrap',
+              textWrap: {
+                default: null,
+                '@media (min-width: 600px)': 'pretty',
+              },
+            }
+          });
+        `);
+        const rules = metadata.stylex.map(([, rule, priority]) => [
+          rule.ltr,
+          priority,
+        ]);
+        const whiteSpacePriorities = rules
+          .filter(([rule]) => rule.includes('white-space:'))
+          .map(([, priority]) => priority);
+        const textWrapPriorities = rules
+          .filter(([rule]) => rule.includes('text-wrap:'))
+          .map(([, priority]) => priority);
+        expect(whiteSpacePriorities).toEqual([2000, 2000]);
+        expect(textWrapPriorities).toHaveLength(2);
+        for (const priority of textWrapPriorities) {
+          expect(Math.floor(priority / 1000)).toBe(2);
+          expect(priority).toBeGreaterThan(2000);
+        }
+      });
+
+      test('white-space resets its longhands in application order', () => {
+        const { code, metadata } = transform(
+          `
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            root: {
+              whiteSpace: {
+                default: null,
+                ':hover': 'normal',
+              },
+            }
+          });
+        `,
+          { styleResolution: 'application-order', enableMinifiedKeys: false },
+        );
+        const rules = metadata.stylex.map(([, rule]) => rule.ltr);
+        expect(rules).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining('{white-space:normal}'),
+          ]),
+        );
+        expect(code).toContain('textWrapMode: null');
+        expect(code).toContain('whiteSpaceCollapse: null');
+        expect(code).not.toContain('textWrapStyle: null');
+      });
+
       test('stylex.env resolves compile-time constants', () => {
         const { code, metadata } = transform(
           `
