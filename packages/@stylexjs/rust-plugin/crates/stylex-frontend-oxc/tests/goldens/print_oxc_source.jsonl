@@ -1,0 +1,8 @@
+{"expected":"(a) = 1;\n","source":"(// comment\na) = 1;"}
+{"expected":"(a) = 1;\n","source":"( a ) = 1;"}
+{"expected":"(a) = 1;\n","source":"(/* x /* y */ a) = 1;"}
+{"expected":"(a) = 1;\n","source":"(a /* z */) = 1;"}
+{"expected":"class A {\n    ;\n    m() {}\n}\n","source":"class A { //c ; m() {} }"}
+{"expected":"tag`a\r\nb`;\n","source":"tag`a\r\nb`;"}
+{"expected":"tag`a\rb`;\n","source":"tag`a\rb`;"}
+{"expected":"`a\nb${c}d\ne`;\n","source":"`a\r\nb${c}d\re`;"}

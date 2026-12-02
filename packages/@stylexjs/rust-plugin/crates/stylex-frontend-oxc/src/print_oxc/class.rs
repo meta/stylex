@@ -315,13 +315,19 @@ impl P<'_> {
     for element in &body.body {
       let span = element.span();
       if let Some(src) = src {
-        push_empty(&mut members, src, cursor, span.start);
+        push_empty(&mut members, src, cursor, span.start, self.comments);
       }
       members.push(Member::Element(element));
       cursor = span.end;
     }
     if let Some(src) = src {
-      push_empty(&mut members, src, cursor, body.span.end.saturating_sub(1));
+      push_empty(
+        &mut members,
+        src,
+        cursor,
+        body.span.end.saturating_sub(1),
+        self.comments,
+      );
     }
     members
   }
@@ -396,6 +402,7 @@ impl P<'_> {
           w: crate::print_oxc::writer::Writer::new(0, true),
           src: None,
           reuse: None,
+          comments: None,
         };
         scratch.prop_key(&m.key, m.computed)?;
       }
@@ -609,16 +616,22 @@ enum Member<'b, 'a> {
 
 /// Adds an empty member for each `;` in `src[from..to]` (only trivia and
 /// semicolons sit between class elements).
-fn push_empty(members: &mut Vec<Member<'_, '_>>, src: &str, from: u32, to: u32) {
+fn push_empty(
+  members: &mut Vec<Member<'_, '_>>,
+  src: &str,
+  from: u32,
+  to: u32,
+  comments: Option<&[std::ops::Range<usize>]>,
+) {
   let bytes = src.as_bytes();
   let (mut at, to) = (from as usize, (to as usize).min(bytes.len()));
   while at < to {
-    match super::next_non_trivia(bytes, at) {
+    match super::next_non_trivia(src, at, comments) {
       Some(next) if next < to => {
         if bytes[next] == b';' {
           members.push(Member::Empty);
         }
-        at = next + 1;
+        at = next + src[next..].chars().next().map_or(1, char::len_utf8);
       },
       _ => break,
     }

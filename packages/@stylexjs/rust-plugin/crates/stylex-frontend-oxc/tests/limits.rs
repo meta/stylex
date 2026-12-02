@@ -153,11 +153,23 @@ fn unicode_spaces_and_line_ends_do_not_hide_code_from_the_scan() {
     let chain = "!".repeat(200_000);
     let cases = [
       // U+00A0 between the name and `extends`: still a generic arrow.
-      (Dialect::Tsx, format!("const f = <T\u{a0}extends U>(p) => {chain}p;")),
-      (Dialect::Tsx, format!("const f = <T\u{feff},>(p) => {chain}p;")),
+      (
+        Dialect::Tsx,
+        format!("const f = <T\u{a0}extends U>(p) => {chain}p;"),
+      ),
+      (
+        Dialect::Tsx,
+        format!("const f = <T\u{feff},>(p) => {chain}p;"),
+      ),
       // U+2028 and U+2029 end a line comment.
-      (Dialect::JavaScript, format!("x = 1; // c\u{2028}y = {chain}p;")),
-      (Dialect::JavaScript, format!("x = 1; // c\u{2029}y = {chain}p;")),
+      (
+        Dialect::JavaScript,
+        format!("x = 1; // c\u{2028}y = {chain}p;"),
+      ),
+      (
+        Dialect::JavaScript,
+        format!("x = 1; // c\u{2029}y = {chain}p;"),
+      ),
     ];
     for (dialect, src) in cases {
       assert_limited(dialect, &src);

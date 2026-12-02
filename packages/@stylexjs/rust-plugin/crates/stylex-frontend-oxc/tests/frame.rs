@@ -166,3 +166,168 @@ fn the_search_walks_like_swc() {
     Some(36)
   );
 }
+
+#[test]
+fn methods_and_declarations_walk_like_swc() {
+  // Re-review: a method's key comes before its decorators, and the
+  // declaration search visits a class body before its heritage.
+  let alloc = Allocator::default();
+  let source = "class C { @dec(bad()) [bad()]() {} }";
+  let module = FrameModule::parse(&alloc, source, Dialect::TypeScript, SourceType::Module).unwrap();
+  let target = oxc_parser::Parser::new(&alloc, "bad()", oxc_span::SourceType::mjs())
+    .parse_expression()
+    .unwrap();
+  assert_eq!(
+    module.find_expression(&alloc, &target).map(|s| s.start),
+    Some(23)
+  );
+  let source = "class C extends (class Target {}) { m() { class Target {} } }";
+  let module = FrameModule::parse(&alloc, source, Dialect::JavaScript, SourceType::Module).unwrap();
+  assert_eq!(module.find_declaration("Target").map(|s| s.start), Some(42));
+}
+
+#[test]
+fn accessors_walk_like_swc() {
+  // Re-review 3: an auto-accessor's key and value come before its
+  // decorators.
+  let alloc = Allocator::default();
+  let target = oxc_parser::Parser::new(&alloc, "bad()", oxc_span::SourceType::mjs())
+    .parse_expression()
+    .unwrap();
+  for (source, at) in [
+    ("class C { @dec(bad()) accessor [bad()] = 1; }", 32),
+    ("class C { @dec(bad()) accessor x = bad(); }", 35),
+  ] {
+    let module =
+      FrameModule::parse(&alloc, source, Dialect::TypeScript, SourceType::Module).unwrap();
+    assert_eq!(
+      module.find_expression(&alloc, &target).map(|s| s.start),
+      Some(at),
+      "{source}"
+    );
+  }
+}
+
+#[test]
+fn only_ir_expressions_are_candidates() {
+  // Review 4: shorthand names and non-computed keys are not expressions in
+  // the IR; intermediate optional links are (`OptChain`).
+  let alloc = Allocator::default();
+  let find = |source: &'static str, target: &'static str| {
+    let module =
+      FrameModule::parse(&alloc, source, Dialect::JavaScript, SourceType::Module).unwrap();
+    let target = oxc_parser::Parser::new(&alloc, target, oxc_span::SourceType::mjs())
+      .with_options(oxc_parser::ParseOptions {
+        preserve_parens: true,
+        ..oxc_parser::ParseOptions::default()
+      })
+      .parse_expression()
+      .unwrap();
+    module
+      .find_expression(&alloc, &target)
+      .map(|s| (s.start, s.end))
+  };
+  assert_eq!(
+    find("const obj = { bad };\nconst x = bad;", "bad"),
+    Some((31, 34))
+  );
+  assert_eq!(
+    find("const obj = { 'bad': 1 };\nconst x = 'bad';", "'bad'"),
+    Some((36, 41))
+  );
+  assert_eq!(
+    find("class K { 'bad' = 1; m() { return 'bad'; } }", "'bad'"),
+    Some((34, 39))
+  );
+  assert_eq!(find("const x = a?.b.c;", "a?.b"), Some((10, 14)));
+  assert_eq!(find("const x = a?.b().c;", "a?.b()"), Some((10, 16)));
+}
+
+#[test]
+fn destructuring_keys_and_function_hints() {
+  // Review 5: destructuring keys are `PropName`s in the IR, and oxc's
+  // `pife`/`pure` hints are not part of IR equality.
+  let alloc = Allocator::default();
+  let find = |source: &'static str, target: &'static str| {
+    let module =
+      FrameModule::parse(&alloc, source, Dialect::JavaScript, SourceType::Module).unwrap();
+    let target = oxc_parser::Parser::new(&alloc, target, oxc_span::SourceType::mjs())
+      .parse_expression()
+      .unwrap();
+    module
+      .find_expression(&alloc, &target)
+      .map(|s| (s.start, s.end))
+  };
+  assert_eq!(
+    find("const { 'bad': x } = obj;\nconst y = 'bad';", "'bad'"),
+    Some((36, 41))
+  );
+  assert_eq!(
+    find("({ 'bad': x } = obj);\nconst y = 'bad';", "'bad'"),
+    Some((32, 37))
+  );
+  assert_eq!(
+    find(
+      "const f = (function() { return bad(); });",
+      "function() { return bad(); }"
+    ),
+    Some((11, 39))
+  );
+  assert_eq!(
+    find(
+      "const f = /*#__NO_SIDE_EFFECTS__*/ function() { return bad(); };",
+      "function() { return bad(); }"
+    ),
+    Some((35, 63))
+  );
+}
+
+#[test]
+fn member_targets_that_are_ir_expressions() {
+  // Review 6: an update operand and a member in a pattern are expressions
+  // in the IR (a plain assignment's target is not), and a trailing `!` in
+  // an optional chain is stripped.
+  let alloc = Allocator::default();
+  let find = |source: &'static str, target: &'static str, dialect: Dialect| {
+    let module = FrameModule::parse(&alloc, source, dialect, SourceType::Module).unwrap();
+    let target = oxc_parser::Parser::new(&alloc, target, oxc_span::SourceType::mjs())
+      .parse_expression()
+      .unwrap();
+    module
+      .find_expression(&alloc, &target)
+      .map(|s| (s.start, s.end))
+  };
+  let js = Dialect::JavaScript;
+  assert_eq!(
+    find("obj.value++;\nconst x = obj.value;", "obj.value", js),
+    Some((0, 9))
+  );
+  assert_eq!(
+    find(
+      "for (obj.value of values);\nconst x = obj.value;",
+      "obj.value",
+      js
+    ),
+    Some((5, 14))
+  );
+  assert_eq!(
+    find(
+      "[obj.value] = values;\nconst x = obj.value;",
+      "obj.value",
+      js
+    ),
+    Some((1, 10))
+  );
+  assert_eq!(
+    find("obj.value = 1;\nconst x = obj.value;", "obj.value", js),
+    Some((25, 34))
+  );
+  assert_eq!(
+    find(
+      "const x = {value: obj?.value!};",
+      "{value: obj?.value}",
+      Dialect::TypeScript
+    ),
+    Some((10, 30))
+  );
+}

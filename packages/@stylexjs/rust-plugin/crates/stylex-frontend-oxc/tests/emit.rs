@@ -635,3 +635,356 @@ fn an_edited_target_loses_its_annotation() {
     "const a =  f((\"v\")); const b = /* keep  */ g((\"w\"));"
   );
 }
+
+#[test]
+fn a_copied_new_keeps_its_parentheses() {
+  // Re-review: a copied `new C` as a member object or callee was printed
+  // through the `new` path, without the copy's parentheses.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const x = new C;";
+  let program = parse(&alloc, source);
+  let old = find(&program, "new C");
+  let member = Expression::StaticMemberExpression(oxc_allocator::Box::new_in(
+    StaticMemberExpression::new(
+      SPAN,
+      old.clone_in_with_semantic_ids(&alloc),
+      IdentifierName::new(SPAN, "x", &ast),
+      false,
+      &ast,
+    ),
+    &&alloc,
+  ));
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new: member }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = ((new C).x);");
+  let call = Expression::new_call_expression(
+    SPAN,
+    old.clone_in_with_semantic_ids(&alloc),
+    None,
+    AVec::new_in(&&alloc),
+    false,
+    &ast,
+  );
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new: call }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = ((new C)());");
+}
+
+#[test]
+fn bodies_with_comments_are_planned_by_statement() {
+  // Re-review: the IR plans a retained function or block-arrow body with
+  // comments statement by statement.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  for source in [
+    "const f = function() { /* keep */ return old(); };",
+    "const f = () => { /* keep */ return old(); };",
+  ] {
+    let program = parse(&alloc, source);
+    let Statement::VariableDeclaration(decl) = &program.body[0] else {
+      panic!()
+    };
+    let old = decl.declarations[0].init.as_ref().unwrap();
+    let mut new = old.clone_in_with_semantic_ids(&alloc);
+    let body: &mut FunctionBody = match &mut new {
+      Expression::FunctionExpression(f) => &mut **f.body.as_mut().unwrap(),
+      Expression::ArrowFunctionExpression(a) => match &mut a.body {
+        ArrowFunctionBody::FunctionBody(body) => &mut **body,
+        _ => panic!(),
+      },
+      _ => panic!(),
+    };
+    let Statement::ReturnStatement(ret) = &mut body.statements[0] else {
+      panic!()
+    };
+    ret.argument = Some(string(&ast, "v"));
+    let out = emit::emit(
+      &alloc,
+      source,
+      &program,
+      vec![Edit::ReplaceExpr { old, new }],
+      options(),
+    )
+    .unwrap();
+    assert_eq!(out.code, source.replace("old()", "(\"v\")"));
+  }
+}
+
+#[test]
+fn optional_calls_are_not_annotation_targets() {
+  // Re-review: the IR targets `CallExpr`, not optional calls (`OptCall`).
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const x = /*#__PURE__*/ f?.(old());";
+  let program = parse(&alloc, source);
+  let old = find(&program, "old()");
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr {
+      old,
+      new: string(&ast, "v"),
+    }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = /*#__PURE__*/ f?.((\"v\"));");
+}
+
+#[test]
+fn a_call_before_the_optional_link_is_a_target() {
+  // Re-review 3: in `f(old())?.y` the call is an ordinary IR `CallExpr`.
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const x = /*#__PURE__*/ f(old())?.y;";
+  let program = parse(&alloc, source);
+  let old = find(&program, "old()");
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr {
+      old,
+      new: string(&ast, "v"),
+    }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x =  f((\"v\"))?.y;");
+}
+
+#[test]
+fn a_changed_this_parameter_is_refused() {
+  // Re-review 3: the header guard must cover `this` parameters.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let source = "const f = function(this: A) { /* keep */ return x; };";
+  let program = oxc_parser::Parser::new(&alloc, source, SourceType::ts())
+    .with_options(oxc_parser::ParseOptions {
+      enable_ident_hashes: true,
+      ..stylex_frontend_oxc::testing::parse_options()
+    })
+    .parse()
+    .program;
+  let Statement::VariableDeclaration(decl) = &program.body[0] else {
+    panic!()
+  };
+  let old = decl.declarations[0].init.as_ref().unwrap();
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::FunctionExpression(f) = &mut new else {
+    panic!()
+  };
+  let this = f.this_param.as_mut().unwrap();
+  let TSType::TSTypeReference(r) = &mut this.type_annotation.as_mut().unwrap().type_annotation
+  else {
+    panic!()
+  };
+  let TSTypeName::IdentifierReference(id) = &mut r.type_name else {
+    panic!()
+  };
+  id.name = "B".into();
+  assert!(
+    emit::emit(
+      &alloc,
+      source,
+      &program,
+      vec![Edit::ReplaceExpr { old, new }],
+      options()
+    )
+    .is_err()
+  );
+}
+
+#[test]
+fn optional_links_are_not_copied_as_prefixes() {
+  // Review 4: `obj?.foo` inside a chain is an optional link (the IR's
+  // `OptChain`); copying it as `(obj?.foo)` would stop short-circuiting.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let source = "const x = obj?.foo.bar;";
+  let program = parse(&alloc, source);
+  let old = find(&program, "obj?.foo.bar");
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::ChainExpression(chain) = &mut new else {
+    panic!()
+  };
+  let ChainElement::StaticMemberExpression(member) = &mut chain.expression else {
+    panic!()
+  };
+  member.property.name = "baz".into();
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = ((obj)?.foo.baz);");
+}
+
+#[test]
+fn a_raw_only_change_is_printed() {
+  // Review 4: the IR compares `raw`; a new spelling is printed.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let source = "const x = 'a';";
+  let program = parse(&alloc, source);
+  let old = find(&program, "'a'");
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::StringLiteral(s) = &mut new else {
+    panic!()
+  };
+  s.raw = Some("\"a\"".into());
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = (\"a\");");
+}
+
+#[test]
+fn an_optional_parameter_keeps_its_mark() {
+  // Review 5: the IR's range of an optional parameter covers its `?`.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const f = (x?) => old();";
+  let program = oxc_parser::Parser::new(&alloc, source, SourceType::ts())
+    .with_options(oxc_parser::ParseOptions {
+      enable_ident_hashes: true,
+      ..stylex_frontend_oxc::testing::parse_options()
+    })
+    .parse()
+    .program;
+  let Statement::VariableDeclaration(decl) = &program.body[0] else {
+    panic!()
+  };
+  let old = decl.declarations[0].init.as_ref().unwrap();
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::ArrowFunctionExpression(arrow) = &mut new else {
+    panic!()
+  };
+  arrow.span = SPAN;
+  arrow.body = ArrowFunctionBody::from(Expression::new_numeric_literal(
+    SPAN,
+    1.0,
+    None,
+    NumberBase::Decimal,
+    &ast,
+  ));
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const f = ((x?)=>1);");
+}
+
+#[test]
+fn an_optional_parameter_keeps_its_mark_past_comments() {
+  // Review 6: the lowering finds the `?` token past comments.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const f = (x /* optional */ ?) => old();";
+  let program = oxc_parser::Parser::new(&alloc, source, SourceType::ts())
+    .with_options(oxc_parser::ParseOptions {
+      enable_ident_hashes: true,
+      ..stylex_frontend_oxc::testing::parse_options()
+    })
+    .parse()
+    .program;
+  let Statement::VariableDeclaration(decl) = &program.body[0] else {
+    panic!()
+  };
+  let old = decl.declarations[0].init.as_ref().unwrap();
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::ArrowFunctionExpression(arrow) = &mut new else {
+    panic!()
+  };
+  arrow.span = SPAN;
+  arrow.body = ArrowFunctionBody::from(Expression::new_numeric_literal(
+    SPAN,
+    1.0,
+    None,
+    NumberBase::Decimal,
+    &ast,
+  ));
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const f = ((x /* optional */ ?)=>1);");
+}
+
+#[test]
+fn the_output_check_ignores_optimizer_hints() {
+  // Review 6 (NIT): reparsing sets `pife` on a parenthesized function.
+  let alloc = Allocator::default();
+  let expected = parse(&alloc, "const f = (x) => 1;");
+  check_output("const f = ((x)=>1);", SourceType::mjs(), &expected).unwrap();
+}
+
+#[test]
+fn optimizer_hints_are_not_part_of_equality() {
+  // Review 5: oxc's `pure`/`pife` flags have no IR counterpart.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const x = f(a);";
+  let program = parse(&alloc, source);
+  let old = find(&program, "f(a)");
+  let copy = old.clone_in_with_semantic_ids(&alloc);
+  // The authored call carries the flag a `/*#__PURE__*/` would set.
+  let Expression::CallExpression(call) = old else {
+    panic!()
+  };
+  unsafe { (*(std::ptr::from_ref(&**call) as *mut CallExpression)).pure = true };
+  let mut args = AVec::new_in(&&alloc);
+  args.push(Argument::from(copy));
+  let new = Expression::new_call_expression(
+    SPAN,
+    Expression::new_identifier(SPAN, "g", &ast),
+    None,
+    args,
+    false,
+    &ast,
+  );
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr { old, new }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x = (g(f(a)));");
+}

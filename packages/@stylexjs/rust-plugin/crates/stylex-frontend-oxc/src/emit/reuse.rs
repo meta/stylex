@@ -44,9 +44,15 @@ pub(crate) struct Planned {
 }
 
 /// Chooses the subtrees of `new` to copy from `source`.
-pub(crate) fn plan(source: &str, old: Old<'_, '_>, new: New<'_, '_>) -> Planned {
+pub(crate) fn plan(
+  source: &str,
+  comments: &[Range<usize>],
+  old: Old<'_, '_>,
+  new: New<'_, '_>,
+) -> Planned {
   let mut walker = Walker {
     source,
+    comments,
     old,
     reuse: Reuse::default(),
     reused: Vec::new(),
@@ -71,15 +77,16 @@ fn range(span: Span) -> Range<usize> {
   span.start as usize..span.end as usize
 }
 
-/// Whether `e` is part of an optional chain that continues past it.
+/// Whether `e` is part of an optional chain that continues past it: a
+/// chain, or a link at or past a `?.` (the IR's `OptChain`).
 fn continues_optional_chain(e: &Expression<'_>) -> bool {
   match e {
     Expression::ChainExpression(_) => true,
-    Expression::StaticMemberExpression(m) => continues_optional_chain(&m.object),
-    Expression::ComputedMemberExpression(m) => continues_optional_chain(&m.object),
-    Expression::PrivateFieldExpression(m) => continues_optional_chain(&m.object),
+    Expression::StaticMemberExpression(m) => m.optional || continues_optional_chain(&m.object),
+    Expression::ComputedMemberExpression(m) => m.optional || continues_optional_chain(&m.object),
+    Expression::PrivateFieldExpression(m) => m.optional || continues_optional_chain(&m.object),
     Expression::TSNonNullExpression(n) => continues_optional_chain(&n.expression),
-    Expression::CallExpression(c) => continues_optional_chain(&c.callee),
+    Expression::CallExpression(c) => c.optional || continues_optional_chain(&c.callee),
     _ => false,
   }
 }
@@ -99,11 +106,32 @@ impl PatRef<'_, '_> {
   }
 
   /// The source range the IR finder copies: the pattern through its
-  /// annotation.
-  fn range(&self) -> Range<usize> {
+  /// annotation, and through the `?` of an unannotated optional arrow
+  /// parameter (whose span covers it in the oxc front end's lowering;
+  /// other parameters' do not, and SWC's parser leaves the `?` out).
+  fn range(&self, source: &str, comments: &[Range<usize>], arrow: bool) -> Range<usize> {
     let span = self.pat.span();
-    let end = self.ann.map_or(span.end, |ann| ann.span.end.max(span.end));
-    span.start as usize..end as usize
+    let mut end = self.ann.map_or(span.end, |ann| ann.span.end.max(span.end)) as usize;
+    if arrow && self.optional && self.ann.is_none() && self.pat.is_binding_identifier() {
+      // The next token, past white space and comments, as the lowering
+      // reads it.
+      let mut at = end;
+      loop {
+        if let Some(c) = source[at..].chars().next()
+          && c.is_whitespace()
+        {
+          at += c.len_utf8();
+        } else if let Some(comment) = comments.iter().find(|c| c.start == at) {
+          at = comment.end;
+        } else {
+          break;
+        }
+      }
+      if source[at..].starts_with('?') {
+        end = at + 1;
+      }
+    }
+    span.start as usize..end
   }
 }
 
@@ -121,7 +149,10 @@ struct Finder<'n, 'b, 'a, 's> {
   needle: Needle<'n, 'b, 'a>,
   span: Span,
   source: &'s str,
+  comments: &'s [Range<usize>],
   found: Option<Range<usize>>,
+  /// Visiting an arrow's parameters.
+  arrow_params: bool,
 }
 
 impl Finder<'_, '_, '_, '_> {
@@ -136,7 +167,7 @@ impl Finder<'_, '_, '_, '_> {
         (needle.pat, needle.ann, needle.optional),
       )
     {
-      self.found = Some(candidate.range());
+      self.found = Some(candidate.range(self.source, self.comments, self.arrow_params));
     }
   }
 
@@ -192,6 +223,46 @@ impl Finder<'_, '_, '_, '_> {
 }
 
 impl<'a> Visit<'a> for Finder<'_, '_, '_, '_> {
+  // Destructuring keys are `PropName`s in the IR, not expressions.
+  fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
+    if it.computed {
+      self.visit_property_key(&it.key);
+    }
+    self.visit_binding_pattern(&it.value);
+  }
+
+  fn visit_assignment_target_property_property(
+    &mut self,
+    it: &AssignmentTargetPropertyProperty<'a>,
+  ) {
+    if it.computed {
+      self.visit_property_key(&it.name);
+    }
+    self.visit_assignment_target_maybe_default(&it.binding);
+  }
+
+  fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+    let saved = std::mem::replace(&mut self.arrow_params, true);
+    self.visit_formal_parameters(&it.params);
+    self.arrow_params = saved;
+    if let Some(tp) = &it.type_parameters {
+      self.visit_ts_type_parameter_declaration(tp);
+    }
+    if let Some(ret) = &it.return_type {
+      self.visit_ts_type_annotation(ret);
+    }
+    match &it.body {
+      ArrowFunctionBody::FunctionBody(body) => self.visit_function_body(body),
+      body => self.visit_expression(body.to_expression()),
+    }
+  }
+
+  fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+    let saved = std::mem::replace(&mut self.arrow_params, false);
+    walk::walk_function(self, it, flags);
+    self.arrow_params = saved;
+  }
+
   fn visit_expression(&mut self, it: &Expression<'a>) {
     if self.found.is_some() || cannot_hold(it.span(), self.span) {
       return;
@@ -289,11 +360,43 @@ impl<'a> Visit<'a> for Finder<'_, '_, '_, '_> {
   }
 
   fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
-    // A shorthand's name is not an expression in the IR (`Prop::Shorthand`).
+    // A shorthand's name and a non-computed key are not expressions in the
+    // IR (`Prop::Shorthand`, `PropName`).
     if it.shorthand {
       return;
     }
-    walk::walk_object_property(self, it);
+    if it.computed {
+      self.visit_property_key(&it.key);
+    }
+    self.visit_expression(&it.value);
+  }
+
+  fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+    self.visit_decorators(&it.decorators);
+    if it.computed {
+      self.visit_property_key(&it.key);
+    }
+    if let Some(value) = &it.value {
+      self.visit_expression(value);
+    }
+  }
+
+  fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
+    self.visit_decorators(&it.decorators);
+    if it.computed {
+      self.visit_property_key(&it.key);
+    }
+    self.visit_function(&it.value, oxc_syntax::scope::ScopeFlags::empty());
+  }
+
+  fn visit_accessor_property(&mut self, it: &AccessorProperty<'a>) {
+    self.visit_decorators(&it.decorators);
+    if it.computed {
+      self.visit_property_key(&it.key);
+    }
+    if let Some(value) = &it.value {
+      self.visit_expression(value);
+    }
   }
 
   fn visit_formal_parameter(&mut self, it: &FormalParameter<'a>) {
@@ -346,6 +449,7 @@ impl<'a> Visit<'a> for Finder<'_, '_, '_, '_> {
 
 struct Walker<'b, 'a, 's> {
   source: &'s str,
+  comments: &'s [Range<usize>],
   old: Old<'b, 'a>,
   reuse: Reuse,
   reused: Vec<Range<usize>>,
@@ -359,7 +463,9 @@ impl<'a> Walker<'_, 'a, '_> {
       needle,
       span,
       source: self.source,
+      comments: self.comments,
       found: None,
+      arrow_params: false,
     };
     match self.old {
       Old::Expr(e) => finder.visit_expression(e),

@@ -37,6 +37,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
 
 pub use guard::starts_risky;
+pub(crate) use same::ClearHints;
 pub use source_map::SourceMap;
 
 /// A text edit on the original source: UTF-8 byte offsets, half open.
@@ -219,7 +220,7 @@ pub(crate) struct List {
   pub(crate) end: usize,
 }
 
-fn infos(directives: &[Directive<'_>], body: &[Statement<'_>]) -> Vec<ItemInfo> {
+pub(crate) fn infos(directives: &[Directive<'_>], body: &[Statement<'_>]) -> Vec<ItemInfo> {
   directives
     .iter()
     .map(|d| Item::Directive(d).into())
@@ -498,6 +499,9 @@ fn annotation_changes(
   struct Targets<'g> {
     gaps: &'g [Range<usize>],
     targets: Vec<Option<Range<usize>>>,
+    /// On the spine of an optional chain, where calls past the first `?.`
+    /// are the IR's `OptCall`, which is no target.
+    spine: bool,
   }
   impl Targets<'_> {
     fn target(&mut self, span: Span) {
@@ -515,9 +519,50 @@ fn annotation_changes(
     }
   }
   impl<'a> Visit<'a> for Targets<'_> {
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+      // Only calls and members continue a chain's spine.
+      let saved = self.spine;
+      if !matches!(
+        it,
+        Expression::CallExpression(_)
+          | Expression::StaticMemberExpression(_)
+          | Expression::ComputedMemberExpression(_)
+          | Expression::PrivateFieldExpression(_)
+          | Expression::TSNonNullExpression(_)
+      ) {
+        self.spine = false;
+      }
+      walk::walk_expression(self, it);
+      self.spine = saved;
+    }
+    fn visit_chain_expression(&mut self, it: &ChainExpression<'a>) {
+      let saved = std::mem::replace(&mut self.spine, true);
+      walk::walk_chain_expression(self, it);
+      self.spine = saved;
+    }
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-      self.target(it.span);
-      walk::walk_call_expression(self, it);
+      // On a chain's spine, a call at or past the first `?.` is the IR's
+      // `OptCall`; one before it is an ordinary `CallExpr`.
+      let opt_call =
+        self.spine && (it.optional || crate::print_oxc::chain_has_optional(&it.callee));
+      if !opt_call {
+        self.target(it.span);
+      }
+      let saved = self.spine;
+      self.visit_expression(&it.callee);
+      self.spine = false;
+      if let Some(args) = &it.type_arguments {
+        self.visit_ts_type_parameter_instantiation(args);
+      }
+      self.visit_arguments(&it.arguments);
+      self.spine = saved;
+    }
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+      let saved = self.spine;
+      self.visit_expression(&it.object);
+      self.spine = false;
+      self.visit_expression(&it.expression);
+      self.spine = saved;
     }
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
       self.target(it.span);
@@ -539,6 +584,7 @@ fn annotation_changes(
   let mut collector = Targets {
     gaps: &gaps,
     targets: vec![None; annotations.len()],
+    spine: false,
   };
   collector.visit_program(program);
   annotations
@@ -654,13 +700,13 @@ fn apply_annotation_changes(
   Ok(())
 }
 
-struct ListOps<'e, 'a> {
-  inserts: Vec<(u32, &'e [Statement<'a>])>,
-  removes: Vec<Span>,
+pub(crate) struct ListOps<'e, 'a> {
+  pub(crate) inserts: Vec<(u32, &'e [Statement<'a>])>,
+  pub(crate) removes: Vec<Span>,
 }
 
 /// `list` for the insertions and removals in one statement list.
-fn list_edits(
+pub(crate) fn list_edits(
   planner: &plan::Planner<'_, '_>,
   list: &List,
   ops: &ListOps<'_, '_>,
@@ -906,14 +952,16 @@ pub fn check_output_program<'a>(
   expected: &Program<'_>,
 ) -> Result<()> {
   use oxc_span::ContentEq;
+  // oxc's optimizer hints (set by parentheses and annotations) are not
+  // part of the rewritten program's meaning.
+  oxc_ast_visit::VisitMut::visit_program(&mut ClearHints, &mut emitted);
   strip_parens(allocator, &mut emitted);
-  let ret = Reparsed { program: emitted };
   let scratch = Allocator::default();
   let mut expected = oxc_allocator::CloneIn::clone_in(expected, &scratch);
   strip_parens(&scratch, &mut expected);
-  if ret.program.directives.len() != expected.directives.len()
-    || !ret
-      .program
+  oxc_ast_visit::VisitMut::visit_program(&mut ClearHints, &mut expected);
+  if emitted.directives.len() != expected.directives.len()
+    || !emitted
       .directives
       .iter()
       .zip(&expected.directives)
@@ -921,14 +969,14 @@ pub fn check_output_program<'a>(
   {
     bail!("emitted code changes the directive prologue");
   }
-  if ret.program.body.len() != expected.body.len() {
+  if emitted.body.len() != expected.body.len() {
     bail!(
       "emitted code has {} statements, the rewritten program {}",
-      ret.program.body.len(),
+      emitted.body.len(),
       expected.body.len()
     );
   }
-  for (index, (a, b)) in ret.program.body.iter().zip(&expected.body).enumerate() {
+  for (index, (a, b)) in emitted.body.iter().zip(&expected.body).enumerate() {
     if !a.content_eq(b) {
       if std::env::var_os("STYLEX_DEBUG_OUTPUT_CHECK").is_some() {
         eprintln!("emitted:\n{a:#?}\nexpected:\n{b:#?}");
@@ -937,11 +985,6 @@ pub fn check_output_program<'a>(
     }
   }
   Ok(())
-}
-
-/// The reparsed program, normalized like the expected one.
-struct Reparsed<'a> {
-  program: Program<'a>,
 }
 
 fn strip_parens<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
