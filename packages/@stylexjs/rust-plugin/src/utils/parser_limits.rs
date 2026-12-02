@@ -15,29 +15,11 @@ use swc_ecma_parser::{
     error::{Error, SyntaxError},
     input::Tokens,
     unstable::{Token, TokenAndSpan, TokenFlags, TokenValue},
-    Context, FlowSyntax, Lexer, PResult, Parser, StringInput, Syntax, SyntaxFlags, TsSyntax,
+    Context, Lexer, PResult, Parser, StringInput, Syntax, SyntaxFlags,
 };
 
 pub(crate) fn syntax_for_filename(filename: &str) -> Syntax {
-    if [".ts", ".tsx", ".mts", ".cts"]
-        .iter()
-        .any(|extension| filename.ends_with(extension))
-    {
-        Syntax::Typescript(TsSyntax {
-            tsx: filename.ends_with(".tsx"),
-            decorators: true,
-            ..Default::default()
-        })
-    } else {
-        Syntax::Flow(FlowSyntax {
-            jsx: true,
-            all: true,
-            decorators: true,
-            enums: true,
-            components: true,
-            ..Default::default()
-        })
-    }
+    stylex_utils::swc::module_syntax_for_file(filename)
 }
 
 /// Expressions of any kind on one path, including chains (`a.b().c`, `a + b + c`, casts).

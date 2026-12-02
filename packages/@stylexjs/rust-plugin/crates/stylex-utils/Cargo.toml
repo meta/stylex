@@ -19,7 +19,7 @@ radix_fmt.workspace = true
 rustc-hash.workspace = true
 serde_json.workspace = true
 swc_core = { workspace = true, features = ["common", "ecma_ast", "ecma_utils"] }
-swc_ecma_parser.workspace = true
+swc_ecma_parser = { workspace = true, features = ["flow"] }
 xxhash-rust.workspace = true
 
 [dev-dependencies]

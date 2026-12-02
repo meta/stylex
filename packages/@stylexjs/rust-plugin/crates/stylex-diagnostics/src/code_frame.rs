@@ -5,7 +5,6 @@ use std::{
   cell::Cell,
   fs,
   panic::{self, AssertUnwindSafe, UnwindSafe},
-  path::Path,
   sync::{Arc, Once, OnceLock},
 };
 use stylex_ast::ast::convertors::{convert_concat_to_tpl_expr, convert_simple_tpl_to_str_expr};
@@ -25,7 +24,7 @@ use swc_core::{
 use crate::{declaration_span::find_declaration_span, state::DiagnosticState};
 use stylex_regex::regex::URL_REGEX;
 use stylex_state_index::key_span_index::{CallLookup, NamespaceKeyQuery};
-use stylex_utils::{hash::stable_hash_wide, swc::syntax_for_file};
+use stylex_utils::{hash::stable_hash_wide, swc::module_syntax_for_file};
 
 /// One diagnostic's view of a file: the source map that the frame quotes from,
 /// and the handler that draws the caret.
@@ -883,7 +882,7 @@ fn parse_and_normalize_program(
     source_file.clone(),
     &code_frame.handler,
     EsVersion::EsNext,
-    syntax_for_file(Path::new(filename)),
+    module_syntax_for_file(filename),
     IsModule::Bool(true),
     None,
   );
