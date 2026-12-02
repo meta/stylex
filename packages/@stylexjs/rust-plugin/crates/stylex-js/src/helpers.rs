@@ -1,3 +1,4 @@
+use stylex_ast::ast::views::MemberProp;
 use stylex_constants::constants::{
   common::{
     MUTATING_OBJECT_METHODS, VALID_ARRAY_METHODS, VALID_CALLEES, VALID_MATH_METHODS,
@@ -6,14 +7,11 @@ use stylex_constants::constants::{
   messages::INVALID_UTF8,
 };
 use stylex_macros::stylex_panic;
-use swc_core::{
-  atoms::Atom,
-  ecma::ast::{AssignTarget, Expr, Lit, MemberProp, SimpleAssignTarget, UnaryOp},
-};
+use stylex_oxc_ast::ast::{Expression as Expr, SimpleAssignmentTarget, UnaryOperator};
 
-pub fn is_valid_callee(callee: &Expr) -> bool {
+pub fn is_valid_callee(callee: &Expr<'_>) -> bool {
   match callee {
-    Expr::Ident(ident) => is_a_valid_callee_name(&ident.sym),
+    Expr::Identifier(ident) => is_a_valid_callee_name(&ident.name),
     _ => false,
   }
 }
@@ -23,9 +21,9 @@ pub fn is_a_valid_callee_name(name: &str) -> bool {
   VALID_CALLEES.contains(name)
 }
 
-pub fn get_callee_name(callee: &Expr) -> &str {
+pub fn get_callee_name<'a>(callee: &Expr<'a>) -> &'a str {
   match callee {
-    Expr::Ident(ident) => &ident.sym,
+    Expr::Identifier(ident) => ident.name.as_str(),
     _ => stylex_panic!("The function being called must be a static identifier."),
   }
 }
@@ -43,41 +41,52 @@ pub fn is_valid_callee_method_name(callee: &str, method: &str) -> bool {
 }
 
 /// Whether a non-computed member names an allowlisted global static.
-pub fn is_valid_callee_method(callee: &str, prop: &MemberProp) -> bool {
+pub fn is_valid_callee_method(callee: &str, prop: &MemberProp<'_, '_>) -> bool {
   match prop {
-    MemberProp::Ident(ident_prop) => is_valid_callee_method_name(callee, &ident_prop.sym),
+    MemberProp::Ident(ident_prop) => is_valid_callee_method_name(callee, &ident_prop.name),
     _ => false,
   }
 }
 
 /// Whether the member names a mutating Object method.
-pub fn is_mutating_object_method(prop: &MemberProp) -> bool {
+pub fn is_mutating_object_method(prop: &MemberProp<'_, '_>) -> bool {
   if let MemberProp::Ident(ident_prop) = prop {
-    MUTATING_OBJECT_METHODS.contains(&*ident_prop.sym)
+    MUTATING_OBJECT_METHODS.contains(ident_prop.name.as_str())
   } else {
     false
   }
 }
 
 /// Detects assignment, update, or deletion of a member on an identifier receiver.
-pub fn is_mutation_expr(expr: &Expr) -> bool {
+pub fn is_mutation_expr(expr: &Expr<'_>) -> bool {
   match expr {
-    Expr::Assign(assign)
+    Expr::AssignmentExpression(assign)
+      if assign
+        .left
+        .as_member_expression()
+        .is_some_and(|member| member.object().is_identifier_reference()) =>
+    {
+      true
+    },
+
+    Expr::UpdateExpression(update)
       if matches!(
-        &assign.left,
-        AssignTarget::Simple(SimpleAssignTarget::Member(member)) if member.obj.is_ident()
+        &update.argument,
+        target @ (SimpleAssignmentTarget::StaticMemberExpression(_)
+          | SimpleAssignmentTarget::ComputedMemberExpression(_)
+          | SimpleAssignmentTarget::PrivateFieldExpression(_))
+          if target.to_member_expression().object().is_identifier_reference()
       ) =>
     {
       true
     },
 
-    Expr::Update(update) if matches!(&*update.arg, Expr::Member(member) if member.obj.is_ident()) => {
-      true
-    },
-
-    Expr::Unary(unary)
-      if unary.op == UnaryOp::Delete
-        && matches!(&*unary.arg, Expr::Member(member) if member.obj.is_ident()) =>
+    Expr::UnaryExpression(unary)
+      if unary.operator == UnaryOperator::Delete
+        && unary
+          .argument
+          .as_member_expression()
+          .is_some_and(|member| member.object().is_identifier_reference()) =>
     {
       true
     },
@@ -86,18 +95,18 @@ pub fn is_mutation_expr(expr: &Expr) -> bool {
   }
 }
 
-pub fn get_method_name(prop: &MemberProp) -> &str {
+pub fn get_method_name<'a>(prop: &MemberProp<'_, 'a>) -> &'a str {
   match prop {
-    MemberProp::Ident(ident_prop) => &ident_prop.sym,
+    MemberProp::Ident(ident_prop) => ident_prop.name.as_str(),
     _ => stylex_panic!("The method name in a call expression must be a static identifier."),
   }
 }
 
-pub fn is_id_prop(prop: &MemberProp) -> Option<&Atom> {
+pub fn is_id_prop<'a>(prop: &MemberProp<'_, 'a>) -> Option<&'a str> {
   if let MemberProp::Computed(comp_prop) = prop
-    && let Expr::Lit(Lit::Str(strng)) = comp_prop.expr.as_ref()
+    && let Expr::StringLiteral(strng) = comp_prop
   {
-    return Some(match strng.value.as_atom() {
+    return Some(match strng.value.as_str() {
       Some(atom) => atom,
       None => stylex_panic!("{}", INVALID_UTF8),
     });

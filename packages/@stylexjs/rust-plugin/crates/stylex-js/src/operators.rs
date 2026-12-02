@@ -1,6 +1,6 @@
 use crate::coercions::{to_int32, to_shift_count, to_uint32};
 use stylex_macros::stylex_panic;
-use swc_core::ecma::ast::BinaryOp;
+use stylex_oxc_ast::ops::BinaryOp;
 
 /// Applies a numeric binary operator; panics on unsupported operators.
 pub fn evaluate_bin_expr(op: BinaryOp, left: f64, right: f64) -> f64 {

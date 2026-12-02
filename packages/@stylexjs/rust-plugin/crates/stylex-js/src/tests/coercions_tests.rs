@@ -1,100 +1,119 @@
 // Source: crates/stylex-js/src/coercions.rs
 
 use super::*;
-use swc_core::{
-  atoms::{
-    Wtf8Atom,
-    wtf8::{CodePoint, Wtf8Buf},
+use stylex_oxc_ast::{
+  allocator::Vec as ArenaVec,
+  ast::{
+    BigintBase, BindingPattern, FormalParameter, FormalParameterKind, FormalParameters,
+    FunctionBody, ObjectPropertyKind as PropOrSpread, PropertyKind,
   },
-  common::DUMMY_SP,
-  ecma::ast::{
-    ArrayLit, ArrowExpr, ArrowFunctionBody, AssignProp, BigInt, BindingIdent, Bool,
-    ComputedPropName, ExprOrSpread, Function, FunctionBody, GetterProp, Ident, IdentName,
-    KeyValueProp, MethodProp, Null, Number, ObjectLit, Pat, Prop, PropName, PropOrSpread, Regex,
-    SetterProp, SpreadElement, Str, ThisExpr, UnaryExpr,
-  },
+  span::SPAN,
+  str::Ident as Name,
 };
 
-fn str_expr(value: &str) -> Expr {
-  Expr::Lit(Lit::Str(Str {
-    span: DUMMY_SP,
-    value: value.into(),
-    raw: None,
-  }))
+type E = Expr<'static>;
+
+fn b() -> &'static AstBuilder<'static> {
+  thread_local! {
+    static BUILDER: &'static AstBuilder<'static> =
+      Box::leak(Box::new(AstBuilder::new(stylex_oxc_ast::testing::test_allocator())));
+  }
+  BUILDER.with(|builder| *builder)
 }
 
-fn num_expr(value: f64) -> Expr {
-  Expr::Lit(Lit::Num(Number {
-    span: DUMMY_SP,
-    value,
-    raw: None,
-  }))
+fn dup(expr: &E) -> E {
+  clone_keep(expr, b().allocator())
 }
 
-fn bool_expr(value: bool) -> Expr {
-  Expr::Lit(Lit::Bool(Bool {
-    span: DUMMY_SP,
-    value,
-  }))
+fn str_expr(value: &str) -> E {
+  Expr::new_string_literal(SPAN, JSStr::from_str_in(value, b()), None, b())
 }
 
-fn null_expr() -> Expr {
-  Expr::Lit(Lit::Null(Null { span: DUMMY_SP }))
+fn num_expr(value: f64) -> E {
+  Expr::new_numeric_literal(SPAN, value, None, NumberBase::Decimal, b())
 }
 
-fn ident_expr(name: &str) -> Expr {
-  Expr::Ident(Ident::new(name.into(), DUMMY_SP, Default::default()))
+fn bool_expr(value: bool) -> E {
+  Expr::new_boolean_literal(SPAN, value, b())
 }
 
-fn big_int_expr(value: i64) -> Expr {
-  Expr::Lit(Lit::BigInt(BigInt {
-    span: DUMMY_SP,
-    value: Box::new(value.into()),
-    raw: None,
-  }))
+fn null_expr() -> E {
+  Expr::new_null_literal(SPAN, b())
 }
 
-fn regex_expr(exp: &str, flags: &str) -> Expr {
-  Expr::Lit(Lit::Regex(Regex {
-    span: DUMMY_SP,
-    exp: exp.into(),
-    flags: flags.into(),
-  }))
+fn ident_expr(name: &str) -> E {
+  Expr::new_identifier(SPAN, Name::from_str_in(name, b()), b())
 }
 
-fn array_expr(elems: Vec<Option<Expr>>) -> Expr {
-  Expr::Array(ArrayLit {
-    span: DUMMY_SP,
-    elems: elems
-      .into_iter()
-      .map(|elem| {
-        elem.map(|expr| ExprOrSpread {
-          spread: None,
-          expr: Box::new(expr),
-        })
-      })
-      .collect(),
-  })
+fn big_int_expr(value: i64) -> E {
+  Expr::new_big_int_literal(
+    SPAN,
+    Str::from_str_in(&value.to_string(), b()),
+    None,
+    BigintBase::Decimal,
+    b(),
+  )
 }
 
-fn empty_object_expr() -> Expr {
-  Expr::Object(ObjectLit {
-    span: DUMMY_SP,
-    props: vec![],
-  })
+/// A regular expression literal, parsed so its pattern and flags are oxc's own.
+fn regex_expr(exp: &str, flags: &str) -> E {
+  let source = if exp.is_empty() {
+    format!("/(?:)/{flags}")
+  } else {
+    format!("/{exp}/{flags}")
+  };
+  let parsed = stylex_oxc_ast::testing::parse_expr(&source);
+  if exp.is_empty() {
+    // `//` opens a comment; read the pattern as empty as SWC's hand-built node had it.
+    let Expr::RegExpLiteral(mut regex) = parsed else {
+      panic!("not a regular expression")
+    };
+    regex.regex.pattern.text = Str::from_str_in("", b());
+    regex.raw = Some(Str::from_str_in(&format!("//{flags}"), b()));
+    return Expr::RegExpLiteral(regex);
+  }
+  parsed
 }
 
-fn arrow_expr() -> Expr {
-  Expr::Arrow(ArrowExpr {
-    span: DUMMY_SP,
-    params: vec![],
-    body: Box::new(ArrowFunctionBody::Expr(Box::new(num_expr(1.0)))),
-    is_async: false,
-    is_generator: false,
-    type_params: None,
-    return_type: None,
-    ctxt: Default::default(),
-  })
+fn array_expr(elems: Vec<Option<E>>) -> E {
+  let elems = elems.into_iter().map(|elem| match elem {
+    Some(expr) => ArrayExpressionElement::from(expr),
+    None => ArrayExpressionElement::new_elision(SPAN, b()),
+  });
+  Expr::new_array_expression(SPAN, ArenaVec::from_iter_in(elems, b()), b())
+}
+
+fn empty_object_expr() -> E {
+  object_expr(vec![])
+}
+
+fn arrow_with(params: Vec<&str>, body: ArrowFunctionBody<'static>) -> E {
+  let items = params.into_iter().map(|name| {
+    FormalParameter::new(
+      SPAN,
+      ArenaVec::new_in(b()),
+      BindingPattern::new_binding_identifier(SPAN, Name::from_str_in(name, b()), b()),
+      None,
+      None,
+      false,
+      None,
+      false,
+      false,
+      b(),
+    )
+  });
+  let params = FormalParameters::boxed(
+    SPAN,
+    FormalParameterKind::ArrowFormalParameters,
+    ArenaVec::from_iter_in(items, b()),
+    None,
+    b(),
+  );
+  Expr::new_arrow_function_expression(SPAN, false, None, params, None, body, b())
+}
+
+fn arrow_expr() -> E {
+  returning_arrow(num_expr(1.0))
 }
 
 #[test]
@@ -111,36 +130,50 @@ fn a_regular_expression_renders_its_own_source() {
   );
 }
 
-fn object_expr(props: Vec<PropOrSpread>) -> Expr {
-  Expr::Object(ObjectLit {
-    span: DUMMY_SP,
-    props,
-  })
+fn object_expr(props: Vec<PropOrSpread<'static>>) -> E {
+  Expr::new_object_expression(SPAN, ArenaVec::from_iter_in(props, b()), b())
 }
 
-fn key_value_prop(key: PropName, value: Expr) -> PropOrSpread {
-  PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-    key,
-    value: Box::new(value),
-  })))
+/// SWC's `PropName`, as these tests spell keys.
+enum Key {
+  Ident(&'static str),
+  Str(&'static str),
+  Num(f64),
+  BigInt(i64),
+  Computed(E),
 }
 
-fn ident_key(name: &str) -> PropName {
-  PropName::Ident(IdentName::new(name.into(), DUMMY_SP))
+fn property(
+  kind: PropertyKind,
+  key: Key,
+  value: E,
+  method: bool,
+  shorthand: bool,
+) -> PropOrSpread<'static> {
+  let (key, computed) = match key {
+    Key::Ident(name) => (
+      PropertyKey::new_static_identifier(SPAN, Name::from_str_in(name, b()), b()),
+      false,
+    ),
+    Key::Str(text) => (PropertyKey::from(str_expr(text)), false),
+    Key::Num(value) => (PropertyKey::from(num_expr(value)), false),
+    Key::BigInt(value) => (PropertyKey::from(big_int_expr(value)), false),
+    Key::Computed(expr) => (PropertyKey::from(expr), true),
+  };
+  PropOrSpread::new_object_property(SPAN, kind, key, value, method, shorthand, computed, b())
+}
+
+fn key_value_prop(key: Key, value: E) -> PropOrSpread<'static> {
+  property(PropertyKind::Init, key, value, false, false)
+}
+
+fn ident_key(name: &'static str) -> Key {
+  Key::Ident(name)
 }
 
 /// A zero-parameter arrow returning `body`.
-fn returning_arrow(body: Expr) -> Expr {
-  Expr::Arrow(ArrowExpr {
-    span: DUMMY_SP,
-    params: vec![],
-    body: Box::new(ArrowFunctionBody::Expr(Box::new(body))),
-    is_async: false,
-    is_generator: false,
-    type_params: None,
-    return_type: None,
-    ctxt: Default::default(),
-  })
+fn returning_arrow(body: E) -> E {
+  arrow_with(vec![], ArrowFunctionBody::from(body))
 }
 
 #[test]
@@ -153,11 +186,7 @@ fn an_own_to_string_answers_the_string_coercion() {
   assert_eq!(to_js_string(&overriding).as_deref(), Some("red"));
 
   let string_key = object_expr(vec![key_value_prop(
-    PropName::Str(Str {
-      span: DUMMY_SP,
-      value: "toString".into(),
-      raw: None,
-    }),
+    Key::Str("toString"),
     returning_arrow(str_expr("red")),
   )]);
 
@@ -166,18 +195,16 @@ fn an_own_to_string_answers_the_string_coercion() {
 
 #[test]
 fn an_object_whose_keys_cannot_be_named_has_no_coercion() {
-  let spread = object_expr(vec![PropOrSpread::Spread(SpreadElement {
-    dot3_token: DUMMY_SP,
-    expr: Box::new(empty_object_expr()),
-  })]);
+  let spread = object_expr(vec![PropOrSpread::new_spread_property(
+    SPAN,
+    empty_object_expr(),
+    b(),
+  )]);
 
   assert_eq!(to_js_string(&spread), None);
 
   let computed = object_expr(vec![key_value_prop(
-    PropName::Computed(ComputedPropName {
-      span: DUMMY_SP,
-      expr: Box::new(str_expr("a")),
-    }),
+    Key::Computed(str_expr("a")),
     num_expr(1.0),
   )]);
 
@@ -253,84 +280,55 @@ fn every_value_but_a_function_coerces_to_a_plain_object() {
 }
 
 /// An unresolved `this` expression.
-fn this_expr() -> Expr {
-  Expr::This(ThisExpr { span: DUMMY_SP })
-}
-
-fn binding_pat(name: &str) -> Pat {
-  Pat::Ident(BindingIdent {
-    id: Ident::new(name.into(), DUMMY_SP, Default::default()),
-    type_ann: None,
-  })
+fn this_expr() -> E {
+  Expr::new_this_expression(SPAN, b())
 }
 
 /// A one-parameter arrow returning `body`.
-fn parameterised_arrow(body: Expr) -> Expr {
-  Expr::Arrow(ArrowExpr {
-    span: DUMMY_SP,
-    params: vec![binding_pat("x")],
-    body: Box::new(ArrowFunctionBody::Expr(Box::new(body))),
-    is_async: false,
-    is_generator: false,
-    type_params: None,
-    return_type: None,
-    ctxt: Default::default(),
-  })
+fn parameterised_arrow(body: E) -> E {
+  arrow_with(vec!["x"], ArrowFunctionBody::from(body))
 }
 
 /// A block-bodied arrow.
-fn block_bodied_arrow() -> Expr {
-  Expr::Arrow(ArrowExpr {
-    span: DUMMY_SP,
-    params: vec![],
-    body: Box::new(ArrowFunctionBody::FunctionBody(FunctionBody::default())),
-    is_async: false,
-    is_generator: false,
-    type_params: None,
-    return_type: None,
-    ctxt: Default::default(),
-  })
+fn block_bodied_arrow() -> E {
+  arrow_with(
+    vec![],
+    ArrowFunctionBody::FunctionBody(FunctionBody::boxed(
+      SPAN,
+      ArenaVec::new_in(b()),
+      ArenaVec::new_in(b()),
+      b(),
+    )),
+  )
 }
 
-fn getter_prop(name: &str) -> PropOrSpread {
-  PropOrSpread::Prop(Box::new(Prop::Getter(GetterProp {
-    key: ident_key(name),
-    ..Default::default()
-  })))
+/// An accessor or method, parsed from source so its function is oxc's own.
+fn parsed_prop(source: &str) -> PropOrSpread<'static> {
+  let Expr::ParenthesizedExpression(paren) =
+    stylex_oxc_ast::testing::parse_expr(&format!("({{ {source} }})"))
+  else {
+    panic!("not parenthesized")
+  };
+  let Expr::ObjectExpression(object) = &paren.expression else {
+    panic!("not an object")
+  };
+  clone_keep(&object.properties[0], b().allocator())
 }
 
-fn setter_prop(name: &str) -> PropOrSpread {
-  PropOrSpread::Prop(Box::new(Prop::Setter(SetterProp {
-    key: ident_key(name),
-    function: Box::new(Function {
-      params: vec![binding_pat("value").into()],
-      ..Default::default()
-    }),
-    ..Default::default()
-  })))
+fn getter_prop(name: &str) -> PropOrSpread<'static> {
+  parsed_prop(&format!("get {name}() {{}}"))
 }
 
-fn method_prop(name: &str) -> PropOrSpread {
-  PropOrSpread::Prop(Box::new(Prop::Method(MethodProp {
-    key: ident_key(name),
-    function: Box::default(),
-  })))
+fn setter_prop(name: &str) -> PropOrSpread<'static> {
+  parsed_prop(&format!("set {name}(value) {{}}"))
 }
 
-fn shorthand_prop(name: &str) -> PropOrSpread {
-  PropOrSpread::Prop(Box::new(Prop::Shorthand(Ident::new(
-    name.into(),
-    DUMMY_SP,
-    Default::default(),
-  ))))
+fn method_prop(name: &str) -> PropOrSpread<'static> {
+  parsed_prop(&format!("{name}() {{}}"))
 }
 
-fn assign_prop(name: &str, value: Expr) -> PropOrSpread {
-  PropOrSpread::Prop(Box::new(Prop::Assign(AssignProp {
-    span: DUMMY_SP,
-    key: Ident::new(name.into(), DUMMY_SP, Default::default()),
-    value: Box::new(value),
-  })))
+fn shorthand_prop(name: &str) -> PropOrSpread<'static> {
+  parsed_prop(name)
 }
 
 #[test]
@@ -379,10 +377,8 @@ fn a_shorthand_or_assignment_property_names_a_method_the_same_way() {
     to_js_string(&object_expr(vec![shorthand_prop("toString")])),
     None
   );
-  assert_eq!(
-    to_js_string(&object_expr(vec![assign_prop("toString", str_expr("red"))])),
-    None
-  );
+  // SWC's `Prop::Assign` (`{ toString = 'red' }`) only parses as a pattern in oxc, so it has no
+  // object-expression case here.
   assert_eq!(
     to_js_string(&object_expr(vec![shorthand_prop("a")])).as_deref(),
     Some(OBJECT_TO_STRING)
@@ -391,25 +387,11 @@ fn a_shorthand_or_assignment_property_names_a_method_the_same_way() {
 
 #[test]
 fn a_key_that_is_not_a_name_is_not_a_conversion_method() {
-  let numeric = object_expr(vec![key_value_prop(
-    PropName::Num(Number {
-      span: DUMMY_SP,
-      value: 1.0,
-      raw: None,
-    }),
-    str_expr("a"),
-  )]);
+  let numeric = object_expr(vec![key_value_prop(Key::Num(1.0), str_expr("a"))]);
 
   assert_eq!(to_js_string(&numeric).as_deref(), Some(OBJECT_TO_STRING));
 
-  let big_int_key = object_expr(vec![key_value_prop(
-    PropName::BigInt(BigInt {
-      span: DUMMY_SP,
-      value: Box::new(1.into()),
-      raw: None,
-    }),
-    str_expr("a"),
-  )]);
+  let big_int_key = object_expr(vec![key_value_prop(Key::BigInt(1), str_expr("a"))]);
 
   assert_eq!(
     to_js_string(&big_int_key).as_deref(),
@@ -417,12 +399,8 @@ fn a_key_that_is_not_a_name_is_not_a_conversion_method() {
   );
 }
 
-fn void_expr(operand: Expr) -> Expr {
-  Expr::Unary(UnaryExpr {
-    span: DUMMY_SP,
-    op: UnaryOp::Void,
-    arg: Box::new(operand),
-  })
+fn void_expr(operand: E) -> E {
+  Expr::new_unary_expression(SPAN, UnaryOperator::Void, operand, b())
 }
 
 #[test]
@@ -508,7 +486,7 @@ fn to_js_primitive_reads_every_primitive_spelling() {
 // Node oracle: `node -e "console.log(a === b)"`.
 #[test]
 fn strict_equals_compares_the_type_before_the_value() {
-  let cases: [(Expr, Expr, bool); 12] = [
+  let cases: [(E, E, bool); 12] = [
     (num_expr(1.0), num_expr(1.0), true),
     (num_expr(1.0), num_expr(2.0), false),
     (num_expr(0.0), num_expr(-0.0), true),
@@ -539,7 +517,7 @@ fn strict_equals_compares_the_type_before_the_value() {
 // Node oracle: `node -e "console.log(a == b)"`.
 #[test]
 fn loose_equals_applies_the_three_coercions_and_no_others() {
-  let cases: [(Expr, Expr, bool); 14] = [
+  let cases: [(E, E, bool); 14] = [
     (num_expr(1.0), str_expr("1"), true),
     (str_expr("1"), num_expr(1.0), true),
     (num_expr(1.0), str_expr("1px"), false),
@@ -590,7 +568,7 @@ fn two_lone_surrogates_are_not_the_same_string() {
 // Node oracle: `node -e "console.log(a < b)"`.
 #[test]
 fn js_less_than_orders_two_strings_by_code_unit_and_everything_else_by_number() {
-  let cases: [(Expr, Expr, bool); 12] = [
+  let cases: [(E, E, bool); 12] = [
     (str_expr("10"), str_expr("9"), true),
     (str_expr("2"), str_expr("10"), false),
     (str_expr("a"), str_expr("b"), true),
@@ -658,7 +636,7 @@ fn to_js_default_primitive_leaves_the_default_pair_to_the_string_path() {
 }
 
 #[track_caller]
-fn primitive_pair<'a>(left: &'a Expr, right: &'a Expr) -> (Primitive<'a>, Primitive<'a>) {
+fn primitive_pair<'a>(left: &'a E, right: &'a E) -> (Primitive<'static>, Primitive<'static>) {
   match (to_js_primitive(left), to_js_primitive(right)) {
     (Some(left), Some(right)) => (left, right),
     _ => panic!("both sides of a case have to be primitives"),
@@ -666,24 +644,13 @@ fn primitive_pair<'a>(left: &'a Expr, right: &'a Expr) -> (Primitive<'a>, Primit
 }
 
 /// A string literal containing one lone surrogate.
-fn lone_surrogate_expr(code_unit: u16) -> Expr {
-  let mut buffer = Wtf8Buf::new();
-
-  match CodePoint::from_u32(u32::from(code_unit)) {
-    Some(point) => buffer.push(point),
-    None => panic!("{} is not a code point", code_unit),
-  }
-
-  Expr::Lit(Lit::Str(Str {
-    span: DUMMY_SP,
-    value: Wtf8Atom::from(buffer),
-    raw: None,
-  }))
+fn lone_surrogate_expr(code_unit: u16) -> E {
+  stylex_oxc_ast::testing::parse_expr(&format!("'\\u{code_unit:04X}'"))
 }
 
 #[test]
 fn a_streamed_join_writes_what_the_collected_one_answered() {
-  let cases: &[(Expr, &str)] = &[
+  let cases: &[(E, &str)] = &[
     (array_expr(vec![]), ""),
     (array_expr(vec![Some(str_expr("a"))]), "a"),
     (
@@ -756,7 +723,7 @@ fn every_character_a_numeric_literal_holds_is_admitted() {
 
 #[test]
 fn a_big_integer_has_no_number_where_it_is_read_as_one() {
-  let returning = |method: &str| {
+  let returning = |method: &'static str| {
     object_expr(vec![key_value_prop(
       ident_key(method),
       returning_arrow(big_int_expr(2)),
@@ -772,7 +739,8 @@ fn a_big_integer_has_no_number_where_it_is_read_as_one() {
 
 #[test]
 fn a_conversion_method_held_by_a_name_has_no_coercion() {
-  let held = |name: &str| object_expr(vec![key_value_prop(ident_key(name), ident_expr("convert"))]);
+  let held =
+    |name: &'static str| object_expr(vec![key_value_prop(ident_key(name), ident_expr("convert"))]);
 
   assert_eq!(to_js_number(&held("valueOf")), None);
   assert_eq!(
@@ -787,7 +755,7 @@ fn a_conversion_method_held_by_a_name_has_no_coercion() {
 #[test]
 fn a_regular_expression_in_a_conversion_method_has_no_coercion() {
   for value in [returning_arrow(regex_expr("a", "")), regex_expr("a", "")] {
-    let to_string = object_expr(vec![key_value_prop(ident_key("toString"), value.clone())]);
+    let to_string = object_expr(vec![key_value_prop(ident_key("toString"), dup(&value))]);
     let value_of = object_expr(vec![key_value_prop(ident_key("valueOf"), value)]);
 
     assert_eq!(to_js_number(&to_string), None);

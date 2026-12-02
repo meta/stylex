@@ -1,5 +1,5 @@
 use super::{Context, Value, output_limit, value::*};
-use swc_core::common::DUMMY_SP;
+use stylex_oxc_ast::DUMMY_SP;
 /// Replaces string patterns in UTF-16 units; RegExp and Symbol hooks are unsupported.
 pub(super) fn evaluate(
   v: &Value,

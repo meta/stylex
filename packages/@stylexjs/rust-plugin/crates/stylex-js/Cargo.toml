@@ -16,13 +16,15 @@ doctest = false
 icu_normalizer.workspace = true
 indexmap.workspace = true
 ryu-js = "1.0.2"
-swc_core = { workspace = true, features = ["common", "ecma_ast", "swc_atoms"] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
+stylex_ast = { path = "../stylex-ast" }
 
 stylex_constants = { path = "../stylex-constants" }
 stylex_macros = { path = "../stylex-macros" }
 stylex_utils = { path = "../stylex-utils" }
 
 [dev-dependencies]
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
 
 [lints]
 workspace = true

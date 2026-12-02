@@ -69,6 +69,16 @@ impl Ctxt {
 /// A binding's identity: SWC's `Id`, `(sym, ctxt)`.
 pub type Id<'a> = (Ident<'a>, Ctxt);
 
+/// A binding's identity with its name owned, for tables that outlive the
+/// arena or must be `'static` (thread-local budgets).
+pub type OwnedId = (oxc_str::CompactStr, Ctxt);
+
+/// The owned form of `id`.
+#[inline]
+pub fn owned_id(id: &Id<'_>) -> OwnedId {
+  (oxc_str::CompactStr::from(id.0.as_str()), id.1)
+}
+
 /// Gives out fresh contexts, as SWC's `Mark::new()` did for the core.
 #[derive(Clone, Debug)]
 pub struct CtxtGen {

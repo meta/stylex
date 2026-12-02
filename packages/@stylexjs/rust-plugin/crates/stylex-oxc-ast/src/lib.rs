@@ -16,6 +16,7 @@
 pub mod clone;
 pub mod ctxt;
 pub mod line_index;
+pub mod ops;
 pub mod print;
 pub mod source;
 
@@ -23,7 +24,7 @@ pub mod source;
 pub mod testing;
 
 pub use clone::{CloneKeep, alloc_keep, clone_keep};
-pub use ctxt::{Ctxt, CtxtCarrier, CtxtGen, Id, binding_id, reference_id};
+pub use ctxt::{Ctxt, CtxtCarrier, CtxtGen, Id, OwnedId, binding_id, owned_id, reference_id};
 pub use line_index::LineIndex;
 pub use source::{FileName, SourceFile};
 

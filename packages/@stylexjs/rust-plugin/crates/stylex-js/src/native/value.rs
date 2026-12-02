@@ -1,7 +1,7 @@
 use super::{Value, output_limit};
 use indexmap::IndexMap;
 use std::{cmp::Ordering, rc::Rc};
-use swc_core::ecma::ast::BinaryOp;
+use stylex_oxc_ast::ops::BinaryOp;
 
 pub fn array(v: Vec<Value>) -> Value {
   Value::Array(Rc::new(v))

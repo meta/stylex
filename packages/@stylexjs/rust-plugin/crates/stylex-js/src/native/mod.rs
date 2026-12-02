@@ -5,7 +5,7 @@ use std::{
   cell::{Cell, RefCell},
   rc::{Rc, Weak},
 };
-use swc_core::{common::Span, ecma::ast::Id};
+use stylex_oxc_ast::{OwnedId as Id, span::Span};
 #[cfg(test)]
 #[path = "quota_refusal_tests.rs"]
 mod quota_refusal_tests;

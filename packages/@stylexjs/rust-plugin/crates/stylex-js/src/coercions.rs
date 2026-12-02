@@ -3,13 +3,20 @@
 
 use std::convert::Infallible;
 
-use stylex_utils::number::{self, is_js_whitespace};
-use swc_core::atoms::Wtf8Atom;
-use swc_core::common::DUMMY_SP;
-use swc_core::ecma::ast::{
-  ArrowFunctionBody, BigIntValue, Expr, Ident, Lit, Number, ObjectLit, Prop, PropName,
-  PropOrSpread, UnaryOp,
+use std::borrow::Cow;
+
+use stylex_oxc_ast::{
+  AstBuilder, DUMMY_SP,
+  allocator::GetAllocator,
+  ast::{
+    ArrayExpressionElement, ArrowFunctionBody, Expression as Expr, IdentifierReference as Ident,
+    NumberBase, ObjectExpression as ObjectLit, ObjectProperty, ObjectPropertyKind, PropertyKey,
+    PropertyKind, RegExpLiteral, UnaryOperator,
+  },
+  clone_keep,
+  str::{JSStr, Str},
 };
+use stylex_utils::number::{self, is_js_whitespace};
 
 /// Default `Object.prototype.toString` result.
 pub const OBJECT_TO_STRING: &str = "[object Object]";
@@ -98,8 +105,8 @@ enum SurvivingGlobal {
   Infinity,
 }
 
-fn surviving_global(ident: &Ident) -> Option<SurvivingGlobal> {
-  match ident.sym.as_ref() {
+fn surviving_global(ident: &Ident<'_>) -> Option<SurvivingGlobal> {
+  match ident.name.as_str() {
     "undefined" => Some(SurvivingGlobal::Undefined),
     "NaN" => Some(SurvivingGlobal::NaN),
     "Infinity" => Some(SurvivingGlobal::Infinity),
@@ -108,23 +115,26 @@ fn surviving_global(ident: &Ident) -> Option<SurvivingGlobal> {
 }
 
 /// Whether the identifier names `undefined`, `NaN`, or `Infinity`.
-pub fn is_global_spelled_as_an_identifier(ident: &Ident) -> bool {
+pub fn is_global_spelled_as_an_identifier(ident: &Ident<'_>) -> bool {
   surviving_global(ident).is_some()
 }
 
 /// Maps numeric globals to number expressions and preserves `undefined` as an identifier.
 /// Returns `None` for other names.
-pub fn global_identifier_to_value(ident: &Ident) -> Option<Expr> {
+pub fn global_identifier_to_value<'a>(b: &AstBuilder<'a>, ident: &Ident<'a>) -> Option<Expr<'a>> {
   match surviving_global(ident)? {
-    SurvivingGlobal::Undefined => Some(Expr::Ident(ident.clone())),
-    SurvivingGlobal::NaN => Some(js_number_expr(f64::NAN)),
-    SurvivingGlobal::Infinity => Some(js_number_expr(f64::INFINITY)),
+    SurvivingGlobal::Undefined => Some(Expr::Identifier(stylex_oxc_ast::allocator::Box::new_in(
+      clone_keep(ident, b.allocator()),
+      b,
+    ))),
+    SurvivingGlobal::NaN => Some(js_number_expr(b, f64::NAN)),
+    SurvivingGlobal::Infinity => Some(js_number_expr(b, f64::INFINITY)),
   }
 }
 
 /// Builds a number expression with raw text for `NaN` and infinities.
 /// Raw text prevents emitter substitutions from changing output and class-name hashes.
-pub fn js_number_expr(value: f64) -> Expr {
+pub fn js_number_expr<'a>(b: &AstBuilder<'a>, value: f64) -> Expr<'a> {
   let raw = if value.is_nan() {
     Some("NaN")
   } else if value == f64::INFINITY {
@@ -135,20 +145,54 @@ pub fn js_number_expr(value: f64) -> Expr {
     None
   };
 
-  Expr::Lit(Lit::Num(Number {
-    span: DUMMY_SP,
+  Expr::new_numeric_literal(
+    DUMMY_SP,
     value,
-    raw: raw.map(Into::into),
-  }))
+    raw.map(|raw| Str::from_str_in(raw, b)),
+    NumberBase::Decimal,
+    b,
+  )
+}
+
+/// A regular expression's pattern and flags as written (SWC kept the flags' source text; oxc
+/// keeps them as a set, so the written order is read back from the literal's raw text).
+pub fn regex_source<'b>(regex: &'b RegExpLiteral<'_>) -> (&'b str, Cow<'b, str>) {
+  let pattern = regex.regex.pattern.text.as_str();
+  let flags = match regex.raw.as_ref().map(|raw| raw.as_str()) {
+    Some(raw) => match raw.rfind('/') {
+      Some(slash) => Cow::Borrowed(&raw[slash + 1..]),
+      None => Cow::Owned(regex.regex.flags.to_string()),
+    },
+    None => Cow::Owned(regex.regex.flags.to_string()),
+  };
+  (pattern, flags)
+}
+
+/// Whether a bigint literal's base-10 digits are zero.
+fn is_zero_big_int(value: &str) -> bool {
+  value.bytes().all(|byte| byte == b'0')
+}
+
+/// `Expr::Lit(_)` in SWC: a literal (string, number, boolean, null, bigint or regular expression).
+fn is_lit(expr: &Expr<'_>) -> bool {
+  expr.is_literal()
+}
+
+/// `Expr::Arrow(_) | Expr::Fn(_) | Expr::Class(_)`.
+fn is_function_like(expr: &Expr<'_>) -> bool {
+  matches!(
+    expr,
+    Expr::ArrowFunctionExpression(_) | Expr::FunctionExpression(_) | Expr::ClassExpression(_)
+  )
 }
 
 /// ECMAScript `ToString`; returns `None` when the compile-time string form is unavailable.
-pub fn to_js_string(expr: &Expr) -> Option<String> {
+pub fn to_js_string(expr: &Expr<'_>) -> Option<String> {
   to_js_string_with(expr, FunctionForm::Refuse)
 }
 
 /// Collects `ToString` under the chosen [`FunctionForm`].
-pub fn to_js_string_with(expr: &Expr, function_form: FunctionForm) -> Option<String> {
+pub fn to_js_string_with(expr: &Expr<'_>, function_form: FunctionForm) -> Option<String> {
   let mut text = String::new();
 
   match write_js_string_of(expr, function_form, &mut text) {
@@ -159,46 +203,49 @@ pub fn to_js_string_with(expr: &Expr, function_form: FunctionForm) -> Option<Str
 
 /// Streams `ToString` under the chosen [`FunctionForm`], stopping at the first refusal.
 pub fn write_js_string_of<S: StringSink>(
-  expr: &Expr,
+  expr: &Expr<'_>,
   function_form: FunctionForm,
   sink: &mut S,
 ) -> Result<(), StringRefusal<S::Refusal>> {
   match expr {
     // Lone surrogates have no Rust `str`; refuse rather than panic.
-    Expr::Lit(Lit::Str(strng)) => match strng.value.as_str() {
+    Expr::StringLiteral(strng) => match strng.value.as_str() {
       Some(text) => sink.write_piece(text),
       None => Err(StringRefusal::NoStringForm),
     },
-    Expr::Lit(Lit::Num(num)) => sink.write_piece(&number::to_js_string(num.value)),
-    Expr::Lit(Lit::Bool(bool_lit)) => {
+    Expr::NumericLiteral(num) => sink.write_piece(&number::to_js_string(num.value)),
+    Expr::BooleanLiteral(bool_lit) => {
       sink.write_piece(if bool_lit.value { "true" } else { "false" })
     },
-    Expr::Lit(Lit::Null(_)) => sink.write_piece("null"),
+    Expr::NullLiteral(_) => sink.write_piece("null"),
     // BigInt stringification omits the source literal's `n` suffix.
-    Expr::Lit(Lit::BigInt(big_int)) => sink.write_piece(&big_int.value.to_string()),
-    Expr::Lit(Lit::Regex(regex)) => ["/", &regex.exp, "/", &regex.flags]
-      .into_iter()
-      .try_for_each(|piece| sink.write_piece(piece)),
-    Expr::Ident(ident) => match surviving_global(ident) {
+    Expr::BigIntLiteral(big_int) => sink.write_piece(big_int.value.as_str()),
+    Expr::RegExpLiteral(regex) => {
+      let (pattern, flags) = regex_source(regex);
+      ["/", pattern, "/", &flags]
+        .into_iter()
+        .try_for_each(|piece| sink.write_piece(piece))
+    },
+    Expr::Identifier(ident) => match surviving_global(ident) {
       Some(SurvivingGlobal::Undefined) => sink.write_piece("undefined"),
       Some(SurvivingGlobal::NaN) => sink.write_piece(&number::to_js_string(f64::NAN)),
       Some(SurvivingGlobal::Infinity) => sink.write_piece(&number::to_js_string(f64::INFINITY)),
       None => Err(StringRefusal::NoStringForm),
     },
-    Expr::Array(array) => write_js_join(&array.elems, sink, |elem, sink| match elem {
+    Expr::ArrayExpression(array) => write_js_join(&array.elements, sink, |elem, sink| match elem {
       // Holes, null, and undefined join as empty strings (ECMA-262 Array.prototype.join).
-      None => Ok(()),
-      Some(elem) if elem.spread.is_some() => Err(StringRefusal::NoStringForm),
-      Some(elem) => write_js_array_element(&elem.expr, function_form, sink),
+      ArrayExpressionElement::Elision(_) => Ok(()),
+      ArrayExpressionElement::SpreadElement(_) => Err(StringRefusal::NoStringForm),
+      elem => write_js_array_element(elem.to_expression(), function_form, sink),
     }),
-    Expr::Object(object) => match object_to_primitive(object, ToPrimitiveHint::String) {
+    Expr::ObjectExpression(object) => match object_to_primitive(object, ToPrimitiveHint::String) {
       Some(ObjectPrimitive::Default) => sink.write_piece(OBJECT_TO_STRING),
       Some(ObjectPrimitive::Returned(returned)) => {
         write_js_string_of(returned, function_form, sink)
       },
       None => Err(StringRefusal::NoStringForm),
     },
-    Expr::Arrow(_) | Expr::Fn(_) | Expr::Class(_) => match function_form.render() {
+    expr if is_function_like(expr) => match function_form.render() {
       Some(text) => sink.write_piece(text),
       None => Err(StringRefusal::NoStringForm),
     },
@@ -207,7 +254,7 @@ pub fn write_js_string_of<S: StringSink>(
 }
 
 /// ECMAScript `ToNumber`; `NaN` is a value, not a refusal.
-pub fn to_js_number(expr: &Expr) -> Option<f64> {
+pub fn to_js_number(expr: &Expr<'_>) -> Option<f64> {
   let mut text = String::new();
 
   match write_js_number_of(expr, &mut text) {
@@ -228,16 +275,16 @@ pub enum NumberOf {
 
 /// Streams the primitive text needed by `ToNumber`, stopping at the first refusal.
 pub fn write_js_number_of<S: StringSink>(
-  expr: &Expr,
+  expr: &Expr<'_>,
   sink: &mut S,
 ) -> Result<NumberOf, StringRefusal<S::Refusal>> {
   match expr {
-    Expr::Lit(Lit::Num(num)) => Ok(NumberOf::Value(num.value)),
-    Expr::Lit(Lit::Bool(bool_lit)) => Ok(NumberOf::Value(if bool_lit.value { 1.0 } else { 0.0 })),
-    Expr::Lit(Lit::Null(_)) => Ok(NumberOf::Value(0.0)),
+    Expr::NumericLiteral(num) => Ok(NumberOf::Value(num.value)),
+    Expr::BooleanLiteral(bool_lit) => Ok(NumberOf::Value(if bool_lit.value { 1.0 } else { 0.0 })),
+    Expr::NullLiteral(_) => Ok(NumberOf::Value(0.0)),
     // ECMA-262 ToNumber throws for BigInt; parsing its digits would incorrectly succeed.
-    Expr::Lit(Lit::BigInt(_)) => Err(StringRefusal::NoStringForm),
-    Expr::Object(object) => match object_to_primitive(object, ToPrimitiveHint::Number) {
+    Expr::BigIntLiteral(_) => Err(StringRefusal::NoStringForm),
+    Expr::ObjectExpression(object) => match object_to_primitive(object, ToPrimitiveHint::Number) {
       Some(ObjectPrimitive::Default) => {
         sink.write_piece(OBJECT_TO_STRING)?;
 
@@ -264,32 +311,32 @@ pub fn can_appear_in_a_number(character: char) -> bool {
 }
 
 /// ECMAScript `ToBoolean`; returns `None` for an unreadable expression kind.
-pub fn to_js_boolean(expr: &Expr) -> Option<bool> {
+pub fn to_js_boolean(expr: &Expr<'_>) -> Option<bool> {
   match expr {
     // Lone surrogates are nonempty strings even without a Rust `str`.
-    Expr::Lit(Lit::Str(strng)) => Some(!strng.value.is_empty()),
-    Expr::Lit(Lit::Num(num)) => Some(num.value != 0.0 && !num.value.is_nan()),
-    Expr::Lit(Lit::Bool(bool_lit)) => Some(bool_lit.value),
-    Expr::Lit(Lit::Null(_)) => Some(false),
-    Expr::Lit(Lit::BigInt(big_int)) => Some(*big_int.value != BigIntValue::from(0u8)),
-    Expr::Ident(ident) => match surviving_global(ident)? {
+    Expr::StringLiteral(strng) => Some(!strng.value.is_empty()),
+    Expr::NumericLiteral(num) => Some(num.value != 0.0 && !num.value.is_nan()),
+    Expr::BooleanLiteral(bool_lit) => Some(bool_lit.value),
+    Expr::NullLiteral(_) => Some(false),
+    Expr::BigIntLiteral(big_int) => Some(!is_zero_big_int(big_int.value.as_str())),
+    Expr::Identifier(ident) => match surviving_global(ident)? {
       SurvivingGlobal::Undefined => Some(false),
       SurvivingGlobal::NaN => Some(false),
       SurvivingGlobal::Infinity => Some(true),
     },
-    Expr::Object(_) | Expr::Array(_) | Expr::Lit(Lit::Regex(_)) => Some(true),
-    Expr::Arrow(_) | Expr::Fn(_) | Expr::Class(_) => Some(true),
-    Expr::Unary(unary) if unary.op == UnaryOp::Void => Some(false),
+    Expr::ObjectExpression(_) | Expr::ArrayExpression(_) | Expr::RegExpLiteral(_) => Some(true),
+    expr if is_function_like(expr) => Some(true),
+    Expr::UnaryExpression(unary) if unary.operator == UnaryOperator::Void => Some(false),
     _ => None,
   }
 }
 
 /// Whether syntax spells a nullish value: `null`, `undefined`, or `void`.
-pub fn is_nullish(expr: &Expr) -> bool {
+pub fn is_nullish(expr: &Expr<'_>) -> bool {
   match expr {
-    Expr::Lit(Lit::Null(_)) => true,
-    Expr::Ident(ident) => surviving_global(ident) == Some(SurvivingGlobal::Undefined),
-    Expr::Unary(unary) => unary.op == UnaryOp::Void,
+    Expr::NullLiteral(_) => true,
+    Expr::Identifier(ident) => surviving_global(ident) == Some(SurvivingGlobal::Undefined),
+    Expr::UnaryExpression(unary) => unary.operator == UnaryOperator::Void,
     _ => false,
   }
 }
@@ -401,10 +448,10 @@ fn is_digits_or_empty(value: &str) -> bool {
 }
 
 /// Whether an array element is null or undefined and joins as an empty string.
-pub fn joins_as_empty(expr: &Expr) -> bool {
+pub fn joins_as_empty(expr: &Expr<'_>) -> bool {
   match expr {
-    Expr::Lit(Lit::Null(_)) => true,
-    Expr::Ident(ident) => surviving_global(ident) == Some(SurvivingGlobal::Undefined),
+    Expr::NullLiteral(_) => true,
+    Expr::Identifier(ident) => surviving_global(ident) == Some(SurvivingGlobal::Undefined),
     _ => false,
   }
 }
@@ -441,7 +488,7 @@ pub fn to_shift_count(value: f64) -> u32 {
 #[derive(Debug, Clone, Copy)]
 pub enum Primitive<'a> {
   /// WTF-8 preserves lone-surrogate identity without lossy decoding.
-  String(&'a Wtf8Atom),
+  String(JSStr<'a>),
   Number(f64),
   Boolean(bool),
   Null,
@@ -449,18 +496,20 @@ pub enum Primitive<'a> {
 }
 
 /// Extracts a primitive; returns `None` for values requiring reference comparison.
-pub fn to_js_primitive(expr: &Expr) -> Option<Primitive<'_>> {
+pub fn to_js_primitive<'a>(expr: &Expr<'a>) -> Option<Primitive<'a>> {
   match expr {
-    Expr::Lit(Lit::Str(strng)) => Some(Primitive::String(&strng.value)),
-    Expr::Lit(Lit::Num(num)) => Some(Primitive::Number(num.value)),
-    Expr::Lit(Lit::Bool(bool_lit)) => Some(Primitive::Boolean(bool_lit.value)),
-    Expr::Lit(Lit::Null(_)) => Some(Primitive::Null),
-    Expr::Ident(ident) => match surviving_global(ident)? {
+    Expr::StringLiteral(strng) => Some(Primitive::String(strng.value)),
+    Expr::NumericLiteral(num) => Some(Primitive::Number(num.value)),
+    Expr::BooleanLiteral(bool_lit) => Some(Primitive::Boolean(bool_lit.value)),
+    Expr::NullLiteral(_) => Some(Primitive::Null),
+    Expr::Identifier(ident) => match surviving_global(ident)? {
       SurvivingGlobal::Undefined => Some(Primitive::Undefined),
       SurvivingGlobal::NaN => Some(Primitive::Number(f64::NAN)),
       SurvivingGlobal::Infinity => Some(Primitive::Number(f64::INFINITY)),
     },
-    Expr::Unary(unary) if unary.op == UnaryOp::Void => Some(Primitive::Undefined),
+    Expr::UnaryExpression(unary) if unary.operator == UnaryOperator::Void => {
+      Some(Primitive::Undefined)
+    },
     _ => None,
   }
 }
@@ -528,7 +577,7 @@ fn number_of_a_boolean(value: bool) -> f64 {
 }
 
 /// Applies `ToNumber`, treating lone-surrogate strings as `NaN`.
-fn number_of_a_string(text: &Wtf8Atom) -> f64 {
+fn number_of_a_string(text: &JSStr<'_>) -> f64 {
   match text.as_str() {
     Some(text) => string_to_js_number(text),
     None => f64::NAN,
@@ -537,9 +586,9 @@ fn number_of_a_string(text: &Wtf8Atom) -> f64 {
 
 /// Applies default-hint `ToPrimitive`, preferring an own `valueOf` over `toString`.
 /// `None` means the default object text or a conversion refusal; callers handle the default.
-pub fn to_js_default_primitive(expr: &Expr) -> Option<&Expr> {
+pub fn to_js_default_primitive<'b, 'a>(expr: &'b Expr<'a>) -> Option<&'b Expr<'a>> {
   match expr {
-    Expr::Object(object) => match object_to_primitive(object, ToPrimitiveHint::Number)? {
+    Expr::ObjectExpression(object) => match object_to_primitive(object, ToPrimitiveHint::Number)? {
       ObjectPrimitive::Default => None,
       ObjectPrimitive::Returned(returned) => to_js_default_primitive(returned),
     },
@@ -557,20 +606,24 @@ pub enum ObjectCoercion {
 }
 
 /// Classifies object-like forms for `typeof`; returns `None` for unreadable kinds.
-pub fn to_object(expr: &Expr) -> Option<ObjectCoercion> {
+pub fn to_object(expr: &Expr<'_>) -> Option<ObjectCoercion> {
   match expr {
-    Expr::Arrow(_) | Expr::Fn(_) | Expr::Class(_) => Some(ObjectCoercion::Function),
+    expr if is_function_like(expr) => Some(ObjectCoercion::Function),
     // This typeof helper classifies nullish values as objects rather than throwing ToObject.
-    Expr::Ident(ident) => surviving_global(ident).map(|_| ObjectCoercion::Object),
-    Expr::Object(_) | Expr::Array(_) | Expr::Lit(_) => Some(ObjectCoercion::Object),
+    Expr::Identifier(ident) => surviving_global(ident).map(|_| ObjectCoercion::Object),
+    Expr::ObjectExpression(_) | Expr::ArrayExpression(_) => Some(ObjectCoercion::Object),
+    expr if is_lit(expr) => Some(ObjectCoercion::Object),
     _ => None,
   }
 }
 
 /// Applies `OrdinaryToPrimitive`; returns `None` for unreadable or non-primitive conversions.
-fn object_to_primitive(object: &ObjectLit, hint: ToPrimitiveHint) -> Option<ObjectPrimitive<'_>> {
+fn object_to_primitive<'b, 'a>(
+  object: &'b ObjectLit<'a>,
+  hint: ToPrimitiveHint,
+) -> Option<ObjectPrimitive<'b, 'a>> {
   // Computed keys may override Symbol.toPrimitive before either ordinary method.
-  if !object.props.iter().all(readable_key) {
+  if !object.properties.iter().all(readable_key) {
     return None;
   }
 
@@ -605,99 +658,94 @@ impl ToPrimitiveHint {
 }
 
 /// The default object text or an own conversion method's returned expression.
-enum ObjectPrimitive<'a> {
+enum ObjectPrimitive<'b, 'a> {
   /// Use [`OBJECT_TO_STRING`].
   Default,
-  Returned(&'a Expr),
+  Returned(&'b Expr<'a>),
 }
 
 /// Outcome of inspecting an own conversion method.
-enum OwnMethod<'a> {
+enum OwnMethod<'b, 'a> {
   /// Use the inherited Object.prototype method.
   Absent,
   /// Non-callable or object-returning; try the other method.
   Skipped,
-  Answers(&'a Expr),
+  Answers(&'b Expr<'a>),
   /// Unsupported method syntax or an unreadable value kind.
   Unreadable,
 }
 
-fn own_conversion_method<'a>(object: &'a ObjectLit, name: &str) -> OwnMethod<'a> {
+fn own_conversion_method<'b, 'a>(object: &'b ObjectLit<'a>, name: &str) -> OwnMethod<'b, 'a> {
   // Duplicate own keys use the last property (ECMA-262 Object Initializer).
-  let Some(prop) = object.props.iter().rev().find_map(|prop| match prop {
-    PropOrSpread::Prop(prop) if prop_name(prop) == Some(name) => Some(prop.as_ref()),
+  let Some(prop) = object.properties.iter().rev().find_map(|prop| match prop {
+    ObjectPropertyKind::ObjectProperty(prop) if prop_name(prop) == Some(name) => {
+      Some(prop.as_ref())
+    },
     _ => None,
   }) else {
     return OwnMethod::Absent;
   };
 
-  let Prop::KeyValue(key_value) = prop else {
+  // SWC's `Prop::KeyValue`: neither shorthand, method nor accessor.
+  if prop.kind != PropertyKind::Init || prop.method || prop.shorthand {
     return OwnMethod::Unreadable;
-  };
+  }
 
-  let arrow = match key_value.value.unwrap_parens() {
-    Expr::Arrow(arrow) => arrow,
+  let arrow = match prop.value.without_parentheses() {
+    Expr::ArrowFunctionExpression(arrow) => arrow,
     // Babel refuses RegExp conversion methods; see tests::a_regular_expression_in_a_conversion_method_has_no_coercion.
-    Expr::Lit(Lit::Regex(_)) => return OwnMethod::Unreadable,
+    Expr::RegExpLiteral(_) => return OwnMethod::Unreadable,
     // Literals are non-callable; names and calls may hold a function.
-    Expr::Lit(_) | Expr::Object(_) | Expr::Array(_) | Expr::Tpl(_) => {
+    expr if is_lit(expr) => return OwnMethod::Skipped,
+    Expr::ObjectExpression(_) | Expr::ArrayExpression(_) | Expr::TemplateLiteral(_) => {
       return OwnMethod::Skipped;
     },
     _ => return OwnMethod::Unreadable,
   };
 
   // Parameter defaults and block bodies require evaluation beyond this coercion reader.
-  if !arrow.params.is_empty() {
+  if !arrow.params.items.is_empty() || arrow.params.rest.is_some() {
     return OwnMethod::Unreadable;
   }
 
-  let ArrowFunctionBody::Expr(body) = arrow.body.as_ref() else {
-    return OwnMethod::Unreadable;
+  let body = match &arrow.body {
+    ArrowFunctionBody::FunctionBody(_) => return OwnMethod::Unreadable,
+    body => body.to_expression(),
   };
 
-  let body = body.unwrap_parens();
+  let body = body.without_parentheses();
 
   match body {
-    Expr::Object(_) | Expr::Array(_) | Expr::Arrow(_) | Expr::Fn(_) | Expr::Class(_) => {
-      OwnMethod::Skipped
-    },
-    Expr::Lit(Lit::Regex(_)) => OwnMethod::Unreadable,
+    Expr::ObjectExpression(_) | Expr::ArrayExpression(_) => OwnMethod::Skipped,
+    expr if is_function_like(expr) => OwnMethod::Skipped,
+    Expr::RegExpLiteral(_) => OwnMethod::Unreadable,
     _ => OwnMethod::Answers(body),
   }
 }
 
-fn readable_key(prop: &PropOrSpread) -> bool {
+fn readable_key(prop: &ObjectPropertyKind<'_>) -> bool {
   match prop {
-    PropOrSpread::Spread(_) => false,
-    PropOrSpread::Prop(prop) => !matches!(prop_key(prop), Some(PropName::Computed(_))),
+    ObjectPropertyKind::SpreadProperty(_) => false,
+    // A shorthand has no computed key in SWC (`Prop::Shorthand` names itself).
+    ObjectPropertyKind::ObjectProperty(prop) => prop.shorthand || !prop.computed,
   }
 }
 
-fn prop_key(prop: &Prop) -> Option<&PropName> {
-  match prop {
-    Prop::Shorthand(_) | Prop::Assign(_) => None,
-    Prop::KeyValue(key_value) => Some(&key_value.key),
-    Prop::Getter(getter) => Some(&getter.key),
-    Prop::Setter(setter) => Some(&setter.key),
-    Prop::Method(method) => Some(&method.key),
+fn prop_name<'a>(prop: &ObjectProperty<'a>) -> Option<&'a str> {
+  if prop.computed {
+    return None;
   }
-}
 
-fn prop_name(prop: &Prop) -> Option<&str> {
-  match prop {
-    Prop::Shorthand(ident) => Some(ident.sym.as_ref()),
-    Prop::Assign(assign) => Some(assign.key.sym.as_ref()),
-    _ => prop_key(prop).and_then(|key| match key {
-      PropName::Ident(ident) => Some(ident.sym.as_ref()),
-      PropName::Str(strng) => strng.value.as_str(),
-      PropName::Num(_) | PropName::BigInt(_) | PropName::Computed(_) => None,
-    }),
+  match &prop.key {
+    PropertyKey::StaticIdentifier(ident) => Some(ident.name.as_str()),
+    PropertyKey::StringLiteral(strng) => strng.value.as_str(),
+    _ => None,
   }
 }
 
 /// Streams an array element, omitting null and undefined.
 fn write_js_array_element<S: StringSink>(
-  expr: &Expr,
+  expr: &Expr<'_>,
   function_form: FunctionForm,
   sink: &mut S,
 ) -> Result<(), StringRefusal<S::Refusal>> {
