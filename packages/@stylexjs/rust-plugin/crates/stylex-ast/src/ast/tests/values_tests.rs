@@ -237,3 +237,13 @@ fn compiler_made_values_rebuild_as_the_expressions_they_stand_for() {
   let rebuilt = Numbering::default().node(&node_to_expr(&node));
   assert_eq!(rebuilt, node);
 }
+
+#[test]
+fn numbering_refuses_to_wrap_its_index() {
+  let root = create_number_expr(1.0);
+  let mut numbering = Numbering::starting_at(std::num::NonZeroU64::MIN, u32::MAX);
+  for _ in 0..2 {
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| numbering.node(&root)));
+    assert!(refused.is_err());
+  }
+}

@@ -177,3 +177,27 @@ fn refuses_a_node_from_a_host_on_another_thread() {
     "{message}"
   );
 }
+
+#[test]
+fn refuses_an_index_it_never_handed_out_and_the_default_source() {
+  let functions = functions_resolving("x", "1");
+  let mut state = StateManager::default();
+  let mut host = AstHost::new(&mut state, &functions);
+  let root = expr("{ a: x }");
+  let node = host.node(&root);
+  let a = property(&node, "a");
+
+  let beyond = Node::new(
+    a.value.clone(),
+    stylex_values::Origin::new(node.origin.source().unwrap(), 99),
+  );
+  let defaulted = stylex_ast::ast::values::Numbering::default().node(&expr("x"));
+
+  for foreign in [beyond, defaulted] {
+    assert!(
+      panic_message(|| drop(host.resolve_ident(&foreign)))
+        .contains("names no expression this host converted")
+    );
+  }
+  assert!(host.resolve_ident(a).is_some());
+}
