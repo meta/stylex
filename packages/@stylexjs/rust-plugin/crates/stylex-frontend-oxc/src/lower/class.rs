@@ -100,7 +100,7 @@ impl Lowerer<'_> {
           span: self.span(block.span),
           body: ir::BlockStmt {
             span: self.span_of(open.start, block.span.end),
-            ctxt: self.ctxt(),
+            ctxt: self.static_block_ctxt(block),
             stmts,
           },
         })
@@ -151,7 +151,7 @@ impl Lowerer<'_> {
       };
       return Ok(ir::ClassMember::Constructor(ir::Constructor {
         span,
-        ctxt: self.ctxt(),
+        ctxt: self.function_ctxt(&method.value),
         key,
         params,
         body,

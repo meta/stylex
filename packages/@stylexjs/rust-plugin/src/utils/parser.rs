@@ -253,6 +253,157 @@ pub(crate) fn parse_module_items(source: &str, filename: &str) -> Result<Vec<Mod
     Ok(parse_module(source, filename)?.module.body)
 }
 
+/// Binds a module the front end left unbound with SWC's resolver. Call
+/// inside the `GLOBALS` that owns the marks.
+#[cfg(feature = "frontend-swc")]
+pub(crate) fn bind_with_resolver(
+    module: &mut Module,
+    unresolved_mark: Mark,
+    top_level_mark: Mark,
+    typescript: bool,
+) -> Result<()> {
+    use swc_core::ecma::transforms::base::resolver;
+    use swc_core::ecma::visit::VisitMutWith;
+    module.visit_mut_with(&mut resolver(unresolved_mark, top_level_mark, typescript));
+    Ok(())
+}
+
+#[cfg(not(feature = "frontend-swc"))]
+pub(crate) fn bind_with_resolver(
+    _module: &mut Module,
+    _unresolved_mark: Mark,
+    _top_level_mark: Mark,
+    _typescript: bool,
+) -> Result<()> {
+    Err(anyhow!(
+        "this module needs SWC's resolver (TypeScript namespaces that merge or are aliased), \
+         which is not part of this build (cargo feature `frontend-swc`)"
+    ))
+}
+
+/// Parses and binds `source` as a transform does with the named front end
+/// (`"swc"` or `"oxc"`): the oxc front end binds as it lowers, and SWC's
+/// resolver binds whatever it left unbound. Returns every binding-carrying
+/// node of the IR as `(key, role, class)`: `key` is the node kind, span and
+/// name; `role` is `empty`, `unresolved`, `top-level` or `scope`; `class`
+/// numbers the distinct contexts in order of first appearance. The second
+/// value says how the module was bound: `oxc` (the oxc front end bound it),
+/// `oxc+resolver` (oxc lowered it, SWC's resolver bound it), `flow-fallback`
+/// (the SWC Flow parser and resolver took it) or `swc`. Not part of the API
+/// (`examples/frontend_diff.rs --bind`).
+#[doc(hidden)]
+pub fn debug_bind(
+    source: &str,
+    filename: &str,
+    front_end: &str,
+) -> Result<(Vec<(String, &'static str, usize)>, &'static str)> {
+    use swc_core::common::{Globals, SyntaxContext, GLOBALS};
+    use swc_core::ecma::ast as ir;
+    use swc_core::ecma::visit::{Visit, VisitWith};
+
+    let front_end = crate::utils::frontend::FrontEnd::parse(front_end)
+        .ok_or_else(|| anyhow!("unknown front end {front_end}"))?;
+    let syntax = syntax_for_file(filename);
+    let typescript = matches!(syntax, Syntax::Typescript(_));
+    let globals = Globals::default();
+    GLOBALS.set(&globals, || {
+        let (unresolved, top_level) = (Mark::new(), Mark::new());
+        let fallbacks = crate::utils::frontend::flow_fallbacks();
+        let mut parsed = crate::utils::frontend::with_front_end(front_end, || {
+            parse_module_bound(
+                source,
+                filename,
+                syntax,
+                SourceType::Module,
+                Some((unresolved, top_level)),
+            )
+        })?;
+        let how = match front_end {
+            crate::utils::frontend::FrontEnd::Swc => "swc",
+            _ if parsed.bound => "oxc",
+            _ if crate::utils::frontend::flow_fallbacks() > fallbacks => "flow-fallback",
+            _ => "oxc+resolver",
+        };
+        if !parsed.bound {
+            bind_with_resolver(&mut parsed.module, unresolved, top_level, typescript)?;
+        }
+
+        struct Collect {
+            base: u32,
+            unresolved: SyntaxContext,
+            top_level: SyntaxContext,
+            classes: rustc_hash::FxHashMap<SyntaxContext, usize>,
+            out: Vec<(String, &'static str, usize)>,
+        }
+        impl Collect {
+            fn push(&mut self, key: String, ctxt: SyntaxContext) {
+                let role = if ctxt == SyntaxContext::empty() {
+                    "empty"
+                } else if ctxt == self.unresolved {
+                    "unresolved"
+                } else if ctxt == self.top_level {
+                    "top-level"
+                } else {
+                    "scope"
+                };
+                let next = self.classes.len();
+                let class = *self.classes.entry(ctxt).or_insert(next);
+                self.out.push((key, role, class));
+            }
+            fn node(&mut self, kind: &str, span: swc_core::common::Span, ctxt: SyntaxContext) {
+                let key = format!(
+                    "{kind}@{}..{}",
+                    span.lo.0.saturating_sub(self.base),
+                    span.hi.0.saturating_sub(self.base)
+                );
+                self.push(key, ctxt);
+            }
+        }
+        macro_rules! nodes {
+            ($($method:ident, $ty:ty, $kind:literal, $ctxt:ident;)*) => {
+                impl Visit for Collect {
+                    fn visit_ident(&mut self, n: &ir::Ident) {
+                        let key = format!(
+                            "Ident@{}..{}:{}",
+                            n.span.lo.0.saturating_sub(self.base),
+                            n.span.hi.0.saturating_sub(self.base),
+                            n.sym
+                        );
+                        self.push(key, n.ctxt);
+                    }
+                    $(fn $method(&mut self, n: &$ty) {
+                        self.node($kind, n.span, n.$ctxt);
+                        n.visit_children_with(self);
+                    })*
+                }
+            };
+        }
+        nodes! {
+            visit_block_stmt, ir::BlockStmt, "BlockStmt", ctxt;
+            visit_function, ir::Function, "Function", ctxt;
+            visit_constructor, ir::Constructor, "Constructor", ctxt;
+            visit_arrow_expr, ir::ArrowExpr, "ArrowExpr", ctxt;
+            visit_switch_stmt, ir::SwitchStmt, "SwitchStmt", body_ctxt;
+            visit_class, ir::Class, "Class", ctxt;
+            visit_private_prop, ir::PrivateProp, "PrivateProp", ctxt;
+            visit_var_decl, ir::VarDecl, "VarDecl", ctxt;
+            visit_call_expr, ir::CallExpr, "CallExpr", ctxt;
+            visit_new_expr, ir::NewExpr, "NewExpr", ctxt;
+            visit_opt_call, ir::OptCall, "OptCall", ctxt;
+            visit_tagged_tpl, ir::TaggedTpl, "TaggedTpl", ctxt;
+        }
+        let mut collect = Collect {
+            base: parsed.file.start_pos.0,
+            unresolved: SyntaxContext::empty().apply_mark(unresolved),
+            top_level: SyntaxContext::empty().apply_mark(top_level),
+            classes: Default::default(),
+            out: Vec::new(),
+        };
+        parsed.module.visit_with(&mut collect);
+        Ok((collect.out, how))
+    })
+}
+
 /// Parses `source` with the named front end (`"swc"` or `"oxc"`) and returns a
 /// dump of the IR and the comment table, for differential tests of the front
 /// ends. Not part of the API.
@@ -281,13 +432,13 @@ pub fn debug_parse(source: &str, filename: &str, front_end: &str) -> Result<Stri
     Ok(out)
 }
 
+/// Without SWC's codegen the module prints through the oxc printer, which
+/// prints no comments.
 #[cfg(not(feature = "frontend-swc"))]
 pub fn normalize_js(code: &str, filename: &str) -> Result<String> {
-    let _ = parse_module(code, filename)?;
-    // TODO(oxc printer): print through `stylex_frontend_oxc::print` (WP3).
-    Err(anyhow!(
-        "normalize_js needs a printer: the oxc printer is not part of this build yet"
-    ))
+    let parsed = parse_module(code, filename)?;
+    crate::utils::frontend::print_module_oxc(&parsed.module)
+        .map_err(|error| anyhow!("failed to emit {}: {}", filename, error))
 }
 
 #[cfg(feature = "frontend-swc")]
@@ -310,6 +461,27 @@ pub fn normalize_js(code: &str, filename: &str) -> Result<String> {
 
 #[cfg(all(test, feature = "frontend-swc"))]
 mod tests {
+    /// The oxc printer prints a module as SWC's codegen does (without
+    /// comments), which an oxc-only `normalize_js` and code frames rely on.
+    #[cfg(feature = "frontend-oxc")]
+    #[test]
+    fn oxc_module_print_matches_swc_codegen() {
+        for (source, filename) in [
+            ("const a = 1;\nfunction f(x) { return x + a; }\nexport default f;", "a.js"),
+            ("#!/usr/bin/env node\nimport x from 'x';\nx();", "b.js"),
+            ("export const s = stylex.create({ root: { color: 'red', ':hover': { color: 'blue' } } });", "c.js"),
+            ("type T = { a: number };\nexport function g<T>(t: T): T { return t as T; }", "d.ts"),
+            ("const C = () => <div className=\"a\">{b}</div>;", "e.tsx"),
+        ] {
+            let parsed = parse_module(source, filename).unwrap();
+            assert_eq!(
+                crate::utils::frontend::print_module_oxc(&parsed.module).unwrap(),
+                normalize_js(source, filename).unwrap(),
+                "{source}"
+            );
+        }
+    }
+
     use super::*;
     use swc_core::ecma::ast::{Decl, Lit, Pat, Stmt};
 

@@ -234,6 +234,23 @@ pub(crate) fn parse_module_oxc(
     )
 }
 
+/// Prints a whole module with the oxc printer as SWC's codegen does with
+/// `Config::default()` and no comments: the shebang, then each item.
+#[cfg(feature = "frontend-oxc")]
+pub(crate) fn print_module_oxc(module: &swc_core::ecma::ast::Module) -> anyhow::Result<String> {
+    let mut out = String::new();
+    if let Some(shebang) = &module.shebang {
+        out.push_str("#!");
+        out.push_str(shebang);
+        out.push('\n');
+    }
+    for item in &module.body {
+        // Each item prints with its line break.
+        out.push_str(&stylex_frontend_oxc::print::print_module_item(item)?);
+    }
+    Ok(out)
+}
+
 /// Installs the core's parsing and printing hooks (`stylex_utils::front_end`)
 /// for a build without the SWC front end. With SWC the core uses SWC itself.
 pub(crate) fn install_core_hooks() {
@@ -270,8 +287,10 @@ mod core_hooks {
         .map_err(|error| error.message)
     }
 
-    pub(super) fn print_module(_module: &Module, _style: PrintStyle) -> Result<String, String> {
-        // TODO(oxc printer): print through `stylex_frontend_oxc::print` (WP3).
-        Err("the oxc printer is not part of this build yet".to_owned())
+    /// The oxc printer has one layout, SWC's `Config::default()`. That is
+    /// what `Default` and `Readable` print; `Minified` (value serialization)
+    /// prints the same layout, not minified.
+    pub(super) fn print_module(module: &Module, _style: PrintStyle) -> Result<String, String> {
+        super::print_module_oxc(module).map_err(|error| error.to_string())
     }
 }

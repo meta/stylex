@@ -18,14 +18,11 @@ use stylex_structures::stylex_env::{EnvEntry, HostEnvironment};
 use stylex_transform::StyleXTransform;
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleBaseKind;
 use swc_core::common::{FileName, Globals, Mark, GLOBALS};
-use swc_core::ecma::ast::Module;
-#[cfg(feature = "frontend-swc")]
-use swc_core::ecma::transforms::base::resolver;
 use swc_core::ecma::visit::VisitMutWith;
 
 use crate::shared::{StyleXTransformOptions, TransformOutput};
 use crate::stylesheet::{process_stylex_rules, ProcessStylexRulesConfig, RuleEntry, RuleFields};
-use crate::utils::parser::{parse_module_bound, syntax_for_file, SourceType};
+use crate::utils::parser::{bind_with_resolver, parse_module_bound, syntax_for_file, SourceType};
 use crate::utils::syntax::Syntax;
 
 use options::{normalize_options, TransformState};
@@ -480,31 +477,6 @@ fn core_error(
         })
         .unwrap_or(message);
     crate::utils::diagnostics::Diagnostic::syntax(message.to_owned(), span).into_error()
-}
-
-/// Binds a module the front end left unbound with SWC's resolver.
-#[cfg(feature = "frontend-swc")]
-fn bind_with_resolver(
-    module: &mut Module,
-    unresolved_mark: Mark,
-    top_level_mark: Mark,
-    typescript: bool,
-) -> Result<()> {
-    module.visit_mut_with(&mut resolver(unresolved_mark, top_level_mark, typescript));
-    Ok(())
-}
-
-#[cfg(not(feature = "frontend-swc"))]
-fn bind_with_resolver(
-    _module: &mut Module,
-    _unresolved_mark: Mark,
-    _top_level_mark: Mark,
-    _typescript: bool,
-) -> Result<()> {
-    Err(anyhow!(
-        "this module needs SWC's resolver (TypeScript namespaces that merge or are aliased), \
-         which is not part of this build (cargo feature `frontend-swc`)"
-    ))
 }
 
 fn transform_on_stack(

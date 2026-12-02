@@ -44,7 +44,7 @@ impl Lowerer<'_> {
     }
     Ok(ir::BlockStmt {
       span: self.span(block.span),
-      ctxt: self.ctxt(),
+      ctxt: self.block_ctxt(block),
       stmts,
     })
   }
@@ -157,7 +157,7 @@ impl Lowerer<'_> {
         }
         ir::Stmt::Switch(ir::SwitchStmt {
           span: self.span(stmt.span),
-          body_ctxt: self.ctxt(),
+          body_ctxt: self.switch_body_ctxt(stmt),
           discriminant,
           cases,
         })

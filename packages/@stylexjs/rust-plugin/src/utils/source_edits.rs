@@ -26,28 +26,20 @@ pub(super) use swc_core::ecma::codegen::Node;
 use swc_core::ecma::codegen::{text_writer::JsWriter, Config, Emitter};
 
 /// A node the front end's printer can print. In an oxc-only build the printer
-/// is `stylex_frontend_oxc::print`.
+/// is `stylex_frontend_oxc::print`, which prints these kinds.
 #[cfg(not(feature = "frontend-swc"))]
-pub(super) trait Node {
-    fn print(&self) -> Result<String>;
-}
+pub(super) trait Node {}
 
 #[cfg(not(feature = "frontend-swc"))]
-macro_rules! oxc_printable {
-    ($($node:ty),*) => {$(
-        impl Node for $node {
-            fn print(&self) -> Result<String> {
-                // TODO(oxc printer): `stylex_frontend_oxc::print` (WP3) prints
-                // expressions, statements and module items.
-                Err(anyhow!(
-                    "printing generated code needs the oxc printer, which is not part of this build yet"
-                ))
-            }
-        }
-    )*};
-}
+impl Node for Expr {}
 #[cfg(not(feature = "frontend-swc"))]
-oxc_printable!(Expr, Stmt, ModuleItem, Decl, JSXAttrOrSpread);
+impl Node for Stmt {}
+#[cfg(not(feature = "frontend-swc"))]
+impl Node for ModuleItem {}
+#[cfg(not(feature = "frontend-swc"))]
+impl Node for Decl {}
+#[cfg(not(feature = "frontend-swc"))]
+impl Node for JSXAttrOrSpread {}
 use swc_core::ecma::visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 
 #[cfg(test)]
@@ -336,13 +328,17 @@ where
     emit_owned_node(node.clone())
 }
 
+/// Without SWC's codegen every generated node prints through the oxc
+/// printer; a node it cannot print is an error.
 #[cfg(not(feature = "frontend-swc"))]
 fn emit_owned_node<N>(mut node: N) -> Result<String>
 where
-    N: Node + VisitMutWith<GeneratedStrings>,
+    N: PrintNode,
 {
     node.visit_mut_with(&mut GeneratedStrings);
-    node.print()
+    let code = stylex_frontend_oxc::print::print_any(&node)?;
+    source_print::capture(&node, &code);
+    Ok(code)
 }
 
 #[cfg(feature = "frontend-swc")]

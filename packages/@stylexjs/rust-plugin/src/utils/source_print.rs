@@ -27,6 +27,7 @@ pub fn print_fallbacks() -> usize {
 /// Prints `node` with the oxc front end's printer, if it is selected and the
 /// node kind is one it prints. `None` means: print with SWC.
 #[cfg(feature = "frontend-oxc")]
+#[cfg_attr(not(feature = "frontend-swc"), allow(dead_code))]
 pub(super) fn print_with_front_end(node: &dyn Any) -> Option<String> {
     use stylex_frontend_oxc::print;
     use swc_core::ecma::ast::{Expr, ModuleItem, Stmt};

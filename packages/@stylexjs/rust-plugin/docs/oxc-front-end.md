@@ -243,8 +243,15 @@ How:
   --features node`, fat LTO, linux-x64, measured on this branch): both front
   ends 18,391,480 bytes (18,611,832 before A3, which also linked SWC's plugin
   support); oxc only 14,706,424 bytes, without the oxc printer yet.
-- Open in the oxc-only build: printing (the emitter's generated nodes,
-  `normalize_js`, code-frame quotes, value serialization) waits for the oxc
-  printer (`stylex_frontend_oxc::print`, WP3); the hooks return an error until
-  then.
+- Printing in the oxc-only build goes through the oxc printer
+  (`stylex_frontend_oxc::print`): the emitter's generated nodes (a node it
+  cannot print is an error, as there is no SWC codegen to fall back to),
+  `normalize_js` (no comments), code-frame quotes and value serialization
+  (SWC's `Config::default()` layout; serialization is not minified). The
+  default build keeps SWC's codegen for `normalize_js`, code frames and
+  serialization, and prints generated nodes with the oxc printer only when
+  oxc is the selected front end.
+- Binding check through the real lowering: `examples/frontend_diff.rs
+  --bind` binds each file as a transform does with each front end and
+  compares the context partitions of every identifier and scoped node.
 

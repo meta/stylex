@@ -217,11 +217,13 @@ impl<'s> Lowerer<'s> {
   }
 
   /// An identifier that is neither a binding nor a reference (labels,
-  /// property names that the IR keeps as `Ident`).
+  /// property names that the IR keeps as `Ident`, JSX element names, export
+  /// aliases, `this` in type positions). The binder gives the ones SWC's
+  /// resolver touches their context (`Binder::name`); the rest stay empty.
   pub(crate) fn ident_plain(&self, span: oxc_span::Span, name: &str) -> ir::Ident {
     ir::Ident {
       span: self.span(span),
-      ctxt: self.ctxt(),
+      ctxt: self.name_ctxt(span),
       sym: self.atom(name),
       optional: false,
     }
