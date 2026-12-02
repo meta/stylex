@@ -56,42 +56,48 @@ index 958cfd3..25a4cfd 100644
 +required-features = ["stylex-rust"]
 diff --git a/packages/comb/crates/comb_plugin_stylex/examples/stylex_parity.rs b/packages/comb/crates/comb_plugin_stylex/examples/stylex_parity.rs
 new file mode 100644
-index 0000000..09f0bbb
+index 0000000..9c0f716
 --- /dev/null
 +++ b/packages/comb/crates/comb_plugin_stylex/examples/stylex_parity.rs
-@@ -0,0 +1,295 @@
-+//! Compares the plugin's two compilers (the `stylex-rust` feature): compiles every listed
-+//! module of an app with `oj_stylex` and with the StyleX Rust compiler, through
-+//! [`Compiler::compile`] as the module transform calls it, and compares the code, the rules
-+//! and the stylesheet `oj_stylex`'s `assemble` writes from each compiler's rules.
+@@ -0,0 +1,399 @@
++//! Compares the plugin's compilers (the `stylex-rust` feature): compiles every listed module of
++//! an app with `oj_stylex`, with the StyleX Rust compiler on its SWC front end and on its oxc
++//! front end, through [`Compiler::compile`] as the module transform calls it, and compares the
++//! code, the rules and the stylesheet `oj_stylex`'s `assemble` writes from each compiler's rules.
 +//!
 +//! ```sh
 +//! cargo run --release -p comb_plugin_stylex --features stylex-rust --example stylex_parity -- \
 +//!   --root <app dir> --list <files, one per line, relative to the root> \
 +//!   --options <babel-plugin options as JSON, paths relative to the root> \
-+//!   [--layers <useCSSLayers as JSON>] [--out <dir>] [--front-end oxc|swc]
++//!   [--layers <useCSSLayers as JSON>] [--out <dir>] [--time <passes>] [--time-only oj|swc|oxc] \
++//!   [--fs memo|std]
 +//! ```
 +//!
-+//! Writes `<out>/parity.jsonl` (one line per file: both outputs, both rule lists, errors),
-+//! `<out>/normalized-diffs.jsonl` (the files whose outputs still differ once both are
-+//! reprinted by `oxc_codegen` without comments), `<out>/oj.css` and `<out>/rust.css`, and
-+//! prints the counts.
++//! Writes, per pair compared (`oj-swc`, `oj-oxc`, `swc-oxc`), `<out>/<pair>.jsonl` (the files
++//! whose outputs still differ once both are reprinted by `oxc_codegen` without comments or
++//! redundant parentheses), `<out>/errors.jsonl`, and a sheet per compiler
++//! (`<out>/<compiler>.css`). With `--time`, it then compiles every module single-threaded,
++//! `passes` times per compiler after one warm-up pass, and breaks the Rust compiler's time down
++//! by `stylex_swc_plugin::phase_timing`.
 +
 +use std::path::Path;
 +use std::path::PathBuf;
 +use std::sync::Mutex;
 +use std::sync::atomic::AtomicUsize;
 +use std::sync::atomic::Ordering;
-+use std::time::Duration;
 +use std::time::Instant;
 +
 +use comb_plugin_stylex::Compiled;
 +use comb_plugin_stylex::Compiler;
 +use oj_stylex::assemble::AssembleConfig;
 +use oj_stylex::assemble::assemble;
++use oj_stylex::module_resolution::FsProvider;
++use oj_stylex::module_resolution::MemoFs;
 +use oj_stylex::module_resolution::StdFs;
 +use oj_stylex::rules::StylexRule;
 +use serde_json::json;
++
++const NAMES: [&str; 3] = ["oj", "swc", "oxc"];
 +
 +fn arg(args: &[String], name: &str) -> Option<String> {
 +    args.iter()
@@ -100,22 +106,20 @@ index 0000000..09f0bbb
 +        .cloned()
 +}
 +
-+struct Outcome {
-+    file: String,
-+    oj: Result<Option<Compiled>, String>,
-+    rust: Result<Option<Compiled>, String>,
-+    oj_time: Duration,
-+    rust_time: Duration,
++type Outcome = Result<Option<Compiled>, String>;
++
++/// The file system the compilers read: `--fs std` reads the disk every time; the default,
++/// `memo`, is `oj_stylex`'s memoizing snapshot (each path statted and read once), closer to
++/// comb's own reads, which are cached aggregates.
++static FS: std::sync::OnceLock<Box<dyn FsProvider + Send + Sync>> = std::sync::OnceLock::new();
++
++fn fs() -> &'static dyn FsProvider {
++    FS.get_or_init(|| Box::new(StdFs)).as_ref()
 +}
 +
-+fn run(
-+    compiler: &Compiler,
-+    file: &Path,
-+    root: &str,
-+    code: &str,
-+) -> Result<Option<Compiled>, String> {
++fn run(compiler: &Compiler, file: &Path, root: &str, code: &str) -> Outcome {
 +    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-+        compiler.compile(file, root, false, code, true, &StdFs)
++        compiler.compile(file, root, false, code, true, fs())
 +    }))
 +    .map_err(|panic| {
 +        panic
@@ -128,7 +132,9 @@ index 0000000..09f0bbb
 +}
 +
 +/// `code` reprinted by `oxc_codegen` without comments or redundant parentheses, so two
-+/// outputs that differ only in layout, quotes, parentheses or comments compare equal; `None` if it does not parse.
++/// outputs that differ only in layout, quotes, parentheses or comments compare equal; with
++/// `strip_pife`, also without the parentheses around a function the input had; `None` if
++/// it does not parse.
 +fn normalize(code: &str, path: &Path, strip_pife: bool) -> Option<String> {
 +    use oxc::codegen::{Codegen, CodegenOptions, CommentOptions};
 +    let allocator = oxc::allocator::Allocator::default();
@@ -180,16 +186,48 @@ index 0000000..09f0bbb
 +    }
 +}
 +
-+fn rules_json(rules: &[StylexRule]) -> serde_json::Value {
-+    rules.iter().map(StylexRule::to_metadata_tuple).collect()
++#[derive(Default)]
++struct Pair {
++    both: usize,
++    same_code: usize,
++    same_rules: usize,
++    same_map: usize,
++    same_normalized: usize,
++    same_but_pife: usize,
++    diffs: String,
 +}
 +
-+fn side(result: &Result<Option<Compiled>, String>) -> serde_json::Value {
-+    match result {
-+        Ok(Some(c)) => json!({"code": c.code, "rules": rules_json(&c.rules)}),
-+        Ok(None) => json!({"unchanged": true}),
-+        Err(e) => json!({"error": e}),
++fn compare(pair: &mut Pair, file: &str, a: &Outcome, b: &Outcome) {
++    let (Ok(a), Ok(b)) = (a, b) else { return };
++    pair.both += 1;
++    let code = |c: &Option<Compiled>| c.as_ref().map(|c| c.code.clone());
++    let rules = |c: &Option<Compiled>| c.as_ref().map(|c| c.rules.clone()).unwrap_or_default();
++    pair.same_rules += usize::from(rules(a) == rules(b));
++    let map = |c: &Option<Compiled>| c.as_ref().and_then(|c| c.map.clone());
++    pair.same_map += usize::from(map(a) == map(b));
++    if code(a) == code(b) {
++        pair.same_code += 1;
++        pair.same_normalized += 1;
++        return;
 +    }
++    let path = Path::new(file);
++    let norm = |c: &Option<Compiled>, strip| match c {
++        Some(c) => normalize(&c.code, path, strip),
++        None => Some(String::new()),
++    };
++    let (na, nb) = (norm(a, false), norm(b, false));
++    if na.is_some() && na == nb {
++        pair.same_normalized += 1;
++        return;
++    }
++    let (pa, pb) = (norm(a, true), norm(b, true));
++    if pa.is_some() && pa == pb {
++        pair.same_but_pife += 1;
++        return;
++    }
++    pair.diffs
++        .push_str(&json!({"file": file, "a": pa, "b": pb}).to_string());
++    pair.diffs.push('\n');
 +}
 +
 +fn main() -> anyhow::Result<()> {
@@ -197,27 +235,56 @@ index 0000000..09f0bbb
 +    let root = arg(&args, "--root").expect("--root");
 +    let root = std::fs::canonicalize(&root)?.to_string_lossy().into_owned();
 +    let list = std::fs::read_to_string(arg(&args, "--list").expect("--list"))?;
-+    let mut options: serde_json::Value =
++    let options: serde_json::Value =
 +        serde_json::from_str(&arg(&args, "--options").expect("--options"))?;
-+    if let Some(front_end) = arg(&args, "--front-end") {
-+        options["__frontEnd"] = front_end.into();
-+    }
 +    let layers: serde_json::Value = arg(&args, "--layers")
 +        .map(|l| serde_json::from_str(&l))
 +        .transpose()?
 +        .unwrap_or(json!(false));
 +    let out = PathBuf::from(arg(&args, "--out").unwrap_or_else(|| ".".to_owned()));
++    let passes: Option<usize> = arg(&args, "--time").map(|p| p.parse()).transpose()?;
 +    std::fs::create_dir_all(&out)?;
++    let memo = arg(&args, "--fs").is_none_or(|fs| fs == "memo");
++    let _ = FS.set(match memo {
++        true => Box::new(MemoFs::snapshot()),
++        false => Box::new(StdFs),
++    });
 +
 +    let mut oj = Compiler::new(&options)?;
 +    oj.use_rust_compiler(false);
-+    let mut rust = Compiler::new(&options)?;
-+    rust.use_rust_compiler(true);
++    let with_front_end = |front_end: &str| -> anyhow::Result<Compiler> {
++        let mut options = options.clone();
++        options["__frontEnd"] = front_end.into();
++        let mut compiler = Compiler::new(&options)?;
++        compiler.use_rust_compiler(true);
++        Ok(compiler)
++    };
++    let compilers = [oj, with_front_end("swc")?, with_front_end("oxc")?];
 +    let files: Vec<String> = list
 +        .lines()
 +        .filter(|l| !l.is_empty())
 +        .map(str::to_owned)
 +        .collect();
++    let sources: Vec<String> = files
++        .iter()
++        .map(|rel| std::fs::read_to_string(Path::new(&root).join(rel)).unwrap_or_default())
++        .collect();
++
++    // `--time-only <compiler>`: no comparison, only that compiler's timing (for profiling).
++    if let Some(name) = arg(&args, "--time-only") {
++        let i = NAMES
++            .iter()
++            .position(|n| *n == name)
++            .expect("oj, swc or oxc");
++        time(
++            &compilers[i..=i],
++            &files,
++            &sources,
++            &root,
++            passes.unwrap_or(1),
++        );
++        return Ok(());
++    }
 +
 +    let next = AtomicUsize::new(0);
 +    let outcomes = Mutex::new(Vec::new());
@@ -233,127 +300,164 @@ index 0000000..09f0bbb
 +                        let i = next.fetch_add(1, Ordering::Relaxed);
 +                        let Some(rel) = files.get(i) else { break };
 +                        let path = Path::new(&root).join(rel);
-+                        let code = std::fs::read_to_string(&path).unwrap_or_default();
-+                        let start = Instant::now();
-+                        let oj_result = run(&oj, &path, &root, &code);
-+                        let oj_time = start.elapsed();
-+                        let start = Instant::now();
-+                        let rust_result = run(&rust, &path, &root, &code);
-+                        let rust_time = start.elapsed();
-+                        outcomes.lock().unwrap().push(Outcome {
-+                            file: rel.clone(),
-+                            oj: oj_result,
-+                            rust: rust_result,
-+                            oj_time,
-+                            rust_time,
-+                        });
++                        let results: Vec<Outcome> = compilers
++                            .iter()
++                            .map(|c| run(c, &path, &root, &sources[i]))
++                            .collect();
++                        outcomes.lock().unwrap().push((rel.clone(), results));
 +                    }
 +                })
 +                .unwrap();
 +        }
 +    });
 +    let mut outcomes = outcomes.into_inner().unwrap();
-+    outcomes.sort_by(|a, b| a.file.cmp(&b.file));
++    outcomes.sort_by(|a, b| a.0.cmp(&b.0));
 +
-+    let (mut same_code, mut same_rules, mut both_ok, mut oj_err, mut rust_err, mut both_err) =
-+        (0, 0, 0, 0, 0, 0);
-+    let (mut same_normalized, mut same_but_pife) = (0, 0);
-+    let mut normalized_diffs = String::new();
-+    let (mut both_oj_rules, mut both_rust_rules) = (Vec::new(), Vec::new());
-+    let (mut oj_rules, mut rust_rules) = (Vec::new(), Vec::new());
-+    let (mut oj_total, mut rust_total) = (Duration::ZERO, Duration::ZERO);
-+    let mut lines = String::new();
-+    for o in &outcomes {
-+        oj_total += o.oj_time;
-+        rust_total += o.rust_time;
-+        match (&o.oj, &o.rust) {
-+            (Ok(a), Ok(b)) => {
-+                both_ok += 1;
-+                let code = |c: &Option<Compiled>| c.as_ref().map(|c| c.code.clone());
-+                let rules =
-+                    |c: &Option<Compiled>| c.as_ref().map(|c| c.rules.clone()).unwrap_or_default();
-+                same_code += usize::from(code(a) == code(b));
-+                same_rules += usize::from(rules(a) == rules(b));
-+                both_oj_rules.extend(rules(a));
-+                both_rust_rules.extend(rules(b));
-+                let path = Path::new(&o.file);
-+                let norm = |c: &Option<Compiled>, strip| match c {
-+                    Some(c) => normalize(&c.code, path, strip),
-+                    None => Some(String::new()),
-+                };
-+                let (na, nb) = (norm(a, false), norm(b, false));
-+                let (pa, pb) = (norm(a, true), norm(b, true));
-+                if na.is_some() && na == nb {
-+                    same_normalized += 1;
-+                } else if pa.is_some() && pa == pb {
-+                    same_but_pife += 1;
-+                } else {
-+                    let (na, nb) = (pa, pb);
-+                    normalized_diffs
-+                        .push_str(&json!({"file": o.file, "oj": na, "rust": nb}).to_string());
-+                    normalized_diffs.push('\n');
++    let pairs = [(0, 1, "oj-swc"), (0, 2, "oj-oxc"), (1, 2, "swc-oxc")];
++    let mut stats: Vec<Pair> = pairs.iter().map(|_| Pair::default()).collect();
++    let mut errors = [0usize; 3];
++    let mut only = [0usize; 3];
++    let mut all_failed = 0;
++    let mut error_lines = String::new();
++    let mut rules: [Vec<StylexRule>; 3] = Default::default();
++    // Rules from the modules every compiler compiled, for a like-for-like sheet.
++    let mut common: [Vec<StylexRule>; 3] = Default::default();
++    for (file, results) in &outcomes {
++        for (i, result) in results.iter().enumerate() {
++            match result {
++                Err(e) => {
++                    errors[i] += 1;
++                    error_lines.push_str(
++                        &json!({"file": file, "compiler": NAMES[i], "error": e}).to_string(),
++                    );
++                    error_lines.push('\n');
++                }
++                Ok(Some(c)) => rules[i].extend(c.rules.iter().cloned()),
++                Ok(None) => {}
++            }
++        }
++        let failed: Vec<bool> = results.iter().map(Result::is_err).collect();
++        match failed.iter().filter(|f| **f).count() {
++            1 => only[failed.iter().position(|f| *f).unwrap()] += 1,
++            3 => all_failed += 1,
++            _ => {}
++        }
++        if failed.iter().all(|f| !f) {
++            for (i, result) in results.iter().enumerate() {
++                if let Ok(Some(c)) = result {
++                    common[i].extend(c.rules.iter().cloned());
 +                }
 +            }
-+            (Err(_), Ok(_)) => oj_err += 1,
-+            (Ok(_), Err(_)) => rust_err += 1,
-+            (Err(_), Err(_)) => both_err += 1,
 +        }
-+        if let Ok(Some(c)) = &o.oj {
-+            oj_rules.extend(c.rules.iter().cloned());
++        for (k, (a, b, _)) in pairs.iter().enumerate() {
++            compare(&mut stats[k], file, &results[*a], &results[*b]);
 +        }
-+        if let Ok(Some(c)) = &o.rust {
-+            rust_rules.extend(c.rules.iter().cloned());
-+        }
-+        lines.push_str(
-+            &json!({
-+                "file": o.file,
-+                "oj": side(&o.oj),
-+                "rust": side(&o.rust),
-+                "ojMicros": o.oj_time.as_micros() as u64,
-+                "rustMicros": o.rust_time.as_micros() as u64,
-+            })
-+            .to_string(),
-+        );
-+        lines.push('\n');
 +    }
-+    std::fs::write(out.join("parity.jsonl"), lines)?;
-+    std::fs::write(out.join("normalized-diffs.jsonl"), normalized_diffs)?;
-+
++    std::fs::write(out.join("errors.jsonl"), error_lines)?;
 +    let config = AssembleConfig::from_json(&json!({ "useLayers": layers }))
 +        .map_err(|e| anyhow::anyhow!("useCSSLayers: {e}"))?;
-+    let oj_css = assemble(&oj_rules, &config).map_err(|e| anyhow::anyhow!("oj sheet: {e}"))?;
-+    let rust_css =
-+        assemble(&rust_rules, &config).map_err(|e| anyhow::anyhow!("rust sheet: {e}"))?;
-+    std::fs::write(out.join("oj.css"), &oj_css)?;
-+    std::fs::write(out.join("rust.css"), &rust_css)?;
-+    let both_oj_css = assemble(&both_oj_rules, &config).map_err(|e| anyhow::anyhow!("{e}"))?;
-+    let both_rust_css = assemble(&both_rust_rules, &config).map_err(|e| anyhow::anyhow!("{e}"))?;
++    let mut sheets = Vec::new();
++    let mut common_sheets = Vec::new();
++    for i in 0..3 {
++        let css = assemble(&rules[i], &config).map_err(|e| anyhow::anyhow!("{e}"))?;
++        std::fs::write(out.join(format!("{}.css", NAMES[i])), &css)?;
++        sheets.push(css);
++        common_sheets.push(assemble(&common[i], &config).map_err(|e| anyhow::anyhow!("{e}"))?);
++    }
 +
 +    println!("files {}", outcomes.len());
-+    println!(
-+        "both compiled {both_ok}: identical code {same_code}, identical after reprinting \
-+         {same_normalized}, identical but for parenthesized functions {same_but_pife}, \
-+         identical rules {same_rules}"
-+    );
-+    println!("errors: oj only {oj_err}, rust only {rust_err}, both {both_err}");
-+    println!(
-+        "rules: oj {}, rust {}; css identical: {} (oj {} bytes, rust {} bytes)",
-+        oj_rules.len(),
-+        rust_rules.len(),
-+        oj_css == rust_css,
-+        oj_css.len(),
-+        rust_css.len()
-+    );
-+    println!(
-+        "css over the files both compiled identical: {}",
-+        both_oj_css == both_rust_css
-+    );
-+    println!(
-+        "compile time (sum over threads): oj {:.2} s, rust {:.2} s",
-+        oj_total.as_secs_f64(),
-+        rust_total.as_secs_f64()
-+    );
++    for i in 0..3 {
++        println!(
++            "{}: errors {}, failed in it alone {}, rules {}, sheet {} bytes",
++            NAMES[i],
++            errors[i],
++            only[i],
++            rules[i].len(),
++            sheets[i].len()
++        );
++    }
++    println!("failed in all three: {all_failed}");
++    for (k, (a, b, name)) in pairs.iter().enumerate() {
++        let p = &stats[k];
++        std::fs::write(out.join(format!("{name}.jsonl")), &p.diffs)?;
++        println!(
++            "{name}: both compiled {}, identical code {}, identical once reprinted {}, \
++             but for parenthesized functions {}, different {}, identical rules {}, identical source maps {}; \
++             sheet identical {}, over modules all compiled {}",
++            p.both,
++            p.same_code,
++            p.same_normalized,
++            p.same_but_pife,
++            p.both - p.same_normalized - p.same_but_pife,
++            p.same_rules,
++            p.same_map,
++            sheets[*a] == sheets[*b],
++            common_sheets[*a] == common_sheets[*b],
++        );
++    }
++
++    if let Some(passes) = passes {
++        time(&compilers, &files, &sources, &root, passes);
++    }
 +    Ok(())
++}
++
++/// Single-threaded compile time per compiler: one warm-up pass, then `passes` timed passes.
++fn time(compilers: &[Compiler], files: &[String], sources: &[String], root: &str, passes: usize) {
++    std::thread::Builder::new()
++        .stack_size(256 * 1024 * 1024)
++        .spawn_scoped_free(|| {
++            for (i, compiler) in compilers.iter().enumerate() {
++                let pass = || {
++                    for (rel, code) in files.iter().zip(sources) {
++                        let path = Path::new(root).join(rel);
++                        let _ = run(compiler, &path, root, code);
++                    }
++                };
++                pass();
++                let _ = stylex_swc_plugin::phase_timing::take();
++                let start = Instant::now();
++                for _ in 0..passes {
++                    pass();
++                }
++                let wall = start.elapsed().as_secs_f64() / passes as f64;
++                let phases = stylex_swc_plugin::phase_timing::take();
++                let ms = |ns: u64| ns as f64 / 1e6 / passes as f64;
++                let name = if compilers.len() == 1 { "" } else { NAMES[i] };
++                if total_is_zero(&phases) {
++                    println!("time {name}: {:.0} ms per pass", wall * 1000.0);
++                } else {
++                    let total: u64 = phases.iter().sum();
++                    println!(
++                        "time {}: {:.0} ms per pass; parse+lower {:.0}, bind {:.0}, core {:.0}, \
++                         emit {:.0}, outside the phases {:.0}",
++                        name,
++                        wall * 1000.0,
++                        ms(phases[0]),
++                        ms(phases[1]),
++                        ms(phases[2]),
++                        ms(phases[3]),
++                        wall * 1000.0 - ms(total),
++                    );
++                }
++            }
++        });
++}
++
++fn total_is_zero(phases: &[u64; 4]) -> bool {
++    phases.iter().all(|p| *p == 0)
++}
++
++trait SpawnFree {
++    fn spawn_scoped_free<F: FnOnce() + Send>(self, work: F);
++}
++
++impl SpawnFree for std::thread::Builder {
++    fn spawn_scoped_free<F: FnOnce() + Send>(self, work: F) {
++        std::thread::scope(|scope| {
++            self.spawn_scoped(scope, work).unwrap().join().unwrap();
++        });
++    }
 +}
 diff --git a/packages/comb/crates/comb_plugin_stylex/src/compile.rs b/packages/comb/crates/comb_plugin_stylex/src/compile.rs
 index 563c100..a0de339 100644

@@ -48,24 +48,29 @@ cargo build --release -p comb_cli --features stylex-rust # this compiler
 ```
 
 On Linux x86_64 (Rust 1.99.1, comb's release profile) the `comb` binary grows from
-57.5 MB to 77.8 MB stripped (77.2 MB to 104.6 MB unstripped), +35%. The new crates are
+57.5 MB to 78.3 MB stripped (77.2 MB to 105.2 MB unstripped), +36%, with the oxc front end as
+the default. The new crates are
 SWC's AST, parser, codegen and transforms, this compiler's core and ICU collation.
 
 ## Parity
 
 `examples/stylex_parity.rs` (in the patch) compiles every listed module of an app through
-the plugin's `Compiler::compile` with both compilers and compares the code, the rules and the
-sheet `assemble` writes from each compiler's rules. It also reprints both outputs with
-`oxc_codegen` (no comments, no redundant parentheses) to separate layout from content.
+the plugin's `Compiler::compile` with `oj_stylex` and with this compiler on each front end
+(`swc`, `oxc`), and compares each pair: the code, the rules, the source maps and the sheet
+`assemble` writes from each compiler's rules. It also reprints both outputs with
+`oxc_codegen` (no comments, no redundant parentheses) to separate layout from content. With
+`--time <passes>` it times each compiler single-threaded and breaks this compiler's time down
+by `phase_timing` (parse and lowering, binding, core, emit).
 
 ```sh
 cargo run --release -p comb_plugin_stylex --features stylex-rust --example stylex_parity -- \
   --root <app> --list <files> --options '<babel-plugin options>' \
-  --layers '{"prefix":"stylex.atomic"}' --out <dir> --front-end swc
+  --layers '{"prefix":"stylex.atomic"}' --out <dir> --time 3
 ```
 
 Results of this comparison on real app code are tracked outside this repository. In short:
 the rules and the stylesheet matched for every module both compilers compiled; most code
 differences are layout (this compiler keeps authored text, `oj_stylex` reprints the module);
 this compiler wraps replaced arrows in parentheses; and the source-preserving emitter refuses
-a few edits (comments between JSX attributes next to a rewritten `sx` prop).
+a few edits (comments between JSX attributes next to a rewritten `sx` prop). The two front
+ends of this compiler gave byte-identical code, rules and source maps.
