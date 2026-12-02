@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use swc_core::common::SourceFile;
-use swc_core::ecma::ast::Module;
+use stylex_oxc_ast::{SourceFile, allocator::Allocator, ast::Program};
 
 use stylex_state_index::key_span_index::KeySpanIndex;
 
@@ -10,15 +9,24 @@ use crate::memo::DiagnosticMemo;
 /// The compiler state a diagnostic reads, implemented by the `stylex_state` state manager.
 ///
 /// Take it by generic bound, not `dyn`: the source-map annotation path calls it in a hot loop.
-pub trait DiagnosticState {
+/// `'a` is the arena of the file being compiled: the reparsed module the frames quote lives
+/// there too.
+pub trait DiagnosticState<'a> {
+  /// The arena of the file being compiled.
+  fn allocator(&self) -> &'a Allocator;
+
   /// The file being transformed, as the frame should name it.
   fn get_filename(&self) -> &str;
 
   /// The re-parsed module memoized by an earlier diagnostic, with its source text if known.
-  fn get_seen_module_source_code(&self) -> Option<(&Module, Option<&str>)>;
+  fn get_seen_module_source_code(&self) -> Option<(&'a Program<'a>, Option<&str>)>;
 
   /// Memoizes the re-parsed module and the source file it was parsed from, if any.
-  fn set_seen_module_source_code(&mut self, module: &Module, source_file: Option<Arc<SourceFile>>);
+  fn set_seen_module_source_code(
+    &mut self,
+    module: &'a Program<'a>,
+    source_file: Option<Arc<SourceFile>>,
+  );
 
   /// The text the compiler was given for this file, if the entry point recorded it.
   fn input_source_text(&self) -> Option<&str>;

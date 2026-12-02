@@ -5,7 +5,7 @@
 //! width is the only thing standing behind it.
 
 use rustc_hash::FxHashMap;
-use swc_core::{atoms::Atom, common::Span};
+use stylex_oxc_ast::{Atom, span::Span};
 
 /// The spans and framed declarations that diagnostics resolved for one file.
 #[derive(Clone, Debug, Default)]
