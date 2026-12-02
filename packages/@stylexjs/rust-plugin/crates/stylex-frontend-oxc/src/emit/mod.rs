@@ -489,8 +489,8 @@ fn annotation_changes(
   struct Targets<'g> {
     gaps: &'g [Range<usize>],
     targets: Vec<Option<Range<usize>>>,
-    /// On the spine of an optional chain, where calls are the IR's
-    /// `OptCall`, which is no target.
+    /// On the spine of an optional chain, where calls past the first `?.`
+    /// are the IR's `OptCall`, which is no target.
     spine: bool,
   }
   impl Targets<'_> {
@@ -531,7 +531,11 @@ fn annotation_changes(
       self.spine = saved;
     }
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-      if !self.spine {
+      // On a chain's spine, a call at or past the first `?.` is the IR's
+      // `OptCall`; one before it is an ordinary `CallExpr`.
+      let opt_call =
+        self.spine && (it.optional || crate::print_oxc::chain_has_optional(&it.callee));
+      if !opt_call {
         self.target(it.span);
       }
       let saved = self.spine;

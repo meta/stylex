@@ -746,3 +746,67 @@ fn optional_calls_are_not_annotation_targets() {
   .unwrap();
   assert_eq!(out.code, "const x = /*#__PURE__*/ f?.((\"v\"));");
 }
+
+#[test]
+fn a_call_before_the_optional_link_is_a_target() {
+  // Re-review 3: in `f(old())?.y` the call is an ordinary IR `CallExpr`.
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "const x = /*#__PURE__*/ f(old())?.y;";
+  let program = parse(&alloc, source);
+  let old = find(&program, "old()");
+  let out = emit::emit(
+    &alloc,
+    source,
+    &program,
+    vec![Edit::ReplaceExpr {
+      old,
+      new: string(&ast, "v"),
+    }],
+    options(),
+  )
+  .unwrap();
+  assert_eq!(out.code, "const x =  f((\"v\"))?.y;");
+}
+
+#[test]
+fn a_changed_this_parameter_is_refused() {
+  // Re-review 3: the header guard must cover `this` parameters.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let source = "const f = function(this: A) { /* keep */ return x; };";
+  let program = oxc_parser::Parser::new(&alloc, source, SourceType::ts())
+    .with_options(oxc_parser::ParseOptions {
+      enable_ident_hashes: true,
+      ..stylex_frontend_oxc::testing::parse_options()
+    })
+    .parse()
+    .program;
+  let Statement::VariableDeclaration(decl) = &program.body[0] else {
+    panic!()
+  };
+  let old = decl.declarations[0].init.as_ref().unwrap();
+  let mut new = old.clone_in_with_semantic_ids(&alloc);
+  let Expression::FunctionExpression(f) = &mut new else {
+    panic!()
+  };
+  let this = f.this_param.as_mut().unwrap();
+  let TSType::TSTypeReference(r) = &mut this.type_annotation.as_mut().unwrap().type_annotation
+  else {
+    panic!()
+  };
+  let TSTypeName::IdentifierReference(id) = &mut r.type_name else {
+    panic!()
+  };
+  id.name = "B".into();
+  assert!(
+    emit::emit(
+      &alloc,
+      source,
+      &program,
+      vec![Edit::ReplaceExpr { old, new }],
+      options()
+    )
+    .is_err()
+  );
+}

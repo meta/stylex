@@ -214,3 +214,25 @@ fn methods_and_declarations_walk_like_swc() {
   let module = FrameModule::parse(&alloc, source, Dialect::JavaScript, SourceType::Module).unwrap();
   assert_eq!(module.find_declaration("Target").map(|s| s.start), Some(42));
 }
+
+#[test]
+fn accessors_walk_like_swc() {
+  // Re-review 3: an auto-accessor's key and value come before its
+  // decorators.
+  let alloc = Allocator::default();
+  let target = oxc_parser::Parser::new(&alloc, "bad()", oxc_span::SourceType::mjs())
+    .parse_expression()
+    .unwrap();
+  for (source, at) in [
+    ("class C { @dec(bad()) accessor [bad()] = 1; }", 32),
+    ("class C { @dec(bad()) accessor x = bad(); }", 35),
+  ] {
+    let module =
+      FrameModule::parse(&alloc, source, Dialect::TypeScript, SourceType::Module).unwrap();
+    assert_eq!(
+      module.find_expression(&alloc, &target).map(|s| s.start),
+      Some(at),
+      "{source}"
+    );
+  }
+}

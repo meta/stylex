@@ -179,6 +179,11 @@ pub(crate) fn same_function_header(a: &Function<'_>, b: &Function<'_>) -> bool {
     && a.generator == b.generator
     && a.params.content_eq(&b.params)
     && params_spans(&a.params) == params_spans(&b.params)
+    && same_opt(a.this_param.as_deref(), b.this_param.as_deref(), |x, y| {
+      x.content_eq(y)
+        && x.span == y.span
+        && same_annotation(x.type_annotation.as_deref(), y.type_annotation.as_deref())
+    })
     && same_opt(
       a.type_parameters.as_deref(),
       b.type_parameters.as_deref(),

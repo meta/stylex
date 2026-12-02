@@ -267,6 +267,16 @@ impl<'a> Visit<'a> for DeclarationFinder<'_> {
     }
   }
 
+  fn visit_accessor_property(&mut self, it: &AccessorProperty<'a>) {
+    self.visit_property_key(&it.key);
+    if let Some(value) = &it.value {
+      self.visit_expression(value);
+    }
+    for decorator in &it.decorators {
+      self.visit_decorator(decorator);
+    }
+  }
+
   fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
     if self.found.is_none() && it.name == self.name {
       self.found = Some(it.span);
@@ -332,6 +342,16 @@ fn find(program: &Program<'_>, target: &Expression<'_>) -> Option<Span> {
     }
 
     fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+      self.visit_property_key(&it.key);
+      if let Some(value) = &it.value {
+        self.visit_expression(value);
+      }
+      for decorator in &it.decorators {
+        self.visit_decorator(decorator);
+      }
+    }
+
+    fn visit_accessor_property(&mut self, it: &AccessorProperty<'a>) {
       self.visit_property_key(&it.key);
       if let Some(value) = &it.value {
         self.visit_expression(value);

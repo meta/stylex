@@ -295,7 +295,7 @@ fn bin<'b, 'a>(e: &'b Expression<'a>) -> Option<Bin<'b, 'a>> {
 
 /// Whether a member or call inside an optional chain has a `?.` at or below
 /// it (the lowering's `chain_has_optional`).
-fn chain_has_optional(expr: &Expression<'_>) -> bool {
+pub(crate) fn chain_has_optional(expr: &Expression<'_>) -> bool {
   match expr {
     Expression::CallExpression(call) => call.optional || chain_has_optional(&call.callee),
     Expression::TSNonNullExpression(expr) => chain_has_optional(&expr.expression),
