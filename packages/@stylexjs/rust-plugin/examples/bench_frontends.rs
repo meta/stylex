@@ -13,14 +13,19 @@ use std::time::Instant;
 
 use stylex_swc_plugin::{phase_timing, transform_source, StyleXTransformOptions};
 
-fn options(front_end: &str, root: &str) -> StyleXTransformOptions {
-    serde_json::from_value(serde_json::json!({
-        "__frontEnd": front_end,
+fn options(front_end: &str, root: &str, extra: Option<&serde_json::Value>) -> StyleXTransformOptions {
+    let mut value = serde_json::json!({
         "dev": false,
         "test": false,
         "unstable_moduleResolution": { "type": "commonJS", "rootDir": root },
-    }))
-    .expect("options")
+    });
+    if let (Some(serde_json::Value::Object(extra)), serde_json::Value::Object(base)) = (extra, &mut value) {
+        for (k, v) in extra {
+            base.insert(k.clone(), v.clone());
+        }
+    }
+    value["__frontEnd"] = serde_json::Value::String(front_end.into());
+    serde_json::from_value(value).expect("options")
 }
 
 fn median(v: &mut [u64]) -> u64 {
@@ -47,7 +52,9 @@ fn main() {
         .map(str::to_owned)
         .collect();
     let fes = ["swc", "oxc"];
-    let opts = [options("swc", &root), options("oxc", &root)];
+    let extra: Option<serde_json::Value> = flag("--options")
+        .map(|p| serde_json::from_str(&fs::read_to_string(p).expect("options file")).expect("options json"));
+    let opts = [options("swc", &root, extra.as_ref()), options("oxc", &root, extra.as_ref())];
     let mut rows = Vec::new();
     let (mut both_ok, mut differ, mut swc_only, mut oxc_only, mut neither) = (0, 0, 0, 0, 0);
     let mut totals = [0u64; 2];
