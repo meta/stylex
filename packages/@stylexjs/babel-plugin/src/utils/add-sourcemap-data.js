@@ -14,13 +14,18 @@ import * as t from '@babel/types';
 import path from 'node:path';
 import StateManager from './state-manager';
 
+function toPosixPath(filePath: string): string {
+  return filePath.replace(/\\/g, '/');
+}
+
 function getPackagePrefix(absolutePath: string): ?string {
-  const nodeModulesIndex = absolutePath.indexOf('node_modules');
+  const normalizedPath = toPosixPath(absolutePath);
+  const nodeModulesIndex = normalizedPath.indexOf('node_modules');
   if (nodeModulesIndex !== -1) {
-    const packageName = absolutePath.substring(
+    const packageName = normalizedPath.substring(
       nodeModulesIndex + 'node_modules'.length + 1,
     );
-    return packageName.split(path.sep)[0];
+    return packageName.split('/')[0];
   }
   return undefined;
 }
@@ -31,11 +36,11 @@ function getShortPath(relativePath: string, state: StateManager): string {
     state.options.unstable_moduleResolution?.rootDir
   ) {
     const appRootPath = state.options.unstable_moduleResolution?.rootDir;
-    return path.relative(appRootPath, relativePath);
+    return toPosixPath(path.relative(appRootPath, relativePath));
   }
 
   // Normalize slashes in the path and truncated
-  return relativePath.split(path.sep).slice(-2).join('/');
+  return toPosixPath(relativePath).split('/').slice(-2).join('/');
 }
 
 function createShortFilename(
@@ -50,7 +55,9 @@ function createShortFilename(
   const packageDetails = state.getPackageNameAndPath(absolutePath);
   if (packageDetails) {
     const [packageName, packageRootPath] = packageDetails;
-    const relativePath = path.relative(packageRootPath, absolutePath);
+    const relativePath = toPosixPath(
+      path.relative(packageRootPath, absolutePath),
+    );
     if (cwdPackage && cwdPackage[0] === packageName) {
       return relativePath;
     }
