@@ -9,9 +9,11 @@ that point reads only those types.
 
 No SWC or oxc dependency.
 
-- `Node { value: Value, origin: Origin }`. Every node carries an `Origin`, an
-  opaque handle the front end that built the value maps back to source.
-  `Origin::NONE` marks a value the compiler made itself.
+- `Node { value: Value, origin: Origin }`. Every node carries an `Origin`,
+  the conversion it came from (`source`) and its index there. Only the front
+  end that built the value reads it. A front end never reuses a source, so it
+  can tell its own nodes from any other conversion's. `Origin::NONE` marks a
+  value the compiler made itself.
 - `Value`: `Null`, `Undefined`, `Bool`, `Number(f64)`, `String`,
   `IllFormedString` (a lone surrogate, as UTF-16), `BigInt` (decimal text),
   `Regex`, `JsxText`, `Array(Vec<Option<Element>>)`, `Object`, `Opaque`.
@@ -68,7 +70,8 @@ it (`crates/stylex-transform/src/transform/value_host.rs`):
 
 `AstHost` numbers the nodes of each conversion in preorder
 (`stylex_ast::ast::values::Numbering`) and keeps the expressions it read.
-Each host numbers from its own base and refuses a node another host made.
+Each host takes a source no other host in the process has had, and refuses a
+node from any other source.
 `ValueHost` calls find the expression again by walking it in the same order
 (`Finder`), so an error is framed at the same expression as before and an
 identifier resolves through the same binding. A node the compiler made is

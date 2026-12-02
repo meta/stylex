@@ -6,7 +6,9 @@
 //! array elements or property values in order, then the inner value of a
 //! parenthesized expression. [`find`] walks an expression in that same order.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, num::NonZeroU64};
+
+use stylex_macros::stylex_panic;
 
 use stylex_utils::swc::get_expr_node_kind;
 use stylex_values::{
@@ -24,15 +26,30 @@ use swc_core::{
 
 use crate::ast::convertors::{create_number_expr, create_string_expr};
 
-/// Numbers the nodes of one or more conversions.
-#[derive(Default)]
+/// Numbers the nodes of one or more conversions from one source.
 pub struct Numbering {
+  source: NonZeroU64,
   next: u32,
 }
 
+impl Default for Numbering {
+  /// Numbering from source 1, for values nothing will ask about.
+  fn default() -> Self {
+    Self::new(NonZeroU64::MIN)
+  }
+}
+
 impl Numbering {
-  pub fn starting_at(next: u32) -> Self {
-    Self { next }
+  pub fn new(source: NonZeroU64) -> Self {
+    Self::starting_at(source, 0)
+  }
+
+  pub fn starting_at(source: NonZeroU64, next: u32) -> Self {
+    Self { source, next }
+  }
+
+  pub fn source(&self) -> NonZeroU64 {
+    self.source
   }
 
   pub fn next_index(&self) -> u32 {
@@ -40,8 +57,11 @@ impl Numbering {
   }
 
   fn origin(&mut self) -> Origin {
-    let origin = Origin::from_index(self.next);
-    self.next = self.next.saturating_add(1);
+    let origin = Origin::new(self.source, self.next);
+    let Some(next) = self.next.checked_add(1) else {
+      stylex_panic!("A value has more nodes than the compiler can number.");
+    };
+    self.next = next;
     origin
   }
 

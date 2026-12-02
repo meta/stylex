@@ -74,7 +74,7 @@ fn resolves_identifiers_from_every_kind_of_root() {
     let resolved = host.resolve_ident(node).expect("a binding");
     assert_eq!(resolved.value, Value::String("resolved".into()));
     // The resolved value is itself a node this host answers for.
-    assert!(host.issued().contains(&resolved.origin.index().unwrap()));
+    assert!(host.issued(resolved.origin));
   }
 }
 
@@ -120,4 +120,60 @@ fn a_compiler_made_node_is_framed_from_its_value() {
   let message = panic_message(|| host.fail_at(&Node::made(Value::Bool(true)), "refused here"));
 
   assert!(message.contains("refused here"), "{message}");
+}
+
+#[test]
+fn refuses_a_node_from_a_host_made_long_before() {
+  let first_root = expr("{ a: x }");
+  let node = {
+    let mut state = StateManager::default();
+    let mut first = AstHost::without_functions(&mut state);
+    first.node(&first_root)
+  };
+
+  // Enough hosts in between for an identity that is reused to come round again.
+  for _ in 0..254 {
+    let mut state = StateManager::default();
+    let mut between = AstHost::without_functions(&mut state);
+    between.owned_node(expr("{ b: 1 }"));
+  }
+
+  let functions = functions_resolving("y", "'wrong host'");
+  let mut state = StateManager::default();
+  let mut second = AstHost::new(&mut state, &functions);
+  let second_root = expr("{ a: y }");
+  second.node(&second_root);
+
+  assert!(
+    panic_message(|| drop(second.resolve_ident(property(&node, "a"))))
+      .contains("names no expression this host converted")
+  );
+}
+
+#[test]
+fn refuses_a_node_from_a_host_on_another_thread() {
+  let node: Node = std::thread::spawn(|| {
+    let root = expr("{ a: x }");
+    let mut state = StateManager::default();
+    let mut host = AstHost::without_functions(&mut state);
+    host.node(&root)
+  })
+  .join()
+  .unwrap();
+
+  let message = std::thread::spawn(move || {
+    let functions = functions_resolving("y", "'wrong thread'");
+    let mut state = StateManager::default();
+    let mut host = AstHost::new(&mut state, &functions);
+    let root = expr("{ a: y }");
+    host.node(&root);
+    panic_message(|| drop(host.resolve_ident(property(&node, "a"))))
+  })
+  .join()
+  .unwrap();
+
+  assert!(
+    message.contains("names no expression this host converted"),
+    "{message}"
+  );
 }

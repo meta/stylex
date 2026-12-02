@@ -124,7 +124,7 @@ fn nodes_of<'n>(node: &'n Node, into: &mut Vec<&'n Node>) {
 #[test]
 fn every_origin_finds_the_expression_its_node_was_made_from() {
   let root = sample();
-  let node = Numbering::starting_at(5).node(&root);
+  let node = Numbering::starting_at(std::num::NonZeroU64::MIN, 5).node(&root);
 
   let mut nodes = Vec::new();
   nodes_of(&node, &mut nodes);
@@ -137,7 +137,10 @@ fn every_origin_finds_the_expression_its_node_was_made_from() {
       .unwrap_or_else(|| panic!("origin {index} not found"));
     // A subtree is numbered contiguously, so converting the found expression
     // from the same index rebuilds the node exactly, origins included.
-    assert_eq!(&Numbering::starting_at(index).node(&found), node);
+    assert_eq!(
+      &Numbering::starting_at(std::num::NonZeroU64::MIN, index).node(&found),
+      node
+    );
   }
 
   assert!(Finder::new(5, 100).expr(&root).is_none());

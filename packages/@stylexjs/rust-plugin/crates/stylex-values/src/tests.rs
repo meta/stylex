@@ -1,23 +1,32 @@
 use super::*;
 
+fn source(raw: u64) -> std::num::NonZeroU64 {
+  std::num::NonZeroU64::new(raw).unwrap()
+}
+
 #[test]
 fn origin_round_trips_and_none_has_no_index() {
-  assert_eq!(Origin::from_index(0).index(), Some(0));
-  assert_eq!(Origin::from_index(41).index(), Some(41));
+  let origin = Origin::new(source(3), 0);
+  assert_eq!(
+    (origin.source(), origin.index()),
+    (Some(source(3)), Some(0))
+  );
+  assert_eq!(Origin::new(source(1), u32::MAX).index(), Some(u32::MAX));
   assert_eq!(Origin::NONE.index(), None);
+  assert_eq!(Origin::NONE.source(), None);
   assert!(Origin::NONE.is_none());
-  assert!(!Origin::from_index(0).is_none());
-  // The last index has no handle and reads as made by the compiler.
-  assert!(Origin::from_index(u32::MAX).is_none());
+  assert!(!origin.is_none());
+  // The same index in another conversion is another origin.
+  assert_ne!(Origin::new(source(3), 7), Origin::new(source(4), 7));
 }
 
 #[test]
 fn unparenthesized_reads_through_nested_parentheses() {
-  let inner = Node::new(Value::Number(1.0), Origin::from_index(2));
+  let inner = Node::new(Value::Number(1.0), Origin::new(source(1), 2));
   let paren = |node: Node, index| {
     Node::new(
       Value::Opaque(Opaque::new(OpaqueKind::Paren(Box::new(node)))),
-      Origin::from_index(index),
+      Origin::new(source(1), index),
     )
   };
   let wrapped = paren(paren(inner.clone(), 1), 0);

@@ -21,38 +21,44 @@
 //!   the source it was folded from, so an error about a value is framed where
 //!   the reference compiler frames it.
 
-use std::fmt;
+use std::{fmt, num::NonZeroU64};
 
-/// Where a value came from, as an opaque handle only the front end that built
-/// the value can read. [`Origin::NONE`] marks a value the compiler made itself.
+/// Where a value came from, as a handle only the front end that built the
+/// value can read: the conversion (`source`) and the node's index in it.
+/// [`Origin::NONE`] marks a value the compiler made itself.
+///
+/// A front end gives each conversion a source it never reuses, so it can tell
+/// its own nodes from any other conversion's.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Origin(u32);
+pub struct Origin(Option<(NonZeroU64, u32)>);
 
 impl Origin {
-  pub const NONE: Origin = Origin(0);
+  pub const NONE: Origin = Origin(None);
 
-  /// The handle for the front end's `index`-th node.
-  pub fn from_index(index: u32) -> Self {
-    match index.checked_add(1) {
-      Some(handle) => Origin(handle),
-      None => Origin::NONE,
-    }
+  /// The handle for node `index` of conversion `source`.
+  pub fn new(source: NonZeroU64, index: u32) -> Self {
+    Origin(Some((source, index)))
   }
 
-  /// The front end's index, or `None` for a value the compiler made.
+  /// The conversion the node came from, or `None` for a value the compiler made.
+  pub fn source(self) -> Option<NonZeroU64> {
+    self.0.map(|(source, _)| source)
+  }
+
+  /// The node's index in its conversion, or `None` for a value the compiler made.
   pub fn index(self) -> Option<u32> {
-    self.0.checked_sub(1)
+    self.0.map(|(_, index)| index)
   }
 
   pub fn is_none(self) -> bool {
-    self.0 == 0
+    self.0.is_none()
   }
 }
 
 impl fmt::Debug for Origin {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self.index() {
-      Some(index) => write!(f, "Origin({index})"),
+    match self.0 {
+      Some((source, index)) => write!(f, "Origin({source}:{index})"),
       None => f.write_str("Origin(none)"),
     }
   }

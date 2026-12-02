@@ -61,7 +61,7 @@ mod passthrough {
         sv::Prop::KeyValue(str_kv("@media (min-width: 200px)", "green")),
         extra,
       ])),
-      sv::Origin::from_index(7),
+      sv::Origin::new(std::num::NonZeroU64::MIN, 7),
     )
   }
 

@@ -3,7 +3,11 @@
 //! nodes (error frames, bindings, templates, binary expressions) through
 //! [`ValueHost`].
 
-use std::borrow::Cow;
+use std::{
+  borrow::Cow,
+  num::NonZeroU64,
+  sync::atomic::{AtomicU64, Ordering::Relaxed},
+};
 
 use stylex_ast::ast::{
   convertors::get_expr_from_var_decl,
@@ -20,7 +24,7 @@ use stylex_state::{
   resolution::{convertors::handle_tpl_to_expression, lookup::get_var_decl_by_ident},
   state_manager::StateManager,
 };
-use stylex_values::{KeyValue, Node, ValueHost};
+use stylex_values::{KeyValue, Node, Origin, ValueHost};
 use swc_core::ecma::ast::{Expr, KeyValueProp, Tpl};
 
 use crate::shared::{
@@ -56,33 +60,28 @@ impl Functions<'_> {
 
 /// Converts the values of one transformer call and answers for them.
 ///
-/// A host answers only for the nodes it converted: each host numbers its
-/// nodes from its own base, and a node from another host is refused rather
-/// than answered from an unrelated expression.
+/// A host answers only for the nodes it converted. Each host numbers its nodes
+/// under a source no other host in the process has, and refuses a node from
+/// any other source rather than answer from an unrelated expression.
 pub(crate) struct AstHost<'a> {
   state: &'a mut StateManager,
   functions: Functions<'a>,
   evaluation: EvaluationState,
   numbering: Numbering,
-  /// The first index this host numbers from.
-  base: u32,
   /// Each conversion's first index, ascending, and what it read.
   roots: Vec<(u32, Root<'a>)>,
 }
 
-thread_local! {
-  /// The last host base handed out on this thread.
-  static HOST_GENERATION: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
+/// The next host source. Source 1 is left to numberings no host answers for.
+static NEXT_SOURCE: AtomicU64 = AtomicU64::new(2);
 
-/// A base no live host on this thread shares in practice: hosts take turns
-/// over 255 bases, `2^24` indices apart.
-fn next_host_base() -> u32 {
-  HOST_GENERATION.with(|generation| {
-    let next = generation.get() % 255 + 1;
-    generation.set(next);
-    next << 24
-  })
+/// A source no other host in this process has had or will have.
+fn next_source() -> NonZeroU64 {
+  let taken = NEXT_SOURCE.fetch_update(Relaxed, Relaxed, |source| source.checked_add(1));
+  match taken.ok().and_then(NonZeroU64::new) {
+    Some(source) => source,
+    None => stylex_panic!("The compiler has numbered more values than it can tell apart."),
+  }
 }
 
 impl<'a> AstHost<'a> {
@@ -97,13 +96,11 @@ impl<'a> AstHost<'a> {
   }
 
   fn with_functions(state: &'a mut StateManager, functions: Functions<'a>) -> Self {
-    let base = next_host_base();
     Self {
       state,
       functions,
       evaluation: EvaluationState::new(),
-      numbering: Numbering::starting_at(base),
-      base,
+      numbering: Numbering::new(next_source()),
       roots: Vec::new(),
     }
   }
@@ -140,22 +137,21 @@ impl<'a> AstHost<'a> {
     node
   }
 
-  /// The indices this host has handed out.
-  fn issued(&self) -> std::ops::Range<u32> {
-    self.base..self.numbering.next_index()
+  /// Whether this host converted the node `origin` names.
+  fn issued(&self, origin: Origin) -> bool {
+    origin.source() == Some(self.numbering.source())
+      && origin
+        .index()
+        .is_some_and(|index| index < self.numbering.next_index())
   }
 
   /// The expression `node` was made from; a node the compiler made is rebuilt.
-  fn expr_of<'r>(
-    roots: &'r [(u32, Root<'a>)],
-    issued: std::ops::Range<u32>,
-    node: &Node,
-  ) -> Cow<'r, Expr> {
+  fn expr_of<'r>(roots: &'r [(u32, Root<'a>)], issued: bool, node: &Node) -> Cow<'r, Expr> {
     let Some(index) = node.origin.index() else {
       return Cow::Owned(node_to_expr(node));
     };
 
-    if !issued.contains(&index) {
+    if !issued {
       stylex_unreachable!("A value's origin names no expression this host converted.");
     }
 
@@ -179,12 +175,12 @@ impl<'a> AstHost<'a> {
 
 impl ValueHost for AstHost<'_> {
   fn fail_at(&mut self, node: &Node, message: &str) -> ! {
-    let expr = Self::expr_of(&self.roots, self.issued(), node);
+    let expr = Self::expr_of(&self.roots, self.issued(node.origin), node);
     build_code_frame_error_and_panic_at(&expr, message, self.state)
   }
 
   fn resolve_ident(&mut self, node: &Node) -> Option<Node> {
-    let ident = match Self::expr_of(&self.roots, self.issued(), node).as_ref() {
+    let ident = match Self::expr_of(&self.roots, self.issued(node.origin), node).as_ref() {
       Expr::Ident(ident) => ident.clone(),
       _ => stylex_unreachable!("Only an identifier has a binding to resolve."),
     };
@@ -196,7 +192,7 @@ impl ValueHost for AstHost<'_> {
   }
 
   fn template_text(&mut self, node: &Node) -> String {
-    let tpl = match Self::expr_of(&self.roots, self.issued(), node).as_ref() {
+    let tpl = match Self::expr_of(&self.roots, self.issued(node.origin), node).as_ref() {
       Expr::Tpl(tpl) => tpl.clone(),
       _ => stylex_unreachable!("Only a template literal folds to its text."),
     };
@@ -213,7 +209,7 @@ impl ValueHost for AstHost<'_> {
   }
 
   fn binary_number(&mut self, node: &Node) -> f64 {
-    let bin = match Self::expr_of(&self.roots, self.issued(), node).as_ref() {
+    let bin = match Self::expr_of(&self.roots, self.issued(node.origin), node).as_ref() {
       Expr::Bin(bin) => bin.clone(),
       _ => stylex_unreachable!("Only a binary expression folds to a number."),
     };
