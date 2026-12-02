@@ -36,6 +36,29 @@ if (env.SOURCE_DATE_EPOCH == null) {
   env.SOURCE_DATE_EPOCH = /^\d+$/.test(time) ? time : '0';
 }
 
+// `STYLEX_NATIVE_PARSERS` picks the parser front ends compiled in: `swc`,
+// `oxc`, or both (the default, `swc,oxc`). The first listed is not special:
+// SWC is the default parser whenever it is built.
+const parsers = (process.env.STYLEX_NATIVE_PARSERS || 'swc,oxc')
+  .split(',')
+  .map((name) => name.trim())
+  .filter(Boolean);
+for (const name of parsers) {
+  if (name !== 'swc' && name !== 'oxc') {
+    console.error(`STYLEX_NATIVE_PARSERS: unknown parser "${name}" (swc, oxc)`);
+    process.exit(1);
+  }
+}
+if (parsers.length === 0) {
+  console.error('STYLEX_NATIVE_PARSERS must name at least one parser (swc, oxc)');
+  process.exit(1);
+}
+const features = [
+  // Test-only diagnostics for CI test builds, never in npm builds.
+  process.env.STYLEX_NATIVE_TEST_HOOKS === '1' ? 'node,test-hooks' : 'node',
+  ...new Set(parsers.map((name) => `frontend-${name}`)),
+].join(',');
+
 const filename = `stylex.${process.platform}-${process.arch}.node`;
 // ld64 records the output path as a dylib's install name; Node loads addons by path.
 const linkArgs =
@@ -54,9 +77,9 @@ const result = spawnSync(
     '--lib',
     '--crate-type',
     'cdylib',
+    '--no-default-features',
     '--features',
-    // Test-only diagnostics for CI test builds, never in npm builds.
-    process.env.STYLEX_NATIVE_TEST_HOOKS === '1' ? 'node,test-hooks' : 'node',
+    features,
     '--release',
     '--message-format=json',
     ...linkArgs,

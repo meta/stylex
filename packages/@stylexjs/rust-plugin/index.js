@@ -115,7 +115,11 @@ function capture(source, filename, output, error) {
       error: error == null ? null : String(error && error.message),
     });
   } catch (e) {
-    line = JSON.stringify({ seq: captureSeq - 1, filename, unserializable: String(e) });
+    line = JSON.stringify({
+      seq: captureSeq - 1,
+      filename,
+      unserializable: String(e),
+    });
   }
   require('node:fs').appendFileSync(file, line + '\n');
 }
@@ -216,4 +220,9 @@ function processStylexRules(rules, options = {}) {
   return getBinding().processStylexRules(JSON.stringify(normalized), options);
 }
 
-module.exports = { transformSync, transform, processStylexRules };
+/** The parsers this build includes (`parser` option values), default first. */
+function parsers() {
+  return getBinding().parsers();
+}
+
+module.exports = { transformSync, transform, processStylexRules, parsers };

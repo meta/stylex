@@ -2,12 +2,13 @@
 //! data); a front end produces it from text (parse) and turns generated IR
 //! back into text (print). See `docs/oxc-front-end.md`.
 //!
-//! The front end for a transform is chosen by the `__frontEnd` option
-//! (`"swc"` or `"oxc"`), else the `STYLEX_FRONT_END` environment variable,
-//! else the default: SWC when the SWC front end is built (cargo feature
-//! `frontend-swc`), else oxc. Every parse during that transform (the input,
-//! and the emitter's reparse of its own output) uses the same front end.
-//! Naming a front end the build does not include is an error.
+//! The front end for a transform is chosen by the `parser` option (`"swc"` or
+//! `"oxc"`; `__frontEnd` is an older spelling), else the `STYLEX_PARSER`
+//! environment variable (or the older `STYLEX_FRONT_END`), else the default:
+//! SWC when the SWC front end is built (cargo feature `frontend-swc`), else
+//! oxc. Every parse during that transform (the input, and the emitter's
+//! reparse of its own output) uses the same front end. Naming a front end the
+//! build does not include, or an unknown one, is an error.
 
 use std::cell::Cell;
 
@@ -60,21 +61,60 @@ impl FrontEnd {
     pub(crate) fn not_built(self) -> String {
         match self {
             Self::Swc => {
-                "the SWC front end is not part of this build (cargo feature `frontend-swc`)"
+                "parser \"swc\": the SWC front end is not part of this build (cargo feature \
+                 `frontend-swc`)"
             }
             Self::Oxc => {
-                "the oxc front end is not part of this build (cargo feature `frontend-oxc`)"
+                "parser \"oxc\": the oxc front end is not part of this build (cargo feature \
+                 `frontend-oxc`)"
             }
         }
         .to_owned()
     }
 
-    /// `STYLEX_FRONT_END`, else the default.
-    pub(crate) fn from_env() -> Self {
-        std::env::var("STYLEX_FRONT_END")
-            .ok()
-            .and_then(|name| Self::parse(&name))
-            .unwrap_or_default()
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Swc => "swc",
+            Self::Oxc => "oxc",
+        }
+    }
+
+    /// The front ends this build includes, default first.
+    pub(crate) fn available() -> Vec<Self> {
+        let mut available = vec![DEFAULT];
+        available.extend(
+            [Self::Swc, Self::Oxc]
+                .into_iter()
+                .filter(|front_end| *front_end != DEFAULT && front_end.is_built()),
+        );
+        available
+    }
+
+    /// The front end for a transform with `options` (see the module docs).
+    pub(crate) fn select(
+        options: &serde_json::Map<String, serde_json::Value>,
+    ) -> anyhow::Result<Self> {
+        let named = ["parser", "__frontEnd"]
+            .into_iter()
+            .find_map(|key| options.get(key).filter(|value| !value.is_null()));
+        let front_end = match named {
+            Some(name) => name.as_str().and_then(Self::parse).ok_or_else(|| {
+                anyhow::anyhow!("options.parser must be \"swc\" or \"oxc\", got {name}")
+            })?,
+            None => match ["STYLEX_PARSER", "STYLEX_FRONT_END"]
+                .into_iter()
+                .find_map(|key| std::env::var(key).ok().map(|value| (key, value)))
+            {
+                Some((key, value)) => Self::parse(&value).ok_or_else(|| {
+                    anyhow::anyhow!("{key} must be \"swc\" or \"oxc\", got {value:?}")
+                })?,
+                None => DEFAULT,
+            },
+        };
+        if !front_end.is_built() {
+            return Err(anyhow::anyhow!(front_end.not_built()));
+        }
+        Ok(front_end)
     }
 }
 
@@ -152,7 +192,7 @@ pub(crate) fn flow_needs_swc(syntax: Syntax, message: String) -> String {
     }
     format!(
         "{message} (Flow syntax that the oxc parser cannot read needs the SWC Flow parser, which \
-         is not part of this build: cargo feature `frontend-swc`)"
+         is not part of this build: it was built without cargo feature `frontend-swc`)"
     )
 }
 

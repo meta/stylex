@@ -25,8 +25,14 @@ export type ModuleResolution =
       ): string | void;
       getCanonicalFilePath(filePath: string): string;
     };
+export type Parser = 'swc' | 'oxc';
 export interface CompilerOptions {
   filename?: string;
+  /**
+   * The parser front end: `'swc'` (the default when the build includes it) or
+   * `'oxc'`. Output is the same; see the README's Parsers section.
+   */
+  parser?: Parser;
   sourceMaps?: boolean;
   /** A source map from an earlier transform of the input, composed into `map`. */
   inputSourceMap?: object;

@@ -11,7 +11,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
-const { transformSync, processStylexRules } = require('..');
+const { transformSync, processStylexRules, parsers } = require('..');
 const { appFile } = require('./support/babel_errors.cjs');
 
 const header = "import * as stylex from '@stylexjs/stylex';\n";
@@ -1622,5 +1622,23 @@ test('an input source map leaves the debug label as Babel writes it', () => {
   assert.deepEqual(
     labels(transformSync(source, { ...options, filename, inputSourceMap }).code),
     expected,
+  );
+});
+
+test('the parser option picks a built parser and gives the same output', () => {
+  const available = parsers();
+  assert.ok(available.length > 0);
+  for (const name of available) assert.ok(name === 'swc' || name === 'oxc', name);
+  const source = `${header}export const s = stylex.create({ a: { color: 'red' } });`;
+  const outputs = available.map((parser) =>
+    transformSync(source, { filename: appFile('parser.js'), parser }),
+  );
+  for (const output of outputs.slice(1)) {
+    assert.equal(output.code, outputs[0].code);
+    assert.deepEqual(output.metadata, outputs[0].metadata);
+  }
+  assert.throws(
+    () => transformSync(source, { filename: appFile('parser.js'), parser: 'babel' }),
+    /options\.parser must be "swc" or "oxc"/,
   );
 });

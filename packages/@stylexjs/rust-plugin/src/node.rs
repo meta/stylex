@@ -935,6 +935,15 @@ pub fn compiler_function_count() -> u32 {
     })
 }
 
+/// The parsers this build includes (`parser` option values), default first.
+#[napi(js_name = "parsers")]
+pub fn parsers() -> Vec<String> {
+    crate::available_parsers()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
 #[napi(js_name = "processStylexRules")]
 pub fn process_rules(rules: String, config: Value) -> Result<String> {
     ensure_js_stack()?;

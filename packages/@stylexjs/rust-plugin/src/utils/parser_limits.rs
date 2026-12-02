@@ -74,6 +74,7 @@ const PARSER_STACK_BUDGET: usize = if cfg!(debug_assertions) {
 const PARSER_STACK_RESERVE: usize = 16 * 1024 * 1024;
 
 /// SWC's message for input that runs its parser out of stack.
+#[cfg_attr(not(feature = "frontend-oxc"), allow(dead_code))]
 pub(crate) fn stack_limit_message() -> String {
     nesting_message("syntax nesting/complexity", "the parser stack")
 }
@@ -94,6 +95,7 @@ pub(crate) struct NestingExceeded {
 }
 
 impl NestingExceeded {
+    #[cfg_attr(not(feature = "frontend-oxc"), allow(dead_code))]
     pub(crate) fn message(&self) -> String {
         nesting_message(self.budget, &self.limit)
     }

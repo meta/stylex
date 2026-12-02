@@ -29,3 +29,13 @@ pub use utils::{
     normalize_js, process_metadata_to_css, transform_file, transform_source,
     transform_source_with_host, transform_source_with_resolver,
 };
+
+/// The parsers this build includes (values of the `parser` option), its
+/// default first. Cargo features `frontend-swc` and `frontend-oxc` select
+/// them; both are on by default.
+pub fn available_parsers() -> Vec<&'static str> {
+    utils::frontend::FrontEnd::available()
+        .into_iter()
+        .map(utils::frontend::FrontEnd::name)
+        .collect()
+}

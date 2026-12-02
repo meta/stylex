@@ -283,10 +283,14 @@ makes and SWC does not are ignored, as they leave the tree unchanged.
 
 ## Selection
 
-- Runtime: option `__frontEnd: "swc" | "oxc"`, else env `STYLEX_FRONT_END`,
-  else SWC when it is built, else oxc. Naming a front end the build does not
-  include is an error. The N-API addon and the Babel adapter pass options through, so the
-  Babel parity suite runs against either front end with no harness change.
+- Runtime: the public option `parser: "swc" | "oxc"` (`__frontEnd` is the
+  older internal spelling), else env `STYLEX_PARSER` (or `STYLEX_FRONT_END`),
+  else SWC when it is built, else oxc. An unknown name or a front end the
+  build does not include is an error. `parsers()` (Node) and
+  `available_parsers()` (Rust) list the built front ends, default first. The
+  N-API addon and the Babel adapter pass options through, so the Babel parity
+  suite runs against either front end with no harness change. See the README's
+  Parsers section.
 - The selection is thread-local for the duration of one transform, restored on
   unwind, so a nested transform from a host callback uses its own.
 - Cargo features `frontend-swc` and `frontend-oxc`, both default. See Builds.

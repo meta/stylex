@@ -24,8 +24,40 @@ fn error(source: &str, filename: &str, front_end: Option<&str>) -> String {
 
 #[test]
 fn unknown_front_end_is_an_error() {
-    assert!(error("const a = 1;", "a.js", Some("babel")).contains("__frontEnd"));
+    assert!(error("const a = 1;", "a.js", Some("babel")).contains("options.parser"));
 }
+
+fn with_parser(parser: serde_json::Value) -> StyleXTransformOptions {
+    serde_json::from_value(serde_json::json!({ "parser": parser })).unwrap()
+}
+
+#[test]
+fn the_parser_option_selects_the_front_end_and_rejects_anything_else() {
+    for parser in stylex_swc_plugin::available_parsers() {
+        let output = transform_source("const a = 1;", "a.js", &with_parser(parser.into())).unwrap();
+        assert_eq!(output.code, "const a = 1;");
+    }
+    for parser in [serde_json::json!("babel"), serde_json::json!(1)] {
+        let message = match transform_source("const a = 1;", "a.js", &with_parser(parser)) {
+            Ok(output) => panic!("expected an error, got {:?}", output.code),
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(message.contains("options.parser must be"), "{message}");
+    }
+}
+
+#[test]
+fn available_parsers_lists_the_default_first() {
+    let parsers = stylex_swc_plugin::available_parsers();
+    let expected: &[&str] = match (cfg!(feature = "frontend-swc"), cfg!(feature = "frontend-oxc")) {
+        (true, true) => &["swc", "oxc"],
+        (true, false) => &["swc"],
+        (false, true) => &["oxc"],
+        (false, false) => &[],
+    };
+    assert_eq!(parsers, expected);
+}
+
 
 #[cfg(feature = "frontend-swc")]
 #[test]
@@ -58,7 +90,7 @@ fn flow_oxc_rejects_names_the_missing_swc_flow_parser() {
 
 /// Babel 7 accepts a raw `>` or `}` in JSX text. oxc stops there, so the oxc
 /// front end hands such a file to the SWC parser when it is built.
-#[cfg(feature = "frontend-swc")]
+#[cfg(all(feature = "frontend-swc", feature = "frontend-oxc"))]
 #[test]
 fn raw_jsx_text_brackets_fall_back_to_swc_in_every_grammar() {
     for filename in ["a.js", "a.tsx"] {
@@ -71,7 +103,7 @@ fn raw_jsx_text_brackets_fall_back_to_swc_in_every_grammar() {
 
 /// Flow type arguments are valid JavaScript with another meaning; Flow input
 /// must still compile its StyleX calls (code and rules) as SWC does.
-#[cfg(feature = "frontend-swc")]
+#[cfg(all(feature = "frontend-swc", feature = "frontend-oxc"))]
 #[test]
 fn flow_type_arguments_compile_like_swc() {
     for source in [

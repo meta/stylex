@@ -33,6 +33,42 @@ When other Babel plugins must run first, use the Babel adapter in place of
 plugins: [myPlugin, [require('@stylexjs/rust-plugin/babel'), stylexOptions]];
 ```
 
+## Parsers
+
+The compiler has two parser front ends: [SWC](https://swc.rs) and
+[oxc](https://oxc.rs). Both produce the same output; the rest of the compiler is
+shared. SWC is the default.
+
+```js
+transformSync(source, { filename, parser: 'oxc' });
+```
+
+- `parser`: `'swc'` or `'oxc'`. Without it, the `STYLEX_PARSER` environment
+  variable decides, else the default (SWC when the build includes it, else
+  oxc). An unknown name, or a parser the build does not include, is an error.
+- `parsers()` returns the parsers the build includes, default first.
+- Flow: oxc does not parse Flow. With `parser: 'oxc'`, a `.js` file is read as
+  JavaScript with JSX; Flow syntax oxc rejects (or misreads, like `f<T>(x)`)
+  goes to SWC's Flow parser when the build includes SWC. A build with oxc only
+  reports such files as errors that name the missing SWC Flow parser.
+- The oxc front end also hands SWC the rare inputs it cannot take exactly as
+  Babel does: raw `>` or `}` in JSX text, nesting past its stack bounds, and
+  TypeScript namespace shapes its binder leaves to SWC's resolver.
+
+Builds choose which parsers to compile in, with Cargo features `frontend-swc`
+and `frontend-oxc` (both on by default), or for the Node addon
+`STYLEX_NATIVE_PARSERS`:
+
+```bash
+STYLEX_NATIVE_PARSERS=oxc npm run build:native --workspace @stylexjs/rust-plugin       # oxc only
+STYLEX_NATIVE_PARSERS=swc npm run build:native --workspace @stylexjs/rust-plugin       # SWC only
+cargo build --release --no-default-features --features node,frontend-oxc               # same, from Cargo
+```
+
+An oxc-only build links no SWC parser, codegen or transforms (it keeps the
+SWC AST crates the compiler core works on) and is smaller; it cannot read Flow
+syntax oxc rejects. Design and measurements: `docs/oxc-front-end.md`.
+
 ## Differences from the Babel plugin
 
 - A shadowed `stylex` import or namespace parameter is left as authored.
