@@ -12,8 +12,8 @@ mod flatten_style_object_with_legacy_shorthand_expansion {
 
   use stylex_state::state_manager::StateManager;
 
-  pub(super) fn get_state() -> StateManager {
-    let mut state_manager = StateManager::default();
+  pub(super) fn get_state() -> StateManager<'static> {
+    let mut state_manager = StateManager::leaked_default();
 
     state_manager.options = state_manager
       .options
@@ -44,39 +44,21 @@ mod flatten_style_object_with_legacy_shorthand_expansion {
 mod multiple_levels_of_nesting {
   use indexmap::IndexMap;
 
-  use stylex_ast::ast::factories::{
-    create_key_value_prop_ident,
-    create_nested_object_prop,
-    create_object_expression,
-    create_string_key_value_prop,
-  };
   use stylex_state::functions::FunctionMap;
   use crate::shared::structures::tests::flatten_raw_style_objects_test::flatten_style_object_with_legacy_shorthand_expansion::{
     get_state,
     pre_rule_factory,
     pre_rule_set_factory,
   };
+  use crate::tests::support::key_values;
   use crate::transform::value_host::testing::flatten as flatten_raw_style_object;
 
   #[test]
   fn extra_deep_pseudo_within_a_media_query_modern_syntax() {
     let result = flatten_raw_style_object(
-      &[create_key_value_prop_ident(
-        "color",
-        create_object_expression(vec![
-          create_string_key_value_prop("default", "blue"),
-          create_nested_object_prop(
-            "@media (min-width: 300px)",
-            vec![create_nested_object_prop(
-              ":hover",
-              vec![
-                create_string_key_value_prop("default", "red"),
-                create_string_key_value_prop(":active", "maroon"),
-              ],
-            )],
-          ),
-        ]),
-      )],
+      &key_values(
+        "{ color: { default: 'blue', '@media (min-width: 300px)': { ':hover': { default: 'red', ':active': 'maroon' } } } }",
+      ),
       &mut get_state(),
       &FunctionMap::default(),
     );

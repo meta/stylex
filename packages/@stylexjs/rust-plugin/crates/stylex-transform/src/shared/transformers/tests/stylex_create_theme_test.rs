@@ -25,7 +25,7 @@ mod stylex_create_theme {
       }",
     ));
 
-    let mut state = StateManager::default();
+    let mut state = StateManager::leaked_default();
     let mut host = AstHost::without_functions(&mut state);
     let theme_vars = theme_vars_input(&theme_vars, &mut host);
     let overrides = folded_object(&overrides, &mut host);

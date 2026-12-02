@@ -1,20 +1,19 @@
 #[cfg(test)]
 mod stylex_define_vars_nested {
+  use crate::tests::support::{allocator, expr};
   use crate::{
     shared::transformers::stylex_define_vars_nested::stylex_define_vars_nested,
     shared::utils::core::stylex_nested_utils::UnflattenedCompiledStylesValue,
     transform::value_host::{AstHost, folded_object},
   };
-  use stylex_ast::ast::convertors::create_string_expr;
-  use stylex_ast::ast::factories::{create_key_value_prop, create_object_expression};
   use stylex_state::{evaluate_result_value::EvaluateResultValue, state_manager::StateManager};
   use stylex_structures::stylex_options::StyleXOptions;
   use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
 
   /// `stylex_define_vars_nested` on an evaluated object.
   fn define_vars_nested(
-    value: &EvaluateResultValue,
-    state: &mut StateManager,
+    value: &EvaluateResultValue<'static>,
+    state: &mut StateManager<'static>,
   ) -> (
     indexmap::IndexMap<String, UnflattenedCompiledStylesValue>,
     stylex_state::types::InjectableStylesMap,
@@ -24,11 +23,11 @@ mod stylex_define_vars_nested {
     stylex_define_vars_nested(&variables, host.state())
   }
 
-  fn create_test_state_manager() -> StateManager {
+  fn create_test_state_manager() -> StateManager<'static> {
     let options = StyleXOptions::default()
       .with_class_name_prefix("x")
       .with_debug(false);
-    let mut state = StateManager::new(options);
+    let mut state = StateManager::new(allocator(), options);
     state.export_id = Some("test/tokens.stylex.js//tokens".to_string());
     state
   }
@@ -43,26 +42,10 @@ mod stylex_define_vars_nested {
     value
   }
 
-  fn deeply_nested_fixture() -> EvaluateResultValue {
-    EvaluateResultValue::Expr(create_object_expression(vec![create_key_value_prop(
-      "button",
-      create_object_expression(vec![
-        create_key_value_prop(
-          "primary",
-          create_object_expression(vec![create_key_value_prop(
-            "background",
-            create_string_expr("#00FF00"),
-          )]),
-        ),
-        create_key_value_prop(
-          "secondary",
-          create_object_expression(vec![create_key_value_prop(
-            "background",
-            create_string_expr("#CCCCCC"),
-          )]),
-        ),
-      ]),
-    )]))
+  fn deeply_nested_fixture() -> EvaluateResultValue<'static> {
+    EvaluateResultValue::Expr(expr(
+      "{ button: { primary: { background: '#00FF00' }, secondary: { background: '#CCCCCC' } } }",
+    ))
   }
 
   #[test]

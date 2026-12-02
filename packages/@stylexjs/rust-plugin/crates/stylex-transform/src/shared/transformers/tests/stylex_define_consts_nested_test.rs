@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod stylex_define_consts_nested {
-  use stylex_ast::ast::convertors::create_string_expr;
-  use stylex_ast::ast::factories::{create_key_value_prop, create_object_expression};
+  use crate::tests::support::{allocator, expr};
   use stylex_structures::stylex_options::StyleXOptions;
 
   use crate::{
@@ -11,35 +10,19 @@ mod stylex_define_consts_nested {
   };
   use stylex_state::{evaluate_result_value::EvaluateResultValue, state_manager::StateManager};
 
-  fn create_test_state_manager() -> StateManager {
+  fn create_test_state_manager() -> StateManager<'static> {
     let options = StyleXOptions::default()
       .with_class_name_prefix("x")
       .with_debug(false);
-    let mut state = StateManager::new(options);
+    let mut state = StateManager::new(allocator(), options);
     state.export_id = Some("test/tokens.stylex.js//tokens".to_string());
     state
   }
 
-  fn deeply_nested_consts_fixture() -> EvaluateResultValue {
-    EvaluateResultValue::Expr(create_object_expression(vec![create_key_value_prop(
-      "colors",
-      create_object_expression(vec![
-        create_key_value_prop(
-          "slate",
-          create_object_expression(vec![
-            create_key_value_prop("light", create_string_expr("#f1f5f9")),
-            create_key_value_prop("dark", create_string_expr("#1e293b")),
-          ]),
-        ),
-        create_key_value_prop(
-          "brand",
-          create_object_expression(vec![create_key_value_prop(
-            "primary",
-            create_string_expr("#3b82f6"),
-          )]),
-        ),
-      ]),
-    )]))
+  fn deeply_nested_consts_fixture() -> EvaluateResultValue<'static> {
+    EvaluateResultValue::Expr(expr(
+      "{ colors: { slate: { light: '#f1f5f9', dark: '#1e293b' }, brand: { primary: '#3b82f6' } } }",
+    ))
   }
 
   #[test]
