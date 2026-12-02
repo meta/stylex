@@ -1,27 +1,30 @@
 use super::*;
+use stylex_ast::ast::convertors::{create_ident_expr, create_null_expr};
+use stylex_ast::ast::factories::create_str_key_value_prop;
 use stylex_js::native::{self, Value};
-use stylex_state::types::{EvaluatedFunction, EvaluationFailure};
-use swc_core::{common::DUMMY_SP, ecma::ast::*};
+use stylex_oxc_ast::ops::{BinaryOp, UnaryOp};
+use stylex_state::state_manager::evaluation_scope::KeptValue;
+use stylex_state::types::EvaluationFailure;
 
-struct Bridge<'a> {
+struct Bridge<'s, 'a> {
   failure: Option<EvaluationFailure>,
-  traversal: &'a mut StateManager,
+  traversal: &'s mut StateManager<'a>,
 }
 
 /// A theme group carried through the native engine as an opaque object.
 mod carried_group {
   use std::{cell::Cell, rc::Rc};
+  use stylex_oxc_ast::{Ctxt, OwnedId};
   use stylex_state::theme_ref::ThemeRef;
-  use swc_core::{common::SyntaxContext, ecma::ast::Id};
   const TAG: u64 = 1 << 63;
   thread_local! {
     static NEXT: Cell<u64> = const { Cell::new(0) };
   }
   /// The per-evaluation key for one carried group: a name no source text can spell (it holds a NUL), so it can never meet a binding the module wrote.
-  fn key(id: u64) -> Id {
+  fn key(id: u64) -> OwnedId {
     (
       format!("\u{0}stylex-carried-group:{id}").into(),
-      SyntaxContext::empty(),
+      Ctxt::EMPTY,
     )
   }
   pub(super) fn carry(group: &ThemeRef) -> Option<u64> {
@@ -43,13 +46,23 @@ mod carried_group {
     stylex_js::native::binding_value::<ThemeRef>(&key(id)).map(|group| (*group).clone())
   }
 }
-impl native::Callbacks for Bridge<'_> {
+
+/// The callback a native function value names. The engine's values are `'static`, so a
+/// function holds a token the evaluation heap resolves.
+fn kept_callback<'a>(
+  function: &native::FunctionRef,
+  traversal: &StateManager<'a>,
+) -> Option<stylex_state::types::EvaluationCallback<'a>> {
+  let token = function.value.clone().downcast::<KeptValue>().ok()?;
+  match traversal.kept_evaluated_value(&token)? {
+    EvaluateResultValue::Callback(callback) => Some(callback),
+    _ => None,
+  }
+}
+
+impl native::Callbacks for Bridge<'_, '_> {
   fn call(&mut self, function: &native::FunctionRef, args: Vec<Value>) -> Option<Value> {
-    let callback = function
-      .value
-      .clone()
-      .downcast::<EvaluatedFunction>()
-      .ok()?;
+    let callback = kept_callback(function, self.traversal)?;
     let args = args
       .into_iter()
       .map(|v| self.out(v))
@@ -68,8 +81,8 @@ impl native::Callbacks for Bridge<'_> {
     self.input(&result)
   }
 }
-impl Bridge<'_> {
-  fn input(&mut self, result: &EvaluateResultValue) -> Option<Value> {
+impl<'a> Bridge<'_, 'a> {
+  fn input(&mut self, result: &EvaluateResultValue<'a>) -> Option<Value> {
     Some(match result {
       EvaluateResultValue::NativeArray(values) => Value::Array(values.clone()),
       EvaluateResultValue::SharedArray(values) => Value::Array(Rc::new(
@@ -105,58 +118,55 @@ impl Bridge<'_> {
       )),
       EvaluateResultValue::Callback(callback) => Value::Function(native::FunctionRef {
         identity: Rc::as_ptr(callback) as usize,
-        value: callback.clone(),
+        value: self
+          .traversal
+          .keep_evaluated_value(EvaluateResultValue::Callback(callback.clone())),
       }),
       EvaluateResultValue::ThemeRef(group) => Value::OpaqueObject(carried_group::carry(group)?),
       _ => return None,
     })
   }
-  fn expression(&mut self, expr: &Expr) -> Option<Value> {
+  fn expression(&mut self, expr: &Expr<'a>) -> Option<Value> {
     Some(match normalize_expr(expr) {
-      Expr::Lit(Lit::Str(s)) => {
-        native::string_units(native::wtf_units(s.value.code_points().map(|c| c.to_u32())))
-      },
-      Expr::Lit(Lit::Num(n)) => Value::Number(n.value),
-      Expr::Lit(Lit::Bool(b)) => Value::Bool(b.value),
-      Expr::Lit(Lit::Null(_)) => Value::Null,
-      Expr::Ident(id) => match id.sym.as_ref() {
+      Expr::StringLiteral(s) => native::string_units(s.value.encode_utf16().collect()),
+      Expr::NumericLiteral(n) => Value::Number(n.value),
+      Expr::BooleanLiteral(b) => Value::Bool(b.value),
+      Expr::NullLiteral(_) => Value::Null,
+      Expr::Identifier(id) => match id.name.as_str() {
         "undefined" => Value::Undefined,
         "NaN" => Value::Number(f64::NAN),
         "Infinity" => Value::Number(f64::INFINITY),
         _ => return None,
       },
-      Expr::Unary(u) => {
-        let v = self.expression(&u.arg)?;
-        match u.op {
+      Expr::UnaryExpression(u) => {
+        let v = self.expression(&u.argument)?;
+        match UnaryOp::from(u.operator) {
           UnaryOp::Minus => Value::Number(-v.to_number()?),
           UnaryOp::Plus => Value::Number(v.to_number()?),
           UnaryOp::Void => Value::Undefined,
           _ => return None,
         }
       },
-      Expr::Array(a) => Value::Array(Rc::new(
-        a.elems
+      Expr::ArrayExpression(a) => Value::Array(Rc::new(
+        a.elements
           .iter()
-          .map(|e| {
-            let e = e.as_ref()?;
-            if e.spread.is_some() {
-              return None;
-            }
-            self.expression(&e.expr)
+          .map(|e| match e {
+            ArrayExpressionElement::Elision(_) | ArrayExpressionElement::SpreadElement(_) => None,
+            e => self.expression(e.as_expression()?),
           })
           .collect::<Option<_>>()?,
       )),
-      Expr::Object(o) => {
+      Expr::ObjectExpression(o) => {
         let mut values = IndexMap::new();
-        for p in &o.props {
-          let PropOrSpread::Prop(p) = p else {
+        for p in &o.properties {
+          let PropOrSpread::ObjectProperty(p) = p else {
             return None;
           };
-          let Prop::KeyValue(kv) = &**p else {
+          let Prop::KeyValue(kv) = prop_of(p) else {
             return None;
           };
-          let key = match &kv.key {
-            PropName::Ident(i) => i.sym.to_string(),
+          let key = match prop_name(kv) {
+            PropName::Ident(i) => i.name.to_string(),
             PropName::Str(s) => s.value.as_str()?.to_owned(),
             PropName::Num(n) => native::number_string(n.value),
             _ => return None,
@@ -168,100 +178,73 @@ impl Bridge<'_> {
       _ => return None,
     })
   }
-  fn out(&self, value: Value) -> Option<EvaluateResultValue> {
-    native_result(value)
-  }
-  fn expression_out(value: Value) -> Option<Expr> {
-    Some(match value {
-      Value::Undefined | Value::Hole => {
-        Expr::Ident(Ident::new("undefined".into(), DUMMY_SP, Default::default()))
-      },
-      Value::Null => Expr::Lit(Lit::Null(Null { span: DUMMY_SP })),
-      Value::Bool(value) => create_bool_expr(value),
-
-      Value::Number(value) => stylex_js::coercions::js_number_expr(value),
-      Value::String(value) => create_string_expr(&value),
-      Value::Utf16(units) => {
-        let mut encoded = hstr::wtf8::Wtf8Buf::new();
-        for point in char::decode_utf16(units.iter().copied()) {
-          let point = match point {
-            Ok(c) => hstr::wtf8::CodePoint::from_char(c),
-            Err(e) => hstr::wtf8::CodePoint::from_u32(e.unpaired_surrogate() as u32)?,
-          };
-          encoded.push(point);
-        }
-        Expr::Lit(Lit::Str(Str {
-          span: DUMMY_SP,
-          value: encoded.into(),
-          raw: None,
-        }))
-      },
-      Value::Array(values) => {
-        let values = values
-          .iter()
-          .cloned()
-          .map(|v| {
-            if matches!(v, Value::Hole) {
-              Some(None)
-            } else {
-              Some(Some(ExprOrSpread {
-                spread: None,
-                expr: Box::new(Self::expression_out(v)?),
-              }))
-            }
-          })
-          .collect::<Option<_>>()?;
-        Expr::Array(ArrayLit {
-          span: DUMMY_SP,
-          elems: values,
-        })
-      },
-      Value::Object(values) | Value::NullObject(values) => {
-        let props = values
-          .iter()
-          .map(|(key, v)| {
-            Some(PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-              key: PropName::Str(Str {
-                span: DUMMY_SP,
-                value: key.clone().into(),
-                raw: None,
-              }),
-              value: Box::new(Self::expression_out(v.clone())?),
-            }))))
-          })
-          .collect::<Option<_>>()?;
-        Expr::Object(ObjectLit {
-          span: DUMMY_SP,
-          props,
-        })
-      },
-      _ => return None,
-    })
+  fn out(&self, value: Value) -> Option<EvaluateResultValue<'a>> {
+    native_result(value, self.traversal)
   }
 }
 
-pub(super) fn fold(
-  call: &CallExpr,
-  state: &mut EvaluationState,
-  traversal: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<Result<EvaluateResultValue, String>> {
-  let Callee::Expr(callee) = &call.callee else {
-    return None;
-  };
-  let callee = normalize_expr(callee);
-  if let Expr::Ident(ident) = callee
-    && ident.sym == "Math"
-    && !traversal.declares_binding(ident)
+/// A native value written as an expression.
+fn expression_out<'a>(b: &AstBuilder<'a>, value: Value) -> Option<Expr<'a>> {
+  Some(match value {
+    Value::Undefined | Value::Hole => create_ident_expr(b, "undefined"),
+    Value::Null => create_null_expr(b),
+    Value::Bool(value) => create_bool_expr(b, value),
+
+    Value::Number(value) => stylex_js::coercions::js_number_expr(b, value),
+    Value::String(value) => create_string_expr(b, &value),
+    Value::Utf16(units) => super::host_values::utf16_expr(b, &units),
+    Value::Array(values) => {
+      let values = values
+        .iter()
+        .cloned()
+        .map(|v| {
+          if matches!(v, Value::Hole) {
+            Some(stylex_ast::ast::factories::create_array_hole(b))
+          } else {
+            Some(create_array_element(expression_out(b, v)?))
+          }
+        })
+        .collect::<Option<_>>()?;
+      create_array_expression(b, values)
+    },
+    Value::Object(values) | Value::NullObject(values) => {
+      let props = values
+        .iter()
+        .map(|(key, v)| {
+          Some(create_str_key_value_prop(
+            b,
+            key,
+            expression_out(b, v.clone())?,
+          ))
+        })
+        .collect::<Option<_>>()?;
+      create_object_expression(b, props)
+    },
+    _ => return None,
+  })
+}
+
+pub(super) fn fold<'a>(
+  call: &CallExpr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<Result<EvaluateResultValue<'a>, String>> {
+  let allocator = traversal.allocator();
+  let b = AstBuilder::new(allocator);
+  let callee = normalize_expr(&call.callee);
+  if let Expr::Identifier(ident) = callee
+    && ident.name == "Math"
+    && !traversal.declares_binding(&**ident)
   {
     return Some(Err(
       stylex_constants::constants::evaluation_errors::not_a_function("Math"),
     ));
   }
   // The reference implementation labels this call and never resolves the receiver, so the refusal is the call's own `Unsupported expression: CallExpression` at the call's frame.
-  if let Expr::Member(member) = callee
-    && is_a_mutating_array_method(&member.prop)
-    && let Expr::Ident(ident) = normalize_expr(&member.obj)
+  if let Some(member) = as_plain_member(callee)
+    && is_a_mutating_array_method(member_prop(member))
+    && let Expr::Identifier(ident) = normalize_expr(member.object())
     && names_a_written_array(ident, traversal)
   {
     evaluate_func_call_args(call, state, traversal, fns)?;
@@ -269,19 +252,20 @@ pub(super) fn fold(
     return Some(Err(unsupported_expression("CallExpression")));
   }
   let (namespace, method, receiver) = match callee {
-    Expr::Ident(id)
-      if !traversal.declares_binding(id)
-        && matches!(id.sym.as_ref(), "String" | "Number" | "Array" | "Object") =>
+    Expr::Identifier(id)
+      if !traversal.declares_binding(&**id)
+        && matches!(id.name.as_str(), "String" | "Number" | "Array" | "Object") =>
     {
-      (None, id.sym.to_string(), None)
+      (None, id.name.to_string(), None)
     },
-    Expr::Member(member) => {
-      let key = match &member.prop {
-        MemberProp::Ident(key) => key.sym.to_string(),
+    callee if as_plain_member(callee).is_some() => {
+      let member = as_plain_member(callee)?;
+      let key = match member_prop(member) {
+        MemberProp::Ident(key) => key.name.to_string(),
         MemberProp::Computed(key) => {
-          if let Expr::Lit(Lit::Str(s)) = &*key.expr {
+          if let Expr::StringLiteral(s) = key {
             s.value.as_str()?.to_owned()
-          } else if let Expr::Lit(Lit::Num(n)) = &*key.expr {
+          } else if let Expr::NumericLiteral(n) = key {
             native::number_string(n.value)
           } else {
             return None;
@@ -294,23 +278,23 @@ pub(super) fn fold(
           stylex_constants::constants::evaluation_errors::escaping_property(&key),
         ));
       }
-      if let Expr::Ident(id) = normalize_expr(&member.obj) {
-        if !traversal.declares_binding(id)
+      if let Expr::Identifier(id) = normalize_expr(member.object()) {
+        if !traversal.declares_binding(&**id)
           && matches!(
-            id.sym.as_ref(),
+            id.name.as_str(),
             "Math" | "Number" | "String" | "Object" | "Array"
           )
         {
-          (Some(id.sym.to_string()), key, None)
+          (Some(id.name.to_string()), key, None)
         } else {
           if state
             .functions
             .member_expressions
-            .contains_key(&ImportSources::Regular(id.sym.to_string()))
+            .contains_key(&ImportSources::Regular(id.name.to_string()))
           {
             return None;
           }
-          let value = match evaluate_cached(&member.obj, state, traversal, fns) {
+          let value = match evaluate_cached(member.object(), state, traversal, fns) {
             Some(value) => value,
             None => {
               return Some(Err(
@@ -324,7 +308,7 @@ pub(super) fn fold(
           (None, key, Some(value))
         }
       } else {
-        let value = match evaluate_cached(&member.obj, state, traversal, fns) {
+        let value = match evaluate_cached(member.object(), state, traversal, fns) {
           Some(value) => value,
           None => {
             return Some(Err(
@@ -374,7 +358,7 @@ pub(super) fn fold(
         .ok()
         .and_then(|index| values.get(index))
         .cloned()
-        .and_then(native_result),
+        .and_then(|value| native_result(value, traversal)),
       _ => None,
     };
     if own.as_ref().is_some_and(|value| {
@@ -431,7 +415,7 @@ pub(super) fn fold(
           | EvaluateResultValue::NativeArray(_)
           | EvaluateResultValue::Vec(_)
           | EvaluateResultValue::ThemeRef(_)
-          | EvaluateResultValue::Expr(Expr::Object(_) | Expr::Array(_))
+          | EvaluateResultValue::Expr(Expr::ObjectExpression(_) | Expr::ArrayExpression(_))
       ) {
         *value = match super::primitive::primitive(
           value,
@@ -455,7 +439,7 @@ pub(super) fn fold(
         };
         native::observe_host_operation();
         *value = match host.unary("+", &hosted.value) {
-          Ok(value) => super::host_dispatch::host_result(value, None),
+          Ok(value) => super::host_dispatch::host_result(allocator, value, None),
           Err(error) => return Some(Err(error.message)),
         };
       }
@@ -489,7 +473,7 @@ pub(super) fn fold(
         | EvaluateResultValue::NativeArray(_)
         | EvaluateResultValue::Vec(_)
         | EvaluateResultValue::ThemeRef(_)
-        | EvaluateResultValue::Expr(Expr::Object(_) | Expr::Array(_))
+        | EvaluateResultValue::Expr(Expr::ObjectExpression(_) | Expr::ArrayExpression(_))
     )
   {
     let hint = if method == "String" {
@@ -519,7 +503,7 @@ pub(super) fn fold(
     && args.len() >= 2
     && let Some(equal) = shared_identity(&args[0], &args[1])
   {
-    return Some(Ok(EvaluateResultValue::Expr(create_bool_expr(equal))));
+    return Some(Ok(expr_value(allocator, create_bool_expr(&b, equal))));
   }
   if args
     .iter()
@@ -568,14 +552,14 @@ pub(super) fn fold(
         };
         return Some(
           value
-            .map(|value| EvaluateResultValue::Expr(create_bool_expr(value)))
+            .map(|value| expr_value(allocator, create_bool_expr(&b, value)))
             .map_err(|error| error.message),
         );
       }
       return Some(
         host
           .static_builtin(namespace.as_deref().unwrap_or(""), &method, &values)
-          .map(|value| super::host_dispatch::host_result(value, None))
+          .map(|value| super::host_dispatch::host_result(allocator, value, None))
           .map_err(|error| error.message),
       );
     }
@@ -592,7 +576,7 @@ pub(super) fn fold(
       };
       return Some(
         result
-          .map(|value| super::host_dispatch::host_result(value, None))
+          .map(|value| super::host_dispatch::host_result(allocator, value, None))
           .map_err(|error| error.message),
       );
     }
@@ -606,7 +590,7 @@ pub(super) fn fold(
       .ok()
       .filter(|index| index.to_string() == method)
       .and_then(|index| values.get(index).cloned())
-      .and_then(native_result),
+      .and_then(|value| native_result(value, traversal)),
     Some(EvaluateResultValue::SharedArray(values)) => method
       .parse::<usize>()
       .ok()
@@ -648,14 +632,13 @@ pub(super) fn fold(
     failure: None,
     traversal,
   };
-  let bound_receiver_name = if let Expr::Member(member) = callee {
-    normalize_expr(&member.obj)
-      .as_ident()
-      .filter(|ident| bridge.traversal.declaration_of(ident).is_some())
-      .map(|ident| ident.sym.to_string())
-  } else {
-    None
-  };
+  let bound_receiver_name =
+    match as_plain_member(callee).map(|member| normalize_expr(member.object())) {
+      Some(Expr::Identifier(ident)) if bridge.traversal.declaration_of(&**ident).is_some() => {
+        Some(ident.name.to_string())
+      },
+      _ => None,
+    };
 
   if receiver
     .iter()
@@ -680,23 +663,26 @@ pub(super) fn fold(
     None => None,
   };
   let named_arguments = call
-    .args
+    .arguments
     .iter()
-    .map(|argument| {
-      if argument.spread.is_some() {
-        return None;
-      }
-      normalize_expr(&argument.expr)
-        .as_ident()
-        .filter(|ident| bridge.traversal.declaration_of(ident).is_some())
-        .map(|ident| ident.sym.to_string())
-    })
+    .map(
+      |argument| match argument.as_expression().map(normalize_expr) {
+        Some(Expr::Identifier(ident)) if bridge.traversal.declaration_of(&**ident).is_some() => {
+          Some(ident.name.to_string())
+        },
+        _ => None,
+      },
+    )
     .collect::<Vec<_>>();
   let args = args
     .iter()
     .map(|arg| bridge.input(arg))
     .collect::<Option<Vec<_>>>()?;
-  if call.args.iter().all(|argument| argument.spread.is_none()) {
+  if call
+    .arguments
+    .iter()
+    .all(|argument| !matches!(argument, Argument::SpreadElement(_)))
+  {
     for (value, name) in args.iter().zip(named_arguments) {
       if let Some(name) = name
         && native::enforce_result_limits(value).is_none()
@@ -744,11 +730,11 @@ pub(super) fn fold(
 }
 
 /// Whether this property read names one of the array methods that mutate.
-fn is_a_mutating_array_method(prop: &MemberProp) -> bool {
+fn is_a_mutating_array_method(prop: MemberProp<'_, '_>) -> bool {
   let name = match prop {
-    MemberProp::Ident(key) => Some(key.sym.to_string()),
-    MemberProp::Computed(key) => match normalize_expr(&key.expr) {
-      Expr::Lit(Lit::Str(key)) => key.value.as_str().map(str::to_owned),
+    MemberProp::Ident(key) => Some(key.name.to_string()),
+    MemberProp::Computed(key) => match normalize_expr(key) {
+      Expr::StringLiteral(key) => key.value.as_str().map(str::to_owned),
       _ => None,
     },
     MemberProp::PrivateName(_) => None,
@@ -760,31 +746,35 @@ fn is_a_mutating_array_method(prop: &MemberProp) -> bool {
 }
 
 /// Whether this name is a binding the module declared with an array written in its initializer.
-fn names_a_written_array(ident: &Ident, traversal: &StateManager) -> bool {
+fn names_a_written_array<'a>(ident: &Ident<'a>, traversal: &StateManager<'a>) -> bool {
   traversal
     .declaration_of(ident)
-    .and_then(|declarator| declarator.init.as_deref())
-    .is_some_and(|init| matches!(normalize_expr(init), Expr::Array(_)))
+    .and_then(|declarator| declarator.init.as_ref())
+    .is_some_and(|init| matches!(normalize_expr(init), Expr::ArrayExpression(_)))
 }
 
-pub(super) fn primitive_binary(
+pub(super) fn primitive_binary<'a>(
   op: BinaryOp,
-  left: &EvaluateResultValue,
-  right: &EvaluateResultValue,
-  traversal: &mut StateManager,
-) -> Option<EvaluateResultValue> {
+  left: &EvaluateResultValue<'a>,
+  right: &EvaluateResultValue<'a>,
+  traversal: &mut StateManager<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   if matches!(
     op,
     BinaryOp::EqEq | BinaryOp::NotEq | BinaryOp::EqEqEq | BinaryOp::NotEqEq
   ) && let Some(equal) = shared_identity(left, right)
   {
-    return Some(EvaluateResultValue::Expr(create_bool_expr(
-      if matches!(op, BinaryOp::NotEq | BinaryOp::NotEqEq) {
-        !equal
-      } else {
-        equal
-      },
-    )));
+    return Some(expr_value(
+      traversal.allocator(),
+      create_bool_expr(
+        traversal.builder(),
+        if matches!(op, BinaryOp::NotEq | BinaryOp::NotEqEq) {
+          !equal
+        } else {
+          equal
+        },
+      ),
+    ));
   }
   let mut bridge = Bridge {
     failure: None,
@@ -827,50 +817,61 @@ pub(super) fn primitive_binary(
   bridge.out(result)
 }
 
-pub(super) fn native_result(value: Value) -> Option<EvaluateResultValue> {
+pub(super) fn native_result<'a>(
+  value: Value,
+  traversal: &StateManager<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   Some(match value {
     Value::Function(function) => {
-      EvaluateResultValue::Callback(function.value.downcast::<EvaluatedFunction>().ok()?)
+      EvaluateResultValue::Callback(kept_callback(&function, traversal)?)
     },
     Value::OpaqueObject(id) => EvaluateResultValue::ThemeRef(carried_group::resolve(id)?),
     Value::Array(values) => EvaluateResultValue::NativeArray(values),
-    Value::Object(values) => object_result(values, false)?,
-    Value::NullObject(values) => object_result(values, true)?,
-    value => EvaluateResultValue::Expr(Bridge::expression_out(value)?),
+    Value::Object(values) => object_result(values, false, traversal)?,
+    Value::NullObject(values) => object_result(values, true, traversal)?,
+    value => expr_value(
+      traversal.allocator(),
+      expression_out(traversal.builder(), value)?,
+    ),
   })
 }
-fn object_result(
+fn object_result<'a>(
   values: Rc<IndexMap<String, Value>>,
   null_prototype: bool,
-) -> Option<EvaluateResultValue> {
+  traversal: &StateManager<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   Some(EvaluateResultValue::Object(Rc::new(
     stylex_state::evaluate_result_value::EvaluatedObject {
       entries: values
         .iter()
-        .map(|(key, value)| Some((key.clone(), native_result(value.clone())?)))
+        .map(|(key, value)| Some((key.clone(), native_result(value.clone(), traversal)?)))
         .collect::<Option<_>>()?,
       null_prototype,
       custom_prototype: false,
     },
   )))
 }
-pub fn native_array_expr(values: &[Value]) -> Option<Expr> {
+pub fn native_array_expr<'a>(b: &AstBuilder<'a>, values: &[Value]) -> Option<Expr<'a>> {
   Some(create_array_expression(
+    b,
     values
       .iter()
       .cloned()
       .map(|value| {
         if matches!(value, Value::Hole) {
-          Some(None)
+          Some(stylex_ast::ast::factories::create_array_hole(b))
         } else {
-          Some(Some(create_expr_or_spread(Bridge::expression_out(value)?)))
+          Some(create_array_element(expression_out(b, value)?))
         }
       })
       .collect::<Option<_>>()?,
   ))
 }
 
-fn shared_identity(left: &EvaluateResultValue, right: &EvaluateResultValue) -> Option<bool> {
+fn shared_identity<'a>(
+  left: &EvaluateResultValue<'a>,
+  right: &EvaluateResultValue<'a>,
+) -> Option<bool> {
   match (left, right) {
     (EvaluateResultValue::Object(a), EvaluateResultValue::Object(b)) => Some(Rc::ptr_eq(a, b)),
     (EvaluateResultValue::SharedArray(a), EvaluateResultValue::SharedArray(b)) => {

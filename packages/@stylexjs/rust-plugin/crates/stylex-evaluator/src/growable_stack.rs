@@ -1,10 +1,10 @@
 //! Stack guards for recursive evaluation and whole-tree operations. Keep logical depth limits separate from allocated stack overhead.
 
-use stylex_structures::evaluation_depth::MAX_EVALUATION_DEPTH_LIMIT;
-use swc_core::ecma::{
-  ast::{Expr, Pat, Stmt},
-  visit::{Visit, VisitWith},
+use stylex_oxc_ast::{
+  ast::{BindingPattern, Expression as Expr, Statement},
+  visit::{Visit, walk},
 };
+use stylex_structures::evaluation_depth::MAX_EVALUATION_DEPTH_LIMIT;
 
 /// Room to keep in front of a walk that asks again at the next level.
 const HEADROOM_PER_LEVEL: usize = 1024 * 1024;
@@ -49,13 +49,13 @@ pub(crate) fn claim_for(levels: usize) -> usize {
 }
 
 /// Count recursive expression, statement and pattern levels.
-pub fn nesting_of(expr: &Expr) -> usize {
+pub fn nesting_of(expr: &Expr<'_>) -> usize {
   let mut nesting = Nesting {
     standing: 0,
     deepest: 0,
   };
 
-  expr.visit_with(&mut nesting);
+  nesting.visit_expression(expr);
 
   nesting.deepest
 }
@@ -68,28 +68,28 @@ struct Nesting {
 
 impl Nesting {
   /// One level of the descent, and the room the level under it will need.
-  fn one_level_of<N: VisitWith<Self> + ?Sized>(&mut self, node: &N) {
+  fn one_level_of(&mut self, walk_children: impl FnOnce(&mut Self)) {
     self.standing += 1;
     self.deepest = self.deepest.max(self.standing);
 
     if carriable(self.standing) {
-      grown_per_level(|| node.visit_children_with(self));
+      grown_per_level(|| walk_children(self));
     }
 
     self.standing -= 1;
   }
 }
 
-impl Visit for Nesting {
-  fn visit_expr(&mut self, expr: &Expr) {
-    self.one_level_of(expr);
+impl<'a> Visit<'a> for Nesting {
+  fn visit_expression(&mut self, expr: &Expr<'a>) {
+    self.one_level_of(|this| walk::walk_expression(this, expr));
   }
 
-  fn visit_stmt(&mut self, stmt: &Stmt) {
-    self.one_level_of(stmt);
+  fn visit_statement(&mut self, stmt: &Statement<'a>) {
+    self.one_level_of(|this| walk::walk_statement(this, stmt));
   }
 
-  fn visit_pat(&mut self, pat: &Pat) {
-    self.one_level_of(pat);
+  fn visit_binding_pattern(&mut self, pat: &BindingPattern<'a>) {
+    self.one_level_of(|this| walk::walk_binding_pattern(this, pat));
   }
 }

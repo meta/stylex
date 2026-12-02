@@ -1,27 +1,26 @@
 use super::*;
 use stylex_state::types::{EvaluationCallback, EvaluationFailure};
-use swc_core::{common::Span, ecma::ast::Id};
-pub fn evaluate_function_in_scope(
-  function: &EvaluationCallback,
-  args: Vec<EvaluateResultValue>,
-  state: &mut StateManager,
+pub fn evaluate_function_in_scope<'a>(
+  function: &EvaluationCallback<'a>,
+  args: Vec<EvaluateResultValue<'a>>,
+  state: &mut StateManager<'a>,
   span: Span,
-  overlays: &rustc_hash::FxHashMap<Id, EvaluateResultValue>,
-) -> Result<EvaluateResultValue, EvaluationFailure> {
+  overlays: &rustc_hash::FxHashMap<Id<'a>, EvaluateResultValue<'a>>,
+) -> Result<EvaluateResultValue<'a>, EvaluationFailure> {
   evaluate_function_in_scope_observed(function, args, state, span, overlays, None)
 }
 /// Install observation only after entering the stored counter ledger.
-pub fn evaluate_function_in_scope_observed(
-  function: &EvaluationCallback,
-  args: Vec<EvaluateResultValue>,
-  state: &mut StateManager,
+pub fn evaluate_function_in_scope_observed<'a>(
+  function: &EvaluationCallback<'a>,
+  args: Vec<EvaluateResultValue<'a>>,
+  state: &mut StateManager<'a>,
   span: Span,
-  overlays: &rustc_hash::FxHashMap<Id, EvaluateResultValue>,
+  overlays: &rustc_hash::FxHashMap<Id<'a>, EvaluateResultValue<'a>>,
   observer: Option<MemberReadObserver>,
-) -> Result<EvaluateResultValue, EvaluationFailure> {
+) -> Result<EvaluateResultValue<'a>, EvaluationFailure> {
   let operation = || {
     let invoke = || {
-      stylex_js::native::with_callsite(span.lo.0, || {
+      stylex_js::native::with_callsite(span.start, || {
         (function.invoke_with_overlays)(args, state, overlays)
       })
     };

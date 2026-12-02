@@ -3,26 +3,61 @@ use super::logical_expression;
 use anyhow::anyhow;
 use stylex_js::operators::evaluate_bin_expr;
 use stylex_macros::as_expr_or_err;
-use swc_core::ecma::ast::{BinExpr, BinaryOp};
+use stylex_oxc_ast::ops::BinaryOp;
 
-pub(in super::super) fn evaluate(
-  bin: &BinExpr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<EvaluateResultValue> {
+/// SWC's `BinExpr`. oxc keeps `&&`, `||` and `??` in a node of their own, so the evaluator reads
+/// both nodes through this view.
+#[derive(Clone, Copy)]
+pub(crate) struct Bin<'b, 'a> {
+  /// The whole expression, which a refusal on the operator is reported against.
+  pub(crate) node: &'b Expr<'a>,
+  pub(crate) op: BinaryOp,
+  pub(crate) left: &'b Expr<'a>,
+  pub(crate) right: &'b Expr<'a>,
+  pub(crate) span: Span,
+}
+
+impl<'b, 'a> Bin<'b, 'a> {
+  /// The view of `node`, when it is a binary or a logical expression.
+  pub(crate) fn of(node: &'b Expr<'a>) -> Option<Self> {
+    match node {
+      Expr::BinaryExpression(bin) => Some(Self {
+        node,
+        op: BinaryOp::from(bin.operator),
+        left: &bin.left,
+        right: &bin.right,
+        span: bin.span,
+      }),
+      Expr::LogicalExpression(bin) => Some(Self {
+        node,
+        op: BinaryOp::from(bin.operator),
+        left: &bin.left,
+        right: &bin.right,
+        span: bin.span,
+      }),
+      _ => None,
+    }
+  }
+}
+
+pub(in super::super) fn evaluate<'a>(
+  bin: Bin<'_, 'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   if let Some(op) = logical_expression::LogicalOp::of(bin.op) {
     return logical_expression::evaluate(op, bin, state, traversal_state, fns);
   }
 
   let host_before = stylex_js::native::host_epoch();
-  let mut left = evaluate_cached(&bin.left, state, traversal_state, fns)?;
-  let mut right = evaluate_cached(&bin.right, state, traversal_state, fns)?;
+  let mut left = evaluate_cached(bin.left, state, traversal_state, fns)?;
+  let mut right = evaluate_cached(bin.right, state, traversal_state, fns)?;
   if matches!(
     bin.op,
     BinaryOp::EqEq | BinaryOp::NotEq | BinaryOp::EqEqEq | BinaryOp::NotEqEq
   ) {
-    let reference_value = |value: &EvaluateResultValue| {
+    let reference_value = |value: &EvaluateResultValue<'a>| {
       matches!(
         value,
         EvaluateResultValue::Object(_)
@@ -31,22 +66,22 @@ pub(in super::super) fn evaluate(
           | EvaluateResultValue::NativeArray(_)
           | EvaluateResultValue::Callback(_)
           | EvaluateResultValue::ThemeRef(_)
-          | EvaluateResultValue::Expr(Expr::Object(_) | Expr::Array(_))
+          | EvaluateResultValue::Expr(Expr::ObjectExpression(_) | Expr::ArrayExpression(_))
       )
     };
     if reference_value(&left) && reference_value(&right) {
-      let fresh = |expression: &Expr| {
+      let fresh = |expression: &Expr<'a>| {
         matches!(
           normalize_expr(expression),
-          Expr::Object(_) | Expr::Array(_) | Expr::Arrow(_)
+          Expr::ObjectExpression(_) | Expr::ArrayExpression(_) | Expr::ArrowFunctionExpression(_)
         )
       };
-      let distinct_fresh = fresh(&bin.left) && fresh(&bin.right);
-      let same_binding = match (normalize_expr(&bin.left), normalize_expr(&bin.right)) {
-        (Expr::Ident(left), Expr::Ident(right)) if left.to_id() == right.to_id() => {
+      let distinct_fresh = fresh(bin.left) && fresh(bin.right);
+      let same_binding = match (normalize_expr(bin.left), normalize_expr(bin.right)) {
+        (Expr::Identifier(left), Expr::Identifier(right)) if left.to_id() == right.to_id() => {
           fns.bindings.contains_key(&left.to_id())
-            || (traversal_state.declaration_of(left).is_some()
-              && !fns.identifiers.contains_key(&left.sym))
+            || (traversal_state.declaration_of(&**left).is_some()
+              && !fns.identifiers.contains_key(left.name.as_str()))
         },
         _ => false,
       };
@@ -57,7 +92,10 @@ pub(in super::super) fn evaluate(
         } else {
           equal
         };
-        return Some(EvaluateResultValue::Expr(create_bool_expr(value)));
+        return Some(expr_value(
+          state.allocator,
+          create_bool_expr(&state.builder(), value),
+        ));
       }
     }
   }
@@ -66,7 +104,7 @@ pub(in super::super) fn evaluate(
     BinaryOp::EqEqEq | BinaryOp::NotEqEq | BinaryOp::In | BinaryOp::InstanceOf
   );
   let loose = matches!(bin.op, BinaryOp::EqEq | BinaryOp::NotEq);
-  let reference = |value: &EvaluateResultValue| {
+  let reference = |value: &EvaluateResultValue<'a>| {
     matches!(
       value,
       EvaluateResultValue::Object(_)
@@ -74,7 +112,7 @@ pub(in super::super) fn evaluate(
         | EvaluateResultValue::SharedArray(_)
         | EvaluateResultValue::NativeArray(_)
         | EvaluateResultValue::ThemeRef(_)
-        | EvaluateResultValue::Expr(Expr::Object(_) | Expr::Array(_))
+        | EvaluateResultValue::Expr(Expr::ObjectExpression(_) | Expr::ArrayExpression(_))
     )
   };
   if !(strict || loose && reference(&left) && reference(&right)) {
@@ -100,7 +138,7 @@ pub(in super::super) fn evaluate(
     return match super::super::host_operators::binary_values(bin.op, &left, &right, traversal_state)
     {
       Ok(value) => Some(value),
-      Err(error) => deopt(&Expr::Bin(bin.clone()), state, &error.message),
+      Err(error) => deopt(bin.node, state, &error.message),
     };
   }
   if let Some(value) =
@@ -109,21 +147,23 @@ pub(in super::super) fn evaluate(
     return Some(value);
   }
   if stylex_js::native::host_epoch() != host_before {
-    return deopt(
-      &Expr::Bin(bin.clone()),
-      state,
-      &unsupported_expression("BinaryExpression"),
-    );
+    return deopt(bin.node, state, &unsupported_expression("BinaryExpression"));
   }
-  folded_expr(fold_binary_expr(bin, state, traversal_state, fns)).map(EvaluateResultValue::Expr)
+  let allocator = state.allocator;
+  folded_expr(
+    allocator,
+    fold_binary_expr(bin, state, traversal_state, fns),
+  )
+  .map(|expr| expr_value(allocator, expr))
 }
 
 /// The expression a folded binary is written as, or `None` for a fold that answered nothing at all.
-fn folded_expr(folded: BinaryExprType) -> Option<Expr> {
+fn folded_expr(allocator: &Allocator, folded: BinaryExprType) -> Option<Expr<'_>> {
+  let b = AstBuilder::new(allocator);
   match folded {
-    BinaryExprType::Number(number) => Some(create_number_expr(number)),
-    BinaryExprType::Boolean(value) => Some(create_bool_expr(value)),
-    BinaryExprType::String { text, .. } => Some(create_string_expr(&text)),
+    BinaryExprType::Number(number) => Some(create_number_expr(&b, number)),
+    BinaryExprType::Boolean(value) => Some(create_bool_expr(&b, value)),
+    BinaryExprType::String { text, .. } => Some(create_string_expr(&b, &text)),
     BinaryExprType::Null => None,
   }
 }
@@ -136,14 +176,15 @@ fn convert_bool_to_number(value: bool) -> f64 {
 
 /// Test whether an evaluated operand is a string before coercion.
 #[inline]
-fn is_string(expr: &Expr) -> bool {
-  matches!(expr, Expr::Lit(Lit::Str(_)))
+fn is_string(expr: &Expr<'_>) -> bool {
+  matches!(expr, Expr::StringLiteral(_))
 }
 
 /// One side of a `+`, reduced the way the operator reads it: its own value where it is already a primitive, and the value its own conversion method answers where it is an object.
-fn reduced_addend(value: EvaluateResultValue) -> EvaluateResultValue {
+fn reduced_addend(value: EvaluateResultValue<'_>) -> EvaluateResultValue<'_> {
   let reduced = match value.as_expr() {
-    Some(object @ Expr::Object(_)) => coercions::to_js_default_primitive(object).cloned(),
+    // A property of a value the evaluator holds is an arena node owned by no tree.
+    Some(object @ Expr::ObjectExpression(_)) => coercions::to_js_default_primitive(object),
     _ => None,
   };
 
@@ -163,57 +204,59 @@ const LEFT_HAS_NO_VALUE: &str = "Left expression could not be evaluated";
 const RIGHT_HAS_NO_VALUE: &str = "Right expression could not be evaluated";
 
 /// One side of the expression, evaluated.
-fn evaluate_operand(
-  operand: &Expr,
+fn evaluate_operand<'a>(
+  operand: &Expr<'a>,
   reason: &str,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Result<EvaluateResultValue, anyhow::Error> {
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Result<EvaluateResultValue<'a>, anyhow::Error> {
   evaluate_cached(operand, state, traversal_state, fns).ok_or_else(|| anyhow!("{}", reason))
 }
 
 /// The left operand of a binary expression, as much of it as the level above can use.
-enum LeftOperand {
+enum LeftOperand<'a> {
   /// A concatenation this same path folded one level down, still carrying the count it was measured to.
   Measured { text: String, units: usize },
   /// Every other operand.
-  Value(EvaluateResultValue),
+  Value(EvaluateResultValue<'a>),
 }
 
 /// A measured left side is remembered as the string literal it spells, which is all the tree can hold, and read back as an ordinary value -- so a chain answered from the memo is measured where it lands, exactly as it was before the count started travelling.
-impl Memoized for LeftOperand {
-  fn from_memo(remembered: EvaluateResultValue) -> Self {
+impl<'a> Memoized<'a> for LeftOperand<'a> {
+  fn from_memo(remembered: EvaluateResultValue<'a>) -> Self {
     Self::Value(remembered)
   }
 
-  fn to_memo(&self) -> EvaluateResultValue {
+  fn to_memo(&self, allocator: &'a Allocator) -> EvaluateResultValue<'a> {
     match self {
-      Self::Measured { text, .. } => EvaluateResultValue::Expr(create_string_expr(text)),
+      Self::Measured { text, .. } => expr_value(
+        allocator,
+        create_string_expr(&AstBuilder::new(allocator), text),
+      ),
       Self::Value(value) => value.clone(),
     }
   }
 }
 
 /// Evaluate a left addend while retaining a concatenation's measured length.
-fn evaluate_left_operand(
-  binary_expr: &BinExpr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Result<LeftOperand, anyhow::Error> {
-  if let Expr::Bin(inner) = normalize_expr(&binary_expr.left)
+fn evaluate_left_operand<'a>(
+  binary_expr: Bin<'_, 'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Result<LeftOperand<'a>, anyhow::Error> {
+  if let Some(inner) = Bin::of(normalize_expr(binary_expr.left))
     && matches!(inner.op, BinaryOp::Add)
   {
     let folded = folded_once(
-      &binary_expr.left,
+      binary_expr.left,
       state,
       traversal_state,
       |state, traversal_state| match fold_binary_expr(inner, state, traversal_state, fns) {
         BinaryExprType::String { text, units } => Some(LeftOperand::Measured { text, units }),
-        folded => {
-          folded_expr(folded).map(|expr| LeftOperand::Value(EvaluateResultValue::Expr(expr)))
-        },
+        folded => folded_expr(state.allocator, folded)
+          .map(|expr| LeftOperand::Value(expr_value(state.allocator, expr))),
       },
     );
 
@@ -221,7 +264,7 @@ fn evaluate_left_operand(
   }
 
   evaluate_operand(
-    &binary_expr.left,
+    binary_expr.left,
     LEFT_HAS_NO_VALUE,
     state,
     traversal_state,
@@ -311,16 +354,16 @@ impl ComparisonReading {
 }
 
 /// The primitive an already-evaluated operand is, where it is one.
-fn primitive_of(value: &EvaluateResultValue) -> Option<coercions::Primitive<'_>> {
+fn primitive_of<'v>(value: &'v EvaluateResultValue<'_>) -> Option<coercions::Primitive<'v>> {
   value.as_expr().and_then(coercions::to_js_primitive)
 }
 
 /// Fold numeric or string binary operations.
-fn fold_binary_expr(
-  binary_expr: &BinExpr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
+fn fold_binary_expr<'a>(
+  binary_expr: Bin<'_, 'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
 ) -> BinaryExprType {
   binary_expr_to_num_or_str(binary_expr, state, traversal_state, fns).unwrap_or_else(|num_error| {
     binary_expr_to_string(binary_expr, state, traversal_state, fns).unwrap_or_else(|str_error| {
@@ -351,13 +394,13 @@ fn reads_each_side_as_a_number(op: BinaryOp) -> bool {
 }
 
 /// The number of one evaluated side of `op`.
-fn side_number(
+fn side_number<'a>(
   op: BinaryOp,
-  side: &EvaluateResultValue,
+  side: &EvaluateResultValue<'a>,
   not_an_expression: &'static str,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
 ) -> Result<f64, anyhow::Error> {
   if !reads_each_side_as_a_number(op) {
     let expr = as_expr_or_err!(side, not_an_expression);
@@ -369,11 +412,11 @@ fn side_number(
 }
 
 /// Every binary operator but the three logical ones, folded to whichever of a number and a string its operands decide.
-pub(crate) fn binary_expr_to_num_or_str(
-  binary_expr: &BinExpr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
+pub(crate) fn binary_expr_to_num_or_str<'a>(
+  binary_expr: Bin<'_, 'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
 ) -> Result<BinaryExprType, anyhow::Error> {
   let op = binary_expr.op;
 
@@ -385,7 +428,7 @@ pub(crate) fn binary_expr_to_num_or_str(
       let left = evaluate_left_operand(binary_expr, state, traversal_state, fns)?;
 
       let right = reduced_addend(evaluate_operand(
-        &binary_expr.right,
+        binary_expr.right,
         RIGHT_HAS_NO_VALUE,
         state,
         traversal_state,
@@ -411,7 +454,7 @@ pub(crate) fn binary_expr_to_num_or_str(
       }
     },
     _ => evaluate_operand(
-      &binary_expr.left,
+      binary_expr.left,
       LEFT_NOT_A_NUMBER,
       state,
       traversal_state,
@@ -423,7 +466,7 @@ pub(crate) fn binary_expr_to_num_or_str(
     && let Some(left_value) = primitive_of(&left)
   {
     let right = evaluate_operand(
-      &binary_expr.right,
+      binary_expr.right,
       RIGHT_NOT_A_NUMBER,
       state,
       traversal_state,
@@ -451,7 +494,7 @@ pub(crate) fn binary_expr_to_num_or_str(
   let right = match evaluated_right {
     Some(right) => right,
     None => evaluate_operand(
-      &binary_expr.right,
+      binary_expr.right,
       RIGHT_NOT_A_NUMBER,
       state,
       traversal_state,
@@ -503,11 +546,11 @@ pub(crate) fn binary_expr_to_num_or_str(
 }
 
 /// `+` over operands at least one of which is a string: `ToString` of each side, joined.
-fn binary_expr_to_string(
-  binary_expr: &BinExpr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
+fn binary_expr_to_string<'a>(
+  binary_expr: Bin<'_, 'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
 ) -> Result<BinaryExprType, anyhow::Error> {
   let op = binary_expr.op;
 
@@ -519,7 +562,7 @@ fn binary_expr_to_string(
   }
 
   let left = evaluate_operand(
-    &binary_expr.left,
+    binary_expr.left,
     LEFT_NOT_A_STRING,
     state,
     traversal_state,
@@ -527,7 +570,7 @@ fn binary_expr_to_string(
   )
   .map(LeftOperand::Value)?;
   let right = evaluate_operand(
-    &binary_expr.right,
+    binary_expr.right,
     RIGHT_NOT_A_STRING,
     state,
     traversal_state,
@@ -538,12 +581,12 @@ fn binary_expr_to_string(
 }
 
 /// Two evaluated operands of a `+`, joined through one measured buffer.
-fn concatenate(
-  binary_expr: &BinExpr,
-  left: LeftOperand,
-  right: &EvaluateResultValue,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
+fn concatenate<'a>(
+  binary_expr: Bin<'_, 'a>,
+  left: LeftOperand<'a>,
+  right: &EvaluateResultValue<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
 ) -> Result<BinaryExprType, anyhow::Error> {
   let refusal = |reason: &'static str| {
     move |refused: StringAppend| match refused {
@@ -551,7 +594,7 @@ fn concatenate(
       StringAppend::TooLarge(sentence) => anyhow!("{}", sentence),
     }
   };
-  let path = || Expr::Bin(binary_expr.clone());
+  let path = binary_expr.node;
 
   let mut joined = match left {
     LeftOperand::Measured { text, units } => GrownString::adopt(text, units, CONCATENATION),

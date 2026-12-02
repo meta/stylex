@@ -1,14 +1,13 @@
 use super::super::*;
-use swc_core::ecma::ast::ArrayLit;
 
-pub(in super::super) fn evaluate(
-  arr_path: &ArrayLit,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-) -> Option<EvaluateResultValue> {
-  let mut arr: Vec<EvaluateResultValue> = Vec::with_capacity(arr_path.elems.len());
+pub(in super::super) fn evaluate<'a>(
+  arr_path: &ArrayLit<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  let mut arr: Vec<EvaluateResultValue<'a>> = Vec::with_capacity(arr_path.elements.len());
 
-  for elem in &arr_path.elems {
+  for elem in &arr_path.elements {
     // A hole is refused, and with the reference implementation's own words for
     // it.
     //
@@ -26,38 +25,43 @@ pub(in super::super) fn evaluate(
     // var(--x-height)`, which is what the reference implementation emits there.
     //
     // The hole has no authored node to underline, as in Babel's element path.
-    let Some(elem) = elem else {
+    if matches!(elem, ArrayExpressionElement::Elision(_)) {
       return deopt(
-        &stylex_diagnostics::code_frame::unlocated_hole_fault(),
+        &stylex_diagnostics::code_frame::unlocated_hole_fault(&state.builder()),
         state,
         &format!("{PATH_WITHOUT_NODE}\n"),
       );
-    };
+    }
 
     // Preserve first-offending-element order in hole-containing source
     // literals. Hole-free bounded spreads retain the approved native extension.
-    if elem.spread.is_some() {
-      let value = evaluate_with_functions(&elem.expr, traversal_state, Rc::clone(&state.functions));
+    if let ArrayExpressionElement::SpreadElement(spread) = elem {
+      let elem_expr = &spread.argument;
+      let value = evaluate_with_functions(elem_expr, traversal_state, Rc::clone(&state.functions));
       if !value.confident {
         return deopt(
-          &elem.expr,
+          elem_expr,
           state,
           value.reason.as_deref().unwrap_or(SPREAD_ELEMENT),
         );
       }
       let Some(value) = value.value else {
-        return deopt(&elem.expr, state, SPREAD_ELEMENT);
+        return deopt(elem_expr, state, SPREAD_ELEMENT);
       };
       match super::super::iterable_values::iterable_values(&value, traversal_state) {
         Ok(Some(values)) => arr.extend(values),
-        Ok(None) => return deopt(&elem.expr, state, SPREAD_ELEMENT),
-        Err(error) => return deopt(&elem.expr, state, &error.message),
+        Ok(None) => return deopt(elem_expr, state, SPREAD_ELEMENT),
+        Err(error) => return deopt(elem_expr, state, &error.message),
       }
       continue;
     }
 
+    let Some(elem_expr) = elem.as_expression() else {
+      continue;
+    };
+
     let elem_value =
-      evaluate_with_functions(&elem.expr, traversal_state, Rc::clone(&state.functions));
+      evaluate_with_functions(elem_expr, traversal_state, Rc::clone(&state.functions));
 
     if !elem_value.confident {
       // The element's own refusal is carried up, rather than left for the
@@ -80,7 +84,7 @@ pub(in super::super) fn evaluate(
       // `guidelines/stack/RUST.md` names for exactly this shape -- and an arm no
       // case can enter is a claim nothing checks.
       deopt(
-        elem_value.deopt.as_ref().unwrap_or(&elem.expr),
+        elem_value.deopt.unwrap_or(elem_expr),
         state,
         elem_value.reason.as_deref().unwrap_or("unknown error"),
       );

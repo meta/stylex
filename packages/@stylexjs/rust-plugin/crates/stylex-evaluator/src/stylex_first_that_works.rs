@@ -1,10 +1,10 @@
 use std::mem;
 
 use stylex_macros::stylex_panic;
-use swc_core::ecma::ast::Expr;
+use stylex_oxc_ast::{AstBuilder, ast::Expression as Expr, clone_keep};
 
 use stylex_ast::ast::convertors::create_string_expr;
-use stylex_ast::ast::factories::{create_array_expression, create_expr_or_spread};
+use stylex_ast::ast::factories::{create_array_element, create_array_expression};
 use stylex_constants::constants::messages::EXPRESSION_IS_NOT_A_STRING;
 use stylex_regex::regex::IS_CSS_VAR;
 use stylex_state::resolution::convertors::convert_expr_to_str;
@@ -90,16 +90,20 @@ pub(crate) fn fold_fallback_chain(parts: impl IntoIterator<Item = String>) -> St
 }
 
 /// Each argument's text, read at most once.
-struct ArgTexts<'a> {
-  args: &'a [Expr],
+struct ArgTexts<'s, 'a> {
+  args: &'s [Expr<'a>],
   /// One slot per argument, filled by the first read of that argument.
   texts: Vec<Option<String>>,
-  state: &'a mut StateManager,
-  functions: &'a FunctionMap,
+  state: &'s mut StateManager<'a>,
+  functions: &'s FunctionMap<'a>,
 }
 
-impl<'a> ArgTexts<'a> {
-  fn new(args: &'a [Expr], state: &'a mut StateManager, functions: &'a FunctionMap) -> Self {
+impl<'s, 'a> ArgTexts<'s, 'a> {
+  fn new(
+    args: &'s [Expr<'a>],
+    state: &'s mut StateManager<'a>,
+    functions: &'s FunctionMap<'a>,
+  ) -> Self {
     ArgTexts {
       args,
       texts: vec![None; args.len()],
@@ -130,18 +134,18 @@ impl<'a> ArgTexts<'a> {
   }
 }
 
-pub fn stylex_first_that_works(
-  args: Vec<Expr>,
-  state: &mut StateManager,
-  functions: &FunctionMap,
-) -> Expr {
+pub fn stylex_first_that_works<'a>(
+  args: Vec<Expr<'a>>,
+  state: &mut StateManager<'a>,
+  functions: &FunctionMap<'a>,
+) -> Expr<'a> {
   // Babel's fallback helper discards nullish entries before deciding whether to construct a CSS variable chain.
   let args = args
     .into_iter()
     .filter(|arg| {
       let arg = stylex_ast::ast::convertors::normalize_expr(arg);
-      !matches!(arg, Expr::Lit(swc_core::ecma::ast::Lit::Null(_)))
-        && !matches!(arg,Expr::Ident(id) if stylex_ast::ast::convertors::is_js_undefined(id))
+      !matches!(arg, Expr::NullLiteral(_))
+        && !matches!(arg,Expr::Identifier(id) if stylex_ast::ast::convertors::is_js_undefined(id))
     })
     .collect::<Vec<_>>();
 
@@ -169,25 +173,27 @@ pub fn stylex_first_that_works(
     (plan, chain_text)
   };
 
+  let b = AstBuilder::new(state.allocator());
+
   match plan {
     Fallbacks::Reversed => {
-      let elems = args
-        .into_iter()
-        .rev()
-        .map(|arg| Some(create_expr_or_spread(arg)))
-        .collect();
+      let elems = args.into_iter().rev().map(create_array_element).collect();
 
-      create_array_expression(elems)
+      create_array_expression(&b, elems)
     },
-    Fallbacks::Chain(_) => create_string_expr(&chain_text),
+    Fallbacks::Chain(_) => create_string_expr(&b, &chain_text),
     Fallbacks::ChainAndRest(_, rest) => {
-      let chain = create_string_expr(&chain_text);
+      let chain = create_string_expr(&b, &chain_text);
       let elems = std::iter::once(chain)
-        .chain(rest.iter().map(|&index| args[index].clone()))
-        .map(|expr| Some(create_expr_or_spread(expr)))
+        .chain(
+          rest
+            .iter()
+            .map(|&index| clone_keep(&args[index], state.allocator())),
+        )
+        .map(create_array_element)
         .collect();
 
-      create_array_expression(elems)
+      create_array_expression(&b, elems)
     },
   }
 }

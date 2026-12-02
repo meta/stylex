@@ -1,36 +1,35 @@
 use super::*;
-use std::any::Any;
 use stylex_state::evaluate_result_value::{EvaluatedObject, HostedValue};
+use stylex_state::state_manager::evaluation_scope::HeapRc;
 use stylex_structures::stylex_env::{Adoptable, HostError, HostRef, HostResult, HostValue};
 /// Stable native allocations stay native until the first host crossing.
-pub(super) fn share(value: EvaluateResultValue) -> EvaluateResultValue {
+/// The elements and properties of a value the evaluator holds are arena nodes owned by no
+/// tree, so the shared form reads them in place instead of copying them.
+pub(super) fn share(value: EvaluateResultValue<'_>) -> EvaluateResultValue<'_> {
   match value {
     EvaluateResultValue::Vec(values) => EvaluateResultValue::SharedArray(Rc::new(values)),
-    EvaluateResultValue::Expr(Expr::Array(array))
-      if array.elems.iter().all(|element| {
-        element
-          .as_ref()
-          .is_some_and(|element| element.spread.is_none())
-      }) =>
+    EvaluateResultValue::Expr(Expr::ArrayExpression(array))
+      if array
+        .elements
+        .iter()
+        .all(|element| element.as_expression().is_some()) =>
     {
       EvaluateResultValue::SharedArray(Rc::new(
         array
-          .elems
-          .into_iter()
-          .flatten()
-          .map(|element| share(EvaluateResultValue::Expr(*element.expr)))
+          .elements
+          .iter()
+          .filter_map(ArrayExpressionElement::as_expression)
+          .map(|element| share(EvaluateResultValue::Expr(element)))
           .collect(),
       ))
     },
-    EvaluateResultValue::Expr(Expr::Object(object)) => {
+    EvaluateResultValue::Expr(Expr::ObjectExpression(object)) => {
       let mut entries = IndexMap::new();
-      for prop in object.props {
-        if let PropOrSpread::Prop(prop) = prop
-          && let Prop::KeyValue(kv) = *prop
-        {
+      for prop in &object.properties {
+        if let Some(kv) = as_key_value(prop) {
           entries.insert(
-            key_value_name(&kv).into_owned(),
-            share(EvaluateResultValue::Expr(*kv.value)),
+            key_value_name(kv).into_owned(),
+            share(EvaluateResultValue::Expr(&kv.value)),
           );
         }
       }
@@ -43,7 +42,7 @@ pub(super) fn share(value: EvaluateResultValue) -> EvaluateResultValue {
     value => value,
   }
 }
-fn allocation(value: &EvaluateResultValue) -> Option<(u8, Rc<dyn Any>)> {
+fn allocation<'a>(value: &EvaluateResultValue<'a>) -> Option<(u8, HeapRc<'a>)> {
   match value {
     EvaluateResultValue::Object(v) => Some((0, v.clone())),
     EvaluateResultValue::SharedArray(v) => Some((1, v.clone())),
@@ -51,10 +50,10 @@ fn allocation(value: &EvaluateResultValue) -> Option<(u8, Rc<dyn Any>)> {
     _ => None,
   }
 }
-pub(super) fn promoted(
-  value: &EvaluateResultValue,
-  state: &StateManager,
-) -> Option<EvaluateResultValue> {
+pub(super) fn promoted<'a>(
+  value: &EvaluateResultValue<'a>,
+  state: &StateManager<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   let environment = state.host_environment()?;
   let (kind, allocation) = allocation(value)?;
   let heap = state.evaluation_heap();
@@ -67,9 +66,9 @@ pub(super) fn promoted(
     receiver: HostValue::Undefined,
   }))
 }
-pub(super) fn adopt(
-  value: &EvaluateResultValue,
-  state: &StateManager,
+pub(super) fn adopt<'a>(
+  value: &EvaluateResultValue<'a>,
+  state: &StateManager<'a>,
 ) -> HostResult<Option<HostRef>> {
   let Some(environment) = state.host_environment() else {
     return Ok(None);
@@ -116,7 +115,7 @@ pub(super) fn adopt(
           if matches!(value, stylex_js::native::Value::Hole) {
             return Ok(None);
           }
-          let value = super::native_call::native_result(value).ok_or_else(|| HostError {
+          let value = super::native_call::native_result(value, state).ok_or_else(|| HostError {
             message: "Unsupported native array element.".into(),
           })?;
           super::host_dispatch::argument(&value, state, host.clone()).map(Some)

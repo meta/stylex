@@ -26,9 +26,9 @@ struct Promotion<'a> {
   allocation: Weak<dyn HeapAllocation + 'a>,
   reference: HostRef,
 }
-/// What a `'static` store (the native engine's binding store and function values) holds in
-/// place of an evaluated value, which borrows the file's arena: a token naming the value the
-/// [`EvaluationHeap`] keeps. The heap keeps the value while a token for it is alive.
+/// A token a `'static` store (the native engine's binding store and function values) holds in
+/// place of an evaluated value, which borrows the file's arena. It names the value the
+/// [`EvaluationHeap`] keeps, and the heap keeps the value while a token for it is alive.
 #[derive(Debug)]
 pub struct KeptValue {
   heap: u64,

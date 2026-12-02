@@ -3,7 +3,7 @@ use stylex_state::{state_manager::evaluation_scope::ScopedEffects, types::Evalua
 use stylex_structures::stylex_env::{HostEnv, HostError, HostResult};
 /// Own the effect collector, never a borrowed StateManager pointer.
 pub(super) fn operation<T>(
-  state: &StateManager,
+  state: &StateManager<'_>,
   host: Rc<dyn HostEnv>,
   operation: impl FnOnce() -> HostResult<T>,
 ) -> HostResult<T> {

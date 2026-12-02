@@ -73,75 +73,84 @@ impl IndexKey {
 }
 
 /// `undefined`, as a value the evaluator is confident about.
-pub(super) fn js_undefined() -> EvaluateResultValue {
-  EvaluateResultValue::Expr(undefined_expr())
+pub(super) fn js_undefined<'a>(allocator: &'a Allocator) -> EvaluateResultValue<'a> {
+  expr_value(allocator, undefined_expr(&AstBuilder::new(allocator)))
 }
 
-pub(super) fn undefined_expr() -> Expr {
-  create_ident_expr("undefined")
+pub(super) fn undefined_expr<'a>(b: &AstBuilder<'a>) -> Expr<'a> {
+  create_ident_expr(b, "undefined")
 }
 
 /// Classify evaluated object and array receivers for own-key operations.
-fn evaluated_object_or_array(value: EvaluateResultValue) -> ObjectMethodReceiver {
+fn evaluated_object_or_array<'a>(
+  b: &AstBuilder<'a>,
+  value: EvaluateResultValue<'a>,
+) -> ObjectMethodReceiver<'a> {
   match value {
-    EvaluateResultValue::Expr(Expr::Object(object)) => ObjectMethodReceiver::Object(object),
+    EvaluateResultValue::Expr(Expr::ObjectExpression(object)) => {
+      ObjectMethodReceiver::Object(clone_keep(&**object, b.allocator()))
+    },
 
-    EvaluateResultValue::Expr(Expr::Array(array)) => written_array_receiver(array),
-    EvaluateResultValue::Vec(items) => evaluated_array_receiver(&items),
+    EvaluateResultValue::Expr(Expr::ArrayExpression(array)) => written_array_receiver(b, array),
+    EvaluateResultValue::Vec(items) => evaluated_array_receiver(b, &items),
     _ => ObjectMethodReceiver::NoOwnKeys,
   }
 }
 
 /// The evaluator's own list, read as the object its indices name.
-fn evaluated_array_receiver(items: &[EvaluateResultValue]) -> ObjectMethodReceiver {
+fn evaluated_array_receiver<'a>(
+  b: &AstBuilder<'a>,
+  items: &[EvaluateResultValue<'a>],
+) -> ObjectMethodReceiver<'a> {
   let mut props = Vec::with_capacity(items.len());
   let mut key = IndexKey::default();
 
   for (index, item) in items.iter().enumerate() {
-    let Some(expr) = array_element_expr(item) else {
+    let Some(expr) = array_element_expr(b, item) else {
       return ObjectMethodReceiver::Unreadable;
     };
 
-    props.push(create_ident_key_value_prop(key.of(index), expr));
+    props.push(create_ident_key_value_prop(b, key.of(index), expr));
   }
 
-  ObjectMethodReceiver::Object(create_object_lit(props))
+  ObjectMethodReceiver::Object(create_object_lit(b, props))
 }
 
 /// The array literal a fold answers, read as the object its indices name.
-fn written_array_receiver(array: ArrayLit) -> ObjectMethodReceiver {
-  let mut props = Vec::with_capacity(array.elems.len());
+fn written_array_receiver<'a>(
+  b: &AstBuilder<'a>,
+  array: &ArrayLit<'a>,
+) -> ObjectMethodReceiver<'a> {
+  let mut props = Vec::with_capacity(array.elements.len());
   let mut key = IndexKey::default();
 
-  for (index, element) in array.elems.into_iter().enumerate() {
-    let Some(element) = element else {
+  for (index, element) in array.elements.iter().enumerate() {
+    // A hole or a spread.
+    let Some(element) = element.as_expression() else {
       return ObjectMethodReceiver::Unreadable;
     };
 
-    if element.spread.is_some() {
-      return ObjectMethodReceiver::Unreadable;
-    }
-
-    props.push(create_ident_key_value_prop(key.of(index), *element.expr));
+    props.push(create_ident_key_value_prop(
+      b,
+      key.of(index),
+      clone_keep(element, b.allocator()),
+    ));
   }
 
-  ObjectMethodReceiver::Object(create_object_lit(props))
+  ObjectMethodReceiver::Object(create_object_lit(b, props))
 }
 
 /// The key-value properties of an object the evaluator wrote.
-pub(super) fn written_key_values(
-  object: &ObjectLit,
-) -> impl DoubleEndedIterator<Item = &KeyValueProp> {
-  object
-    .props
-    .iter()
-    .filter_map(|prop| prop.as_prop().and_then(|prop| prop.as_key_value()))
+pub(super) fn written_key_values<'b, 'a>(
+  object: &'b ObjectLit<'a>,
+) -> impl DoubleEndedIterator<Item = &'b ObjectProperty<'a>> {
+  object.properties.iter().filter_map(as_key_value)
 }
 
 /// What an `Object.keys`/`values`/`entries` receiver reads as.
-pub(super) enum ObjectMethodReceiver {
+pub(super) enum ObjectMethodReceiver<'a> {
   /// Read as an object carrying these properties.
-  Object(ObjectLit),
+  Object(ObjectLit<'a>),
   /// Not an object, so it contributes no own keys.
   NoOwnKeys,
   /// A receiver containing an unrepresentable element; never answer a shortened list.
@@ -150,9 +159,9 @@ pub(super) enum ObjectMethodReceiver {
   Nullish,
 }
 
-impl ObjectMethodReceiver {
+impl<'a> ObjectMethodReceiver<'a> {
   /// The own-key-carrying object this receiver reads as, or the sentence to refuse with.
-  pub(super) fn into_own_keys(self) -> Result<Option<ObjectLit>, &'static str> {
+  pub(super) fn into_own_keys(self) -> Result<Option<ObjectLit<'a>>, &'static str> {
     match self {
       Self::Object(object) => Ok(Some(object)),
       Self::NoOwnKeys => Ok(None),
@@ -162,22 +171,28 @@ impl ObjectMethodReceiver {
   }
 
   /// The list `Object.keys`, `Object.values` or `Object.entries` answers for this receiver.
-  pub(super) fn own_keys(self, question: OwnKeysQuestion) -> Result<Expr, &'static str> {
+  pub(super) fn own_keys(
+    self,
+    b: &AstBuilder<'a>,
+    question: OwnKeysQuestion,
+  ) -> Result<Expr<'a>, &'static str> {
     let Some(object) = self.into_own_keys()? else {
-      return Ok(create_array_expression(Vec::new()));
+      return Ok(create_array_expression(b, Vec::new()));
     };
 
-    let mut list = Vec::with_capacity(object.props.len());
+    let mut list = Vec::with_capacity(object.properties.len());
 
     for key_value in written_key_values(&object) {
       let key = key_value_name(key_value);
 
-      list.push(Some(create_expr_or_spread(
-        question.read(&key, &key_value.value),
+      list.push(create_array_element(question.read(
+        b,
+        &key,
+        &key_value.value,
       )));
     }
 
-    Ok(create_array_expression(list))
+    Ok(create_array_expression(b, list))
   }
 }
 
@@ -204,88 +219,109 @@ impl TryFrom<&str> for OwnKeysQuestion {
 
 impl OwnKeysQuestion {
   /// What this question answers for one property of the receiver.
-  fn read(self, key: &str, value: &Expr) -> Expr {
+  fn read<'a>(self, b: &AstBuilder<'a>, key: &str, value: &Expr<'a>) -> Expr<'a> {
     match self {
-      Self::Keys => create_string_expr(key),
-      Self::Values => value.clone(),
-      Self::Entries => create_array_expression(vec![
-        Some(create_expr_or_spread(create_string_expr(key))),
-        Some(create_expr_or_spread(value.clone())),
-      ]),
+      Self::Keys => create_string_expr(b, key),
+      Self::Values => clone_keep(value, b.allocator()),
+      Self::Entries => create_array_expression(
+        b,
+        vec![
+          create_array_element(create_string_expr(b, key)),
+          create_array_element(clone_keep(value, b.allocator())),
+        ],
+      ),
     }
   }
 }
 
 /// Reads the receiver of `Object.keys`, `Object.values` or `Object.entries` out of the evaluated argument.
-pub(super) fn normalize_object_method_receiver(
-  cached_arg: EvaluateResultValue,
-) -> ObjectMethodReceiver {
+pub(super) fn normalize_object_method_receiver<'a>(
+  b: &AstBuilder<'a>,
+  cached_arg: EvaluateResultValue<'a>,
+) -> ObjectMethodReceiver<'a> {
   if evaluate_result_is_nullish(&cached_arg) {
     return ObjectMethodReceiver::Nullish;
   }
 
-  if let Some(object) = function_fold_to_object(&cached_arg) {
+  if let Some(object) = function_fold_to_object(b, &cached_arg) {
     return ObjectMethodReceiver::Object(object);
   }
 
-  if let Some(receiver) = string_receiver(&cached_arg) {
+  if let Some(receiver) = string_receiver(b, &cached_arg) {
     return receiver;
   }
 
-  evaluated_object_or_array(cached_arg)
+  evaluated_object_or_array(b, cached_arg)
 }
 
 /// The own keys of a string receiver -- its indices -- and the character each one holds.
-fn string_receiver(value: &EvaluateResultValue) -> Option<ObjectMethodReceiver> {
-  let EvaluateResultValue::Expr(Expr::Lit(Lit::Str(strng))) = value else {
+fn string_receiver<'a>(
+  b: &AstBuilder<'a>,
+  value: &EvaluateResultValue<'a>,
+) -> Option<ObjectMethodReceiver<'a>> {
+  let EvaluateResultValue::Expr(Expr::StringLiteral(strng)) = value else {
     return None;
   };
 
-  let units = stylex_js::native::wtf_units(strng.value.code_points().map(|p| p.to_u32()));
+  let units = strng.value.encode_utf16().collect::<Vec<u16>>();
   let mut props = Vec::with_capacity(units.len());
   let mut key = IndexKey::default();
   for (index, unit) in units.iter().enumerate() {
     props.push(create_ident_key_value_prop(
+      b,
       key.of(index),
-      super::host_values::utf16_expr(&[*unit]),
+      super::host_values::utf16_expr(b, &[*unit]),
     ));
   }
 
-  Some(ObjectMethodReceiver::Object(create_object_lit(props)))
+  Some(ObjectMethodReceiver::Object(create_object_lit(b, props)))
+}
+
+/// Whether `expr` is the diagnostic sentinel for Babel's absent array-element path.
+pub(super) fn is_unlocated_hole_fault(expr: Option<&Expr<'_>>) -> bool {
+  matches!(expr, Some(Expr::SequenceExpression(seq)) if is_dummy(seq.span) && seq.expressions.is_empty())
 }
 
 /// Evaluates a call's arguments, refusing a spread among them.
-pub(super) fn evaluate_func_call_args(
-  call: &CallExpr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<Vec<EvaluateResultValue>> {
-  let mut args = Vec::with_capacity(call.args.len());
+pub(super) fn evaluate_func_call_args<'a>(
+  call: &CallExpr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<Vec<EvaluateResultValue<'a>>> {
+  let mut args = Vec::with_capacity(call.arguments.len());
 
-  for arg in &call.args {
-    let value = evaluate_cached(&arg.expr, state, traversal_state, fns);
-    if value.is_none()
-      && arg.spread.is_some()
-      && matches!(&state.deopt_path, Some(Expr::Seq(seq)) if seq.span.is_dummy() && seq.exprs.is_empty())
-    {
-      let fault = normalize_expr(&arg.expr)
-        .as_ident()
-        .and_then(|id| traversal_state.declaration_of(id))
-        .and_then(|declaration| declaration.init.as_deref())
-        .unwrap_or(&arg.expr);
-      state.deopt_path = Some(fault.clone());
+  for arg in &call.arguments {
+    let (arg_expr, spread) = match arg {
+      Argument::SpreadElement(spread) => (&spread.argument, true),
+      arg => match arg.as_expression() {
+        Some(expr) => (expr, false),
+        None => continue,
+      },
+    };
+    let value = evaluate_cached(arg_expr, state, traversal_state, fns);
+    if value.is_none() && spread && is_unlocated_hole_fault(state.deopt_path) {
+      let fault = match normalize_expr(arg_expr) {
+        Expr::Identifier(id) => traversal_state
+          .declaration_of(&**id)
+          .and_then(|declaration| declaration.init.as_ref()),
+        _ => None,
+      };
+      state.deopt_path = Some(match fault {
+        Some(fault) => fault,
+        None => alloc_keep(arg_expr, state.allocator),
+      });
     }
     let value = value?;
-    if arg.spread.is_some() {
+    if spread {
       match super::iterable_values::iterable_values(&value, traversal_state) {
         Ok(Some(values)) => args.extend(values),
         Ok(None) => {
-          deopt(&arg.expr, state, SPREAD_ELEMENT);
+          deopt(arg_expr, state, SPREAD_ELEMENT);
           return None;
         },
         Err(error) => {
-          deopt(&arg.expr, state, &error.message);
+          deopt(arg_expr, state, &error.message);
           return None;
         },
       }
@@ -299,8 +335,8 @@ pub(super) fn evaluate_func_call_args(
 
 /// `ToNumber` over an evaluated value, bridging the evaluator's own value representation to the ECMAScript coercion.
 pub(super) fn evaluate_result_to_js_number(
-  value: &EvaluateResultValue,
-  traversal_state: &StateManager,
+  value: &EvaluateResultValue<'_>,
+  traversal_state: &StateManager<'_>,
 ) -> Result<f64, NumberRefusal> {
   let mut text = NumericText::new(traversal_state.character_ceiling());
 
@@ -326,11 +362,11 @@ pub(super) enum NumberRefusal {
 }
 
 /// `ToNumber` over an evaluated operand of a numeric operator, unary or binary.
-pub(super) fn operand_to_js_number(
-  value: &EvaluateResultValue,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
+pub(super) fn operand_to_js_number<'a>(
+  value: &EvaluateResultValue<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
 ) -> Result<f64, OperandNumberRefusal> {
   let first_refusal = match value {
     EvaluateResultValue::Expr(expr) => match expr_to_num(expr, state, traversal_state, fns) {
@@ -427,7 +463,7 @@ impl coercions::StringSink for NumericText {
 
 /// `ToObject` over an evaluated value, bridging the evaluator's own value representation to the ECMAScript coercion.
 pub(super) fn evaluate_result_to_js_object(
-  value: &EvaluateResultValue,
+  value: &EvaluateResultValue<'_>,
 ) -> Option<coercions::ObjectCoercion> {
   match value {
     EvaluateResultValue::Host(value) => match &value.value {
@@ -455,7 +491,7 @@ pub(super) fn evaluate_result_to_js_object(
 }
 
 /// `ToBoolean` over an evaluated value, bridging the evaluator's own value representation to the ECMAScript coercion.
-pub(super) fn evaluate_result_to_js_boolean(value: &EvaluateResultValue) -> Option<bool> {
+pub(super) fn evaluate_result_to_js_boolean(value: &EvaluateResultValue<'_>) -> Option<bool> {
   match value {
     EvaluateResultValue::Host(value) => match &value.value {
       stylex_structures::stylex_env::HostValue::Undefined
@@ -489,7 +525,7 @@ pub(super) fn evaluate_result_to_js_boolean(value: &EvaluateResultValue) -> Opti
 }
 
 /// Whether an evaluated value is nullish, bridging the evaluator's own value representation to the coercion crate's question.
-pub fn evaluate_result_is_nullish(value: &EvaluateResultValue) -> bool {
+pub fn evaluate_result_is_nullish(value: &EvaluateResultValue<'_>) -> bool {
   match value {
     EvaluateResultValue::Host(value) => matches!(
       &value.value,
@@ -515,7 +551,7 @@ pub fn evaluate_result_is_nullish(value: &EvaluateResultValue) -> bool {
 
 /// `ToString` over an evaluated value, written into `sink` as it goes.
 fn write_string_of<S: coercions::StringSink>(
-  value: &EvaluateResultValue,
+  value: &EvaluateResultValue<'_>,
   function_form: coercions::FunctionForm,
   sink: &mut S,
 ) -> Result<(), coercions::StringRefusal<S::Refusal>> {
@@ -587,7 +623,7 @@ fn write_string_of<S: coercions::StringSink>(
 pub(super) fn evaluate_theme_ref(
   file_name: &str,
   export_name: String,
-  state: &StateManager,
+  state: &StateManager<'_>,
 ) -> ThemeRef {
   ThemeRef::new(
     file_name,
@@ -626,12 +662,12 @@ impl GrownString {
   }
 
   /// Appends `addition`, or refuses `path` and hands the sentence back.
-  pub(super) fn push(
+  pub(super) fn push<'a>(
     &mut self,
     addition: &str,
-    path: impl FnOnce() -> Expr,
-    state: &mut EvaluationState,
-    traversal_state: &mut StateManager,
+    path: &Expr<'a>,
+    state: &mut EvaluationState<'a>,
+    traversal_state: &mut StateManager<'a>,
   ) -> Result<(), String> {
     let ceiling = traversal_state.character_ceiling();
 
@@ -645,7 +681,7 @@ impl GrownString {
       None => {
         let reason = grown_string_too_large(self.kind, ceiling as u64);
 
-        deopt(&path(), state, &reason);
+        deopt(path, state, &reason);
 
         Err(reason)
       },
@@ -653,12 +689,12 @@ impl GrownString {
   }
 
   /// Append ToString output while enforcing the UTF-16 character ceiling.
-  pub(super) fn push_string_of(
+  pub(super) fn push_string_of<'a>(
     &mut self,
-    value: &EvaluateResultValue,
-    path: impl Fn() -> Expr,
-    state: &mut EvaluationState,
-    traversal_state: &mut StateManager,
+    value: &EvaluateResultValue<'a>,
+    path: &Expr<'a>,
+    state: &mut EvaluationState<'a>,
+    traversal_state: &mut StateManager<'a>,
   ) -> Result<(), StringAppend> {
     let mut sink = MeasuredSink {
       grown: self,
@@ -694,20 +730,20 @@ pub(super) enum StringAppend {
 }
 
 /// A [`GrownString`] as a [`coercions::StringSink`], so a coercion streaming its pieces is measured by the buffer it is filling.
-struct MeasuredSink<'a, P: Fn() -> Expr> {
-  grown: &'a mut GrownString,
-  path: P,
-  state: &'a mut EvaluationState,
-  traversal_state: &'a mut StateManager,
+struct MeasuredSink<'s, 'a> {
+  grown: &'s mut GrownString,
+  path: &'s Expr<'a>,
+  state: &'s mut EvaluationState<'a>,
+  traversal_state: &'s mut StateManager<'a>,
 }
 
-impl<P: Fn() -> Expr> coercions::StringSink for MeasuredSink<'_, P> {
+impl coercions::StringSink for MeasuredSink<'_, '_> {
   type Refusal = String;
 
   fn write(&mut self, piece: &str) -> Result<(), String> {
     self
       .grown
-      .push(piece, &self.path, self.state, self.traversal_state)
+      .push(piece, self.path, self.state, self.traversal_state)
   }
 }
 

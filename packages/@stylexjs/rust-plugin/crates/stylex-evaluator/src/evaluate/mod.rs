@@ -1,5 +1,4 @@
 use std::{borrow::Borrow, rc::Rc, sync::Arc};
-use swc_core::common::Spanned;
 
 mod binding;
 mod builtin_value;
@@ -36,7 +35,7 @@ pub(crate) use deopt::{deopt, deopt_at_declaration};
 pub use engine_fold::prints_a_check;
 pub use helpers::evaluate_result_is_nullish;
 use helpers::*;
-pub(crate) use nodes::binary_expression::binary_expr_to_num_or_str;
+pub(crate) use nodes::binary_expression::{Bin, binary_expr_to_num_or_str};
 pub use nodes::object_expression::spread_own_properties;
 
 use rebuild::resolve_env_entry_to_result;
@@ -47,30 +46,36 @@ use indexmap::IndexMap;
 use log::{debug, warn};
 use rustc_hash::FxHashMap;
 use stylex_macros::deopt_unsupported;
-use swc_core::{
-  atoms::Atom,
-  ecma::{
-    ast::{
-      ArrayLit, ArrowFunctionBody, CallExpr, Callee, ComputedPropName, Expr, ExprOrSpread, Ident,
-      ImportSpecifier, KeyValueProp, Lit, MemberProp, ModuleExportName, ObjectLit, OptChainBase,
-      Pat, Prop, PropName, PropOrSpread, TplElement,
-    },
-    utils::ident::IdentLike,
+use stylex_oxc_ast::{
+  AstBuilder, Atom, Id, IdentLike, alloc_keep,
+  allocator::{Allocator, GetAllocator},
+  ast::{
+    Argument, ArrayExpression as ArrayLit, ArrayExpressionElement, CallExpression as CallExpr,
+    Expression as Expr, IdentifierReference as Ident,
+    ImportDeclarationSpecifier as ImportSpecifier, MemberExpression as MemberExpr,
+    ModuleExportName, ObjectExpression as ObjectLit, ObjectProperty,
+    ObjectPropertyKind as PropOrSpread,
   },
+  clone_keep,
+  ctxt::is_dummy,
+  owned_id,
+  span::{GetSpan, Span},
 };
 
 use crate::convertors::expr_to_num;
 use crate::{evaluate_result::EvaluateResult, state::EvaluationState};
-#[cfg(test)]
-use stylex_ast::ast::convertors::convert_atom_to_string;
 use stylex_ast::ast::convertors::{
   create_big_int_expr, create_bool_expr, create_number_expr, create_string_expr, is_js_undefined,
   key_value_name, normalize_expr,
 };
 use stylex_ast::ast::factories::{
-  create_array_expression, create_expr_or_spread, create_ident_key_value_prop, create_object_lit,
+  arena_box, create_array_element, create_array_expression, create_ident_key_value_prop,
+  create_invalid_expr, create_object_expression, create_object_lit,
 };
 use stylex_ast::ast::objects::{assign_props, order_own_keys, remove_duplicates};
+use stylex_ast::ast::views::{
+  MemberProp, Prop, PropName, as_key_value, member_prop, prop_name, prop_of,
+};
 use stylex_constants::constants::{
   evaluation_errors::{
     CONCATENATION, IMPORT_FILE_EVAL_ERROR, IMPORT_PATH_RESOLUTION_ERROR, NON_CONSTANT,
@@ -105,21 +110,63 @@ use stylex_state::{
 };
 use stylex_structures::named_import_source::ImportSources;
 use stylex_utils::string::utf16_length;
-use stylex_utils::{hash::stable_hash_unspanned, swc::get_expr_node_kind};
+use stylex_utils::{hash::stable_hash_unspanned, node_kind::get_expr_node_kind};
 
 use crate::check_declaration::check_ident_declaration;
 
-pub fn evaluate_obj_key(
-  prop_kv: &KeyValueProp,
-  state: &mut StateManager,
-  functions: &FunctionMap,
-) -> EvaluateResult {
-  let key_path = &prop_kv.key;
+/// `expr`, moved into the arena, as a value.
+#[inline]
+pub(crate) fn expr_value<'a>(allocator: &'a Allocator, expr: Expr<'a>) -> EvaluateResultValue<'a> {
+  EvaluateResultValue::Expr(allocator.alloc(expr))
+}
 
-  let key = match key_path {
-    PropName::Ident(ident) => create_string_expr(&ident.sym),
+/// A clone of `expr` in the arena (contexts kept), as a value.
+#[inline]
+pub(crate) fn kept_expr_value<'a>(
+  allocator: &'a Allocator,
+  expr: &Expr<'a>,
+) -> EvaluateResultValue<'a> {
+  EvaluateResultValue::Expr(alloc_keep(expr, allocator))
+}
+
+/// A member expression that is not an optional link, which is what SWC's `Expr::Member` matched.
+/// SWC wrapped an optional link (`a?.b`) in an `OptChainExpr` of its own; oxc marks the link
+/// `optional`, so code that matched `Expr::Member` matches this.
+#[inline]
+pub(crate) fn as_plain_member<'b, 'a>(expr: &'b Expr<'a>) -> Option<&'b MemberExpr<'a>> {
+  expr
+    .as_member_expression()
+    .filter(|member| !member.optional())
+}
+
+/// The node kind a refusal names, with SWC's `OptChainExpr` names for the optional links oxc
+/// keeps on member and call expressions.
+pub(crate) fn node_kind(expr: &Expr<'_>) -> &'static str {
+  match expr {
+    Expr::CallExpression(call) if call.optional => "OptionalCallExpression",
+    expr
+      if expr
+        .as_member_expression()
+        .is_some_and(MemberExpr::optional) =>
+    {
+      "OptionalMemberExpression"
+    },
+    expr => get_expr_node_kind(expr),
+  }
+}
+
+pub fn evaluate_obj_key<'a>(
+  prop_kv: &ObjectProperty<'a>,
+  state: &mut StateManager<'a>,
+  functions: &FunctionMap<'a>,
+) -> EvaluateResult<'a> {
+  let b = AstBuilder::new(state.allocator());
+  let allocator = state.allocator();
+
+  let key = match prop_name(prop_kv) {
+    PropName::Ident(ident) => create_string_expr(&b, &ident.name),
     PropName::Computed(computed) => {
-      let computed_result = evaluate(&computed.expr, state, functions);
+      let computed_result = evaluate(computed, state, functions);
 
       if !computed_result.confident {
         return EvaluateResult::refused(computed_result.deopt, computed_result.reason);
@@ -128,10 +175,10 @@ pub fn evaluate_obj_key(
       let Some(value) = computed_result
         .value
         .as_ref()
-        .and_then(evaluate_result_as_expr)
+        .and_then(|value| evaluate_result_as_expr(&b, value))
       else {
         return EvaluateResult::refused(
-          Some(*computed.expr.clone()),
+          Some(alloc_keep(computed, allocator)),
           Some(KEY_HAS_NO_NAME.to_string()),
         );
       };
@@ -139,43 +186,51 @@ pub fn evaluate_obj_key(
       value
     },
 
-    PropName::Str(strng) => Expr::Lit(Lit::Str(strng.clone())),
-    PropName::Num(num) => create_number_expr(num.value),
-    PropName::BigInt(big_int) => create_big_int_expr(big_int.clone()),
+    PropName::Str(strng) => Expr::StringLiteral(arena_box(&b, clone_keep(strng, allocator))),
+    PropName::Num(num) => create_number_expr(&b, num.value),
+    PropName::BigInt(big_int) => create_big_int_expr(&b, big_int.value.as_str()),
+    PropName::PrivateName(_) => {
+      return EvaluateResult::refused(None, Some(KEY_HAS_NO_NAME.to_string()));
+    },
   };
 
   let key_expr = match coercions::to_js_string(&key) {
-    Some(ref text) => create_string_expr(text),
-    None => return EvaluateResult::refused(Some(key), Some(KEY_HAS_NO_NAME.to_string())),
+    Some(ref text) => create_string_expr(&b, text),
+    None => {
+      return EvaluateResult::refused(
+        Some(allocator.alloc(key)),
+        Some(KEY_HAS_NO_NAME.to_string()),
+      );
+    },
   };
 
   EvaluateResult {
     confident: true,
     deopt: None,
     reason: None,
-    value: Some(EvaluateResultValue::Expr(key_expr)),
+    value: Some(expr_value(allocator, key_expr)),
     inline_styles: None,
     fns: None,
   }
 }
 
 /// Folds `path` with a function map the caller owns.
-pub fn evaluate(
-  path: &Expr,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Box<EvaluateResult> {
+pub fn evaluate<'a>(
+  path: &Expr<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Box<EvaluateResult<'a>> {
   evaluate_with_functions(path, traversal_state, Rc::new(fns.clone()))
 }
 
 /// Folds `path` with a function map that is already shared.
-pub fn evaluate_with_functions(
-  path: &Expr,
-  traversal_state: &mut StateManager,
-  fns: Rc<FunctionMap>,
-) -> Box<EvaluateResult> {
+pub fn evaluate_with_functions<'a>(
+  path: &Expr<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: Rc<FunctionMap<'a>>,
+) -> Box<EvaluateResult<'a>> {
   let input_bytes = traversal_state.input_source_file.as_ref().map_or_else(
-    || path.span().hi.0.saturating_sub(path.span().lo.0) as usize,
+    || path.span().end.saturating_sub(path.span().start) as usize,
     |source| source.src.len(),
   );
   stylex_js::native::with_evaluation_sized(input_bytes, || {
@@ -183,13 +238,16 @@ pub fn evaluate_with_functions(
     evaluate_with_functions_inner(path, traversal_state, fns)
   })
 }
-fn evaluate_with_functions_inner(
-  path: &Expr,
-  traversal_state: &mut StateManager,
-  fns: Rc<FunctionMap>,
-) -> Box<EvaluateResult> {
+fn evaluate_with_functions_inner<'a>(
+  path: &Expr<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: Rc<FunctionMap<'a>>,
+) -> Box<EvaluateResult<'a>> {
   traversal_state.keep_evaluation_functions(Rc::clone(&fns));
-  let mut state = Box::new(EvaluationState::with_functions(Rc::clone(&fns)));
+  let mut state = Box::new(EvaluationState::with_functions(
+    Rc::clone(&fns),
+    traversal_state.allocator(),
+  ));
 
   let mut value = evaluate_cached(path, &mut state, traversal_state, &fns);
   traversal_state.replay_queued_evaluation_effects();
@@ -208,12 +266,12 @@ fn evaluate_with_functions_inner(
   })
 }
 
-fn _evaluate(
-  path: &Expr,
-  state: &mut EvaluationState,
-  traversal_state: &mut StateManager,
-  fns: &FunctionMap,
-) -> Option<EvaluateResultValue> {
+fn _evaluate<'a>(
+  path: &Expr<'a>,
+  state: &mut EvaluationState<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: &FunctionMap<'a>,
+) -> Option<EvaluateResultValue<'a>> {
   if !state.confident {
     return None;
   }
@@ -225,32 +283,38 @@ fn _evaluate(
     return deopt(path, state, NON_CONSTANT);
   }
 
-  let result: Option<EvaluateResultValue> = match normalized_path {
-    Expr::Arrow(arrow) => nodes::arrow_function::evaluate(arrow, state),
+  let result: Option<EvaluateResultValue<'a>> = match normalized_path {
+    Expr::ArrowFunctionExpression(arrow) => {
+      nodes::arrow_function::evaluate(arrow, normalized_path, state)
+    },
 
-    Expr::Ident(ident) if binding::spells_the_env_import(ident, state, traversal_state) => None,
-    Expr::Ident(ident) => nodes::identifier::evaluate(ident, state),
-    Expr::TsSatisfies(ts_satisfaies) => {
-      nodes::typescript_expression::evaluate(&ts_satisfaies.expr, state, traversal_state, fns)
+    Expr::Identifier(ident) if binding::spells_the_env_import(ident, state, traversal_state) => {
+      None
     },
-    Expr::TsConstAssertion(ts_const) => {
-      nodes::typescript_expression::evaluate(&ts_const.expr, state, traversal_state, fns)
+    Expr::Identifier(ident) => nodes::identifier::evaluate(ident, state),
+    Expr::TSSatisfiesExpression(ts_satisfaies) => {
+      nodes::typescript_expression::evaluate(&ts_satisfaies.expression, state, traversal_state, fns)
     },
-    Expr::TsAs(ts_as) => {
-      nodes::typescript_expression::evaluate(&ts_as.expr, state, traversal_state, fns)
+    Expr::TSAsExpression(ts_as) => {
+      nodes::typescript_expression::evaluate(&ts_as.expression, state, traversal_state, fns)
     },
-    Expr::TsNonNull(ts_non_null) => {
-      nodes::typescript_expression::evaluate(&ts_non_null.expr, state, traversal_state, fns)
+    Expr::TSNonNullExpression(ts_non_null) => {
+      nodes::typescript_expression::evaluate(&ts_non_null.expression, state, traversal_state, fns)
     },
-    Expr::TsTypeAssertion(ts_type) => {
-      nodes::typescript_expression::evaluate(&ts_type.expr, state, traversal_state, fns)
+    Expr::TSTypeAssertion(ts_type) => {
+      nodes::typescript_expression::evaluate(&ts_type.expression, state, traversal_state, fns)
     },
-    Expr::TsInstantiation(ts_instantiation) => {
-      nodes::typescript_expression::evaluate(&ts_instantiation.expr, state, traversal_state, fns)
+    Expr::TSInstantiationExpression(ts_instantiation) => nodes::typescript_expression::evaluate(
+      &ts_instantiation.expression,
+      state,
+      traversal_state,
+      fns,
+    ),
+    Expr::SequenceExpression(sec) => {
+      nodes::sequence_expression::evaluate(sec, state, traversal_state, fns)
     },
-    Expr::Seq(sec) => nodes::sequence_expression::evaluate(sec, state, traversal_state, fns),
 
-    Expr::Lit(Lit::BigInt(_)) => {
+    Expr::BigIntLiteral(_) => {
       return deopt(
         normalized_path,
         state,
@@ -258,23 +322,26 @@ fn _evaluate(
       );
     },
 
-    Expr::Lit(Lit::Regex(_)) => {
+    Expr::RegExpLiteral(_) => {
       return deopt(
         normalized_path,
         state,
         &unsupported_expression("RegExpLiteral"),
       );
     },
-    Expr::Lit(lit_path) => nodes::literal::evaluate(lit_path),
-    Expr::Tpl(tpl) => nodes::template_literal::evaluate_quasis(
+    Expr::StringLiteral(_)
+    | Expr::NumericLiteral(_)
+    | Expr::BooleanLiteral(_)
+    | Expr::NullLiteral(_) => nodes::literal::evaluate(normalized_path, state),
+    Expr::TemplateLiteral(tpl) => nodes::template_literal::evaluate_quasis(
       normalized_path,
-      &tpl.exprs,
+      &tpl.expressions,
       &tpl.quasis,
       state,
       traversal_state,
       fns,
     ),
-    Expr::TaggedTpl(_tagged_tpl) => {
+    Expr::TaggedTemplateExpression(_tagged_tpl) => {
       deopt_unsupported!(
         deopt,
         normalized_path,
@@ -288,23 +355,53 @@ fn _evaluate(
       //   state,
       // )
     },
-    Expr::Cond(cond) => nodes::conditional_expression::evaluate(cond, state, traversal_state, fns),
-    Expr::Member(member) => nodes::member_expression::evaluate(member, state, traversal_state, fns),
-    Expr::Unary(unary) => nodes::unary_expression::evaluate(unary, state, traversal_state, fns),
-    Expr::Array(arr_path) => nodes::array_expression::evaluate(arr_path, state, traversal_state),
-    Expr::Object(obj_path) => {
-      nodes::object_expression::evaluate(obj_path, state, traversal_state, fns)
+    Expr::ConditionalExpression(cond) => {
+      nodes::conditional_expression::evaluate(cond, normalized_path, state, traversal_state, fns)
     },
-    Expr::Bin(bin) => nodes::binary_expression::evaluate(bin, state, traversal_state, fns),
-    Expr::Call(call) => nodes::call_expression::evaluate(call, state, traversal_state, fns),
-    Expr::Await(await_expr) => {
+    // An optional link is SWC's `OptChainExpr` over a member expression.
+    member @ (Expr::StaticMemberExpression(_)
+    | Expr::ComputedMemberExpression(_)
+    | Expr::PrivateFieldExpression(_)) => match member.as_member_expression() {
+      Some(member_expr) if member_expr.optional() => {
+        nodes::optional_chain::evaluate_link(member_expr, member, state, traversal_state, fns)
+      },
+      Some(member_expr) => {
+        nodes::member_expression::evaluate(member_expr, member, state, traversal_state, fns)
+      },
+      None => None,
+    },
+    Expr::UnaryExpression(unary) => {
+      nodes::unary_expression::evaluate(unary, state, traversal_state, fns)
+    },
+    Expr::ArrayExpression(arr_path) => {
+      nodes::array_expression::evaluate(arr_path, state, traversal_state)
+    },
+    Expr::ObjectExpression(obj_path) => {
+      nodes::object_expression::evaluate(obj_path, normalized_path, state, traversal_state, fns)
+    },
+    Expr::BinaryExpression(_) | Expr::LogicalExpression(_) => match Bin::of(normalized_path) {
+      Some(bin) => nodes::binary_expression::evaluate(bin, state, traversal_state, fns),
+      None => None,
+    },
+    // An optional call is SWC's `OptChainExpr` over a call, which it refused.
+    Expr::CallExpression(call) if call.optional => {
+      return deopt(
+        normalized_path,
+        state,
+        &unsupported_expression("OptionalCallExpression"),
+      );
+    },
+    Expr::CallExpression(call) => {
+      nodes::call_expression::evaluate(call, normalized_path, state, traversal_state, fns)
+    },
+    Expr::AwaitExpression(await_expr) => {
       nodes::await_expression::evaluate(await_expr, state, traversal_state, fns)
     },
-    Expr::OptChain(opt_chain) => {
-      nodes::optional_chain::evaluate(opt_chain, state, traversal_state, fns)
+    Expr::ChainExpression(opt_chain) => {
+      nodes::optional_chain::evaluate(opt_chain, normalized_path, state, traversal_state, fns)
     },
     _ => {
-      let kind = get_expr_node_kind(normalized_path);
+      let kind = node_kind(normalized_path);
 
       warn!(
         "Unsupported type of expression: {kind}. For additional details, please recompile using debug mode."
@@ -317,7 +414,7 @@ fn _evaluate(
   };
 
   if result.is_none()
-    && let Some(ident) = normalized_path.as_ident()
+    && let Expr::Identifier(ident) = normalized_path
   {
     return binding::resolve_reference(ident, path, normalized_path, state, traversal_state, fns);
   }
@@ -326,7 +423,7 @@ fn _evaluate(
     return deopt(
       normalized_path,
       state,
-      &unsupported_expression(get_expr_node_kind(normalized_path)),
+      &unsupported_expression(node_kind(normalized_path)),
     );
   }
 
