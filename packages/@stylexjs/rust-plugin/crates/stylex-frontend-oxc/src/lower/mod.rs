@@ -44,6 +44,18 @@ impl<'s> Lowerer<'s> {
     }
   }
 
+  /// A lowerer that reads binding identity from `binder` (stage A2).
+  pub(crate) fn with_binder(
+    file: &'s SourceFile,
+    dialect: Dialect,
+    binder: &'s crate::bind::Binder,
+  ) -> Self {
+    Self {
+      binder: Some(binder),
+      ..Self::new(file, dialect)
+    }
+  }
+
   #[inline]
   pub(crate) fn span(&self, span: oxc_span::Span) -> Span {
     Span::new(
@@ -81,6 +93,62 @@ impl<'s> Lowerer<'s> {
     self
       .binder
       .map_or_else(SyntaxContext::empty, |binder| binder.reference(ident))
+  }
+
+  /// Context for an IR identifier lowered from an oxc node that is not a
+  /// `BindingIdentifier` or `IdentifierReference` (JSX element names, export
+  /// aliases, type predicate names, ...): see `Binder::name`.
+  #[inline]
+  pub(crate) fn name_ctxt(&self, span: oxc_span::Span) -> SyntaxContext {
+    self
+      .binder
+      .map_or_else(SyntaxContext::empty, |binder| binder.name(span))
+  }
+
+  /// `BlockStmt.ctxt` for a block statement (also catch and loop bodies).
+  #[inline]
+  pub(crate) fn block_ctxt(&self, block: &oxc_ast::ast::BlockStatement<'_>) -> SyntaxContext {
+    self
+      .binder
+      .map_or_else(SyntaxContext::empty, |binder| binder.block(block))
+  }
+
+  /// `Function.ctxt`, or `Constructor.ctxt` for a constructor's function.
+  #[inline]
+  pub(crate) fn function_ctxt(&self, function: &oxc_ast::ast::Function<'_>) -> SyntaxContext {
+    self
+      .binder
+      .map_or_else(SyntaxContext::empty, |binder| binder.function(function))
+  }
+
+  /// `ArrowExpr.ctxt`.
+  #[inline]
+  pub(crate) fn arrow_ctxt(
+    &self,
+    arrow: &oxc_ast::ast::ArrowFunctionExpression<'_>,
+  ) -> SyntaxContext {
+    self
+      .binder
+      .map_or_else(SyntaxContext::empty, |binder| binder.arrow(arrow))
+  }
+
+  /// `SwitchStmt.body_ctxt`.
+  #[inline]
+  pub(crate) fn switch_body_ctxt(
+    &self,
+    switch: &oxc_ast::ast::SwitchStatement<'_>,
+  ) -> SyntaxContext {
+    self
+      .binder
+      .map_or_else(SyntaxContext::empty, |binder| binder.switch_body(switch))
+  }
+
+  /// `BlockStmt.ctxt` of the IR `StaticBlock.body`.
+  #[inline]
+  pub(crate) fn static_block_ctxt(&self, block: &oxc_ast::ast::StaticBlock<'_>) -> SyntaxContext {
+    self
+      .binder
+      .map_or_else(SyntaxContext::empty, |binder| binder.static_block(block))
   }
 
   /// An error for a construct the IR (or this lowering) cannot represent.
