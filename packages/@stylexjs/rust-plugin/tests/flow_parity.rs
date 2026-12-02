@@ -78,3 +78,33 @@ fn insertions_stay_ahead_of_blanked_declarations() {
         }
     }
 }
+
+/// The debug data (`data-style-src`, `$$css`) names each style's line. The
+/// code frame's reparse read the file as plain JavaScript, which Flow input
+/// is not, and gave no line or a line of the printed module.
+#[test]
+fn flow_input_keeps_style_lines() {
+    let debug = serde_json::json!({"dev": true, "debug": true, "enableDebugDataProp": true});
+    let styles = "import * as stylex from 'stylex';\nconst styles = stylex.create({\n  root: {color: 'red'},\n  other: {color: 'blue'},\n});\n";
+    let plain = compile(
+        &format!("{DOCBLOCK}{styles}export default function Foo(): React.Node {{\n  return <div {{...stylex.props(styles.root, styles.other)}} />;\n}}\nexport const o = styles.other;\n"),
+        "/app/Foo.js",
+        debug.clone(),
+    );
+    let lines = |code: &str| -> Vec<String> {
+        code.match_indices("Foo.js:")
+            .map(|(at, _)| code[at..].chars().take_while(|c| *c != '"' && *c != ';').collect())
+            .collect()
+    };
+    let expected = lines(&plain);
+    assert!(expected.contains(&"Foo.js:6".to_owned()), "{plain}");
+    assert!(expected.contains(&"Foo.js:7".to_owned()), "{plain}");
+    for head in ["", "hook useX(): number { return 1; }\n", "const m = (x: number) => match (x) { 1 => 'a', _ => 'b' };\n"] {
+        let flow = compile(
+            &format!("{DOCBLOCK}{styles}{head}export default component Foo() {{\n  return <div {{...stylex.props(styles.root, styles.other)}} />;\n}}\nexport const o = styles.other;\n"),
+            "/app/Foo.js",
+            debug.clone(),
+        );
+        assert_eq!(lines(&flow), expected, "{flow}");
+    }
+}

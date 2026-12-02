@@ -852,16 +852,29 @@ fn parse_and_normalize_program<'a>(
   let source_type: SourceType = source_type_for_file(Path::new(filename));
   let parsed = Parser::new(allocator, text, source_type).parse();
 
-  if parsed.fatal_error || parsed.diagnostics.has_errors() {
-    let error = match parsed.diagnostics.errors().next() {
-      Some(diagnostic) => anyhow::anyhow!("{}", diagnostic),
-      None => anyhow::anyhow!("Syntax Error"),
-    };
-    warn_unparseable(&error, filename, target_expression);
-    return None;
-  }
+  let mut program = if parsed.fatal_error || parsed.diagnostics.has_errors() {
+    // Flow input (any file the compiler does not read as TypeScript, see
+    // `dialect_for_file`): read as the compiler read it, with its spans.
+    let flow = [".ts", ".tsx", ".mts", ".cts"]
+      .iter()
+      .all(|extension| !filename.ends_with(extension))
+      .then(|| front_end::parse_flow(allocator, text))
+      .flatten();
+    match flow {
+      Some(program) => program,
+      None => {
+        let error = match parsed.diagnostics.errors().next() {
+          Some(diagnostic) => anyhow::anyhow!("{}", diagnostic),
+          None => anyhow::anyhow!("Syntax Error"),
+        };
+        warn_unparseable(&error, filename, target_expression);
+        return None;
+      },
+    }
+  } else {
+    parsed.program
+  };
 
-  let mut program = parsed.program;
   StripTypes::new(allocator).visit_program(&mut program);
   TplConverter::new(allocator).visit_program(&mut program);
 

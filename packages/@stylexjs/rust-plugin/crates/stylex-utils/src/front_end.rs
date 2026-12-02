@@ -10,6 +10,7 @@
 use std::sync::OnceLock;
 
 use stylex_oxc_ast::{
+  allocator::Allocator,
   ast::{Expression, Program},
   codegen::{Codegen, CodegenOptions},
 };
@@ -35,6 +36,17 @@ pub struct FrontEndHooks {
   /// the statement's semicolon.
   pub print_expression:
     for<'a> fn(expr: &Expression<'a>, style: PrintStyle) -> Result<String, String>,
+  /// Reads Flow input JavaScript cannot (a code frame's reparse of a `.js`
+  /// file that oxc rejects), as the compiler read it: spans are offsets in
+  /// `text`, and types are kept only as opaque ones. `None` when the front
+  /// end cannot read it either.
+  pub parse_flow: Option<for<'a> fn(allocator: &'a Allocator, text: &'a str) -> Option<Program<'a>>>,
+}
+
+/// Reads `text` as Flow with the installed front end (see
+/// [`FrontEndHooks::parse_flow`]).
+pub fn parse_flow<'a>(allocator: &'a Allocator, text: &'a str) -> Option<Program<'a>> {
+  (hooks()?.parse_flow?)(allocator, text)
 }
 
 static HOOKS: OnceLock<FrontEndHooks> = OnceLock::new();
