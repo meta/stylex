@@ -23,10 +23,7 @@ pub(crate) fn inject_dev_class_names<'a>(
 }
 
 /// Prepends the name `label` gives each namespace, keyed by itself; consumes the styles.
-fn with_dev_class_names<'a>(
-  obj: StylesObjectMap,
-  label: impl Fn(&str) -> String,
-) -> StylesObjectMap {
+fn with_dev_class_names(obj: StylesObjectMap, label: impl Fn(&str) -> String) -> StylesObjectMap {
   let mut result: StylesObjectMap = IndexMap::with_capacity(obj.len());
 
   for (key, value) in obj {
@@ -108,7 +105,7 @@ fn dev_class_name(prefix: &str, namespace: &str) -> String {
   }
 }
 
-fn convert_theme_to_base_styles<'a>(variable_name: &str, filename: &str) -> FlatCompiledStyles {
+fn convert_theme_to_base_styles(variable_name: &str, filename: &str) -> FlatCompiledStyles {
   let mut overrides_obj_extended = IndexMap::new();
 
   let dev_class_name = format!("{}__{}", file_basename(filename), variable_name);
@@ -121,7 +118,7 @@ fn convert_theme_to_base_styles<'a>(variable_name: &str, filename: &str) -> Flat
   overrides_obj_extended
 }
 
-pub(crate) fn convert_theme_to_dev_styles<'a>(
+pub(crate) fn convert_theme_to_dev_styles(
   variable_name: &Option<String>,
   overrides_obj: &FlatCompiledStyles,
   filename: &str,
@@ -138,7 +135,7 @@ pub(crate) fn convert_theme_to_dev_styles<'a>(
   overrides_obj_extended
 }
 
-pub(crate) fn convert_theme_to_test_styles<'a>(
+pub(crate) fn convert_theme_to_test_styles(
   variable_name: &Option<String>,
   _overrides_obj: &FlatCompiledStyles,
   filename: &str,

@@ -425,8 +425,14 @@ fn shapes_oxc_semantic_binds_differently() {
   for (path, src) in [
     ("case.ts", "enum E { A, B = A } use(A);"),
     ("case.ts", "use(alias); import alias = N.x;"),
-    ("case.ts", "import x from 'x'; export default Foo; let f: Foo;"),
-    ("case.mjs", "switch (s) { case 1: use(y); break; case 2: let y = 1; }"),
+    (
+      "case.ts",
+      "import x from 'x'; export default Foo; let f: Foo;",
+    ),
+    (
+      "case.mjs",
+      "switch (s) { case 1: use(y); break; case 2: let y = 1; }",
+    ),
     ("case.ts", "type C<U> = U extends infer U ? U : never;"),
   ] {
     check(path, src);

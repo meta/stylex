@@ -28,8 +28,7 @@ use std::{marker::PhantomData, rc::Rc};
 use stylex_oxc_ast::allocator::Allocator;
 use stylex_structures::stylex_env::{HostCallbackFailure, HostCausalFunction, HostValue};
 
-type Callback<'a> =
-  dyn Fn(&HostValue, &[HostValue]) -> Result<HostValue, HostCallbackFailure> + 'a;
+type Callback<'a> = dyn Fn(&HostValue, &[HostValue]) -> Result<HostValue, HostCallbackFailure> + 'a;
 
 /// Where a transform's compiler callbacks get the arena they keep alive.
 #[derive(Clone)]

@@ -13,11 +13,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use std::cell::RefCell;
+use std::sync::Arc;
 use stylex_structures::import_resolver::{DebugFileNamer, ImportResolver};
 use stylex_structures::plugin_pass::PluginPass;
 use stylex_structures::stylex_env::{EnvEntry, HostEnvironment};
-use std::cell::RefCell;
-use std::sync::Arc;
 
 use stylex_frontend_oxc::Dialect;
 use stylex_oxc_ast::{
@@ -311,7 +311,12 @@ fn with_arena<R>(work: impl FnOnce(&Rc<Allocator>) -> R) -> R {
         None => arena = Rc::default(),
     }
     let guard = Return(Some(arena));
-    work(guard.0.as_ref().expect("the arena is held for the transform"))
+    work(
+        guard
+            .0
+            .as_ref()
+            .expect("the arena is held for the transform"),
+    )
 }
 
 fn parse_options(
@@ -751,10 +756,8 @@ mod isolation_tests {
             ),
         ] {
             isolated(|| {
-                let mut state = stylex_state::state_manager::StateManager::new(
-                    &allocator,
-                    Default::default(),
-                );
+                let mut state =
+                    stylex_state::state_manager::StateManager::new(&allocator, Default::default());
                 let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
                 let message = "unlocated diagnostic\n";
                 let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -798,10 +801,8 @@ mod isolation_tests {
             isolated(|| {
                 let fault =
                     Expression::NullLiteral(Box::new_in(NullLiteral::new(Span::new(1, 2), &b), &b));
-                let mut state = stylex_state::state_manager::StateManager::new(
-                    &allocator,
-                    Default::default(),
-                );
+                let mut state =
+                    stylex_state::state_manager::StateManager::new(&allocator, Default::default());
                 let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
                 let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     stylex_macros::stylex_panic!(

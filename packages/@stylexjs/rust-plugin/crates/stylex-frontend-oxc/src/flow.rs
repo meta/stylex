@@ -795,10 +795,10 @@ impl Blanker<'_> {
   fn can_continue(&self, stmt: &ast::statement::Statement<Loc, Loc>) -> bool {
     use ast::statement::StatementInner as S;
     let end = self.end(stmt.loc());
-    if let Some(last) = self.prev_significant_original(end) {
-      if self.source.as_bytes()[last as usize] == b';' {
-        return false;
-      }
+    if let Some(last) = self.prev_significant_original(end)
+      && self.source.as_bytes()[last as usize] == b';'
+    {
+      return false;
     }
     match &**stmt {
       S::If { inner, .. } => match &inner.alternate {
@@ -851,20 +851,20 @@ impl Blanker<'_> {
   /// Blanks the `?` that marks an optional binding or property, searched
   /// from `from` (the end of the name).
   fn blank_question(&mut self, from: u32, limit: u32) {
-    if let Some(at) = self.next_significant(from, limit) {
-      if self.bytes[at as usize] == b'?' {
-        self.blank(at..at + 1);
-      }
+    if let Some(at) = self.next_significant(from, limit)
+      && self.bytes[at as usize] == b'?'
+    {
+      self.blank(at..at + 1);
     }
   }
 
   /// Blanks a token that must come next after `from`, such as the comma
   /// after a `this` parameter.
   fn blank_next_if(&mut self, from: u32, limit: u32, byte: u8) {
-    if let Some(at) = self.next_significant(from, limit) {
-      if self.bytes[at as usize] == byte {
-        self.blank(at..at + 1);
-      }
+    if let Some(at) = self.next_significant(from, limit)
+      && self.bytes[at as usize] == byte
+    {
+      self.blank(at..at + 1);
     }
   }
 
@@ -1172,11 +1172,11 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       // left between the parameters and the predicate.
       let pred = self.range(&pred.loc);
       if annotation.is_none() {
-        if let Some(colon) = self.next_significant(params_end, pred.start) {
-          if self.bytes[colon as usize] == b':' {
-            self.blank(colon..colon + 1);
-            annotation = Some(colon..pred.end);
-          }
+        if let Some(colon) = self.next_significant(params_end, pred.start)
+          && self.bytes[colon as usize] == b':'
+        {
+          self.blank(colon..colon + 1);
+          annotation = Some(colon..pred.end);
         }
       } else if let Some(range) = &mut annotation {
         range.end = range.end.max(pred.end);
@@ -1285,11 +1285,11 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       let start = self.start(&variance.loc);
       self.facts.prefixes.push((key, start));
     }
-    if prop.optional {
-      if let Some(end) = object_key_end(self, &prop.key) {
-        let len = self.bytes.len() as u32;
-        self.blank_question(end, len);
-      }
+    if prop.optional
+      && let Some(end) = object_key_end(self, &prop.key)
+    {
+      let len = self.bytes.len() as u32;
+      self.blank_question(end, len);
     }
     if prop.ts_accessibility.is_some() || prop.override_ || prop.definite {
       self.unsupported("TypeScript class members", &prop.loc);
@@ -1411,12 +1411,11 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
         self.unsupported("enum members with escaped names", member_loc);
         return Ok(());
       }
-      if let Some(end) = previous_end {
-        if let Some(comma) = self.next_significant(end, member_span.start) {
-          if self.source.as_bytes()[comma as usize] == b',' {
-            keep.push(comma..comma + 1);
-          }
-        }
+      if let Some(end) = previous_end
+        && let Some(comma) = self.next_significant(end, member_span.start)
+        && self.source.as_bytes()[comma as usize] == b','
+      {
+        keep.push(comma..comma + 1);
       }
       previous_end = Some(member_span.end);
       let init = init.map(|loc| self.range(loc));
@@ -1593,10 +1592,10 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       let range = self.range(&tparams.loc);
       // SWC starts the arrow at its type parameters (unless `async` comes
       // first).
-      if self.start(loc) == range.start {
-        if let Some(open) = self.next_significant(range.end, self.bytes.len() as u32) {
-          self.facts.prefixes.push((open, range.start));
-        }
+      if self.start(loc) == range.start
+        && let Some(open) = self.next_significant(range.end, self.bytes.len() as u32)
+      {
+        self.facts.prefixes.push((open, range.start));
       }
       self.flatten(range, loc);
     }
@@ -1627,12 +1626,11 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
           let range = self.range(&annot.loc);
           // `x?: T`: the binding ends before the `?`.
           let mut suffix_start = range.start;
-          if optional {
-            if let Some(at) = self.prev_significant(range.start) {
-              if self.source.as_bytes()[at as usize] == b'?' {
-                suffix_start = at;
-              }
-            }
+          if optional
+            && let Some(at) = self.prev_significant(range.start)
+            && self.source.as_bytes()[at as usize] == b'?'
+          {
+            suffix_start = at;
           }
           self.binding_suffix(start, suffix_start, range.end, in_param);
           let end = self
@@ -1647,17 +1645,17 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
         },
         ast::types::AnnotationOrHint::Missing(_) if optional => {
           let end = self.end(pattern.loc());
-          if let Some(at) = self.prev_significant(end) {
-            if self.source.as_bytes()[at as usize] == b'?' {
-              self.binding_suffix(start, at, at + 1, in_param);
-              let end = self.prev_significant(at).map_or(at, |i| i + 1);
-              self.facts.annotations.push(AnnotationFact {
-                start,
-                end,
-                annotation: None,
-                optional: true,
-              });
-            }
+          if let Some(at) = self.prev_significant(end)
+            && self.source.as_bytes()[at as usize] == b'?'
+          {
+            self.binding_suffix(start, at, at + 1, in_param);
+            let end = self.prev_significant(at).map_or(at, |i| i + 1);
+            self.facts.annotations.push(AnnotationFact {
+              start,
+              end,
+              annotation: None,
+              optional: true,
+            });
           }
         },
         ast::types::AnnotationOrHint::Missing(_) => {},
@@ -1810,11 +1808,12 @@ impl Blanker<'_> {
       let pattern = self.range(case.pattern.loc());
       // A leading `|` before the first alternative.
       let mut pattern_start = pattern.start;
-      if let Some(bar) = self.prev_significant(pattern.start) {
-        if self.source.as_bytes()[bar as usize] == b'|' && bar > open {
-          self.blank(bar..bar + 1);
-          pattern_start = bar;
-        }
+      if let Some(bar) = self.prev_significant(pattern.start)
+        && self.source.as_bytes()[bar as usize] == b'|'
+        && bar > open
+      {
+        self.blank(bar..bar + 1);
+        pattern_start = bar;
       }
       self
         .insertions
@@ -2076,10 +2075,10 @@ impl Blanker<'_> {
       match pattern {
         _ if is_rest => {
           // The rest element starts at `...`.
-          if let Some(dots) = self.prev_significant(start) {
-            if self.source.as_bytes()[dots as usize] == b'.' {
-              self.facts.prefixes.push((start, dots - 2));
-            }
+          if let Some(dots) = self.prev_significant(start)
+            && self.source.as_bytes()[dots as usize] == b'.'
+          {
+            self.facts.prefixes.push((start, dots - 2));
           }
         },
         ast::pattern::Pattern::Identifier { inner, .. } => {

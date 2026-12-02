@@ -45,7 +45,10 @@ pub fn apply<'a>(
     }
     Remap(map).visit_program(program);
     for comment in program.comments.iter_mut() {
-      comment.span = Span::new(map.original(comment.span.start), map.original(comment.span.end));
+      comment.span = Span::new(
+        map.original(comment.span.start),
+        map.original(comment.span.end),
+      );
     }
   }
   let mut types = Types {
@@ -73,11 +76,7 @@ impl<'a> VisitMut<'a> for Adjust<'_> {
 
   fn visit_ts_type_parameter_declaration(&mut self, _it: &mut TSTypeParameterDeclaration<'a>) {}
 
-  fn visit_ts_type_parameter_instantiation(
-    &mut self,
-    _it: &mut TSTypeParameterInstantiation<'a>,
-  ) {
-  }
+  fn visit_ts_type_parameter_instantiation(&mut self, _it: &mut TSTypeParameterInstantiation<'a>) {}
 
   fn visit_ts_type(&mut self, _it: &mut TSType<'a>) {}
 
@@ -104,7 +103,8 @@ impl<'a> Types<'a, '_> {
   /// An opaque type for the original text in `range`.
   fn opaque(&self, range: &Range<u32>) -> TSType<'a> {
     let span = Self::span(range);
-    let name = IdentifierReference::new(span, Ident::from_str_in(self.text(range), &self.b), &self.b);
+    let name =
+      IdentifierReference::new(span, Ident::from_str_in(self.text(range), &self.b), &self.b);
     TSType::TSTypeReference(ArenaBox::new_in(
       TSTypeReference::new(
         span,
@@ -123,7 +123,10 @@ impl<'a> Types<'a, '_> {
       .strip_prefix(':')
       .map_or(0, |rest| text.len() - rest.trim_start().len()) as u32;
     let ty = self.opaque(&(range.start + after_colon..range.end));
-    ArenaBox::new_in(TSTypeAnnotation::new(Self::span(range), ty, &self.b), &self.b)
+    ArenaBox::new_in(
+      TSTypeAnnotation::new(Self::span(range), ty, &self.b),
+      &self.b,
+    )
   }
 
   /// The inside of `<...>`, trimmed.
@@ -142,7 +145,11 @@ impl<'a> Types<'a, '_> {
   fn type_params(&self, range: &Range<u32>) -> ArenaBox<'a, TSTypeParameterDeclaration<'a>> {
     let inner = self.angle_inner(range);
     let span = Self::span(&inner);
-    let name = BindingIdentifier::new(span, Ident::from_str_in(self.text(&inner), &self.b), &self.b);
+    let name = BindingIdentifier::new(
+      span,
+      Ident::from_str_in(self.text(&inner), &self.b),
+      &self.b,
+    );
     let param = TSTypeParameter::new(span, name, None, None, false, false, false, &self.b);
     let mut params = ArenaVec::new_in(&self.b);
     params.push(param);
@@ -170,7 +177,9 @@ impl<'a> Types<'a, '_> {
     }
     let bytes = self.original.as_bytes();
     let mut at = end as usize;
-    while at < bytes.len() && (bytes[at].is_ascii_whitespace() || bytes[at] == b'?' || bytes[at] == b'.') {
+    while at < bytes.len()
+      && (bytes[at].is_ascii_whitespace() || bytes[at] == b'?' || bytes[at] == b'.')
+    {
       at += 1;
     }
     let args = &self.facts.type_args;
@@ -195,12 +204,17 @@ impl<'a> Types<'a, '_> {
   }
 
   /// The Flow enum a `let` declaration was rewritten from, as a TypeScript enum.
-  fn flow_enum(&self, decl: &mut VariableDeclaration<'a>) -> Option<ArenaBox<'a, TSEnumDeclaration<'a>>> {
+  fn flow_enum(
+    &self,
+    decl: &mut VariableDeclaration<'a>,
+  ) -> Option<ArenaBox<'a, TSEnumDeclaration<'a>>> {
     if decl.kind != VariableDeclarationKind::Let {
       return None;
     }
     let enums = &self.facts.enums;
-    let index = enums.binary_search_by_key(&decl.span.start, |e| e.span.start).ok()?;
+    let index = enums
+      .binary_search_by_key(&decl.span.start, |e| e.span.start)
+      .ok()?;
     let fact = &enums[index];
     let [declarator] = decl.declarations.as_mut_slice() else {
       return None;
@@ -225,7 +239,9 @@ impl<'a> Types<'a, '_> {
     for member in &fact.members {
       let initializer = match &member.init {
         Some(range) => {
-          let position = inits.iter().position(|expr| expr.span().start == range.start)?;
+          let position = inits
+            .iter()
+            .position(|expr| expr.span().start == range.start)?;
           Some(inits.remove(position))
         },
         None => None,
@@ -252,27 +268,32 @@ impl<'a> Types<'a, '_> {
 
 impl<'a> VisitMut<'a> for Types<'a, '_> {
   fn visit_statement(&mut self, it: &mut Statement<'a>) {
-    if let Statement::VariableDeclaration(decl) = it {
-      if let Some(enumeration) = self.flow_enum(decl) {
-        *it = Statement::TSEnumDeclaration(enumeration);
-        return;
-      }
+    if let Statement::VariableDeclaration(decl) = it
+      && let Some(enumeration) = self.flow_enum(decl)
+    {
+      *it = Statement::TSEnumDeclaration(enumeration);
+      return;
     }
     walk_mut::walk_statement(self, it);
   }
 
   fn visit_declaration(&mut self, it: &mut Declaration<'a>) {
-    if let Declaration::VariableDeclaration(decl) = it {
-      if let Some(enumeration) = self.flow_enum(decl) {
-        *it = Declaration::TSEnumDeclaration(enumeration);
-        return;
-      }
+    if let Declaration::VariableDeclaration(decl) = it
+      && let Some(enumeration) = self.flow_enum(decl)
+    {
+      *it = Declaration::TSEnumDeclaration(enumeration);
+      return;
     }
     walk_mut::walk_declaration(self, it);
   }
 
   fn visit_import_declaration(&mut self, it: &mut ImportDeclaration<'a>) {
-    if self.facts.type_only_imports.binary_search(&it.span.start).is_ok() {
+    if self
+      .facts
+      .type_only_imports
+      .binary_search(&it.span.start)
+      .is_ok()
+    {
       it.import_kind = ImportOrExportKind::Type;
     }
     if let Some(specifiers) = &mut it.specifiers {
@@ -294,38 +315,38 @@ impl<'a> VisitMut<'a> for Types<'a, '_> {
   }
 
   fn visit_variable_declarator(&mut self, it: &mut VariableDeclarator<'a>) {
-    if it.type_annotation.is_none() {
-      if let Some((annotation, _)) = self.binding_annotation(&it.id) {
-        it.type_annotation = annotation;
-      }
+    if it.type_annotation.is_none()
+      && let Some((annotation, _)) = self.binding_annotation(&it.id)
+    {
+      it.type_annotation = annotation;
     }
     walk_mut::walk_variable_declarator(self, it);
   }
 
   fn visit_formal_parameter(&mut self, it: &mut FormalParameter<'a>) {
-    if it.type_annotation.is_none() {
-      if let Some((annotation, optional)) = self.binding_annotation(&it.pattern) {
-        it.type_annotation = annotation;
-        it.optional |= optional;
-      }
+    if it.type_annotation.is_none()
+      && let Some((annotation, optional)) = self.binding_annotation(&it.pattern)
+    {
+      it.type_annotation = annotation;
+      it.optional |= optional;
     }
     walk_mut::walk_formal_parameter(self, it);
   }
 
   fn visit_formal_parameter_rest(&mut self, it: &mut FormalParameterRest<'a>) {
-    if it.type_annotation.is_none() {
-      if let Some((annotation, _)) = self.binding_annotation(&it.rest.argument) {
-        it.type_annotation = annotation;
-      }
+    if it.type_annotation.is_none()
+      && let Some((annotation, _)) = self.binding_annotation(&it.rest.argument)
+    {
+      it.type_annotation = annotation;
     }
     walk_mut::walk_formal_parameter_rest(self, it);
   }
 
   fn visit_catch_parameter(&mut self, it: &mut CatchParameter<'a>) {
-    if it.type_annotation.is_none() {
-      if let Some((annotation, _)) = self.binding_annotation(&it.pattern) {
-        it.type_annotation = annotation;
-      }
+    if it.type_annotation.is_none()
+      && let Some((annotation, _)) = self.binding_annotation(&it.pattern)
+    {
+      it.type_annotation = annotation;
     }
     walk_mut::walk_catch_parameter(self, it);
   }
@@ -407,8 +428,7 @@ impl<'a> VisitMut<'a> for Types<'a, '_> {
     let casts = &self.facts.casts;
     let from = casts.partition_point(|c| (c.start, c.end) < (span.start, span.end));
     let mut pending = Vec::new();
-    for index in from..casts.len() {
-      let cast = &casts[index];
+    for (index, cast) in casts.iter().enumerate().skip(from) {
       if (cast.start, cast.end) != (span.start, span.end) {
         break;
       }

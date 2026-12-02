@@ -222,4 +222,3 @@ pub(crate) fn place<'c>(input: &Input<'c>, mut sink: impl FnMut(Placement<'c>)) 
     });
   }
 }
-

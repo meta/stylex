@@ -198,10 +198,10 @@ fn conditionals_preserve_argument_precedence_for_props_and_legacy() {
     "{STYLES} const p=stylex.props(flag && styles.red,styles.blue); const c=stylex(flag && styles.red,styles.blue);"
   ));
     let blue = class(&output, "color:blue");
-    for branch in branches(&initializer(&output, "p")) {
+    for branch in branches(initializer(&output, "p")) {
         assert_eq!(object_field(branch, "className"), Some(blue.clone()));
     }
-    for branch in branches(&initializer(&output, "c")) {
+    for branch in branches(initializer(&output, "c")) {
         assert!(
             matches!(branch,Expression::StringLiteral(value) if value.value.as_str() == Some(blue.as_str()))
         );
@@ -384,7 +384,7 @@ fn atoms_static_and_dynamic_paths_use_native_core() {
     let output = transform(
     "import * as css from '@stylexjs/atoms';import * as stylex from '@stylexjs/stylex';const p=stylex.props(css.display.flex);const q=stylex.props(css.color(value));",
   );
-    assert!(object_field(&initializer(&output, "p"), "className").is_some());
+    assert!(object_field(initializer(&output, "p"), "className").is_some());
     assert!(output
         .metadata_stylex
         .iter()
@@ -414,7 +414,7 @@ fn theme_result_const_is_inlined_but_never_pruned() {
         })
         .unwrap();
     assert_eq!(
-        object_field(&initializer(&output, "p"), "className"),
+        object_field(initializer(&output, "p"), "className"),
         Some(format!("{} {classes}", class(&output, "color:green")))
     );
     assert!(!module(&output.code).body.iter().any(|item|matches!(item,Statement::VariableDeclaration(vars)if vars.declarations.iter().any(|var|declared_name(var)==Some("styles")))));

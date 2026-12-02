@@ -73,27 +73,37 @@ struct Scopes<'b> {
 
 impl<'a> Visit<'a> for Scopes<'_> {
   fn visit_block_statement(&mut self, it: &oxc::BlockStatement<'a>) {
-    self.out.push((it.span.start, "block", self.bindings.block(it)));
+    self
+      .out
+      .push((it.span.start, "block", self.bindings.block(it)));
     walk::walk_block_statement(self, it);
   }
 
   fn visit_function(&mut self, it: &oxc::Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
-    self.out.push((it.span.start, "function", self.bindings.function(it)));
+    self
+      .out
+      .push((it.span.start, "function", self.bindings.function(it)));
     walk::walk_function(self, it, flags);
   }
 
   fn visit_arrow_function_expression(&mut self, it: &oxc::ArrowFunctionExpression<'a>) {
-    self.out.push((it.span.start, "arrow", self.bindings.arrow(it)));
+    self
+      .out
+      .push((it.span.start, "arrow", self.bindings.arrow(it)));
     walk::walk_arrow_function_expression(self, it);
   }
 
   fn visit_switch_statement(&mut self, it: &oxc::SwitchStatement<'a>) {
-    self.out.push((it.span.start, "switch", self.bindings.switch_body(it)));
+    self
+      .out
+      .push((it.span.start, "switch", self.bindings.switch_body(it)));
     walk::walk_switch_statement(self, it);
   }
 
   fn visit_static_block(&mut self, it: &oxc::StaticBlock<'a>) {
-    self.out.push((it.span.start, "static", self.bindings.static_block(it)));
+    self
+      .out
+      .push((it.span.start, "static", self.bindings.static_block(it)));
     walk::walk_static_block(self, it);
   }
 }

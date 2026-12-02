@@ -702,9 +702,9 @@ fn bodies_with_comments_are_planned_by_statement() {
     let old = decl.declarations[0].init.as_ref().unwrap();
     let mut new = old.clone_in_with_semantic_ids(&alloc);
     let body: &mut FunctionBody = match &mut new {
-      Expression::FunctionExpression(f) => &mut **f.body.as_mut().unwrap(),
+      Expression::FunctionExpression(f) => f.body.as_mut().unwrap(),
       Expression::ArrowFunctionExpression(a) => match &mut a.body {
-        ArrowFunctionBody::FunctionBody(body) => &mut **body,
+        ArrowFunctionBody::FunctionBody(body) => body,
         _ => panic!(),
       },
       _ => panic!(),

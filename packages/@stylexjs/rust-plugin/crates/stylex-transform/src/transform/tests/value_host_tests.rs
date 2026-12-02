@@ -62,7 +62,7 @@ fn resolves_identifiers_from_every_kind_of_root() {
     .filter_map(stylex_ast::ast::views::as_key_value)
     .collect::<Vec<_>>();
 
-  let first = host.node(&borrowed);
+  let first = host.node(borrowed);
   let listed = host.key_values(&pairs);
   let owned = host.owned_node(expr("{ c: (x) }"));
 
@@ -86,7 +86,7 @@ fn an_identifier_with_no_binding_resolves_to_nothing() {
   let mut state = StateManager::leaked_default();
   let mut host = AstHost::new(&mut state, &functions);
   let root = expr("{ a: y }");
-  let node = host.node(&root);
+  let node = host.node(root);
 
   assert_eq!(host.resolve_ident(property(&node, "a")), None);
 }
@@ -102,11 +102,11 @@ fn refuses_a_node_another_host_converted() {
 
   let node = {
     let mut first = AstHost::new(&mut first_state, &functions);
-    first.node(&first_root)
+    first.node(first_root)
   };
 
   let mut second = AstHost::new(&mut second_state, &functions);
-  second.node(&second_root);
+  second.node(second_root);
 
   assert!(
     panic_message(|| drop(second.resolve_ident(property(&node, "a"))))
@@ -130,7 +130,7 @@ fn refuses_a_node_from_a_host_made_long_before() {
   let node = {
     let mut state = StateManager::leaked_default();
     let mut first = AstHost::without_functions(&mut state);
-    first.node(&first_root)
+    first.node(first_root)
   };
 
   // Enough hosts in between for an identity that is reused to come round again.
@@ -144,7 +144,7 @@ fn refuses_a_node_from_a_host_made_long_before() {
   let mut state = StateManager::leaked_default();
   let mut second = AstHost::new(&mut state, &functions);
   let second_root = expr("{ a: y }");
-  second.node(&second_root);
+  second.node(second_root);
 
   assert!(
     panic_message(|| drop(second.resolve_ident(property(&node, "a"))))
@@ -158,7 +158,7 @@ fn refuses_a_node_from_a_host_on_another_thread() {
     let root = expr("{ a: x }");
     let mut state = StateManager::leaked_default();
     let mut host = AstHost::without_functions(&mut state);
-    host.node(&root)
+    host.node(root)
   })
   .join()
   .unwrap();
@@ -168,7 +168,7 @@ fn refuses_a_node_from_a_host_on_another_thread() {
     let mut state = StateManager::leaked_default();
     let mut host = AstHost::new(&mut state, &functions);
     let root = expr("{ a: y }");
-    host.node(&root);
+    host.node(root);
     panic_message(|| drop(host.resolve_ident(property(&node, "a"))))
   })
   .join()
@@ -186,14 +186,14 @@ fn refuses_an_index_it_never_handed_out_and_the_default_source() {
   let mut state = StateManager::leaked_default();
   let mut host = AstHost::new(&mut state, &functions);
   let root = expr("{ a: x }");
-  let node = host.node(&root);
+  let node = host.node(root);
   let a = property(&node, "a");
 
   let beyond = Node::new(
     a.value.clone(),
     stylex_values::Origin::new(node.origin.source().unwrap(), 99),
   );
-  let defaulted = stylex_ast::ast::values::Numbering::default().node(&expr("x"));
+  let defaulted = stylex_ast::ast::values::Numbering::default().node(expr("x"));
 
   for foreign in [beyond, defaulted] {
     assert!(

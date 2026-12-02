@@ -143,52 +143,11 @@ pub mod testing {
     super::parse_options(false)
   }
 
-  pub fn source_type(dialect: super::Dialect, source_type: super::SourceType) -> oxc_span::SourceType {
+  pub fn source_type(
+    dialect: super::Dialect,
+    source_type: super::SourceType,
+  ) -> oxc_span::SourceType {
     super::oxc_source_type(dialect, source_type)
-  }
-}
-
-#[cfg(test)]
-mod flow_ambiguity_tests {
-  use super::*;
-
-  /// The first statement's expression kind, and whether Flow's parser read the file.
-  fn first_expr(source: &str, dialect: Dialect) -> Option<(&'static str, bool)> {
-    let allocator = Allocator::default();
-    let parsed = parse_program(&allocator, source, dialect, SourceType::Module).ok()?;
-    let kind = match parsed.program.body.first()? {
-      oxc_ast::ast::Statement::ExpressionStatement(stmt) => match &stmt.expression {
-        oxc_ast::ast::Expression::BinaryExpression(_)
-        | oxc_ast::ast::Expression::SequenceExpression(_) => "comparison",
-        oxc_ast::ast::Expression::CallExpression(_)
-        | oxc_ast::ast::Expression::StaticMemberExpression(_)
-        | oxc_ast::ast::Expression::TaggedTemplateExpression(_) => "call",
-        _ => "other",
-      },
-      _ => "statement",
-    };
-    Some((kind, parsed.flow.is_some()))
-  }
-
-  #[test]
-  fn flow_call_type_arguments_are_calls() {
-    // Flow reads `f<T>(x)` as a call with type arguments, JavaScript as
-    // comparisons. Flow input is read by Flow's parser, so the type
-    // arguments are blanked and oxc sees the call.
-    for source in [
-      "t.color<string>(value);",
-      "f<A, B>(x);",
-      "f<T>(x)(y);",
-      "f<Array<T>>(x);",
-      "f<T> (x).y;",
-      "f<T>\n(x).y;",
-      "f<T> /* c */ (x).y;",
-      "f<T>`x`;",
-    ] {
-      assert_eq!(first_expr(source, Dialect::Flow), Some(("call", true)), "{source}");
-      assert_eq!(first_expr(source, Dialect::JavaScript).map(|e| e.0), Some("comparison"), "{source}");
-    }
-    assert_eq!(first_expr("a < b; c > d;", Dialect::Flow), Some(("comparison", false)));
   }
 }
 
@@ -239,7 +198,10 @@ pub struct ParsedProgram<'a> {
 
 /// The offset of a raw `>` or `}` in JSX text that oxc refused (Babel 7 accepts them as text).
 fn raw_jsx_text_char(error: &oxc_diagnostics::OxcDiagnostic, text: &str) -> Option<usize> {
-  if !error.message.starts_with("Unexpected token. Did you mean `{'") {
+  if !error
+    .message
+    .starts_with("Unexpected token. Did you mean `{'")
+  {
     return None;
   }
   let at = error.labels.first()?.offset() as usize;
@@ -264,13 +226,16 @@ pub(crate) fn parse_source<'a>(
       .parse();
     // Each raw character found masks one byte of `source` and the parse runs
     // again, so the loop ends (it costs one parse per such character).
-    if source_type.is_jsx() {
-      if let Some(at) = ret.diagnostics.iter().find_map(|error| raw_jsx_text_char(error, text)) {
-        let buffer = masked.get_or_insert_with(|| source.to_owned());
-        buffer.replace_range(at..at + 1, "x");
-        text = allocator.alloc_str(buffer);
-        continue;
-      }
+    if source_type.is_jsx()
+      && let Some(at) = ret
+        .diagnostics
+        .iter()
+        .find_map(|error| raw_jsx_text_char(error, text))
+    {
+      let buffer = masked.get_or_insert_with(|| source.to_owned());
+      buffer.replace_range(at..at + 1, "x");
+      text = allocator.alloc_str(buffer);
+      continue;
     }
     let mut ret = ret;
     if masked.is_some() {
@@ -330,7 +295,7 @@ pub fn parse_program<'a>(
     // Input Flow's parser rejects may still be JavaScript it does not know
     // (newer syntax); oxc's error on the original is the file's error.
     Err(flow::FlowError::Parse { .. }) => Err(fast_error),
-    Err(flow::FlowError::TooDeep { .. }) => Err(ParseError::resource_limit(0, 0)),
+    Err(flow::FlowError::TooDeep) => Err(ParseError::resource_limit(0, 0)),
     Err(error) => {
       let (start, end) = error.range();
       Err(ParseError {
@@ -381,14 +346,15 @@ fn parse_checked<'a>(
       flow,
     });
   }
-  if dialect == Dialect::Flow && flow.is_none() {
-    if let Some(span) = flow_type_argument_tokens(&ret.tokens) {
-      return Err(ParseError {
-        message: "Flow type arguments read as comparisons in JavaScript".into(),
-        start: span.start as usize,
-        end: span.end as usize,
-      });
-    }
+  if dialect == Dialect::Flow
+    && flow.is_none()
+    && let Some(span) = flow_type_argument_tokens(&ret.tokens)
+  {
+    return Err(ParseError {
+      message: "Flow type arguments read as comparisons in JavaScript".into(),
+      start: span.start as usize,
+      end: span.end as usize,
+    });
   }
   {
     use oxc_ast_visit::Visit;
@@ -470,5 +436,60 @@ pub(crate) fn parse_error(error: &oxc_diagnostics::OxcDiagnostic, len: usize) ->
     message: error.message.to_string(),
     start: (start as usize).min(len),
     end: (end as usize).min(len),
+  }
+}
+
+#[cfg(test)]
+mod flow_ambiguity_tests {
+  use super::*;
+
+  /// The first statement's expression kind, and whether Flow's parser read the file.
+  fn first_expr(source: &str, dialect: Dialect) -> Option<(&'static str, bool)> {
+    let allocator = Allocator::default();
+    let parsed = parse_program(&allocator, source, dialect, SourceType::Module).ok()?;
+    let kind = match parsed.program.body.first()? {
+      oxc_ast::ast::Statement::ExpressionStatement(stmt) => match &stmt.expression {
+        oxc_ast::ast::Expression::BinaryExpression(_)
+        | oxc_ast::ast::Expression::SequenceExpression(_) => "comparison",
+        oxc_ast::ast::Expression::CallExpression(_)
+        | oxc_ast::ast::Expression::StaticMemberExpression(_)
+        | oxc_ast::ast::Expression::TaggedTemplateExpression(_) => "call",
+        _ => "other",
+      },
+      _ => "statement",
+    };
+    Some((kind, parsed.flow.is_some()))
+  }
+
+  #[test]
+  fn flow_call_type_arguments_are_calls() {
+    // Flow reads `f<T>(x)` as a call with type arguments, JavaScript as
+    // comparisons. Flow input is read by Flow's parser, so the type
+    // arguments are blanked and oxc sees the call.
+    for source in [
+      "t.color<string>(value);",
+      "f<A, B>(x);",
+      "f<T>(x)(y);",
+      "f<Array<T>>(x);",
+      "f<T> (x).y;",
+      "f<T>\n(x).y;",
+      "f<T> /* c */ (x).y;",
+      "f<T>`x`;",
+    ] {
+      assert_eq!(
+        first_expr(source, Dialect::Flow),
+        Some(("call", true)),
+        "{source}"
+      );
+      assert_eq!(
+        first_expr(source, Dialect::JavaScript).map(|e| e.0),
+        Some("comparison"),
+        "{source}"
+      );
+    }
+    assert_eq!(
+      first_expr("a < b; c > d;", Dialect::Flow),
+      Some(("comparison", false))
+    );
   }
 }

@@ -16,12 +16,8 @@ fn orphan_optimizer_annotations_do_not_delete_unrelated_side_effects() {
     let mut compiled = Vec::new();
     for annotation in variants {
         let source = format!("/* license */\nimport * as stylex from '@stylexjs/stylex';\nconst styles = {annotation} stylex.create({{root:{{color:'red'}}}});\ninitSideEffects();\nexport const p = stylex.props(styles.root);\n/* eof */");
-        let output = transform_source(
-            &source,
-            "pure.js",
-            &StyleXTransformOptions::default(),
-        )
-        .unwrap();
+        let output =
+            transform_source(&source, "pure.js", &StyleXTransformOptions::default()).unwrap();
         assert!(output.code.contains("/* license */"));
         assert!(output.code.contains("/* eof */"));
         if annotation.contains("ordinary note") {
@@ -100,9 +96,7 @@ export const C = () => (
 );
 "#;
     let options = StyleXTransformOptions::default();
-    let code = transform_source(source, "/x/c.jsx", &options)
-        .unwrap()
-        .code;
+    let code = transform_source(source, "/x/c.jsx", &options).unwrap().code;
     // Only the `stylex.props` spread is rewritten; the other attributes keep
     // their authored text, so nothing is parenthesized.
     assert!(code.contains("onClick={() => go()}"), "{code}");
@@ -124,9 +118,7 @@ export const C = ({list}) => (
 );
 "#;
     let options = StyleXTransformOptions::default();
-    let code = transform_source(source, "/x/c.jsx", &options)
-        .unwrap()
-        .code;
+    let code = transform_source(source, "/x/c.jsx", &options).unwrap().code;
     assert!(code.contains("?.items.map("), "{code}");
     assert!(!code.contains(".map)("), "{code}");
 }
@@ -152,10 +144,13 @@ export function C(props) {
 "#;
     let options: StyleXTransformOptions =
         serde_json::from_value(serde_json::json!({ "sxPropName": "sx" })).unwrap();
-    let code = transform_source(source, "/x/c.jsx", &options)
-        .unwrap()
-        .code;
-    assert!(code.contains("  // keep me\n  if (props.x) {\n    return (\n      <div\n        {...props}\n"), "{code}");
+    let code = transform_source(source, "/x/c.jsx", &options).unwrap().code;
+    assert!(
+        code.contains(
+            "  // keep me\n  if (props.x) {\n    return (\n      <div\n        {...props}\n"
+        ),
+        "{code}"
+    );
     assert!(!code.contains("sx="), "{code}");
     assert!(code.contains("x1e2nbdu"), "{code}");
 }
@@ -166,13 +161,12 @@ fn transform_checked(source: &str, filename: &str) -> Vec<String> {
     [true, false]
         .into_iter()
         .map(|guided| {
-            let options: StyleXTransformOptions =
-                serde_json::from_value(serde_json::json!({
-                    "sxPropName": "sx",
-                    "__verifyOutput": true,
-                    "__guidedEmit": guided,
-                }))
-                .unwrap();
+            let options: StyleXTransformOptions = serde_json::from_value(serde_json::json!({
+                "sxPropName": "sx",
+                "__verifyOutput": true,
+                "__guidedEmit": guided,
+            }))
+            .unwrap();
             transform_source(source, filename, &options)
                 .unwrap_or_else(|error| panic!("guided {guided}: {error:#}"))
                 .code
@@ -280,6 +274,11 @@ fn an_augmented_authored_runtime_import_is_emitted() {
     }))
     .unwrap();
     let code = transform_source(source, "/x/c.js", &options).unwrap().code;
-    let declared = code.contains("import _inject") || code.contains("_inject from") || code.contains("as _inject");
-    assert!(!code.contains("var _inject2 = _inject;") || declared, "{code}");
+    let declared = code.contains("import _inject")
+        || code.contains("_inject from")
+        || code.contains("as _inject");
+    assert!(
+        !code.contains("var _inject2 = _inject;") || declared,
+        "{code}"
+    );
 }

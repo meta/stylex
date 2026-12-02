@@ -42,9 +42,9 @@ pub(crate) const INLINE_NAMESPACE: &str = "__inline__";
 /// The compiled namespace an atom was written into.
 /// Excluded from coverage: only picks between precomputed answers (`guidelines/stack/RUST.md`).
 #[cfg_attr(coverage_nightly, coverage(off))]
-fn or_refuse_missing_atom_namespace<'b, 'a>(
-  namespace: Option<&'b Rc<FlatCompiledStyles>>,
-) -> &'b FlatCompiledStyles {
+fn or_refuse_missing_atom_namespace(
+  namespace: Option<&Rc<FlatCompiledStyles>>,
+) -> &FlatCompiledStyles {
   match namespace {
     Some(namespace) => namespace,
     None => stylex_panic!("An inline style compiled to no namespace."),

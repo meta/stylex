@@ -164,13 +164,12 @@ impl<'a> StyleXTransform<'a> {
       let is_program_level = self.state.is_program_level_call(call);
 
       // The only producer that rewrites its argument, so the only one that copies it.
-      let mut first_arg = clone_keep(argument_at(call, 0, STYLEX_CREATE), b.arena());
+      let first_arg = clone_keep(argument_at(call, 0, STYLEX_CREATE), b.arena());
 
       let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::new();
       let function_map = build_runtime_function_map(self);
 
-      let evaluated_arg =
-        evaluate_stylex_create_arg(&mut first_arg, &mut self.state, &function_map);
+      let evaluated_arg = evaluate_stylex_create_arg(&first_arg, &mut self.state, &function_map);
 
       // A refusal keeps its own message and position; a confident fold with no value (only the
       // evaluator's memo produces one, unreachable here) uses this message.

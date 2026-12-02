@@ -65,7 +65,7 @@ pub(crate) fn styleq<'a>(arguments: &[ResolvedArg<'a>]) -> StyleQResult {
   }
 }
 
-fn style_object_as_style<'b, 'a>(style_object: &'b StyleObject) -> Option<&'b FlatCompiledStyles> {
+fn style_object_as_style(style_object: &StyleObject) -> Option<&FlatCompiledStyles> {
   match style_object {
     StyleObject::Style(style) => Some(style),
     StyleObject::Nullable => None,

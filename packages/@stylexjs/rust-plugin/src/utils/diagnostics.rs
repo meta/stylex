@@ -27,7 +27,7 @@ impl Diagnostic {
             name: "SyntaxError".to_owned(),
             message: message.into(),
             kind: None,
-            range: (start != 0 || end != 0).then(|| DiagnosticRange {
+            range: (start != 0 || end != 0).then_some(DiagnosticRange {
                 start: start as usize,
                 end: end as usize,
             }),

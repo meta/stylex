@@ -209,10 +209,8 @@ impl<'a, 's> EarlyErrors<'a, 's> {
       && params.items.iter().all(|param| {
         param.initializer.is_none() && matches!(param.pattern, BindingPattern::BindingIdentifier(_))
       });
-    if !simple {
-      if let Some(directive) = directives.iter().find(|d| is_use_strict(d)) {
-        self.report(ILLEGAL_USE_STRICT, directive.span);
-      }
+    if !simple && let Some(directive) = directives.iter().find(|d| is_use_strict(d)) {
+      self.report(ILLEGAL_USE_STRICT, directive.span);
     }
     directives.first().is_some_and(is_use_strict)
   }
@@ -391,10 +389,11 @@ impl<'a> Visit<'a> for EarlyErrors<'a, '_> {
   }
 
   fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
-    if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = it {
-      if self.state.strict && matches!(id.name.as_str(), "eval" | "arguments") {
-        self.report(INVALID_LHS, id.span);
-      }
+    if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = it
+      && self.state.strict
+      && matches!(id.name.as_str(), "eval" | "arguments")
+    {
+      self.report(INVALID_LHS, id.span);
     }
     walk::walk_simple_assignment_target(self, it);
   }
@@ -473,10 +472,10 @@ impl<'a> Visit<'a> for EarlyErrors<'a, '_> {
     if self.state.labels.contains(&name) {
       self.report(format!("Label {name} is already declared"), it.label.span);
     }
-    if let Statement::FunctionDeclaration(function) = &it.body {
-      if self.state.strict {
-        self.report("Function cannot be labelled in strict mode", function.span);
-      }
+    if let Statement::FunctionDeclaration(function) = &it.body
+      && self.state.strict
+    {
+      self.report("Function cannot be labelled in strict mode", function.span);
     }
     self.with(
       |s| {
@@ -507,10 +506,10 @@ impl<'a> Visit<'a> for EarlyErrors<'a, '_> {
         "A 'continue' statement can only jump to a label of an enclosing iteration statement",
         it.span,
       );
-    } else if let Some(label) = &it.label {
-      if !self.state.labels.contains(&label.name.as_str()) {
-        self.report("Jump target cannot cross function boundary", it.span);
-      }
+    } else if let Some(label) = &it.label
+      && !self.state.labels.contains(&label.name.as_str())
+    {
+      self.report("Jump target cannot cross function boundary", it.span);
     }
   }
 
@@ -777,12 +776,12 @@ impl<'a> Visit<'a> for EarlyErrors<'a, '_> {
 
   fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
     self.visit_property_key(&it.key);
-    if it.shorthand {
-      if let Expression::Identifier(id) = &it.value {
-        if self.state.strict && matches!(id.name.as_str(), "eval" | "arguments") {
-          self.report(EVAL_OR_ARGUMENTS, id.span);
-        }
-      }
+    if it.shorthand
+      && let Expression::Identifier(id) = &it.value
+      && self.state.strict
+      && matches!(id.name.as_str(), "eval" | "arguments")
+    {
+      self.report(EVAL_OR_ARGUMENTS, id.span);
     }
     if let (true, Expression::FunctionExpression(function)) =
       (it.method || it.kind != PropertyKind::Init, &it.value)
@@ -795,10 +794,10 @@ impl<'a> Visit<'a> for EarlyErrors<'a, '_> {
   }
 
   fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
-    if it.operator == UnaryOperator::Delete {
-      if let Expression::PrivateFieldExpression(field) = &it.argument {
-        self.report("Expected an identifier", field.field.span);
-      }
+    if it.operator == UnaryOperator::Delete
+      && let Expression::PrivateFieldExpression(field) = &it.argument
+    {
+      self.report("Expected an identifier", field.field.span);
     }
     walk::walk_unary_expression(self, it);
   }
@@ -806,28 +805,31 @@ impl<'a> Visit<'a> for EarlyErrors<'a, '_> {
   // `super`.
 
   fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-    if let Expression::Super(callee) = &it.callee {
-      if self.flow && !self.state.super_call {
-        self.report("Invalid `super()`", callee.span);
-      }
+    if let Expression::Super(callee) = &it.callee
+      && self.flow
+      && !self.state.super_call
+    {
+      self.report("Invalid `super()`", callee.span);
     }
     walk::walk_call_expression(self, it);
   }
 
   fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-    if let Expression::Super(object) = &it.object {
-      if !self.typescript && !self.state.super_property {
-        self.report("Invalid access to super", object.span);
-      }
+    if let Expression::Super(object) = &it.object
+      && !self.typescript
+      && !self.state.super_property
+    {
+      self.report("Invalid access to super", object.span);
     }
     walk::walk_static_member_expression(self, it);
   }
 
   fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
-    if let Expression::Super(object) = &it.object {
-      if !self.typescript && !self.state.super_property {
-        self.report("Invalid access to super", object.span);
-      }
+    if let Expression::Super(object) = &it.object
+      && !self.typescript
+      && !self.state.super_property
+    {
+      self.report("Invalid access to super", object.span);
     }
     walk::walk_computed_member_expression(self, it);
   }

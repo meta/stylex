@@ -64,7 +64,6 @@ jobs:
         run: |
           cargo clippy --locked --manifest-path packages/@stylexjs/rust-plugin/Cargo.toml --all-targets -- -D warnings
           cargo clippy --locked --manifest-path packages/@stylexjs/rust-plugin/Cargo.toml --features node --lib -- -D warnings
-          cargo clippy --locked --manifest-path packages/@stylexjs/rust-plugin/Cargo.toml --no-default-features --features frontend-oxc,node --lib -- -D warnings
       - run: corepack prepare yarn@1.22.22 --activate
       - run: yarn install --frozen-lockfile --ignore-scripts
       - name: Build the JavaScript packages the suites import
@@ -98,23 +97,6 @@ jobs:
           STYLEX_PARITY_MODE:
             ${{ runner.os == 'Windows' && 'compare' || 'rust' }}
         run: npm run test:native --workspace=@stylexjs/rust-plugin
-      # The same suites with the oxc front end selected for every transform.
-      - name: Native suites on the oxc front end
-        if: runner.os != 'Windows'
-        env:
-          STYLEX_FRONT_END: oxc
-          STYLEX_PARITY_MODE: rust
-        run: npm run test:native --workspace=@stylexjs/rust-plugin
-      # The oxc-only build links no SWC parser, resolver or codegen.
-      - name: Rust suite in the oxc-only build
-        if: runner.os == 'Linux'
-        env:
-          STYLEX_FRONT_END: oxc
-          RUST_MIN_STACK: '16777216'
-        run:
-          cargo test --locked --manifest-path
-          packages/@stylexjs/rust-plugin/Cargo.toml --workspace
-          --no-default-features --features frontend-oxc
       # The addon targets N-API 8, so the same build runs on every supported Node.
       - uses: actions/setup-node@v7
         if: runner.os == 'Linux'

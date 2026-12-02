@@ -71,7 +71,10 @@ impl NestingCheck {
         let exceeded = if self.statements > MAX_STATEMENT_DEPTH {
             Some(("statement/block nesting", MAX_STATEMENT_DEPTH))
         } else if self.expressions > MAX_RECURSIVE_DEPTH {
-            Some(("recursive expression/delimiter nesting", MAX_RECURSIVE_DEPTH))
+            Some((
+                "recursive expression/delimiter nesting",
+                MAX_RECURSIVE_DEPTH,
+            ))
         } else if self.complexity > MAX_SYNTAX_COMPLEXITY {
             Some(("syntax nesting/complexity", MAX_SYNTAX_COMPLEXITY))
         } else {
@@ -176,12 +179,12 @@ impl<'a> Visit<'a> for NestingCheck {
                 if matches!(unary.argument, E::ParenthesizedExpression(_)) =>
             {
                 (0, 0)
-            },
+            }
             E::AwaitExpression(unary)
                 if matches!(unary.argument, E::ParenthesizedExpression(_)) =>
             {
                 (0, 0)
-            },
+            }
             // Operator chains count only toward complexity.
             E::StaticMemberExpression(_)
             | E::ComputedMemberExpression(_)
@@ -239,7 +242,9 @@ impl<'a> Visit<'a> for NestingCheck {
     }
 
     fn visit_jsx_element(&mut self, node: &JSXElement<'a>) {
-        self.nest(node.span, 0, 0, 1, |this| walk::walk_jsx_element(this, node));
+        self.nest(node.span, 0, 0, 1, |this| {
+            walk::walk_jsx_element(this, node)
+        });
     }
 
     fn visit_jsx_fragment(&mut self, node: &JSXFragment<'a>) {
@@ -290,7 +295,10 @@ mod tests {
     fn deep_arrays_exceed_the_delimiter_budget() {
         let deep = format!("{}1{}", "[".repeat(1025), "]".repeat(1025));
         let message = exceeded(&format!("x = {deep};")).expect("over the budget");
-        assert!(message.contains("recursive expression/delimiter nesting exceeds 1024"), "{message}");
+        assert!(
+            message.contains("recursive expression/delimiter nesting exceeds 1024"),
+            "{message}"
+        );
         let shallow = format!("{}1{}", "[".repeat(1000), "]".repeat(1000));
         assert!(exceeded(&format!("x = {shallow};")).is_none());
     }
@@ -299,7 +307,10 @@ mod tests {
     fn deep_statements_exceed_the_statement_budget() {
         let source = format!("function f(a) {{ {} return 1; }}", "if (a) ".repeat(9000));
         let message = exceeded(&source).expect("over the budget");
-        assert!(message.contains("statement/block nesting exceeds 8192"), "{message}");
+        assert!(
+            message.contains("statement/block nesting exceeds 8192"),
+            "{message}"
+        );
         let source = format!("function f(a) {{ {} return 1; }}", "if (a) ".repeat(1000));
         assert!(exceeded(&source).is_none());
     }
@@ -308,6 +319,9 @@ mod tests {
     fn long_chains_count_toward_complexity_only() {
         let chain = format!("a{}", ".b".repeat(2100));
         let message = exceeded(&format!("x = {chain};")).expect("over the budget");
-        assert!(message.contains("syntax nesting/complexity exceeds 2048"), "{message}");
+        assert!(
+            message.contains("syntax nesting/complexity exceeds 2048"),
+            "{message}"
+        );
     }
 }

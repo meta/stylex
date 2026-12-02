@@ -129,7 +129,11 @@ fn main() {
         rows.push(format!(
             "{path},{},{}",
             source.len(),
-            medians.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
+            medians
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
         ));
     }
     if let Some(csv) = csv {

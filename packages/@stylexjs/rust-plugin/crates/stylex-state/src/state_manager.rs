@@ -1602,10 +1602,7 @@ impl<'a> StateManager<'a> {
   }
 
   /// The namespaces `ident` names, where it names a style variable this module declared.
-  pub fn style_var_namespaces(
-    &self,
-    ident: &impl IdentLike<'a>,
-  ) -> Option<&Rc<StylesObjectMap>> {
+  pub fn style_var_namespaces(&self, ident: &impl IdentLike<'a>) -> Option<&Rc<StylesObjectMap>> {
     let namespaces = self.style_map.get(ident.sym().as_str())?;
 
     self

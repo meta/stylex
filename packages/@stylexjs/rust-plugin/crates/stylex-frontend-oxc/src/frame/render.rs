@@ -221,7 +221,7 @@ fn render_source_line(
       _ => {},
     }
   }
-  positions.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+  positions.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
   for &(_, annotation) in &positions {
     for p in annotation.start_col..annotation.end_col {
       buffer.putc(line_offset + 1, code_offset + p, '^');

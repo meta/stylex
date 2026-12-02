@@ -78,18 +78,12 @@ fn frames_match_the_swc_emitter() {
   let long: String = (0..12).map(|i| format!("const a{i} = {i};\n")).collect();
   let start = long.find("a10").unwrap() as u32;
   let span = Some((start, start + 3));
-  assert_eq!(
-    ours("x.js", &long, span, "m", &[]),
-    swc_frame()
-  );
+  assert_eq!(ours("x.js", &long, span, "m", &[]), swc_frame());
   // Wide and multi-byte characters before the span.
   let wide = "const s = '漢字😀' + bad;\n";
   let start = wide.find("bad").unwrap() as u32;
   let span = Some((start, start + 3));
-  assert_eq!(
-    ours("w.js", wide, span, "m", &[]),
-    swc_frame()
-  );
+  assert_eq!(ours("w.js", wide, span, "m", &[]), swc_frame());
 }
 
 #[test]

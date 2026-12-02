@@ -25,12 +25,12 @@ impl Variable {
 }
 
 fn variable(code: &str) -> Variable {
-  Variable(Numbering::default().node(&expr(code)), None)
+  Variable(Numbering::default().node(expr(code)), None)
 }
 
 fn typed_variable(code: &str, value: ValueWithDefault) -> Variable {
   Variable(
-    Numbering::default().node(&expr(code)),
+    Numbering::default().node(expr(code)),
     Some(BaseCSSType {
       value,
       syntax: CSSSyntax::Color,

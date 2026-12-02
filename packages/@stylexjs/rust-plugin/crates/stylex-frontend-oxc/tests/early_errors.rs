@@ -1,5 +1,5 @@
 //! Early errors the front end reports itself (src/early_errors.rs), as SWC's
-//! parser does. 
+//! parser does.
 
 mod common;
 

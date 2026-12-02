@@ -30,7 +30,7 @@ pub(crate) enum StyleObject {
   Other,
 }
 
-impl<'a> StyleObject {
+impl StyleObject {
   /// Wraps a state-held or freshly built style.
   #[inline]
   pub(crate) fn style(style: impl Into<Rc<FlatCompiledStyles>>) -> Self {

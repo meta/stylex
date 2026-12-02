@@ -195,17 +195,15 @@ fn jsx_and_types_stay_within_the_stack() {
 }
 
 /// Flow's parser has its own stack guard (crates/flow-parser/src/depth.rs):
-/// past it, a Flow file gets the resource-limit error (and, in the default
-/// build, SWC's answer) instead of overflowing the stack.
+/// past it, a Flow file gets the resource-limit error instead of overflowing
+/// the stack.
 #[test]
 fn flow_types_stay_within_the_stack() {
     for case in ["flow-maybe", "flow-renders"] {
         let oxc = outcome("oxc", case, 4_000_000);
-        if !cfg!(feature = "frontend-swc") {
-            assert!(
-                oxc.starts_with("error ") && oxc.contains("Expected bounded syntax"),
-                "{case}: {oxc}"
-            );
-        }
+        assert!(
+            oxc.starts_with("error ") && oxc.contains("Expected bounded syntax"),
+            "{case}: {oxc}"
+        );
     }
 }

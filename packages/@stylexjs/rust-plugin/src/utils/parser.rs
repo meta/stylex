@@ -152,6 +152,11 @@ pub(crate) fn check_parser(options: &serde_json::Map<String, serde_json::Value>)
 /// codegen layout), for comparing generated code in tests.
 pub fn normalize_js(code: &str, filename: &str) -> Result<String> {
     let allocator = Allocator::default();
-    let parsed = parse(&allocator, code, dialect_for_file(filename), SourceType::Module)?;
+    let parsed = parse(
+        &allocator,
+        code,
+        dialect_for_file(filename),
+        SourceType::Module,
+    )?;
     crate::utils::transform::print_program(&parsed.program)
 }

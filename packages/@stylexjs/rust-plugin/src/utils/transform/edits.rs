@@ -150,12 +150,12 @@ impl<'p, 'a> Substitute<'_, 'p, 'a> {
                                 .edits
                                 .push(Edit::ReplaceExpr { old: expr, new });
                             return;
-                        },
+                        }
                         Some(None) => {
                             self.substitute.missing = true;
                             return;
-                        },
-                        None => {},
+                        }
+                        None => {}
                     }
                 }
                 walk::walk_expression(self, expr);
@@ -262,42 +262,45 @@ fn general_root<'p, 'a>(
         (Statement::ExpressionStatement(old), Statement::ExpressionStatement(new)) => {
             replace(&old.expression, &new.expression);
             Some(())
-        },
+        }
         (Statement::ReturnStatement(old), Statement::ReturnStatement(new)) => {
             match (&old.argument, &new.argument) {
                 (Some(old), Some(new)) => {
                     replace(old, new);
                     Some(())
-                },
+                }
                 _ => None,
             }
-        },
+        }
         (Statement::ThrowStatement(old), Statement::ThrowStatement(new)) => {
             replace(&old.argument, &new.argument);
             Some(())
-        },
+        }
         (Statement::ExportDefaultDeclaration(old), Statement::ExportDefaultDeclaration(new)) => {
-            match (old.declaration.as_expression(), new.declaration.as_expression()) {
+            match (
+                old.declaration.as_expression(),
+                new.declaration.as_expression(),
+            ) {
                 (Some(old), Some(new)) => {
                     replace(old, new);
                     Some(())
-                },
+                }
                 _ => None,
             }
-        },
+        }
         (Statement::BlockStatement(old), Statement::BlockStatement(new)) => {
             general_list(allocator, &old.body, &new.body, edits)
-        },
+        }
         (Statement::ExportDeclaration(old), Statement::ExportDeclaration(new)) => {
             general_decl(allocator, &old.declaration, &new.declaration, edits)
-        },
+        }
         (Statement::VariableDeclaration(_), Statement::VariableDeclaration(_))
         | (Statement::FunctionDeclaration(_), Statement::FunctionDeclaration(_)) => {
             let (Some(old), Some(new)) = (old.as_declaration(), new.as_declaration()) else {
                 return None;
             };
             general_decl(allocator, old, new, edits)
-        },
+        }
         _ => None,
     }
 }
@@ -324,11 +327,11 @@ fn general_decl<'p, 'a>(
             match (&old.body, &new.body) {
                 (Some(old), Some(new)) if old.span == new.span => {
                     general_list(allocator, &old.statements, &new.statements, edits)
-                },
+                }
                 (None, None) => Some(()),
                 _ => None,
             }
-        },
+        }
         (Declaration::VariableDeclaration(old), Declaration::VariableDeclaration(new))
             if old.kind == new.kind
                 && old.declare == new.declare
@@ -337,7 +340,9 @@ fn general_decl<'p, 'a>(
                     .declarations
                     .iter()
                     .zip(&new.declarations)
-                    .all(|(old, new)| old.id.content_eq(&new.id) && old.definite == new.definite) =>
+                    .all(|(old, new)| {
+                        old.id.content_eq(&new.id) && old.definite == new.definite
+                    }) =>
         {
             for (old, new) in old.declarations.iter().zip(&new.declarations) {
                 match (&old.init, &new.init) {
@@ -348,13 +353,13 @@ fn general_decl<'p, 'a>(
                                 new: clone_keep(new, allocator),
                             });
                         }
-                    },
-                    (None, None) => {},
+                    }
+                    (None, None) => {}
                     _ => return None,
                 }
             }
             Some(())
-        },
+        }
         _ => None,
     }
 }
@@ -438,7 +443,9 @@ pub(super) fn build<'p, 'a>(
     };
     collect(&mut collector, program);
     if collector.ambiguous {
-        return Err(anyhow!("a logged node appears twice in the compiled program"));
+        return Err(anyhow!(
+            "a logged node appears twice in the compiled program"
+        ));
     }
     let Collect {
         by_tag,
@@ -513,7 +520,7 @@ pub(super) fn build<'p, 'a>(
                 match edit {
                     Edit::ReplaceExpr { old, .. } => covered.push(key(old.span())),
                     Edit::ReplaceJsxOpening { old, .. } => covered.push(key(old.span)),
-                    _ => {},
+                    _ => {}
                 }
             }
             item_edits.extend(substitute.edits);
@@ -544,12 +551,12 @@ pub(super) fn build<'p, 'a>(
                     }
                     unguided = true;
                     edits.extend(general_edits);
-                },
+                }
                 None => {
                     unguided = true;
                     edits.push(Edit::RemoveItem { span });
                     pending.push(clone_keep(statement, allocator));
-                },
+                }
             }
             continue;
         }
@@ -558,20 +565,18 @@ pub(super) fn build<'p, 'a>(
         // statement with the logged nodes swapped in equals the compiled one, as today's
         // guided emission checked. Otherwise the statement is printed whole in its place
         // (removed, and inserted before the next statement that stays).
-        if !reprint {
-            if uncovered(&touched) {
-                let copy = substituted(
-                    allocator,
-                    old,
-                    &replaced,
-                    &by_tag,
-                    &by_span,
-                    &opening_by_span,
-                );
-                reprint = !copy.content_eq(statement);
-                if reprint && std::env::var_os("STYLEX_DEBUG_EDITS").is_some() {
-                    eprintln!("unexplained: copy {copy:#?}\ncompiled {statement:#?}");
-                }
+        if !reprint && uncovered(&touched) {
+            let copy = substituted(
+                allocator,
+                old,
+                &replaced,
+                &by_tag,
+                &by_span,
+                &opening_by_span,
+            );
+            reprint = !copy.content_eq(statement);
+            if reprint && std::env::var_os("STYLEX_DEBUG_EDITS").is_some() {
+                eprintln!("unexplained: copy {copy:#?}\ncompiled {statement:#?}");
             }
         }
         if reprint && std::env::var_os("STYLEX_DEBUG_EDITS").is_some() {

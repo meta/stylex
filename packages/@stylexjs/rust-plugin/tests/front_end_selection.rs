@@ -53,10 +53,7 @@ fn oxc_is_the_only_parser_and_the_default() {
 
 #[test]
 fn selecting_swc_is_an_error_that_names_its_removal() {
-    for selected in [
-        options(Some("swc")),
-        with_parser(serde_json::json!("swc")),
-    ] {
+    for selected in [options(Some("swc")), with_parser(serde_json::json!("swc"))] {
         let message = match transform_source("const a = 1;", "a.js", &selected) {
             Ok(output) => panic!("expected an error, got {:?}", output.code),
             Err(error) => format!("{error:#}"),
@@ -74,7 +71,11 @@ fn raw_jsx_text_brackets_compile_in_every_grammar() {
         assert_eq!(output.code, source, "{filename}");
         let styled = "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const a = <div {...stylex.props(s.root)}>a > b } c</div>;";
         let output = transform_source(styled, filename, &options(None)).unwrap();
-        assert!(output.code.contains(">a > b } c</div>"), "{filename}: {}", output.code);
+        assert!(
+            output.code.contains(">a > b } c</div>"),
+            "{filename}: {}",
+            output.code
+        );
         assert_eq!(output.metadata_stylex.len(), 1, "{filename}");
     }
 }
@@ -124,8 +125,13 @@ fn tolerated_typescript_diagnostics_pass_the_output_check() {
         "__verifyOutput": true,
     }))
     .unwrap();
-    let output = transform_source(source, "a.ts", &options).unwrap_or_else(|error| panic!("{error:#}"));
-    assert!(output.code.contains("declare let a = 1;"), "{}", output.code);
+    let output =
+        transform_source(source, "a.ts", &options).unwrap_or_else(|error| panic!("{error:#}"));
+    assert!(
+        output.code.contains("declare let a = 1;"),
+        "{}",
+        output.code
+    );
 }
 
 /// JavaScript comparisons that only look like Flow call type arguments compile.
@@ -145,7 +151,11 @@ fn comparisons_that_look_like_type_arguments_compile() {
 #[test]
 fn many_raw_jsx_text_brackets_compile() {
     for count in [64, 65, 300] {
-        let source = format!("const view = <div>{}{}</div>;", ">".repeat(count), "}".repeat(count));
+        let source = format!(
+            "const view = <div>{}{}</div>;",
+            ">".repeat(count),
+            "}".repeat(count)
+        );
         let output = transform_source(&source, "a.js", &options(None))
             .unwrap_or_else(|error| panic!("{count}: {error:#}"));
         assert_eq!(output.code, source);

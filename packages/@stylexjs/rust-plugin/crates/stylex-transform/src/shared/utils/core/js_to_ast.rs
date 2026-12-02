@@ -29,7 +29,7 @@ pub(crate) type CompiledValues<'k, 'a> = Vec<NamedProp<'k, Expr<'a>>>;
 /// The namespaces of a compiled style object, each holding its own properties.
 pub(crate) type CompiledNamespaces<'k, 'a> = Vec<NamedProp<'k, CompiledValues<'k, 'a>>>;
 
-pub(crate) fn remove_objects_with_spreads<'a>(obj: &StylesObjectMap) -> StylesObjectMap {
+pub(crate) fn remove_objects_with_spreads(obj: &StylesObjectMap) -> StylesObjectMap {
   let mut new_obj = IndexMap::with_capacity(obj.len());
 
   for (key, value) in obj.iter() {

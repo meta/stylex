@@ -398,15 +398,15 @@ impl<'a> Visit<'a> for Collector<'_> {
   }
 
   fn visit_ts_type(&mut self, it: &TSType<'a>) {
-    self.erased(it, |s, it| walk::walk_ts_type(s, it));
+    self.erased(it, walk::walk_ts_type);
   }
 
   fn visit_ts_class_implements(&mut self, it: &TSClassImplements<'a>) {
-    self.erased(it, |s, it| walk::walk_ts_class_implements(s, it));
+    self.erased(it, walk::walk_ts_class_implements);
   }
 
   fn visit_ts_interface_heritage(&mut self, it: &TSInterfaceHeritage<'a>) {
-    self.erased(it, |s, it| walk::walk_ts_interface_heritage(s, it));
+    self.erased(it, walk::walk_ts_interface_heritage);
   }
 
   fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
@@ -604,14 +604,14 @@ impl<'a> Visit<'a> for Collector<'_> {
     let exported = std::mem::take(&mut self.exported);
     let id = self.id(&it.id);
     self.declaration(id, false, true, exported);
-    self.erased(it, |s, it| walk::walk_ts_interface_declaration(s, it));
+    self.erased(it, walk::walk_ts_interface_declaration);
   }
 
   fn visit_ts_type_alias_declaration(&mut self, it: &TSTypeAliasDeclaration<'a>) {
     let exported = std::mem::take(&mut self.exported);
     let id = self.id(&it.id);
     self.declaration(id, false, true, exported);
-    self.erased(it, |s, it| walk::walk_ts_type_alias_declaration(s, it));
+    self.erased(it, walk::walk_ts_type_alias_declaration);
   }
 
   fn visit_ts_enum_declaration(&mut self, it: &TSEnumDeclaration<'a>) {

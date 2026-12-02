@@ -61,7 +61,9 @@ fn oxc_accepts_and_rejects_what_swc_did() {
     for ((dialect, source), swc) in cases.iter().zip(verdicts) {
         let oxc = compile(dialect, source);
         if (swc != oxc.is_ok()) != KNOWN_DIFFERENCES.contains(&source.as_str()) {
-            differences.push(format!("[{dialect}] {source:?}\n  swc ok: {swc}\n  oxc: {oxc:?}"));
+            differences.push(format!(
+                "[{dialect}] {source:?}\n  swc ok: {swc}\n  oxc: {oxc:?}"
+            ));
         }
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));

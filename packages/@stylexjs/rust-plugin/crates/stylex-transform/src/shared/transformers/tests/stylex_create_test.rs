@@ -37,7 +37,7 @@ mod stylex_create {
   /// The key-value property a factory built, held for the rest of the process.
   fn kv(prop: ObjectPropertyKind<'static>) -> &'static ObjectProperty<'static> {
     match prop {
-      ObjectPropertyKind::ObjectProperty(prop) => &**Box::leak(Box::new(prop)),
+      ObjectPropertyKind::ObjectProperty(prop) => Box::leak(Box::new(prop)),
       ObjectPropertyKind::SpreadProperty(_) => panic!("a factory built a spread"),
     }
   }

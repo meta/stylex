@@ -56,7 +56,10 @@ fn flow_compiles_like_swc() {
             "{source}"
         );
         assert_eq!(
-            output.source_map.as_ref().map(|map| serde_json::to_value(map).unwrap()),
+            output
+                .source_map
+                .as_ref()
+                .map(|map| serde_json::to_value(map).unwrap()),
             Some(golden["map"].clone()),
             "{source}"
         );

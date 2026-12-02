@@ -128,12 +128,12 @@ fn the_sweep_keeps_the_namespaces_and_nulls_still_read() {
   let var_id = declaration_id();
 
   transform.state.style_vars_to_keep.insert(StyleVarsToKeep(
-    var_id.clone(),
+    var_id,
     NonNullProp::Atom(Atom::from("read")),
     NonNullProps::Vec(vec![Atom::from("color")]),
   ));
   transform.state.style_vars_to_keep.insert(StyleVarsToKeep(
-    var_id.clone(),
+    var_id,
     NonNullProp::Atom(Atom::from("whole")),
     NonNullProps::True,
   ));
@@ -181,7 +181,7 @@ fn two_entries_against_one_namespace_keep_both_names() {
 
   for name in ["color", "margin"] {
     transform.state.style_vars_to_keep.insert(StyleVarsToKeep(
-      var_id.clone(),
+      var_id,
       NonNullProp::Atom(Atom::from("base")),
       NonNullProps::Vec(vec![Atom::from(name)]),
     ));
@@ -211,12 +211,12 @@ fn a_namespace_recorded_whole_stays_whole_in_either_order() {
     let var_id = declaration_id();
 
     let named = StyleVarsToKeep(
-      var_id.clone(),
+      var_id,
       NonNullProp::Atom(Atom::from("base")),
       NonNullProps::Vec(vec![Atom::from("color")]),
     );
     let whole = StyleVarsToKeep(
-      var_id.clone(),
+      var_id,
       NonNullProp::Atom(Atom::from("base")),
       NonNullProps::True,
     );
@@ -279,7 +279,7 @@ fn an_entry_for_another_declaration_or_the_whole_variable_is_passed_over() {
 
   // The whole variable is read, which says nothing per namespace.
   transform.state.style_vars_to_keep.insert(StyleVarsToKeep(
-    var_id.clone(),
+    var_id,
     NonNullProp::True,
     NonNullProps::Vec(vec![Atom::from("color")]),
   ));

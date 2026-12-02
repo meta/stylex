@@ -169,7 +169,7 @@ impl<'h, 'a> AstHost<'h, 'a> {
       let (start, root) = &roots[at];
       let mut finder = Finder::new(*start, index);
       match root {
-        Root::Expr(expr) => finder.expr(*expr),
+        Root::Expr(expr) => finder.expr(expr),
         Root::KeyValues(key_values) => finder.key_values(key_values),
       }
     });

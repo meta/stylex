@@ -591,8 +591,8 @@ impl Scanner<'_> {
       }
     }
     match c {
-      b'/' if next == b'/' => return self.skip_line_comment(),
-      b'/' if next == b'*' => return self.skip_block_comment(),
+      b'/' if next == b'/' => self.skip_line_comment(),
+      b'/' if next == b'*' => self.skip_block_comment(),
       b'\'' | b'"' => {
         self.skip_string(c, false);
         self.prev = Prev::Operand;
@@ -756,12 +756,12 @@ impl Scanner<'_> {
             self.pos += 1;
             continue;
           }
-          if c >= 0x80 {
-            if let Some((len, line)) = self.unicode_space(self.pos) {
-              self.pos += len;
-              self.line_break |= line;
-              continue;
-            }
+          if c >= 0x80
+            && let Some((len, line)) = self.unicode_space(self.pos)
+          {
+            self.pos += len;
+            self.line_break |= line;
+            continue;
           }
           self.code_step();
         },

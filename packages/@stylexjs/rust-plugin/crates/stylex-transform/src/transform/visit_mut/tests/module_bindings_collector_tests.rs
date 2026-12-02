@@ -68,7 +68,7 @@ fn written_ids(code: &str) -> FxHashSet<Id<'static>> {
       .binding_reassignments
       .union(&collector.binding_mutations)
       .chain(collector.binding_deep_mutations.iter())
-      .cloned()
+      .copied()
       .collect()
   })
 }
@@ -658,7 +658,7 @@ fn assert_ts_written(code: &str, expected: &[&str]) {
       .binding_reassignments
       .union(&collector.binding_mutations)
       .chain(collector.binding_deep_mutations.iter())
-      .cloned()
+      .copied()
       .collect()
   }));
 

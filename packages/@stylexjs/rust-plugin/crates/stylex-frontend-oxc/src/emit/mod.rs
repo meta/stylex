@@ -938,7 +938,11 @@ pub fn check_output(
   );
   // The input's parse tolerates these (see `tolerated`); the output keeps that
   // syntax as authored.
-  if let Some(error) = ret.diagnostics.iter().find(|error| !crate::tolerated(error)) {
+  if let Some(error) = ret
+    .diagnostics
+    .iter()
+    .find(|error| !crate::tolerated(error))
+  {
     return Err(anyhow!("emitted code does not parse: {}", error.message));
   }
   check_output_program(&allocator, ret.program, expected)
