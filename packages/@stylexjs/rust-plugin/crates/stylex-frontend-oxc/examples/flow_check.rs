@@ -51,7 +51,10 @@ fn main() {
           .entry(format!("flow parse error: {message}"))
           .or_default() += 1;
       },
-      Err(error @ stylex_frontend_oxc::flow::FlowError::Unsupported { .. }) => {
+      Err(
+        error @ (stylex_frontend_oxc::flow::FlowError::Unsupported { .. }
+        | stylex_frontend_oxc::flow::FlowError::Invalid { .. }),
+      ) => {
         *outcomes.entry(error.message()).or_default() += 1;
       },
       Ok(out) => {

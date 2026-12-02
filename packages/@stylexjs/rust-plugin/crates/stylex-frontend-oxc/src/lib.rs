@@ -203,8 +203,8 @@ fn parse(
   checks: bool,
   mut phases: Option<&mut Phases>,
 ) -> Result<(ir::Module, SourceType, bool), ParseError> {
-  if dialect != Dialect::Flow {
-    return parse_text(
+  let parse_as_is = |phases: Option<&mut Phases>| {
+    parse_text(
       file,
       &file.src,
       None,
@@ -214,10 +214,57 @@ fn parse(
       bind,
       checks,
       phases,
-    );
+    )
+  };
+  if dialect != Dialect::Flow {
+    return parse_as_is(phases);
   }
-  // Flow: Flow's parser reads the file and its Flow-only syntax is blanked
-  // (`flow`), then oxc parses the JavaScript that is left.
+  // Flow, fast path: most `.js` files have no Flow syntax, and oxc reads them
+  // as they are, guarded against `f<T>(x)` (which JavaScript reads as
+  // comparisons). Any other Flow syntax makes JavaScript fail to parse, so a
+  // file oxc accepts here has none and reads the same as through Flow's
+  // parser. A failed parse leaves nothing in `comments`.
+  match parse_as_is(phases.as_deref_mut()) {
+    Ok(parsed) => Ok(parsed),
+    Err(error) if error.is_resource_limit() => Err(error),
+    Err(error) => parse_flow(
+      file,
+      comments,
+      source_type,
+      bind,
+      checks,
+      phases,
+      Some(error),
+    ),
+  }
+}
+
+/// `parse_module` for Flow input without the fast path: always through
+/// Flow's parser. Not part of the API (benchmarks and tests).
+#[doc(hidden)]
+pub fn parse_module_through_flow(
+  file: &SourceFile,
+  comments: &SingleThreadedComments,
+  source_type: SourceType,
+  bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
+) -> Result<(ir::Module, SourceType, bool), ParseError> {
+  parse_flow(file, comments, source_type, bind, true, None, None)
+}
+
+/// Flow input through Flow's parser: its Flow-only syntax is blanked
+/// (`flow`), then oxc parses the JavaScript that is left. `fast_error`: the
+/// fast path's error, if it ran, which is the file's error if Flow's parser
+/// rejects the file too.
+fn parse_flow(
+  file: &SourceFile,
+  comments: &SingleThreadedComments,
+  source_type: SourceType,
+  bind: Option<(swc_core::common::Mark, swc_core::common::Mark)>,
+  checks: bool,
+  mut phases: Option<&mut Phases>,
+  fast_error: Option<ParseError>,
+) -> Result<(ir::Module, SourceType, bool), ParseError> {
+  let dialect = Dialect::Flow;
   let clock = phases.as_ref().map(|_| std::time::Instant::now());
   if checks {
     limits::scan(&file.src, true).map_err(|at| ParseError::resource_limit(at, at))?;
@@ -248,17 +295,20 @@ fn parse(
     // Input Flow's parser rejects may still be JavaScript it does not know
     // (newer syntax). oxc reads it as JavaScript, refusing what Flow would
     // read as call type arguments; its error is the file's error.
-    Err(flow::FlowError::Parse { .. }) => parse_text(
-      file,
-      &file.src,
-      None,
-      comments,
-      dialect,
-      source_type,
-      bind,
-      checks,
-      phases,
-    ),
+    Err(flow::FlowError::Parse { .. }) => match fast_error {
+      Some(error) => Err(error),
+      None => parse_text(
+        file,
+        &file.src,
+        None,
+        comments,
+        dialect,
+        source_type,
+        bind,
+        checks,
+        phases,
+      ),
+    },
     Err(error @ (flow::FlowError::Unsupported { .. } | flow::FlowError::Invalid { .. })) => {
       let (start, end) = error.range();
       Err(ParseError {
