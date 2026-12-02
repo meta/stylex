@@ -21,7 +21,7 @@
 
 mod emit;
 mod raise;
-mod writer;
+pub(crate) mod writer;
 
 use std::any::Any;
 
@@ -92,6 +92,14 @@ pub fn print_any_with(node: &dyn Any, mode: Mode) -> Result<String> {
     run(mode, |e| e.jsx_attr_or_spread(n))
   } else if let Some(n) = node.downcast_ref::<ir::Pat>() {
     run(mode, |e| e.pat(n))
+  } else if let Some(n) = node.downcast_ref::<ir::PropOrSpread>() {
+    run(mode, |e| match n {
+      ir::PropOrSpread::Spread(s) => {
+        e.p("...");
+        e.expr(&s.expr)
+      },
+      ir::PropOrSpread::Prop(p) => e.prop(p),
+    })
   } else {
     bail!("the printer does not print this node kind")
   }
