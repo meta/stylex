@@ -53,6 +53,9 @@ pub(crate) struct ParsedModule {
     /// Whether identifiers carry binding contexts already (the oxc front end
     /// bound them); otherwise the caller runs SWC's resolver.
     pub bound: bool,
+    /// The oxc front end was selected but the SWC parser read the file (a
+    /// Flow fallback), so the output is emitted and checked as with SWC.
+    pub swc_fallback: bool,
 }
 
 #[cfg(feature = "frontend-swc")]
@@ -155,6 +158,7 @@ pub(crate) fn parse_module_bound(
     if !front_end.is_built() {
         return Err(anyhow!(front_end.not_built()));
     }
+    let mut swc_fallback = false;
     let (module, source_type, bound) = match front_end {
         crate::utils::frontend::FrontEnd::Swc => {
             let (module, source_type) = parse_swc(&file, &comments, syntax, source_type)?;
@@ -182,6 +186,7 @@ pub(crate) fn parse_module_bound(
                     // Counted only when SWC reads the file: input both parsers
                     // reject goes to SWC for its diagnostic, not as a fallback.
                     crate::utils::frontend::record_flow_fallback();
+                    swc_fallback = true;
                     let (leading, trailing) = comments_for_swc.take_all();
                     let (mut l, mut t) = comments.borrow_all_mut();
                     *l = leading.take();
@@ -209,6 +214,7 @@ pub(crate) fn parse_module_bound(
         source_type,
         module,
         bound,
+        swc_fallback,
     })
 }
 

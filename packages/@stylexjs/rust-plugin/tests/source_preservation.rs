@@ -385,6 +385,7 @@ fn offset_module(source: &str) -> ParsedModule {
         source_type: parser::SourceType::Module,
         module,
         bound: false,
+        swc_fallback: false,
     }
 }
 

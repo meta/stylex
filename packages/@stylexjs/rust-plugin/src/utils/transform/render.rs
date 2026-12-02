@@ -38,17 +38,26 @@ pub(super) fn emit_module_with_options(
     original: &Module,
     options: EmitOptions<'_>,
 ) -> Result<SourcePreservingOutput> {
-    source_edits::emit_source_preserving_with_options(
-        &parsed.file,
-        original,
-        &parsed.module,
-        &parsed.comments,
-        crate::utils::parser::parser_modes::ParseOptions {
-            syntax: parsed.syntax,
-            source_type: parsed.source_type,
-        },
-        options,
-    )
+    let emit = || {
+        source_edits::emit_source_preserving_with_options(
+            &parsed.file,
+            original,
+            &parsed.module,
+            &parsed.comments,
+            crate::utils::parser::parser_modes::ParseOptions {
+                syntax: parsed.syntax,
+                source_type: parsed.source_type,
+            },
+            options,
+        )
+    };
+    // A file the SWC parser read for the oxc front end has SWC's IR, so the
+    // output is reparsed and compared as with SWC.
+    if parsed.swc_fallback {
+        crate::utils::frontend::with_front_end(crate::utils::frontend::FrontEnd::Swc, emit)
+    } else {
+        emit()
+    }
 }
 
 /// Maps parser coordinates through the intermediate text before upstream lookup.
