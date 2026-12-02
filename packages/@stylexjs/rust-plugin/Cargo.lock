@@ -2912,6 +2912,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "stylex_oxc_ast"
+version = "0.19.2"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_codegen",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_span",
+ "oxc_str",
+ "oxc_syntax",
+ "stylex_oxc_ast",
+]
+
+[[package]]
 name = "stylex_path_resolver"
 version = "0.19.2"
 dependencies = [
