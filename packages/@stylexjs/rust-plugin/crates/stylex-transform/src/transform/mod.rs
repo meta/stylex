@@ -38,6 +38,42 @@ where
 {
   pub comments: C,
   pub state: StateManager,
+  /// Where the transform rewrote authored nodes, for a source-preserving
+  /// emitter that splices only those places.
+  pub emit_log: EmitLog,
+}
+
+/// The authored nodes a transform rewrote, by their original spans. An
+/// emitter may rely on it only after checking that applying it to the
+/// authored module reproduces the compiled one: it lists the rewrites the
+/// transform knows it made, not every possible change.
+#[derive(Debug, Default)]
+pub struct EmitLog {
+  /// Expressions replaced by a new node: the replaced node's span and the
+  /// address of the slot that holds the new node. The address identifies the
+  /// node in the compiled module; it is compared, never dereferenced, and a
+  /// stale one only fails to match.
+  pub replaced_exprs: Vec<(swc_core::common::Span, usize)>,
+  /// Expressions changed in place (their span is kept); the compiled module
+  /// holds the final node.
+  pub modified_exprs: Vec<swc_core::common::Span>,
+  /// JSX opening elements whose attributes were rewritten in place.
+  pub modified_jsx_openings: Vec<swc_core::common::Span>,
+}
+
+impl EmitLog {
+  pub fn is_empty(&self) -> bool {
+    self.replaced_exprs.is_empty()
+      && self.modified_exprs.is_empty()
+      && self.modified_jsx_openings.is_empty()
+  }
+
+  /// Records that the node at `span` was replaced by the node now in `slot`.
+  pub(crate) fn replaced(&mut self, span: swc_core::common::Span, slot: &Expr) {
+    if !span.is_dummy() {
+      self.replaced_exprs.push((span, std::ptr::from_ref(slot) as usize));
+    }
+  }
 }
 
 /// Builder for constructing test transforms with the `With` pattern.
@@ -238,6 +274,7 @@ where
     StyleXTransform {
       comments: self.comments,
       state,
+      emit_log: EmitLog::default(),
     }
   }
 
@@ -301,7 +338,11 @@ where
 
     state.set_plugin_pass(plugin_pass);
 
-    StyleXTransform { comments, state }
+    StyleXTransform {
+      comments,
+      state,
+      emit_log: EmitLog::default(),
+    }
   }
 
   /// Start building a test transform using the builder / `With` pattern.

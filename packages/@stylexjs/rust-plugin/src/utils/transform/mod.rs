@@ -574,16 +574,18 @@ fn transform_on_stack(
                 core.state.set_input_source_file(parsed.file.clone());
                 parsed.module.visit_mut_with(&mut core);
                 core.state.replay_queued_evaluation_effects();
-                core.state
+                let metadata = core
+                    .state
                     .reported_rules()
                     .iter()
                     .map(metadata_entry)
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                (metadata, std::mem::take(&mut core.emit_log))
             }))
         });
         phase_timing::add(phase_timing::CORE, started);
-        let metadata_stylex = match compiled {
-            Ok(metadata) => metadata,
+        let (metadata_stylex, emit_log) = match compiled {
+            Ok(compiled) => compiled,
             Err(panic) => return Err(core_error(&panic, &original_module)),
         };
 
@@ -599,6 +601,7 @@ fn transform_on_stack(
                     .get("inputSourceMap")
                     .is_some_and(|map| map.is_object()),
             verify: verify_output(&options),
+            log: (!guided_emission_disabled()).then_some(&emit_log),
         };
         let emitted = emit_module_with_options(&parsed, &original_module, emit_options)?;
         phase_timing::add(phase_timing::EMIT, started);
@@ -624,8 +627,10 @@ fn transform_on_stack(
     })
 }
 
-/// Whether the emitter reparses its whole output to check it: the internal
-/// `__verifyOutput` option, else `STYLEX_VERIFY_OUTPUT` (`1` or `0`).
+/// Whether the emitter reparses its whole output to check it reproduces the
+/// compiled module: the internal `__verifyOutput` option, else
+/// `STYLEX_VERIFY_OUTPUT` (`1` or `0`). Off by default; test and CI runs turn
+/// it on.
 fn verify_output(options: &StyleXTransformOptions) -> bool {
     if let Some(value) = options
         .additional_options
@@ -636,8 +641,14 @@ fn verify_output(options: &StyleXTransformOptions) -> bool {
     }
     match std::env::var_os("STYLEX_VERIFY_OUTPUT") {
         Some(value) => value != "0",
-        None => true,
+        None => false,
     }
+}
+
+/// `STYLEX_GUIDED_EMIT=0` sends every changed module through the full
+/// planner, for comparisons.
+fn guided_emission_disabled() -> bool {
+    std::env::var_os("STYLEX_GUIDED_EMIT").is_some_and(|value| value == "0")
 }
 
 pub fn transform_file(

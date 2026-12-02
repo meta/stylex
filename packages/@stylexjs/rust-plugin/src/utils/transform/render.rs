@@ -36,7 +36,7 @@ pub(super) fn emit_module_with_origins(
 pub(super) fn emit_module_with_options(
     parsed: &ParsedModule,
     original: &Module,
-    options: EmitOptions,
+    options: EmitOptions<'_>,
 ) -> Result<SourcePreservingOutput> {
     source_edits::emit_source_preserving_with_options(
         &parsed.file,

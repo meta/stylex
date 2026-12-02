@@ -209,6 +209,38 @@ fn keyword_operands<'a, 'b>(
     .then_some(pair)
 }
 
+/// `before` and `after` with their bodies removed are equal (strictly and
+/// ignoring spans), compared field by field instead of through copies.
+fn function_headers_equal(before: &Function, after: &Function) -> bool {
+    // Destructured so a new upstream field fails to compile here.
+    let Function {
+        this_param,
+        params,
+        decorators,
+        span,
+        ctxt,
+        body: _,
+        is_generator,
+        is_async,
+        type_params,
+        return_type,
+    } = before;
+    *this_param == after.this_param
+        && *params == after.params
+        && *decorators == after.decorators
+        && *span == after.span
+        && *ctxt == after.ctxt
+        && *is_generator == after.is_generator
+        && *is_async == after.is_async
+        && *type_params == after.type_params
+        && *return_type == after.return_type
+        && this_param.eq_ignore_span(&after.this_param)
+        && params.eq_ignore_span(&after.params)
+        && decorators.eq_ignore_span(&after.decorators)
+        && type_params.eq_ignore_span(&after.type_params)
+        && return_type.eq_ignore_span(&after.return_type)
+}
+
 fn arrow_header(arrow: &ArrowExpr) -> ArrowExpr {
     // Lists every header field, so a new upstream field fails to compile here.
     ArrowExpr {
@@ -260,7 +292,7 @@ pub(super) fn emit_with(
     transformed: &Module,
     comments: &SingleThreadedComments,
     grammar: ParseOptions,
-    options: EmitOptions,
+    options: EmitOptions<'_>,
 ) -> Result<SourcePreservingOutput> {
     if original.shebang != transformed.shebang {
         bail!("source-preserving emission cannot rewrite a shebang");
@@ -281,6 +313,7 @@ pub(super) fn emit_with(
         grammar: grammar.syntax,
         comments: &ranges,
         used_source_roots: HashSet::new(),
+        guide: options.log.and_then(guided::Guide::new),
     };
     let before: Vec<_> = original.body.iter().map(Root::Module).collect();
     let after: Vec<_> = transformed.body.iter().map(Root::Module).collect();
@@ -296,6 +329,9 @@ pub(super) fn emit_with(
     )
 }
 
+#[path = "source_guided.rs"]
+mod guided;
+
 struct TypedPlanner<'a> {
     file: &'a SourceFile,
     source_module: &'a Module,
@@ -303,6 +339,8 @@ struct TypedPlanner<'a> {
     grammar: Syntax,
     comments: &'a [Range<usize>],
     used_source_roots: HashSet<(u32, u32, &'static str)>,
+    /// The transform's log of rewritten nodes, when the caller passed one.
+    guide: Option<guided::Guide<'a>>,
 }
 impl TypedPlanner<'_> {
     fn source_prefix(&self) -> &str {
@@ -954,11 +992,7 @@ impl TypedPlanner<'_> {
         }
     }
     fn function_body(&mut self, before: &Function, after: &Function) -> Result<Vec<TextEdit>> {
-        let mut old_header = before.clone();
-        old_header.body = None;
-        let mut new_header = after.clone();
-        new_header.body = None;
-        if old_header != new_header || !old_header.eq_ignore_span(&new_header) {
+        if !function_headers_equal(before, after) {
             bail!("source preserving emission cannot rewrite an unsupported function header");
         }
         match (&before.body, &after.body) {
@@ -1020,10 +1054,15 @@ impl TypedPlanner<'_> {
             _ => self.typed_decl_region(before, after),
         }
     }
+    #[cfg(test)]
     fn provenance(&self, before: Root<'_>, after: Root<'_>) -> Result<bool> {
         if before.same(after) {
             return Ok(true);
         }
+        self.changed_provenance(before, after)
+    }
+    /// `provenance` for an item already known to differ from its original.
+    fn changed_provenance(&self, before: Root<'_>, after: Root<'_>) -> Result<bool> {
         if let (
             Root::Module(ModuleItem::ModuleDecl(ModuleDecl::Import(old))),
             Root::Module(ModuleItem::ModuleDecl(ModuleDecl::Import(new))),
@@ -1151,8 +1190,11 @@ impl TypedPlanner<'_> {
             }
         }
         let mut matched = Vec::new();
+        // Per matched item: no edits (unchanged), or edits the log explains.
+        let mut unchanged = HashSet::new();
+        let mut planned = HashMap::new();
         let mut previous = None;
-        for item in after {
+        for (position, item) in after.iter().enumerate() {
             let span = item.span();
             if span.is_dummy() {
                 matched.push(None);
@@ -1161,7 +1203,14 @@ impl TypedPlanner<'_> {
             let index = *roots
                 .get(&(span.lo.0, span.hi.0, item.kind()))
                 .context("new list item has an untrusted snippet span; mark its root DUMMY_SP")?;
-            if !self.provenance(before[index], *item)? {
+            let same = before[index].same(*item);
+            // An item the log fully explains is its original with spliced nodes.
+            let guided = if same {
+                None
+            } else {
+                self.guided_root(before[index], *item)
+            };
+            if !same && guided.is_none() && !self.changed_provenance(before[index], *item)? {
                 bail!("ambiguous modified list-item provenance at {:?}; numeric snippet spans are not origins",span)
             }
             let key = (span.lo.0, span.hi.0, item.kind());
@@ -1174,7 +1223,12 @@ impl TypedPlanner<'_> {
                 bail!("source-preserving emission does not reorder original statements/attributes")
             }
             previous = Some(index);
-            matched.push(Some(index))
+            matched.push(Some(index));
+            if same {
+                unchanged.insert(position);
+            } else if let Some(edits) = guided {
+                planned.insert(position, edits);
+            }
         }
         let directive_count = before
             .iter()
@@ -1252,13 +1306,19 @@ impl TypedPlanner<'_> {
             }
         }
         let mut pending = Vec::new();
-        for (item, matched) in after.iter().zip(matched) {
+        for (position, (item, matched)) in after.iter().zip(matched).enumerate() {
             if let Some(i) = matched {
                 if !pending.is_empty() {
                     edits.push(self.insert(ranges[i].start, &pending)?);
                     pending.clear()
                 }
-                edits.extend(self.root(before[i], *item)?)
+                if unchanged.contains(&position) {
+                    continue;
+                }
+                match planned.remove(&position) {
+                    Some(guided) => edits.extend(guided),
+                    None => edits.extend(self.root(before[i], *item)?),
+                }
             } else {
                 pending.push(*item)
             }

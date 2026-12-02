@@ -96,18 +96,23 @@ pub fn source_range(file: &SourceFile, span: Span) -> Result<Range<usize>> {
 
 /// What the emitter produces besides the code.
 #[derive(Clone, Copy, Debug)]
-pub struct EmitOptions {
+pub struct EmitOptions<'a> {
     /// Build the source map (otherwise `map` is `null`).
     pub source_map: bool,
     /// Reparse the whole output and check it reproduces the compiled module.
     pub verify: bool,
+    /// The transform's record of the authored nodes it rewrote. With it, a
+    /// changed statement the record fully explains is emitted by splicing
+    /// only those nodes (`source_guided.rs`).
+    pub log: Option<&'a stylex_transform::EmitLog>,
 }
 
-impl Default for EmitOptions {
+impl Default for EmitOptions<'_> {
     fn default() -> Self {
         Self {
             source_map: true,
             verify: true,
+            log: None,
         }
     }
 }
@@ -139,7 +144,7 @@ pub fn emit_source_preserving_with_options(
     transformed: &Module,
     comments: &SingleThreadedComments,
     grammar: impl Into<ParseOptions>,
-    options: EmitOptions,
+    options: EmitOptions<'_>,
 ) -> Result<SourcePreservingOutput> {
     let mut grammar = grammar.into();
     grammar.syntax = parser_modes::supported_syntax(grammar.syntax);
@@ -562,7 +567,7 @@ fn finish_source_output(
     original_comments: &[Range<usize>],
     mut edits: Vec<TextEdit>,
     grammar: ParseOptions,
-    options: EmitOptions,
+    options: EmitOptions<'_>,
 ) -> Result<SourcePreservingOutput> {
     edits.sort_by_key(|edit| (edit.start, edit.end));
     let changes = annotation_changes(file, original, original_comments, &edits);

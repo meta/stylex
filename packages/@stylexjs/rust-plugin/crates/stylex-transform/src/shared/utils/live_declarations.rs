@@ -7,7 +7,7 @@ use stylex_enums::style_vars_to_keep::{NonNullProp, NonNullProps};
 use stylex_structures::style_vars_to_keep::StyleVarsToKeep;
 use swc_core::ecma::{
   ast::{
-    CallExpr, Decl, Expr, Ident, JSXAttrOrSpread, MemberExpr, MemberProp, Module, ModuleDecl,
+    CallExpr, Decl, Expr, Ident, JSXAttrOrSpread, JSXOpeningElement, MemberExpr, MemberProp, Module, ModuleDecl,
     ModuleItem, Pat, PropName, Stmt, VarDeclarator,
   },
   visit::{Visit, VisitMut, VisitMutWith, VisitWith},
@@ -120,6 +120,8 @@ fn collect_decl_uses(state: &mut StateManager, decl: &VarDeclarator) {
 /// JSX-spread replacements.
 struct MarkStyleVarsVisitor<'a> {
   state: &'a mut StateManager,
+  /// Opening elements whose attributes a spread replacement rewrote.
+  rewritten_openings: Vec<swc_core::common::Span>,
 }
 
 impl VisitMut for MarkStyleVarsVisitor<'_> {
@@ -146,6 +148,25 @@ impl VisitMut for MarkStyleVarsVisitor<'_> {
     }
 
     member_expression.visit_mut_children_with(self);
+  }
+
+  fn visit_mut_jsx_opening_element(&mut self, opening: &mut JSXOpeningElement) {
+    let rewritten = opening.attrs.iter().any(|attr| match attr {
+      JSXAttrOrSpread::SpreadElement(spread) => self
+        .state
+        .jsx_spread_replacement(spread.expr.as_ref())
+        .is_some_and(|updated_exprs| !updated_exprs.is_empty()),
+      JSXAttrOrSpread::JSXAttr(_) => false,
+    });
+    if rewritten {
+      self.rewritten_openings.push(opening.span);
+      opening.visit_mut_children_with(self);
+    } else {
+      // No spread is replaced: the attributes stay as written.
+      opening.name.visit_mut_with(self);
+      opening.attrs.visit_mut_children_with(self);
+      opening.type_args.visit_mut_with(self);
+    }
   }
 
   fn visit_mut_jsx_attr_or_spreads(&mut self, jsx_attrs: &mut Vec<JSXAttrOrSpread>) {
@@ -189,7 +210,15 @@ fn member_namespace_name(member_prop: &MemberProp) -> Option<NonNullProp> {
 }
 
 /// The mark step of the finalize phase; the sweep that deletes unused declarations runs after.
-pub(crate) fn mark_style_vars_to_keep(module: &mut Module, state: &mut StateManager) {
-  let mut visitor = MarkStyleVarsVisitor { state };
+/// Returns the opening elements whose attributes it rewrote.
+pub(crate) fn mark_style_vars_to_keep(
+  module: &mut Module,
+  state: &mut StateManager,
+) -> Vec<swc_core::common::Span> {
+  let mut visitor = MarkStyleVarsVisitor {
+    state,
+    rewritten_openings: Vec::new(),
+  };
   module.visit_mut_with(&mut visitor);
+  visitor.rewritten_openings
 }

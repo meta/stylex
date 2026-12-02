@@ -1,5 +1,5 @@
 use swc_core::{
-  common::comments::Comments,
+  common::{Spanned, comments::Comments},
   ecma::{ast::Expr, visit::VisitMutWith},
 };
 
@@ -20,11 +20,14 @@ where
     // stylex.props(expr)), false, true)
     if self.state.cycle == TransformationCycle::Discover {
       if self.transform_sx_in_compiled_jsx(normalized_expr) {
+        self.emit_log.modified_exprs.push(normalized_expr.span());
         expr.visit_mut_children_with(self);
         return;
       }
       if let Some(transformed) = self.transform_sx_in_solid_set_attribute(normalized_expr) {
+        let span = expr.span();
         *expr = transformed;
+        self.emit_log.replaced(span, expr);
         expr.visit_mut_children_with(self);
         return;
       }
@@ -38,7 +41,9 @@ where
       || self.state.cycle == TransformationCycle::TransformConsumers)
       && let Some(value) = self.transform_call_expression(normalized_expr)
     {
+      let span = expr.span();
       *expr = value;
+      self.emit_log.replaced(span, expr);
       return;
     }
 

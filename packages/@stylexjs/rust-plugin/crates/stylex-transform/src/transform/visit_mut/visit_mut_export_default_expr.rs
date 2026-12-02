@@ -1,5 +1,5 @@
 use swc_core::{
-  common::comments::Comments,
+  common::{Spanned, comments::Comments},
   ecma::{ast::ExportDefaultExpr, visit::VisitMutWith},
 };
 
@@ -26,7 +26,9 @@ where
       let normalized_expr = normalize_expr_mut(&mut export_default_expr.expr);
 
       if let Some(value) = self.transform_call_expression(normalized_expr) {
+        let span = export_default_expr.expr.span();
         *export_default_expr.expr = value;
+        self.emit_log.replaced(span, &export_default_expr.expr);
 
         return;
       }

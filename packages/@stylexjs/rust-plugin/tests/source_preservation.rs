@@ -1100,9 +1100,11 @@ export const C = () => (
     let code = stylex_swc_plugin::transform_source(source, "/x/c.jsx", &options)
         .unwrap()
         .code;
+    // Only the `stylex.props` spread is rewritten; the other attributes keep
+    // their authored text, so nothing is parenthesized.
     assert!(code.contains("onClick={() => go()}"), "{code}");
     assert!(code.contains("items={[() => 1, x || y]}"), "{code}");
-    assert!(code.contains("pair={(a, b)}"), "{code}");
+    assert!(code.contains("pair={a, b}"), "{code}");
 }
 
 #[test]
@@ -1124,4 +1126,33 @@ export const C = ({list}) => (
         .code;
     assert!(code.contains("?.items.map("), "{code}");
     assert!(!code.contains(".map)("), "{code}");
+}
+
+#[test]
+fn guided_emission_rewrites_only_the_compiled_nodes() {
+    // Only the `sx` attribute and the `create` call change; the authored
+    // statement around them keeps its layout, parentheses, spread and comment.
+    let source = r#"import * as stylex from '@stylexjs/stylex';
+const s = stylex.create({a: {color: 'red'}});
+export function C(props) {
+  // keep me
+  if (props.x) {
+    return (
+      <div
+        {...props}
+        sx={s.a}
+      />
+    );
+  }
+  return null;
+}
+"#;
+    let options: stylex_swc_plugin::StyleXTransformOptions =
+        serde_json::from_value(serde_json::json!({ "sxPropName": "sx" })).unwrap();
+    let code = stylex_swc_plugin::transform_source(source, "/x/c.jsx", &options)
+        .unwrap()
+        .code;
+    assert!(code.contains("  // keep me\n  if (props.x) {\n    return (\n      <div\n        {...props}\n"), "{code}");
+    assert!(!code.contains("sx="), "{code}");
+    assert!(code.contains("x1e2nbdu"), "{code}");
 }

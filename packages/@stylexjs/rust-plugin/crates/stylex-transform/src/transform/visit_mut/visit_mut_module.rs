@@ -1116,7 +1116,11 @@ where
   /// set, then sweep unused declarations in one forward pass.
   pub(crate) fn finalize_module(&mut self, module: &mut Module) {
     // Runs first so the graph sees the final JSX shape.
-    mark_style_vars_to_keep(module, &mut self.state);
+    let rewritten_openings = mark_style_vars_to_keep(module, &mut self.state);
+    self
+      .emit_log
+      .modified_jsx_openings
+      .extend(rewritten_openings);
 
     // Captured after inlining, so it holds only references that survive into the output.
     build_decl_use_graph(module, &mut self.state);

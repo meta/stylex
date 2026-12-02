@@ -93,6 +93,7 @@ where
       let call = Expr::Call(build_stylex_props_call(stylex_local_name, args));
 
       jsx_opening_element.attrs[idx] = create_jsx_spread_attr(call);
+      self.emit_log.modified_jsx_openings.push(element_span);
     }
 
     jsx_opening_element.visit_mut_children_with(self);
