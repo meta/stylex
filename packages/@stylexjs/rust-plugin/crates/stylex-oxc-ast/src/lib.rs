@@ -24,7 +24,10 @@ pub mod source;
 pub mod testing;
 
 pub use clone::{CloneKeep, alloc_keep, clone_keep};
-pub use ctxt::{Ctxt, CtxtCarrier, CtxtGen, Id, OwnedId, binding_id, owned_id, reference_id};
+pub use ctxt::{
+  Ctxt, CtxtCarrier, CtxtGen, Id, IdentLike, OwnedId, binding_from, binding_id, binding_of_id,
+  owned_id, reference_id, reference_of_id, reference_to,
+};
 pub use line_index::LineIndex;
 pub use source::{FileName, SourceFile};
 

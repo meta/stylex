@@ -3016,14 +3016,14 @@ dependencies = [
  "stylex_enums",
  "stylex_js",
  "stylex_macros",
+ "stylex_oxc_ast",
  "stylex_path_resolver",
  "stylex_state_index",
  "stylex_structures",
  "stylex_styleq",
- "stylex_swc_core",
  "stylex_types",
  "stylex_utils",
- "swc_malloc",
+ "unicode-id-start",
 ]
 
 [[package]]

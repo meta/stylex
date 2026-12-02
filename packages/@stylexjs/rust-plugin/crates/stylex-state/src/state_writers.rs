@@ -1,12 +1,15 @@
 //! Record module declarations and call positions for later compiler phases.
 
-use swc_core::ecma::{
+use stylex_oxc_ast::{
+  alloc_keep,
   ast::{
-    ArrowExpr, CallExpr, Constructor, Decl, Expr, ExprStmt, ForHead, Function, GetterProp,
-    KeyValueProp, Module, ModuleDecl, ModuleItem, Prop, PropName, PropOrSpread, SetterProp, Stmt,
-    TsModuleBlock, VarDeclOrExpr, VarDeclarator,
+    ArrowFunctionExpression, BindingPattern, CallExpression as CallExpr, Declaration,
+    Expression as Expr, ForInStatement, ForOfStatement, ForStatementInit, ForStatementLeft,
+    Function, ObjectPropertyKind, Program, PropertyKey, PropertyKind, Statement, TSAsExpression,
+    TSModuleBlock, TSSatisfiesExpression, TSTypeAssertion, VariableDeclarator as VarDeclarator,
   },
-  visit::{Visit, VisitWith},
+  syntax::scope::ScopeFlags,
+  visit::{Visit, walk},
 };
 
 use stylex_ast::ast::convertors::normalize_expr;
@@ -19,37 +22,37 @@ use crate::{
 };
 
 /// Records every top-level expression the module declares, so a later phase can find a call by the name it was bound to instead of walking the module again.
-pub fn fill_top_level_expressions(module: &Module, state: &mut StateManager) {
+/// The recorded expressions are arena clones (contexts kept), so a later rewrite of the program
+/// never reaches them.
+pub fn fill_top_level_expressions<'a>(module: &Program<'a>, state: &mut StateManager<'a>) {
   module.body.iter().for_each(|item| match item {
-    ModuleItem::ModuleDecl(ModuleDecl::ExportDecl(export_decl)) => {
-      if let Decl::Var(decl_var) = &export_decl.decl {
-        for decl in &decl_var.decls {
+    Statement::ExportDeclaration(export_decl) => {
+      if let Declaration::VariableDeclaration(decl_var) = &export_decl.declaration {
+        for decl in &decl_var.declarations {
           record_top_level_declarator(state, TopLevelExpressionKind::NamedExport, decl);
         }
       }
     },
-    ModuleItem::ModuleDecl(ModuleDecl::ExportDefaultExpr(export_decl))
-      if !is_unmatchable_literal(&export_decl.expr) =>
-    {
-      match export_decl.expr.as_paren() {
-        Some(paren) => {
-          state.push_top_level_expression(TopLevelExpression(
-            TopLevelExpressionKind::DefaultExport,
-            paren.expr.as_ref().clone(),
-            None,
-          ));
-        },
-        _ => {
-          state.push_top_level_expression(TopLevelExpression(
-            TopLevelExpressionKind::DefaultExport,
-            export_decl.expr.as_ref().clone(),
-            None,
-          ));
-        },
+    Statement::ExportDefaultDeclaration(export_decl) => {
+      // SWC's `ExportDefaultExpr`: an expression, not a function or class declaration.
+      let Some(expr) = export_decl.declaration.as_expression() else {
+        return;
+      };
+      if is_unmatchable_literal(expr) {
+        return;
       }
+      let recorded = match expr {
+        Expr::ParenthesizedExpression(paren) => &paren.expression,
+        expr => expr,
+      };
+      state.push_top_level_expression(TopLevelExpression(
+        TopLevelExpressionKind::DefaultExport,
+        alloc_keep(recorded, state.allocator()),
+        None,
+      ));
     },
-    ModuleItem::Stmt(Stmt::Decl(Decl::Var(var))) => {
-      for decl in &var.decls {
+    Statement::VariableDeclaration(var) => {
+      for decl in &var.declarations {
         record_top_level_declarator(state, TopLevelExpressionKind::Stmt, decl);
       }
     },
@@ -58,24 +61,24 @@ pub fn fill_top_level_expressions(module: &Module, state: &mut StateManager) {
 }
 
 /// Record one declarator of a top-level variable declaration, `kind` telling an exported one from a plain statement.
-fn record_top_level_declarator(
-  state: &mut StateManager,
+fn record_top_level_declarator<'a>(
+  state: &mut StateManager<'a>,
   kind: TopLevelExpressionKind,
-  decl: &VarDeclarator,
+  decl: &VarDeclarator<'a>,
 ) {
   let Some(decl_init) = decl.init.as_ref() else {
     return;
   };
 
-  let Some(ident) = decl.name.as_ident() else {
+  let BindingPattern::BindingIdentifier(ident) = &decl.id else {
     return;
   };
 
   if !is_unmatchable_literal(decl_init) {
     state.push_top_level_expression(TopLevelExpression(
       kind,
-      decl_init.as_ref().clone(),
-      Some(ident.sym.clone()),
+      alloc_keep(decl_init, state.allocator()),
+      Some(ident.name.as_str().into()),
     ));
   }
 
@@ -83,36 +86,44 @@ fn record_top_level_declarator(
 }
 
 /// Whether a top-level expression is a literal no reader of the recorded expressions can ask for.
-fn is_unmatchable_literal(expr: &Expr) -> bool {
+fn is_unmatchable_literal(expr: &Expr<'_>) -> bool {
   match expr {
-    Expr::Object(object) => {
-      !object.props.is_empty()
-        && object.props.iter().all(|prop| match prop {
-          PropOrSpread::Spread(_) => false,
-          PropOrSpread::Prop(prop) => match prop.as_ref() {
-            Prop::KeyValue(key_value) => !could_be_compiled_namespace(&key_value.value),
-            Prop::Shorthand(_) | Prop::Assign(_) => true,
-            Prop::Getter(_) | Prop::Setter(_) | Prop::Method(_) => false,
+    Expr::ObjectExpression(object) => {
+      !object.properties.is_empty()
+        && object.properties.iter().all(|prop| match prop {
+          ObjectPropertyKind::SpreadProperty(_) => false,
+          ObjectPropertyKind::ObjectProperty(prop) => match prop.kind {
+            PropertyKind::Get | PropertyKind::Set => false,
+            PropertyKind::Init if prop.method => false,
+            PropertyKind::Init if prop.shorthand => true,
+            PropertyKind::Init => !could_be_compiled_namespace(&prop.value),
           },
         })
     },
-    _ => matches!(normalize_expr(expr), Expr::Array(_)),
+    _ => matches!(normalize_expr(expr), Expr::ArrayExpression(_)),
   }
 }
 
 /// Whether a property value has a shape a compiled namespace has: a function, or an object literal holding a `$$css` key.
-fn could_be_compiled_namespace(value: &Expr) -> bool {
+fn could_be_compiled_namespace(value: &Expr<'_>) -> bool {
   match value {
-    Expr::Lit(_) | Expr::Ident(_) | Expr::Member(_) | Expr::Tpl(_) | Expr::Array(_) => false,
-    Expr::Object(object) => object.props.iter().any(|prop| match prop {
-      PropOrSpread::Spread(_) => true,
-      PropOrSpread::Prop(prop) => match prop.as_ref() {
-        Prop::KeyValue(KeyValueProp { key, .. }) => match key {
-          PropName::Ident(ident) => ident.sym == "$$css",
-          PropName::Str(text) => text.value.as_str() == Some("$$css"),
+    // SWC's `Lit` covers JSX text too, which is never an expression here.
+    lit if lit.is_literal() => false,
+    Expr::Identifier(_) | Expr::TemplateLiteral(_) | Expr::ArrayExpression(_) => false,
+    member if member.is_member_expression() => false,
+    Expr::ObjectExpression(object) => object.properties.iter().any(|prop| match prop {
+      ObjectPropertyKind::SpreadProperty(_) => true,
+      ObjectPropertyKind::ObjectProperty(prop) => match prop.kind {
+        PropertyKind::Init if prop.shorthand => match &prop.key {
+          PropertyKey::StaticIdentifier(ident) => ident.name == "$$css",
           _ => true,
         },
-        Prop::Shorthand(ident) => ident.sym == "$$css",
+        PropertyKind::Init if !prop.method => match &prop.key {
+          _ if prop.computed => true,
+          PropertyKey::StaticIdentifier(ident) => ident.name == "$$css",
+          PropertyKey::StringLiteral(text) => text.value.as_str() == Some("$$css"),
+          _ => true,
+        },
         _ => true,
       },
     }),
@@ -121,18 +132,18 @@ fn could_be_compiled_namespace(value: &Expr) -> bool {
 }
 
 /// Records one declarator, unless the state already holds it.
-pub fn fill_state_declarations(state: &mut StateManager, decl: &VarDeclarator) {
+pub fn fill_state_declarations<'a>(state: &mut StateManager<'a>, decl: &VarDeclarator<'a>) {
   if !state.holds_declaration(decl) {
-    state.push_declaration(decl.clone());
+    state.push_declaration(decl);
   }
 }
 
 /// Records where every call in the module is written, so a later phase can ask the position of a call without walking the module again.
 /// A pass that transforms `stylex.create` must call this.
-pub fn fill_call_positions(module: &Module, state: &mut StateManager) {
+pub fn fill_call_positions<'a>(module: &Program<'a>, state: &mut StateManager<'a>) {
   let mut walk = CallPositionWalk::default();
 
-  module.visit_with(&mut walk);
+  walk.visit_program(module);
 
   state.record_call_positions(walk.positions);
 }
@@ -185,35 +196,47 @@ impl CallPositionWalk {
   }
 }
 
-impl Visit for CallPositionWalk {
-  fn visit_stmt(&mut self, stmt: &Stmt) {
-    if let Stmt::Expr(ExprStmt { expr, .. }) = stmt
-      && let Expr::Call(call) = normalize_expr(expr)
+impl<'a> Visit<'a> for CallPositionWalk {
+  fn visit_statement(&mut self, stmt: &Statement<'a>) {
+    if let Statement::ExpressionStatement(statement) = stmt
+      && let Expr::CallExpression(call) = normalize_expr(&statement.expression)
     {
       self.positions.record(call.span, Position::BareStatement);
     }
 
-    self.deeper(|walk| stmt.visit_children_with(walk));
+    // SWC kept module declarations (imports and exports) apart from statements, so they add
+    // no depth; the declaration an export holds is not a statement there either.
+    if stmt.is_module_declaration() {
+      walk::walk_statement(self, stmt);
+      return;
+    }
+
+    self.deeper(|walk| walk::walk_statement(walk, stmt));
   }
 
   /// The initializer of a `for` head is a declaration of its own below the loop, and a declaration is a statement.
-  fn visit_var_decl_or_expr(&mut self, init: &VarDeclOrExpr) {
+  fn visit_for_statement_init(&mut self, init: &ForStatementInit<'a>) {
     match init {
-      VarDeclOrExpr::VarDecl(var_decl) => self.deeper(|walk| var_decl.visit_with(walk)),
-      VarDeclOrExpr::Expr(expr) => expr.visit_with(self),
-    }
-  }
-
-  fn visit_for_head(&mut self, head: &ForHead) {
-    match head {
-      ForHead::VarDecl(_) | ForHead::UsingDecl(_) => {
-        self.deeper(|walk| head.visit_children_with(walk));
+      ForStatementInit::VariableDeclaration(var_decl) => {
+        self.deeper(|walk| walk.visit_variable_declaration(var_decl));
       },
-      ForHead::Pat(pat) => pat.visit_with(self),
+      init => walk::walk_for_statement_init(self, init),
     }
   }
 
-  fn visit_call_expr(&mut self, call: &CallExpr) {
+  fn visit_for_in_statement(&mut self, stmt: &ForInStatement<'a>) {
+    self.for_head(&stmt.left);
+    self.visit_expression(&stmt.right);
+    self.visit_statement(&stmt.body);
+  }
+
+  fn visit_for_of_statement(&mut self, stmt: &ForOfStatement<'a>) {
+    self.for_head(&stmt.left);
+    self.visit_expression(&stmt.right);
+    self.visit_statement(&stmt.body);
+  }
+
+  fn visit_call_expression(&mut self, call: &CallExpr<'a>) {
     if self.at_program_level() {
       self.positions.record(call.span, Position::ProgramLevel);
     }
@@ -224,49 +247,46 @@ impl Visit for CallPositionWalk {
 
     let enclosing = std::mem::replace(&mut self.under_type_assertion, false);
 
-    call.visit_children_with(self);
+    walk::walk_call_expression(self, call);
 
     self.under_type_assertion = enclosing;
   }
 
-  fn visit_ts_as_expr(&mut self, assertion: &swc_core::ecma::ast::TsAsExpr) {
-    self.asserted(|walk| assertion.expr.visit_with(walk));
+  fn visit_ts_as_expression(&mut self, assertion: &TSAsExpression<'a>) {
+    self.asserted(|walk| walk.visit_expression(&assertion.expression));
   }
 
-  fn visit_ts_satisfies_expr(&mut self, assertion: &swc_core::ecma::ast::TsSatisfiesExpr) {
-    self.asserted(|walk| assertion.expr.visit_with(walk));
+  fn visit_ts_satisfies_expression(&mut self, assertion: &TSSatisfiesExpression<'a>) {
+    self.asserted(|walk| walk.visit_expression(&assertion.expression));
   }
 
-  fn visit_ts_type_assertion(&mut self, assertion: &swc_core::ecma::ast::TsTypeAssertion) {
-    self.asserted(|walk| assertion.expr.visit_with(walk));
-  }
-
-  fn visit_ts_const_assertion(&mut self, assertion: &swc_core::ecma::ast::TsConstAssertion) {
-    self.asserted(|walk| assertion.expr.visit_with(walk));
+  fn visit_ts_type_assertion(&mut self, assertion: &TSTypeAssertion<'a>) {
+    self.asserted(|walk| walk.visit_expression(&assertion.expression));
   }
 
   /// A namespace holds module items, so its statements would read as the statements of the module itself and its exports would read as the module's own.
-  fn visit_ts_module_block(&mut self, block: &TsModuleBlock) {
-    self.enclosed(|walk| block.visit_children_with(walk));
+  fn visit_ts_module_block(&mut self, block: &TSModuleBlock<'a>) {
+    self.enclosed(|walk| walk::walk_ts_module_block(walk, block));
   }
 
-  fn visit_function(&mut self, function: &Function) {
-    self.enclosed(|walk| function.visit_children_with(walk));
+  /// Functions, methods, constructors, getters and setters are all `Function`s in oxc.
+  fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
+    self.enclosed(|walk| walk::walk_function(walk, function, flags));
   }
 
-  fn visit_arrow_expr(&mut self, arrow: &ArrowExpr) {
-    self.enclosed(|walk| arrow.visit_children_with(walk));
+  fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+    self.enclosed(|walk| walk::walk_arrow_function_expression(walk, arrow));
   }
+}
 
-  fn visit_constructor(&mut self, constructor: &Constructor) {
-    self.enclosed(|walk| constructor.visit_children_with(walk));
-  }
-
-  fn visit_getter_prop(&mut self, getter: &GetterProp) {
-    self.enclosed(|walk| getter.visit_children_with(walk));
-  }
-
-  fn visit_setter_prop(&mut self, setter: &SetterProp) {
-    self.enclosed(|walk| setter.visit_children_with(walk));
+impl CallPositionWalk {
+  /// SWC's `visit_for_head`: a declaration head is one statement deeper, a pattern is not.
+  fn for_head<'a>(&mut self, head: &ForStatementLeft<'a>) {
+    match head {
+      ForStatementLeft::VariableDeclaration(_) => {
+        self.deeper(|walk| walk::walk_for_statement_left(walk, head));
+      },
+      head => walk::walk_for_statement_left(self, head),
+    }
   }
 }

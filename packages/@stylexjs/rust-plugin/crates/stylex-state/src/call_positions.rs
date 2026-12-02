@@ -1,7 +1,7 @@
 //! Where each call in a module is written.
 
 use rustc_hash::FxHashSet;
-use swc_core::common::Span;
+use stylex_oxc_ast::{ctxt::is_dummy, span::Span};
 
 /// The positions one module's calls stand in.
 #[derive(Debug, Default, Clone)]
@@ -26,7 +26,7 @@ impl CallPositions {
 
   /// Whether the call written at `span` stands in `position`.
   pub fn holds(&self, span: Span, position: Position) -> bool {
-    if span.is_dummy() {
+    if is_dummy(span) {
       return false;
     }
 

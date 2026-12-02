@@ -15,7 +15,7 @@ use stylex_oxc_ast::{
     NewExpression, NumericLiteral, ObjectExpression, ObjectPropertyKind, PrivateFieldExpression,
     PropertyKey, PropertyKind, RegExpLiteral, SequenceExpression, SimpleAssignmentTarget,
     StaticMemberExpression, StringLiteral, TaggedTemplateExpression, TemplateElement,
-    TemplateLiteral, UnaryExpression, UpdateExpression, YieldExpression,
+    TemplateLiteral, UnaryExpression, UpdateExpression, VariableDeclarator, YieldExpression,
   },
   ctxt::CtxtCarrier,
   print::expression_text,
@@ -288,6 +288,19 @@ impl<'a, H: Hasher> Visit<'a> for SpanHasher<'_, H> {
   }
 }
 
+/// [`stable_hash_spanned`] for an arrow held outside an expression: its printed text, every
+/// context and every span, in source order.
+pub fn stable_hash_spanned_arrow(arrow: &ArrowFunctionExpression<'_>) -> u128 {
+  let mut hasher = WideHasher::new();
+  FALLBACK_TAG.hash(&mut hasher);
+  stylex_oxc_ast::print::expression_node_text(arrow).hash(&mut hasher);
+  let mut contexts = ContextHasher { state: &mut hasher };
+  contexts.visit_arrow_function_expression(arrow);
+  let mut spans = SpanHasher { state: &mut hasher };
+  spans.visit_arrow_function_expression(arrow);
+  hasher.finish_wide()
+}
+
 /// An expression held by reference that compares and hashes the way SWC's owned `Expr` did:
 /// structurally, spans and contexts included. For keys and `PartialEq` of values that hold an
 /// arena node.
@@ -335,6 +348,49 @@ impl std::fmt::Debug for ExprKey<'_> {
 /// positions with the same contexts.
 pub fn expr_eq(left: &Expression<'_>, right: &Expression<'_>) -> bool {
   std::ptr::eq(left, right) || stable_hash_spanned(left) == stable_hash_spanned(right)
+}
+
+/// SWC's `VarDeclarator::eq_ignore_span` as a key: the pattern (a plain binding by name and
+/// context, any other pattern by its printed text and contexts), the type annotation, the
+/// initializer's [`stable_hash_unspanned`] key and `definite`.
+pub fn stable_hash_unspanned_declarator(declarator: &VariableDeclarator<'_>) -> u128 {
+  let mut hasher = WideHasher::new();
+  match &declarator.id {
+    BindingPattern::BindingIdentifier(binding) => {
+      0u8.hash(&mut hasher);
+      binding.name.as_str().hash(&mut hasher);
+      binding.ctxt().hash(&mut hasher);
+    },
+    pattern => {
+      1u8.hash(&mut hasher);
+      let mut codegen = stylex_oxc_ast::codegen::Codegen::new();
+      stylex_oxc_ast::codegen::Gen::print(
+        pattern,
+        &mut codegen,
+        stylex_oxc_ast::codegen::Context::empty(),
+      );
+      codegen.into_source_text().hash(&mut hasher);
+      let mut contexts = ContextHasher { state: &mut hasher };
+      contexts.visit_binding_pattern(pattern);
+    },
+  }
+  declarator.type_annotation.is_some().hash(&mut hasher);
+  if let Some(annotation) = &declarator.type_annotation {
+    let mut codegen = stylex_oxc_ast::codegen::Codegen::new();
+    stylex_oxc_ast::codegen::Gen::print(
+      annotation.as_ref(),
+      &mut codegen,
+      stylex_oxc_ast::codegen::Context::empty(),
+    );
+    codegen.into_source_text().hash(&mut hasher);
+  }
+  declarator
+    .init
+    .as_ref()
+    .map(stable_hash_unspanned)
+    .hash(&mut hasher);
+  declarator.definite.hash(&mut hasher);
+  hasher.finish_wide()
 }
 
 /// Tags for the nodes whose hash must not depend on which enum holds them.

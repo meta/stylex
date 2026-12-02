@@ -197,3 +197,123 @@ pub fn binding_id<'a>(ident: &BindingIdentifier<'a>) -> Id<'a> {
 pub fn is_dummy(span: oxc_span::Span) -> bool {
   span.start == 0 && span.end == 0
 }
+
+/// An identifier the core reads as SWC's `Ident`: a reference, a binding, or a bare identity.
+/// SWC used one type for all three; oxc has two node types, so code that took `&Ident` takes
+/// `&impl IdentLike<'a>`.
+pub trait IdentLike<'a> {
+  /// SWC's `Ident::to_id`.
+  fn to_id(&self) -> Id<'a>;
+  /// SWC's `Ident::sym`.
+  fn sym(&self) -> Ident<'a>;
+  /// The node's span; a bare identity has none.
+  fn ident_span(&self) -> oxc_span::Span;
+}
+
+impl<'a> IdentLike<'a> for IdentifierReference<'a> {
+  #[inline]
+  fn to_id(&self) -> Id<'a> {
+    reference_id(self)
+  }
+
+  #[inline]
+  fn sym(&self) -> Ident<'a> {
+    self.name
+  }
+
+  #[inline]
+  fn ident_span(&self) -> oxc_span::Span {
+    self.span
+  }
+}
+
+impl<'a> IdentLike<'a> for BindingIdentifier<'a> {
+  #[inline]
+  fn to_id(&self) -> Id<'a> {
+    binding_id(self)
+  }
+
+  #[inline]
+  fn sym(&self) -> Ident<'a> {
+    self.name
+  }
+
+  #[inline]
+  fn ident_span(&self) -> oxc_span::Span {
+    self.span
+  }
+}
+
+impl<'a> IdentLike<'a> for Id<'a> {
+  #[inline]
+  fn to_id(&self) -> Id<'a> {
+    *self
+  }
+
+  #[inline]
+  fn sym(&self) -> Ident<'a> {
+    self.0
+  }
+
+  #[inline]
+  fn ident_span(&self) -> oxc_span::Span {
+    oxc_span::SPAN
+  }
+}
+
+impl<'a, T: IdentLike<'a> + ?Sized> IdentLike<'a> for &T {
+  #[inline]
+  fn to_id(&self) -> Id<'a> {
+    (**self).to_id()
+  }
+
+  #[inline]
+  fn sym(&self) -> Ident<'a> {
+    (**self).sym()
+  }
+
+  #[inline]
+  fn ident_span(&self) -> oxc_span::Span {
+    (**self).ident_span()
+  }
+}
+
+/// A reference to `binding`'s name with its context: SWC's `Ident` used as an expression.
+pub fn reference_to<'a>(
+  b: &oxc_ast::builder::AstBuilder<'a>,
+  binding: &BindingIdentifier<'a>,
+) -> IdentifierReference<'a> {
+  let reference = IdentifierReference::new(binding.span, binding.name, b);
+  reference.set_ctxt(binding.ctxt());
+  reference
+}
+
+/// A binding of `reference`'s name with its context: SWC's `Ident` used as a binding.
+pub fn binding_from<'a>(
+  b: &oxc_ast::builder::AstBuilder<'a>,
+  reference: &IdentifierReference<'a>,
+) -> BindingIdentifier<'a> {
+  let binding = BindingIdentifier::new(reference.span, reference.name, b);
+  binding.set_ctxt(reference.ctxt());
+  binding
+}
+
+/// A reference to the identity `id`, spanless: SWC's `Ident::from(id)`.
+pub fn reference_of_id<'a>(
+  b: &oxc_ast::builder::AstBuilder<'a>,
+  id: Id<'a>,
+) -> IdentifierReference<'a> {
+  let reference = IdentifierReference::new(oxc_span::SPAN, id.0, b);
+  reference.set_ctxt(id.1);
+  reference
+}
+
+/// A binding of the identity `id`, spanless.
+pub fn binding_of_id<'a>(
+  b: &oxc_ast::builder::AstBuilder<'a>,
+  id: Id<'a>,
+) -> BindingIdentifier<'a> {
+  let binding = BindingIdentifier::new(oxc_span::SPAN, id.0, b);
+  binding.set_ctxt(id.1);
+  binding
+}

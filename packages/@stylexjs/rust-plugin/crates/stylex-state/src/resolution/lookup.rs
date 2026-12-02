@@ -4,12 +4,13 @@
 #[path = "initializer_snapshot_tests.rs"]
 mod initializer_snapshot_tests;
 
-use std::rc::Rc;
 use stylex_ast::ast::factories::create_var_declarator;
 use stylex_macros::{stylex_panic, stylex_unimplemented};
-use swc_core::{
-  common::Span,
-  ecma::ast::{Expr, Ident, VarDeclarator},
+use stylex_oxc_ast::{
+  IdentLike,
+  ast::{Expression as Expr, VariableDeclarator as VarDeclarator},
+  binding_of_id,
+  span::Span,
 };
 
 use crate::{
@@ -17,39 +18,41 @@ use crate::{
   state_manager::StateManager,
 };
 
-/// The two parts of a declarator the reference chain actually reads.
-pub fn get_var_decl_parts_by_ident(
-  ident: &Ident,
-  traversal_state: &mut StateManager,
-  functions: &FunctionMap,
-) -> Option<(Span, Option<Rc<Expr>>)> {
+/// Where the declaration `ident` reads is, and its initializer: one retained arena node per
+/// declaration, so every reference borrows the same initializer.
+pub fn get_var_decl_parts_by_ident<'a>(
+  ident: &impl IdentLike<'a>,
+  traversal_state: &mut StateManager<'a>,
+  functions: &FunctionMap<'a>,
+) -> Option<(Span, Option<&'a Expr<'a>>)> {
   if let Some(parts) = traversal_state.declaration_parts(ident) {
     return Some(parts);
   }
 
   get_var_decl_by_ident(ident, traversal_state, functions)
-    .map(|declarator| (declarator.span, declarator.init.map(|init| Rc::new(*init))))
+    .map(|declarator| (declarator.span, declarator.init.as_ref()))
 }
 
-/// Finds the declarator that an identifier names, or builds one from the function map. # Panics A function-map entry that is a map, an index map, or a regular function that is not a mapper has no declarator to stand for.
-pub fn get_var_decl_by_ident(
-  ident: &Ident,
-  traversal_state: &mut StateManager,
-  functions: &FunctionMap,
-) -> Option<VarDeclarator> {
+/// The declarator `ident` reads, an arena node the state holds (or one built for a mapper).
+pub fn get_var_decl_by_ident<'a>(
+  ident: &impl IdentLike<'a>,
+  traversal_state: &mut StateManager<'a>,
+  functions: &FunctionMap<'a>,
+) -> Option<&'a VarDeclarator<'a>> {
   if let Some(var_decl) = traversal_state.declaration_of(ident) {
-    return Some(var_decl.clone());
+    return Some(var_decl);
   }
 
-  if let Some(func) = functions.identifiers.get(&ident.sym) {
+  if let Some(func) = functions.identifiers.get(ident.sym().as_str()) {
     match func.as_ref() {
       FunctionConfigType::Regular(func) => match &func.fn_ptr {
         FunctionType::Mapper(func) => {
           let result = func();
 
-          let var_decl = create_var_declarator(ident.clone(), result);
+          let b = traversal_state.builder();
+          let var_decl = create_var_declarator(b, binding_of_id(b, ident.to_id()), result);
 
-          return Some(var_decl);
+          return Some(traversal_state.allocator().alloc(var_decl));
         },
         _ => stylex_panic!("Function type not supported: {:?}", func),
       },

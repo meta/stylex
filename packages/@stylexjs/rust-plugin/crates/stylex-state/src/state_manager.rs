@@ -8,24 +8,28 @@ use stylex_macros::stylex_panic;
 
 use indexmap::{IndexMap, IndexSet};
 use log::{debug, warn};
+use stylex_oxc_ast::{
+  AstBuilder, Atom, CtxtGen, DUMMY_SP, FileName, Id, IdentLike, SourceFile, alloc_keep,
+  allocator::{Allocator, Box as ArenaBox, GetAllocator, Vec as ArenaVec},
+  ast::{
+    ArrowFunctionExpression, BindingIdentifier, BindingPattern, CallExpression as CallExpr,
+    ExportNamedDeclaration, Expression as Expr, Function, IdentifierReference,
+    ImportDeclaration as ImportDecl, ImportDeclarationSpecifier as ImportSpecifier,
+    ImportOrExportKind, JSXAttributeItem, MemberExpression as MemberExpr, ModuleExportName,
+    ObjectProperty, Program, Statement, TSModuleBlock, VariableDeclarationKind,
+    VariableDeclarator as VarDeclarator,
+  },
+  clone_keep,
+  ctxt::is_dummy,
+  span::{ContentEq, GetSpan, Span},
+  str::Ident,
+  syntax::scope::ScopeFlags,
+  visit::{Visit, walk},
+};
 use stylex_path_resolver::{
   package_json::{PackageJsonExtended, find_closest_package_json_folder, get_package_json_name},
   resolvers::{EXTENSIONS, resolve_file_path},
   utils::relative_path,
-};
-use swc_core::{
-  atoms::Atom,
-  common::{DUMMY_SP, EqIgnoreSpan, FileName, SourceFile, Span, Spanned, SyntaxContext},
-  ecma::{
-    ast::{
-      ArrowExpr, BindingIdent, CallExpr, Callee, Constructor, Decl, Expr, ExprStmt, Function,
-      GetterProp, Id, Ident, ImportDecl, ImportDefaultSpecifier, ImportNamedSpecifier, ImportPhase,
-      ImportSpecifier, JSXAttrOrSpread, Lit, MemberExpr, Module, ModuleDecl, ModuleExportName,
-      ModuleItem, NamedExport, Pat, SetterProp, Stmt, Str, TsModuleBlock, VarDecl, VarDeclKind,
-      VarDeclarator,
-    },
-    visit::{Visit, VisitWith},
-  },
 };
 
 use crate::call_positions::{CallPositions, Position};
@@ -35,8 +39,8 @@ use stylex_ast::ast::convertors::{
   create_js_number_expr, create_number_expr, create_string_expr, init_call, normalize_expr,
 };
 use stylex_ast::ast::factories::{
-  create_binding_ident, create_call_expr, create_expr_or_spread, create_key_value_prop,
-  create_object_expression, create_string_key_value_prop,
+  create_call_expr, create_expr_or_spread, create_key_value_prop, create_object_expression,
+  create_string_key_value_prop,
 };
 use stylex_ast::ast::imports::local_binding_of;
 use stylex_ast::ast::source_file::{
@@ -52,6 +56,7 @@ use stylex_constants::constants::{
   },
   common::{CONSTS_FILE_EXTENSION, DEFAULT_INJECT_PATH},
 };
+#[cfg(feature = "diagnostics")]
 use stylex_diagnostics::{memo::DiagnosticMemo, state::DiagnosticState};
 use stylex_enums::{
   core::TransformationCycle, declaration_type::DeclarationType,
@@ -65,8 +70,11 @@ use stylex_structures::{
   style_vars_to_keep::StyleVarsToKeep, top_level_expression::TopLevelExpression,
 };
 use stylex_utils::{
-  hash::{stable_hash_unspanned, stable_hash_unspanned_call, stable_hash_unspanned_member},
-  swc::get_expr_node_kind,
+  hash::{
+    stable_hash_unspanned, stable_hash_unspanned_call, stable_hash_unspanned_declarator,
+    stable_hash_unspanned_member,
+  },
+  node_kind::get_expr_node_kind,
 };
 
 use crate::{
@@ -91,7 +99,7 @@ fn babel_uid_hint(hint: &str) -> String {
   let normalized = hint
     .chars()
     .map(|character| {
-      if Ident::is_valid_continue(character) || matches!(character, '\u{200c}' | '\u{200d}') {
+      if is_valid_continue(character) || matches!(character, '\u{200c}' | '\u{200d}') {
         character
       } else {
         '-'
@@ -121,14 +129,94 @@ fn babel_uid_hint(hint: &str) -> String {
     .to_owned()
 }
 
+/// SWC's `Ident::is_valid_continue`: `$`, `_`, ASCII letters and digits, and Unicode `ID_Continue`.
+fn is_valid_continue(character: char) -> bool {
+  match character.is_ascii() {
+    true => character == '$' || character == '_' || character.is_ascii_alphanumeric(),
+    false => unicode_id_start::is_id_continue_unicode(character),
+  }
+}
+
+/// SWC's `Ident::eq_ignore_span` for two calls: the same call with the same contexts.
+fn call_eq_ignore_span(left: &CallExpr<'_>, right: &CallExpr<'_>) -> bool {
+  stable_hash_unspanned_call(left) == stable_hash_unspanned_call(right)
+}
+
+/// SWC's `eq_ignore_span` for two expressions.
+fn expr_eq_ignore_span(left: &Expr<'_>, right: &Expr<'_>) -> bool {
+  stable_hash_unspanned(left) == stable_hash_unspanned(right)
+}
+
+/// SWC's `eq_ignore_span` for two member expressions.
+fn member_eq_ignore_span(left: &MemberExpr<'_>, right: &MemberExpr<'_>) -> bool {
+  stable_hash_unspanned_member(left) == stable_hash_unspanned_member(right)
+}
+
+/// SWC's `eq_ignore_span` for two declarators.
+fn declarator_eq_ignore_span(left: &VarDeclarator<'_>, right: &VarDeclarator<'_>) -> bool {
+  stable_hash_unspanned_declarator(left) == stable_hash_unspanned_declarator(right)
+}
+
+/// SWC's `Pat::as_ident` for a declarator's pattern.
+fn binding_of<'b, 'a>(declarator: &'b VarDeclarator<'a>) -> Option<&'b BindingIdentifier<'a>> {
+  match &declarator.id {
+    BindingPattern::BindingIdentifier(binding) => Some(binding),
+    _ => None,
+  }
+}
+
+/// The source of an import as a string, when it has a UTF-8 form.
+fn import_source<'b>(import: &'b ImportDecl<'_>) -> Option<&'b str> {
+  import.source.value.as_str()
+}
+
+/// Whether an import is `import type`.
+fn is_type_only(import: &ImportDecl<'_>) -> bool {
+  import.import_kind == ImportOrExportKind::Type
+}
+
 type AtomHashSet = FxHashSet<Atom>;
+
+/// SWC's `NamedExport`: `export { … }`, with or without a source. oxc has one node for each.
+#[derive(Clone, Copy, Debug)]
+pub enum NamedExport<'a> {
+  /// `export { a, b as c }`.
+  Local(&'a ExportNamedDeclaration<'a>),
+  /// `export { a } from 'source'`.
+  From(&'a stylex_oxc_ast::ast::ExportFromDeclaration<'a>),
+}
+
+impl<'a> NamedExport<'a> {
+  /// The specifiers, in source order.
+  pub fn specifiers(&self) -> &'a [stylex_oxc_ast::ast::ExportSpecifier<'a>] {
+    match self {
+      Self::Local(export) => &export.specifiers,
+      Self::From(export) => &export.specifiers,
+    }
+  }
+
+  /// SWC's `src.is_some()`.
+  pub fn has_source(&self) -> bool {
+    matches!(self, Self::From(_))
+  }
+}
+
+/// One builder per file, shared by every clone of the state so node ids never repeat.
+#[derive(Clone)]
+struct SharedBuilder<'a>(Rc<AstBuilder<'a>>);
+
+impl std::fmt::Debug for SharedBuilder<'_> {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("AstBuilder")
+  }
+}
 
 #[cfg(test)]
 #[path = "current_public_imports.rs"]
 mod current_public_imports;
 
 /// Stable identifier for a top-level declarator.
-pub type DeclId = swc_core::ecma::ast::Id;
+pub type DeclId<'a> = Id<'a>;
 
 /// Position in the final emitted module body where a [`PendingInsertion`] item should land.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -153,10 +241,12 @@ pub enum InsertionSlot {
   BeforeDecl(u128),
 }
 
+/// A generated statement waiting for its slot; an arena node owned by no tree until it is
+/// spliced in (as a clone).
 #[derive(Debug, Clone)]
-pub(crate) struct PendingInsertion {
+pub(crate) struct PendingInsertion<'a> {
   pub(crate) slot: InsertionSlot,
-  pub(crate) item: ModuleItem,
+  pub(crate) item: &'a Statement<'a>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -234,17 +324,17 @@ impl ImportKind {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ImportState {
+pub(crate) struct ImportState<'a> {
   import_paths: FxHashSet<String>,
   /// Local names bound to a value-level `stylex` namespace/default import, in discovery order.
   stylex_import: IndexSet<ImportSources>,
   stylex_api_imports: FxHashMap<ImportKind, AtomHashSet>,
-  namespace_bindings: IndexSet<Id>,
-  api_bindings: FxHashMap<Id, ImportKind>,
+  namespace_bindings: IndexSet<Id<'a>>,
+  api_bindings: FxHashMap<Id<'a>, ImportKind>,
   authored_import_order: Vec<Span>,
 }
 
-impl ImportState {
+impl ImportState<'_> {
   fn has_import_paths(&self) -> bool {
     !self.import_paths.is_empty()
   }
@@ -261,7 +351,7 @@ impl ImportState {
     &self.stylex_import
   }
 
-  fn has_stylex_api_import(&self, kind: ImportKind, sym: &Atom) -> bool {
+  fn has_stylex_api_import(&self, kind: ImportKind, sym: &str) -> bool {
     self
       .stylex_api_imports
       .get(&kind)
@@ -269,7 +359,7 @@ impl ImportState {
   }
 
   /// Whether `sym` is bound to a StyleX API that the named cycle transforms.
-  fn has_stylex_api_import_for_the_consuming_cycle(&self, sym: &Atom, consumed: bool) -> bool {
+  fn has_stylex_api_import_for_the_consuming_cycle(&self, sym: &str, consumed: bool) -> bool {
     self
       .stylex_api_imports
       .iter()
@@ -286,25 +376,25 @@ impl ImportState {
 }
 
 /// The binding sets one `Discover` pre-scan produced, moved to the state together.
-pub struct BindingWrites {
+pub struct BindingWrites<'a> {
   /// See [`StateManager::binding_reassignments`].
-  pub reassignments: FxHashSet<Id>,
+  pub reassignments: FxHashSet<Id<'a>>,
   /// See [`StateManager::binding_mutations`].
-  pub mutations: FxHashSet<Id>,
+  pub mutations: FxHashSet<Id<'a>>,
   /// See [`StateManager::binding_deep_mutations`].
-  pub deep_mutations: FxHashSet<Id>,
+  pub deep_mutations: FxHashSet<Id<'a>>,
   /// See [`StateManager::declared_bindings`].
-  pub declared: FxHashSet<Id>,
+  pub declared: FxHashSet<Id<'a>>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ModuleSourceState {
-  seen_module_source_code: Option<Rc<SeenModuleSource>>,
+pub(crate) struct ModuleSourceState<'a> {
+  seen_module_source_code: Option<Rc<SeenModuleSource<'a>>>,
   /// Where the module being transformed starts, in the compiler's own source map.
   input_module_base: Option<ModuleBase>,
 }
 
-impl ModuleSourceState {
+impl<'a> ModuleSourceState<'a> {
   /// The memoized module's [`KeySpanIndex`], built on the first lookup that needs it.
   fn key_span_index(&self) -> Option<&KeySpanIndex> {
     let seen_module_source = self.seen_module_source_code.as_deref()?;
@@ -312,25 +402,29 @@ impl ModuleSourceState {
     Some(
       seen_module_source
         .key_span_index
-        .get_or_init(|| KeySpanIndex::build(&seen_module_source.module)),
+        .get_or_init(|| KeySpanIndex::build(seen_module_source.module)),
     )
   }
 
-  fn get_seen_module_source_code(&self) -> Option<(&Module, Option<&str>)> {
+  fn get_seen_module_source_code(&self) -> Option<(&'a Program<'a>, Option<&str>)> {
     let seen_module_source = self.seen_module_source_code.as_deref()?;
 
     Some((
-      &seen_module_source.module,
+      seen_module_source.module,
       seen_module_source
         .source_file
         .as_ref()
-        .map(|file| file.src.as_str()),
+        .map(|file| &*file.src),
     ))
   }
 
-  fn set_seen_module_source_code(&mut self, module: &Module, source_file: Option<Arc<SourceFile>>) {
+  fn set_seen_module_source_code(
+    &mut self,
+    module: &'a Program<'a>,
+    source_file: Option<Arc<SourceFile>>,
+  ) {
     self.seen_module_source_code = Some(Rc::new(SeenModuleSource {
-      module: module.clone(),
+      module,
       source_file,
 
       key_span_index: OnceCell::new(),
@@ -339,58 +433,64 @@ impl ModuleSourceState {
 }
 
 #[derive(Clone, Debug)]
-struct CalleeMemberSites {
-  member: MemberExpr,
+struct CalleeMemberSites<'a> {
+  /// An arena clone owned by no tree.
+  member: &'a MemberExpr<'a>,
   sites: FxHashMap<Span, u32>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct CallExpressionState {
+pub(crate) struct CallExpressionState<'a> {
   #[cfg(test)]
   member_hash_queries: std::cell::Cell<usize>,
-  all_call_expressions: FxHashMap<(u128, Span), Callee>,
+  /// The callee member of each registered call, an arena clone (SWC kept the whole callee; only
+  /// its member was ever read back).
+  all_call_expressions: FxHashMap<(u128, Span), Option<&'a MemberExpr<'a>>>,
   /// Cheap source-site rejection before hashing an ordinary member subtree.
   real_callee_spans: FxHashMap<Span, u32>,
   /// The member expressions that are the callee of some entry of [`Self::all_call_expressions`], bucketed by their structural key.
   /// DUMMY generated sites share only the DUMMY entry, never an authored member value read of the same shape.
-  callee_members: FxHashMap<u128, Vec<CalleeMemberSites>>,
+  callee_members: FxHashMap<u128, Vec<CalleeMemberSites<'a>>>,
 }
 
-impl CallExpressionState {
+impl<'a> CallExpressionState<'a> {
   /// The registry key of a call. A generated call (DUMMY span) is keyed by
   /// its whole structure; an authored one by its span, callee and argument
   /// count, which tell apart any calls that could share a span, without
   /// hashing the arguments (every call of the module is registered, and a
   /// call's arguments hold every call nested in it).
-  fn registry_key(call: &CallExpr) -> (u128, Span) {
-    if call.span.is_dummy() {
+  fn registry_key(call: &CallExpr<'_>) -> (u128, Span) {
+    if is_dummy(call.span) {
       return (stable_hash_unspanned_call(call), call.span);
     }
+    // SWC's `Callee::Super` hashed as 1; `import()` is not a call in oxc.
     let callee = match &call.callee {
-      Callee::Expr(expr) => stable_hash_unspanned(expr),
-      Callee::Super(_) => 1,
-      Callee::Import(_) => 2,
+      Expr::Super(_) => 1,
+      expr => stable_hash_unspanned(expr),
     };
-    let arity = call.args.len() as u128;
-    (callee.rotate_left(17) ^ arity.wrapping_mul(0x9e37_79b9_7f4a_7c15), call.span)
+    let arity = call.arguments.len() as u128;
+    (
+      callee.rotate_left(17) ^ arity.wrapping_mul(0x9e37_79b9_7f4a_7c15),
+      call.span,
+    )
   }
 
-  fn add_call_expression(&mut self, call_expr: &CallExpr) {
+  fn add_call_expression(&mut self, allocator: &'a Allocator, call_expr: &CallExpr<'a>) {
     let key = Self::registry_key(call_expr);
+    let callee = Self::callee_member(&call_expr.callee).map(|member| alloc_keep(member, allocator));
 
-    if let Some(replaced) = self
-      .all_call_expressions
-      .insert(key, call_expr.callee.clone())
-      && let Some(replaced) = Self::callee_member(&replaced)
+    if let Some(replaced) = self.all_call_expressions.insert(key, callee)
+      && let Some(replaced) = replaced
     {
       self.release_member(replaced);
     }
 
-    let Some(member) = Self::callee_member(&call_expr.callee) else {
+    let Some(member) = callee else {
       return;
     };
-    if !member.span.is_dummy() {
-      *self.real_callee_spans.entry(member.span).or_default() += 1;
+    let member_span = member.span();
+    if !is_dummy(member_span) {
+      *self.real_callee_spans.entry(member_span).or_default() += 1;
     }
 
     let bucket = self
@@ -400,18 +500,19 @@ impl CallExpressionState {
 
     match bucket
       .iter_mut()
-      .find(|candidate| candidate.member.eq_ignore_span(member))
+      .find(|candidate| member_eq_ignore_span(candidate.member, member))
     {
-      Some(candidate) => *candidate.sites.entry(member.span).or_default() += 1,
+      Some(candidate) => *candidate.sites.entry(member_span).or_default() += 1,
       None => bucket.push(CalleeMemberSites {
-        member: member.clone(),
-        sites: FxHashMap::from_iter([(member.span, 1)]),
+        member,
+        sites: FxHashMap::from_iter([(member_span, 1)]),
       }),
     }
   }
 
-  fn is_member_callee(&self, member: &MemberExpr) -> bool {
-    if !member.span.is_dummy() && !self.real_callee_spans.contains_key(&member.span) {
+  fn is_member_callee(&self, member: &MemberExpr<'_>) -> bool {
+    let member_span = member.span();
+    if !is_dummy(member_span) && !self.real_callee_spans.contains_key(&member_span) {
       return false;
     }
     #[cfg(test)]
@@ -423,54 +524,55 @@ impl CallExpressionState {
       .get(&stable_hash_unspanned_member(member))
       .is_some_and(|bucket| {
         bucket.iter().any(|candidate| {
-          candidate.sites.contains_key(&member.span) && candidate.member.eq_ignore_span(member)
+          candidate.sites.contains_key(&member_span)
+            && member_eq_ignore_span(candidate.member, member)
         })
       })
   }
 
-  fn replace_call_expression(&mut self, call: &CallExpr, ast: &Expr) {
+  fn replace_call_expression(
+    &mut self,
+    allocator: &'a Allocator,
+    call: &CallExpr<'_>,
+    ast: &Expr<'a>,
+  ) {
     if let Some(removed) = self.all_call_expressions.remove(&Self::registry_key(call))
-      && let Some(removed) = Self::callee_member(&removed)
+      && let Some(removed) = removed
     {
       self.release_member(removed);
     }
 
-    if let Some(call_expr) = ast.as_call() {
-      self.add_call_expression(call_expr);
+    if let Expr::CallExpression(call_expr) = ast {
+      self.add_call_expression(allocator, call_expr);
     }
   }
 
   /// The member expression `callee` is, where it is one.
-  fn callee_member(callee: &Callee) -> Option<&MemberExpr> {
-    match callee {
-      Callee::Expr(expr) => match expr.as_ref() {
-        Expr::Member(member) => Some(member),
-        _ => None,
-      },
-      _ => None,
-    }
+  fn callee_member<'b>(callee: &'b Expr<'a>) -> Option<&'b MemberExpr<'a>> {
+    callee.as_member_expression()
   }
 
   /// Drops one occurrence of `member` from its bucket, forgetting the bucket once nothing holds it.
-  fn release_member(&mut self, member: &MemberExpr) {
-    if !member.span.is_dummy()
-      && let Some(count) = self.real_callee_spans.get_mut(&member.span)
+  fn release_member(&mut self, member: &MemberExpr<'_>) {
+    let member_span = member.span();
+    if !is_dummy(member_span)
+      && let Some(count) = self.real_callee_spans.get_mut(&member_span)
     {
       *count -= 1;
       if *count == 0 {
-        self.real_callee_spans.remove(&member.span);
+        self.real_callee_spans.remove(&member_span);
       }
     }
     let key = stable_hash_unspanned_member(member);
     let bucket = self.callee_members.entry(key).or_default();
 
     bucket.retain_mut(|candidate| {
-      if candidate.member.eq_ignore_span(member)
-        && let Some(count) = candidate.sites.get_mut(&member.span)
+      if member_eq_ignore_span(candidate.member, member)
+        && let Some(count) = candidate.sites.get_mut(&member_span)
       {
         *count -= 1;
         if *count == 0 {
-          candidate.sites.remove(&member.span);
+          candidate.sites.remove(&member_span);
         }
       }
       !candidate.sites.is_empty()
@@ -487,20 +589,20 @@ impl CallExpressionState {
 mod callee_span_prefilter_tests;
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct CacheState {
+pub(crate) struct CacheState<'a> {
   css_property_seen: FxHashMap<String, String>,
   short_filename_cache: FxHashMap<String, String>,
-  default_marker_values: Option<Rc<FlatCompiledStyles>>,
+  default_marker_values: Option<Rc<FlatCompiledStyles<'a>>>,
   /// The function maps the `keyframes`, `positionTry` and `viewTransitionClass` calls evaluate their argument with, built on the first call of the module that asks for one.
-  rule_call_function_maps: RuleCallFunctionMaps,
+  rule_call_function_maps: RuleCallFunctionMaps<'a>,
 }
 
-impl CacheState {
-  fn cached_default_marker_values(&self) -> Option<&Rc<FlatCompiledStyles>> {
+impl<'a> CacheState<'a> {
+  fn cached_default_marker_values(&self) -> Option<&Rc<FlatCompiledStyles<'a>>> {
     self.default_marker_values.as_ref()
   }
 
-  fn insert_default_marker_values(&mut self, values: Rc<FlatCompiledStyles>) {
+  fn insert_default_marker_values(&mut self, values: Rc<FlatCompiledStyles<'a>>) {
     self.default_marker_values = Some(values);
   }
 
@@ -519,15 +621,15 @@ impl CacheState {
 }
 
 /// The structural key of `expr` where it is a call, and nothing where it is anything else -- what the call indexes are keyed by, spelled once for the four places that move an entry between keys.
-fn call_key_of(expr: Option<&Expr>) -> Option<u128> {
+fn call_key_of(expr: Option<&Expr<'_>>) -> Option<u128> {
   expr.and_then(call_key_of_expr)
 }
 
 /// Compute an expression's lookup key.
 /// Read bare, a parenthesized initializer was recorded under no key at all and the call it holds was never found.
-fn call_key_of_expr(expr: &Expr) -> Option<u128> {
+fn call_key_of_expr(expr: &Expr<'_>) -> Option<u128> {
   match normalize_expr(expr) {
-    Expr::Call(call) => Some(stable_hash_unspanned_call(call)),
+    Expr::CallExpression(call) => Some(stable_hash_unspanned_call(call)),
     _ => None,
   }
 }
@@ -573,49 +675,52 @@ pub struct OpaqueDeclarationFault {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct DeclarationState {
-  class_names: FxHashMap<Id, Span>,
-  function_names: FxHashMap<Id, Span>,
-  opaque_faults: FxHashMap<Id, OpaqueDeclarationFault>,
+pub(crate) struct DeclarationState<'a> {
+  class_names: FxHashMap<Id<'a>, Span>,
+  function_names: FxHashMap<Id<'a>, Span>,
+  opaque_faults: FxHashMap<Id<'a>, OpaqueDeclarationFault>,
 }
 
-impl DeclarationState {
-  fn add_class_name_declaration(&mut self, ident: Ident) {
-    self.class_names.entry(ident.to_id()).or_insert(ident.span);
+impl<'a> DeclarationState<'a> {
+  fn add_class_name_declaration(&mut self, ident: &impl IdentLike<'a>) {
+    self
+      .class_names
+      .entry(ident.to_id())
+      .or_insert(ident.ident_span());
   }
 
-  fn add_function_name_declaration(&mut self, ident: Ident) {
+  fn add_function_name_declaration(&mut self, ident: &impl IdentLike<'a>) {
     self
       .function_names
       .entry(ident.to_id())
-      .or_insert(ident.span);
+      .or_insert(ident.ident_span());
   }
 
   /// Where the hoisted `class` binding `ident` names was declared, if one was.
-  fn class_name_declaration(&self, ident: &Ident) -> Option<Span> {
+  fn class_name_declaration(&self, ident: &impl IdentLike<'a>) -> Option<Span> {
     self.class_names.get(&ident.to_id()).copied()
   }
 
   /// Where the hoisted `function` binding `ident` names was declared, if one was.
-  fn function_name_declaration(&self, ident: &Ident) -> Option<Span> {
+  fn function_name_declaration(&self, ident: &impl IdentLike<'a>) -> Option<Span> {
     self.function_names.get(&ident.to_id()).copied()
   }
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct StyleInjectionState {
-  inject_import_inserted: Option<InjectImportIdents>,
+pub(crate) struct StyleInjectionState<'a> {
+  inject_import_inserted: Option<InjectImportIdents<'a>>,
   /// Deduplicated stylex metadata in first-occurrence order.
   metadata: OnceCell<IndexMap<String, IndexSet<MetaData>>>,
   /// Every rule in the order the transform produced it, repeats included.
   reported_rules: Vec<MetaData>,
   /// Transient dedup map for theme side-effect imports queued under `InsertionSlot::ThemeImports`.
-  queued_theme_imports: Vec<ModuleItem>,
+  queued_theme_imports: Vec<&'a Statement<'a>>,
   /// Which rules are already queued under which `InsertionSlot::BeforeDecl(key)`, so a rule registered twice against one statement is injected once.
   queued_decl_rules: FxHashSet<(u128, u128)>,
 }
 
-impl StyleInjectionState {
+impl StyleInjectionState<'_> {
   fn metadata(&self) -> &IndexMap<String, IndexSet<MetaData>> {
     self.metadata.get_or_init(|| {
       let mut metadata = IndexMap::new();
@@ -635,14 +740,19 @@ impl StyleInjectionState {
 }
 
 #[derive(Clone, Debug)]
-struct DeclarationInitializer {
+struct DeclarationInitializer<'a> {
   span: Span,
-  value: Option<Rc<Expr>>,
+  /// The declarator's initializer, the arena node the state holds.
+  value: Option<&'a Expr<'a>>,
 }
 
 #[derive(Clone, Debug)]
-pub struct StateManager {
-  evaluation_heap: Rc<std::cell::RefCell<EvaluationHeap>>,
+pub struct StateManager<'a> {
+  /// The builder of the file being compiled: every node the state holds lives in its arena.
+  builder: SharedBuilder<'a>,
+  /// Fresh contexts for identifiers the core generates with a mark of their own.
+  pub ctxt_gen: CtxtGen,
+  evaluation_heap: Rc<std::cell::RefCell<EvaluationHeap<'a>>>,
   /// `import_path_resolver` answers, by importing file and import path.
   import_resolutions: Rc<std::cell::RefCell<FxHashMap<String, ImportPathResolution>>>,
   pub(crate) plugin_pass: PluginPass,
@@ -650,7 +760,7 @@ pub struct StateManager {
   /// The source file the compiler parsed, when the host makes it available.
   pub input_source_file: Option<Arc<SourceFile>>,
 
-  pub(crate) imports: ImportState,
+  pub(crate) imports: ImportState<'a>,
   pub export_id: Option<String>,
 
   /// Sources of every import declaration in the module, in body order and including type-only imports.
@@ -665,17 +775,18 @@ pub struct StateManager {
   /// For each name bound by a non-import declaration (var/let/const, function/class names, params), the source spans of the scopes in which it is bound.
   pub local_rebinding_scopes: FxHashMap<String, Vec<Span>>,
 
-  pub(crate) module_source: ModuleSourceState,
+  pub(crate) module_source: ModuleSourceState<'a>,
 
-  pub(crate) declarations_state: DeclarationState,
-  pub(crate) declarations: Vec<VarDeclarator>,
+  pub(crate) declarations_state: DeclarationState<'a>,
+  /// The declarators, as arena nodes the state holds; a write replaces an entry with a new node.
+  pub(crate) declarations: Vec<&'a VarDeclarator<'a>>,
   /// Position in [`Self::declarations`] of the declarator binding each named `Id`, so a reference resolves with one hash probe instead of a scan of every declarator in the module.
-  declaration_index: Rc<FxHashMap<Id, usize>>,
+  declaration_index: Rc<FxHashMap<Id<'a>, usize>>,
   /// Immutable initializer handles, created once per indexed declaration and invalidated by its initializer writer.
-  declaration_initializers: Rc<FxHashMap<usize, DeclarationInitializer>>,
+  declaration_initializers: Rc<FxHashMap<usize, DeclarationInitializer<'a>>>,
   /// Strong immutable owners for the initializer identities admitted to memo keys.
   /// An arbitrary temporary expression address is never admitted.
-  initializer_roots: Rc<FxHashMap<usize, (u64, Rc<Expr>)>>,
+  initializer_roots: Rc<FxHashMap<usize, (u64, &'a Expr<'a>)>>,
   next_initializer_id: u64,
   evaluation_input_revision: u64,
   /// Indexed declarator positions for each initializer call.
@@ -684,23 +795,23 @@ pub struct StateManager {
   declaration_span_index: Rc<CandidateIndex<Span, usize>>,
   /// Bindings rebound after their declaration — an assignment, update, destructuring or loop target.
   /// Keyed by full `Id` (`(Atom, SyntaxContext)`), so a write to a shadowing binding never deopts the outer one.
-  pub binding_reassignments: Rc<FxHashSet<Id>>,
+  pub binding_reassignments: Rc<FxHashSet<Id<'a>>>,
   /// Bindings whose referenced value is mutated in place — `obj.x = 1`, `arr.push(…)`, `delete obj.x`, `Object.assign(obj, …)`.
-  pub binding_mutations: Rc<FxHashSet<Id>>,
+  pub binding_mutations: Rc<FxHashSet<Id<'a>>>,
   /// Bindings whose referenced value is written to further down a member chain than the reference implementation's `isMutated` looks: `obj.a.b = 1` records `obj` here where `obj.a = 1` records it in [`Self::binding_mutations`].
-  pub binding_deep_mutations: Rc<FxHashSet<Id>>,
+  pub binding_deep_mutations: Rc<FxHashSet<Id<'a>>>,
   /// Declared bindings keyed by full symbol and SyntaxContext identity.
-  pub declared_bindings: Rc<FxHashSet<Id>>,
-  pub(crate) top_level_expressions: Vec<TopLevelExpression>,
+  pub declared_bindings: Rc<FxHashSet<Id<'a>>>,
+  pub(crate) top_level_expressions: Vec<TopLevelExpression<'a>>,
   /// Positions in [`Self::top_level_expressions`] of the entries that *are* a given call.
   top_level_call_index: Rc<CandidateIndex<u128, usize>>,
   /// Positions in [`Self::top_level_expressions`] of the entries bound to each name.
   top_level_name_index: Rc<CandidateIndex<Atom, usize>>,
   /// Where each call in the module is written, filled by `fill_call_positions` and read through the three predicates below.
   call_positions: Rc<CallPositions>,
-  pub(crate) call_expressions: CallExpressionState,
+  pub(crate) call_expressions: CallExpressionState<'a>,
   /// The evaluator's memo: what each subtree folded to, under each import mode.
-  pub seen: FxHashMap<SeenKey, Rc<SeenValue>>,
+  pub seen: FxHashMap<SeenKey<'a>, Rc<SeenValue<'a>>>,
   /// How many expression levels the evaluator is currently inside.
   pub evaluation_depth: usize,
   /// Whether the fold in progress refused because it ran out of budget.
@@ -708,71 +819,71 @@ pub struct StateManager {
   pub depth_refused: bool,
   /// Whether the current lookup is a speculative foldability check.
   pub speculating: bool,
-  pub(crate) cache: CacheState,
+  pub(crate) cache: CacheState<'a>,
   /// What the diagnostics remembered about this file: the spans they already resolved and the bindings their refusals are about.
+  #[cfg(feature = "diagnostics")]
   diagnostic_memo: DiagnosticMemo,
   /// Maps a JSX spread expression to the JSX attributes that replace it.
-  pub(crate) jsx_spread_attr_exprs_map: FxHashMap<u128, Vec<(Expr, Vec<JSXAttrOrSpread>)>>,
+  pub(crate) jsx_spread_attr_exprs_map:
+    FxHashMap<u128, Vec<(&'a Expr<'a>, Vec<&'a JSXAttributeItem<'a>>)>>,
 
-  pub style_map: FxHashMap<String, Rc<StylesObjectMap>>,
-  pub(crate) style_vars: FxHashMap<String, VarDeclarator>,
+  pub style_map: FxHashMap<String, Rc<StylesObjectMap<'a>>>,
+  pub(crate) style_vars: FxHashMap<String, &'a VarDeclarator<'a>>,
   /// Names in [`Self::style_vars`] whose declarator is initialised by a given call.
   style_var_call_index: Rc<CandidateIndex<u128, String>>,
 
   /// Map of local identifier -> imported name for `@stylexjs/atoms` imports.
-  pub atom_imports: FxHashMap<Id, String>,
+  pub atom_imports: FxHashMap<Id<'a>, String>,
 
   /// Map of `stylex.create` variable name -> set of namespace names that are dynamic style functions (e.g.
   pub dynamic_style_namespaces: FxHashMap<String, FxHashSet<String>>,
 
-  pub style_vars_to_keep: IndexSet<StyleVarsToKeep>,
+  pub style_vars_to_keep: IndexSet<StyleVarsToKeep<'a>>,
 
   /// Reference graph from each top-level declarator to the set of declarators it directly references in its initializer / body.
-  pub decl_uses: FxHashMap<DeclId, FxHashSet<DeclId>>,
+  pub decl_uses: FxHashMap<DeclId<'a>, FxHashSet<DeclId<'a>>>,
 
   /// Declarators that must always survive cleanup, regardless of in-graph references.
-  pub roots: FxHashSet<DeclId>,
+  pub roots: FxHashSet<DeclId<'a>>,
 
   /// Transient live-set computed by [`compute_live_set`] at the start of `finalize_module`.
   /// Each `DeclId` in the set must survive the sweep; declarators absent from `decl_uses` entirely also survive via the "not-in-graph ⇒ keep by default" fallback.
-  pub live_set: FxHashSet<DeclId>,
+  pub live_set: FxHashSet<DeclId<'a>>,
 
   pub in_stylex_create: bool,
 
   pub options: StyleXStateOptions,
-  pub(crate) injection: StyleInjectionState,
+  pub(crate) injection: StyleInjectionState<'a>,
 
   /// Single ordered buffer of slot-tagged items waiting to be merged into the module body once consumer transforms complete.
-  pub(crate) pending_module_items: Vec<PendingInsertion>,
+  pub(crate) pending_module_items: Vec<PendingInsertion<'a>>,
   current_statement_anchor: Option<Span>,
-  module_root_bindings: FxHashSet<Id>,
+  module_root_bindings: FxHashSet<Id<'a>>,
 
   pub other_injected_css_rules: InjectableStylesMap,
   /// How many times the file has filed a nested rule, counting every filing rather than every distinct name.
   nested_rules_filed: u64,
-  pub(crate) top_imports: Vec<ImportDecl>,
+  pub(crate) top_imports: Vec<&'a ImportDecl<'a>>,
   /// Import and specifier positions indexed by full binding Id.
-  top_import_index: Rc<CandidateIndex<Id, (usize, usize)>>,
-  pub named_exports: FxHashSet<NamedExport>,
+  top_import_index: Rc<CandidateIndex<Id<'a>, (usize, usize)>>,
+  /// The module's `export { … }` declarations, as arena clones (SWC kept a set of clones).
+  pub named_exports: Vec<NamedExport<'a>>,
 
   pub cycle: TransformationCycle,
   /// Function maps an evaluation's memo keys refer to by address, held for the life of the module so no address is reused by a different map while a memo entry still names it.
-  kept_function_maps: Vec<Rc<FunctionMap>>,
+  kept_function_maps: Vec<Rc<FunctionMap<'a>>>,
   /// Addresses of `kept_function_maps`, so keeping a map is O(1).
   kept_function_map_addresses: FxHashSet<usize>,
 }
 
-impl Default for StateManager {
-  fn default() -> Self {
-    StateManager::new(StyleXOptions::default())
-  }
-}
-
-impl StateManager {
-  pub fn new(stylex_options: StyleXOptions) -> Self {
+impl<'a> StateManager<'a> {
+  /// A state for one file, whose nodes live in `allocator`.
+  pub fn new(allocator: &'a Allocator, stylex_options: StyleXOptions) -> Self {
     let options = StyleXStateOptions::from(stylex_options);
 
     Self {
+      builder: SharedBuilder(Rc::new(AstBuilder::new(allocator))),
+      ctxt_gen: CtxtGen::default(),
       plugin_pass: PluginPass::default(),
       evaluation_heap: Rc::default(),
       import_resolutions: Rc::default(),
@@ -800,12 +911,13 @@ impl StateManager {
       depth_refused: false,
       speculating: false,
       cache: CacheState::default(),
+      #[cfg(feature = "diagnostics")]
       diagnostic_memo: DiagnosticMemo::default(),
       module_source: ModuleSourceState::default(),
 
       top_imports: vec![],
       top_import_index: Rc::default(),
-      named_exports: FxHashSet::default(),
+      named_exports: Vec::new(),
 
       declarations: vec![],
       declaration_index: Rc::default(),
@@ -844,12 +956,34 @@ impl StateManager {
 
   /// A state manager that holds `options` and exports under `export_id`, which is the whole of what a transformer unit test sets on one.
   #[doc(hidden)]
-  pub fn for_test(export_id: Option<&str>, options: StyleXStateOptions) -> Self {
+  pub fn for_test(
+    allocator: &'a Allocator,
+    export_id: Option<&str>,
+    options: StyleXStateOptions,
+  ) -> Self {
     Self {
       export_id: export_id.map(str::to_string),
       options,
-      ..Self::default()
+      ..Self::new(allocator, StyleXOptions::default())
     }
+  }
+
+  /// A state over a fresh arena that lives for the rest of the process, with default options.
+  #[doc(hidden)]
+  pub fn leaked_default() -> StateManager<'static> {
+    StateManager::new(Box::leak(Box::default()), StyleXOptions::default())
+  }
+
+  /// The arena of the file being compiled.
+  #[inline]
+  pub fn allocator(&self) -> &'a Allocator {
+    GetAllocator::allocator(&*self.builder.0)
+  }
+
+  /// The builder every node the state makes is built with.
+  #[inline]
+  pub fn builder(&self) -> &AstBuilder<'a> {
+    &self.builder.0
   }
 
   /// How many levels a walk may descend before it refuses the expression as too deeply nested.
@@ -876,7 +1010,7 @@ impl StateManager {
   }
 
   /// Keeps `functions` alive until the module is done (see `kept_function_maps`).
-  pub fn keep_evaluation_functions(&mut self, functions: Rc<FunctionMap>) {
+  pub fn keep_evaluation_functions(&mut self, functions: Rc<FunctionMap<'a>>) {
     if self
       .kept_function_map_addresses
       .insert(Rc::as_ptr(&functions) as usize)
@@ -895,16 +1029,18 @@ impl StateManager {
     self.injection.reported_rules()
   }
 
-  pub fn add_call_expression(&mut self, call_expr: &CallExpr) {
-    self.call_expressions.add_call_expression(call_expr);
+  pub fn add_call_expression(&mut self, call_expr: &CallExpr<'a>) {
+    self
+      .call_expressions
+      .add_call_expression(self.allocator(), call_expr);
   }
 
-  pub fn is_member_call_callee(&self, member: &MemberExpr) -> bool {
+  pub fn is_member_call_callee(&self, member: &MemberExpr<'_>) -> bool {
     self.call_expressions.is_member_callee(member)
   }
 
   /// Which kind of declaration binds `ident`, if either does.
-  pub fn declared_as(&self, ident: &Ident) -> Option<DeclarationType> {
+  pub fn declared_as(&self, ident: &impl IdentLike<'a>) -> Option<DeclarationType> {
     if self.class_name_declaration(ident).is_some() {
       return Some(DeclarationType::Class);
     }
@@ -917,12 +1053,18 @@ impl StateManager {
   }
 
   /// These records never provide a value or override a parameter overlay.
-  pub fn adopt_opaque_declaration_faults(&mut self, faults: FxHashMap<Id, OpaqueDeclarationFault>) {
+  pub fn adopt_opaque_declaration_faults(
+    &mut self,
+    faults: FxHashMap<Id<'a>, OpaqueDeclarationFault>,
+  ) {
     self.declarations_state.opaque_faults = faults;
   }
 
   /// The source node an unsupported binding resolves to, not a name lookup.
-  pub fn opaque_declaration_fault(&self, ident: &Ident) -> Option<OpaqueDeclarationFault> {
+  pub fn opaque_declaration_fault(
+    &self,
+    ident: &impl IdentLike<'a>,
+  ) -> Option<OpaqueDeclarationFault> {
     self
       .declarations_state
       .opaque_faults
@@ -930,7 +1072,7 @@ impl StateManager {
       .copied()
   }
 
-  pub fn adopt_binding_writes(&mut self, writes: BindingWrites) {
+  pub fn adopt_binding_writes(&mut self, writes: BindingWrites<'a>) {
     self.binding_reassignments = Rc::new(writes.reassignments);
     self.binding_mutations = Rc::new(writes.mutations);
     self.binding_deep_mutations = Rc::new(writes.deep_mutations);
@@ -938,23 +1080,29 @@ impl StateManager {
   }
 
   /// The declarators that the top level of the module binds, in source order.
-  pub fn declarations(&self) -> &[VarDeclarator] {
+  pub fn declarations(&self) -> &[&'a VarDeclarator<'a>] {
     &self.declarations
   }
 
-  /// Appends a declarator and records where it went.
-  pub fn push_declaration(&mut self, declarator: VarDeclarator) {
+  /// Appends a declarator (an arena clone, contexts kept) and records where it went.
+  pub fn push_declaration(&mut self, declarator: &VarDeclarator<'a>) {
+    let declarator: &'a VarDeclarator<'a> = alloc_keep(declarator, self.allocator());
+    self.push_declaration_node(declarator);
+  }
+
+  /// [`Self::push_declaration`] for a node already in the arena and owned by no tree.
+  pub fn push_declaration_node(&mut self, declarator: &'a VarDeclarator<'a>) {
     let position = self.declarations.len();
     self.seen.clear();
     self.evaluation_input_revision = self.evaluation_input_revision.wrapping_add(1);
 
-    if let Pat::Ident(binding) = &declarator.name {
+    if let Some(binding) = binding_of(declarator) {
       Rc::make_mut(&mut self.declaration_index)
-        .entry(binding.id.to_id())
+        .entry(binding.to_id())
         .or_insert(position);
     }
 
-    if let Some(key) = call_key_of(declarator.init.as_deref()) {
+    if let Some(key) = call_key_of(declarator.init.as_ref()) {
       Rc::make_mut(&mut self.declaration_call_index).record(key, position);
     }
 
@@ -964,7 +1112,7 @@ impl StateManager {
   }
 
   /// Whether a declarator written at `declarator`'s position and reading the same is already recorded -- the question the discovery cycle asks before storing one.
-  pub(crate) fn holds_declaration(&self, declarator: &VarDeclarator) -> bool {
+  pub(crate) fn holds_declaration(&self, declarator: &VarDeclarator<'_>) -> bool {
     let found = self
       .declaration_span_index
       .candidates(|| declarator.span)
@@ -973,13 +1121,13 @@ impl StateManager {
         self
           .declarations
           .get(*position)
-          .is_some_and(|recorded| recorded.eq_ignore_span(declarator))
+          .is_some_and(|recorded| declarator_eq_ignore_span(recorded, declarator))
       });
 
     debug_assert_eq!(
       found,
       self.declarations.iter().any(|recorded| {
-        recorded.span == declarator.span && recorded.eq_ignore_span(declarator)
+        recorded.span == declarator.span && declarator_eq_ignore_span(recorded, declarator)
       }),
       "`declaration_span_index` disagrees with `declarations`; something grew \
        the list without going through `push_declaration`"
@@ -989,21 +1137,30 @@ impl StateManager {
   }
 
   /// Replaces the initializer of the declarator at `position`, keeping the call index beside it in step.
-  pub fn set_declaration_init(&mut self, position: usize, init: Expr) {
+  pub fn set_declaration_init(&mut self, position: usize, init: Expr<'a>) {
     self.replace_declaration_init(position, init, None);
   }
 
   /// [`Self::set_declaration_init`], given the key the replaced initializer is recorded under when the caller already holds it.
-  fn replace_declaration_init(&mut self, position: usize, init: Expr, replaced_key: Option<u128>) {
+  fn replace_declaration_init(
+    &mut self,
+    position: usize,
+    init: Expr<'a>,
+    replaced_key: Option<u128>,
+  ) {
+    let allocator = self.allocator();
     let Some(declarator) = self.declarations.get_mut(position) else {
       return;
     };
 
     let recorded = call_key_of_expr(&init);
-    let replaced = declarator.init.replace(Box::new(init));
+    // Copy on write: a snapshot may still hold the replaced node.
+    let rewritten = allocator.alloc(clone_keep(*declarator, allocator));
+    let replaced = rewritten.init.replace(init);
+    *declarator = rewritten;
 
     Rc::make_mut(&mut self.declaration_call_index).move_entry(
-      replaced_key.or_else(|| call_key_of(replaced.as_deref())),
+      replaced_key.or_else(|| call_key_of(replaced.as_ref())),
       recorded,
       position,
     );
@@ -1013,15 +1170,21 @@ impl StateManager {
     if let Some(snapshot) = Rc::make_mut(&mut self.declaration_initializers).remove(&position)
       && let Some(owner) = snapshot.value
     {
-      Rc::make_mut(&mut self.initializer_roots).remove(&(Rc::as_ptr(&owner) as usize));
+      Rc::make_mut(&mut self.initializer_roots).remove(&(owner as *const Expr<'a> as usize));
     }
   }
 
   /// Appends an import declaration and records where each name it binds went.
-  pub fn push_top_import(&mut self, import: ImportDecl) {
+  pub fn push_top_import(&mut self, import: &ImportDecl<'a>) {
+    let import: &'a ImportDecl<'a> = alloc_keep(import, self.allocator());
+    self.push_top_import_node(import);
+  }
+
+  /// [`Self::push_top_import`] for a node already in the arena and owned by no tree.
+  pub fn push_top_import_node(&mut self, import: &'a ImportDecl<'a>) {
     let position = self.top_imports.len();
 
-    for (specifier_position, specifier) in import.specifiers.iter().enumerate() {
+    for (specifier_position, specifier) in import.specifiers.iter().flatten().enumerate() {
       Rc::make_mut(&mut self.top_import_index).record(
         local_binding_of(specifier).to_id(),
         (position, specifier_position),
@@ -1032,7 +1195,10 @@ impl StateManager {
   }
 
   /// The import declaration and the specifier that bind `ident`, earliest first.
-  pub fn import_binding(&self, ident: &Ident) -> Option<(&ImportDecl, &ImportSpecifier)> {
+  pub fn import_binding(
+    &self,
+    ident: &impl IdentLike<'a>,
+  ) -> Option<(&'a ImportDecl<'a>, &'a ImportSpecifier<'a>)> {
     let found = self
       .top_import_index
       .candidates(|| ident.to_id())
@@ -1040,13 +1206,14 @@ impl StateManager {
       .filter(|(import, specifier)| {
         self
           .specifier_at(*import, *specifier)
-          .is_some_and(|specifier| local_binding_of(specifier).eq_ignore_span(ident))
+          .is_some_and(|specifier| local_binding_of(specifier).to_id() == ident.to_id())
       })
       .min()
       .and_then(|(import, specifier)| {
         self
           .top_imports
           .get(*import)
+          .copied()
           .zip(self.specifier_at(*import, *specifier))
       });
 
@@ -1056,28 +1223,27 @@ impl StateManager {
         import
           .specifiers
           .iter()
-          .any(|specifier| local_binding_of(specifier).eq_ignore_span(ident))
+          .flatten()
+          .any(|specifier| local_binding_of(specifier).to_id() == ident.to_id())
       }),
       "`top_import_index` disagrees with `top_imports` about `{}`; something \
        grew the list without going through `push_top_import`",
-      ident.sym
+      ident.sym()
     );
 
     found
   }
 
-  fn specifier_at(&self, import: usize, specifier: usize) -> Option<&ImportSpecifier> {
-    self
-      .top_imports
-      .get(import)
-      .and_then(|import| import.specifiers.get(specifier))
+  fn specifier_at(&self, import: usize, specifier: usize) -> Option<&'a ImportSpecifier<'a>> {
+    let import: &'a ImportDecl<'a> = self.top_imports.get(import)?;
+    import.specifiers.as_ref()?.get(specifier)
   }
 
   /// Appends a top-level expression and records the call it is, if it is one.
-  pub(crate) fn push_top_level_expression(&mut self, expression: TopLevelExpression) {
+  pub(crate) fn push_top_level_expression(&mut self, expression: TopLevelExpression<'a>) {
     let position = self.top_level_expressions.len();
 
-    if let Some(key) = call_key_of_expr(&expression.1) {
+    if let Some(key) = call_key_of_expr(expression.1) {
       Rc::make_mut(&mut self.top_level_call_index).record(key, position);
     }
 
@@ -1090,33 +1256,40 @@ impl StateManager {
 
   /// Replaces the expression recorded at `position`, keeping the call index in step.
   #[cfg(test)]
-  pub(crate) fn set_top_level_expr(&mut self, position: usize, expr: Expr) {
+  pub(crate) fn set_top_level_expr(&mut self, position: usize, expr: Expr<'a>) {
     self.replace_top_level_expr(position, expr, None);
   }
 
   /// `set_top_level_expr`, given the replaced expression's key when the caller already holds it.
-  fn replace_top_level_expr(&mut self, position: usize, expr: Expr, replaced_key: Option<u128>) {
+  fn replace_top_level_expr(
+    &mut self,
+    position: usize,
+    expr: Expr<'a>,
+    replaced_key: Option<u128>,
+  ) {
+    let allocator = self.allocator();
     let Some(entry) = self.top_level_expressions.get_mut(position) else {
       return;
     };
 
     let recorded = call_key_of_expr(&expr);
-    let replaced = std::mem::replace(&mut entry.1, expr);
+    let replaced = std::mem::replace(&mut entry.1, allocator.alloc(expr));
 
     Rc::make_mut(&mut self.top_level_call_index).move_entry(
-      replaced_key.or_else(|| call_key_of_expr(&replaced)),
+      replaced_key.or_else(|| call_key_of_expr(replaced)),
       recorded,
       position,
     );
   }
 
   /// Records the declarator `name` is bound by, and the call it is initialised by.
-  pub fn insert_style_var(&mut self, name: String, declarator: VarDeclarator) {
-    let recorded = call_key_of(declarator.init.as_deref());
+  pub fn insert_style_var(&mut self, name: String, declarator: &VarDeclarator<'a>) {
+    let declarator: &'a VarDeclarator<'a> = alloc_keep(declarator, self.allocator());
+    let recorded = call_key_of(declarator.init.as_ref());
     let replaced = self.style_vars.insert(name.clone(), declarator);
 
     Rc::make_mut(&mut self.style_var_call_index).move_entry(
-      call_key_of(replaced.as_ref().and_then(|decl| decl.init.as_deref())),
+      call_key_of(replaced.and_then(|decl| decl.init.as_ref())),
       recorded,
       name,
     );
@@ -1124,50 +1297,58 @@ impl StateManager {
 
   /// Replaces the initializer of the declarator bound to `name`, keeping the call index in step.
   #[cfg(test)]
-  pub(crate) fn set_style_var_init(&mut self, name: String, init: Expr) {
+  pub(crate) fn set_style_var_init(&mut self, name: String, init: Expr<'a>) {
     self.replace_style_var_init(name, init, None);
   }
 
   /// `set_style_var_init`, given the replaced initializer's key when the caller already holds it.
-  fn replace_style_var_init(&mut self, name: String, init: Expr, replaced_key: Option<u128>) {
+  fn replace_style_var_init(&mut self, name: String, init: Expr<'a>, replaced_key: Option<u128>) {
+    let allocator = self.allocator();
     let Some(declarator) = self.style_vars.get_mut(&name) else {
       return;
     };
 
     let recorded = call_key_of_expr(&init);
-    let replaced = declarator.init.replace(Box::new(init));
+    let rewritten = allocator.alloc(clone_keep(*declarator, allocator));
+    let replaced = rewritten.init.replace(init);
+    *declarator = rewritten;
 
     Rc::make_mut(&mut self.style_var_call_index).move_entry(
-      replaced_key.or_else(|| call_key_of(replaced.as_deref())),
+      replaced_key.or_else(|| call_key_of(replaced.as_ref())),
       recorded,
       name,
     );
   }
 
   /// Indexed declaration metadata plus a retained, immutable initializer.
-  pub fn declaration_parts(&mut self, ident: &Ident) -> Option<(Span, Option<Rc<Expr>>)> {
+  pub fn declaration_parts(
+    &mut self,
+    ident: &impl IdentLike<'a>,
+  ) -> Option<(Span, Option<&'a Expr<'a>>)> {
     let position = *self.declaration_index.get(&ident.to_id())?;
     if let Some(snapshot) = self.declaration_initializers.get(&position) {
-      return Some((snapshot.span, snapshot.value.clone()));
+      return Some((snapshot.span, snapshot.value));
     }
-    let declaration = self.declarations.get(position)?;
+    let declaration: &'a VarDeclarator<'a> = self.declarations.get(position)?;
+    // The declarator is an arena node the state holds and never mutates, so its initializer is
+    // the retained, immutable owner SWC cloned into an `Rc`.
     let snapshot = DeclarationInitializer {
       span: declaration.span,
-      value: declaration.init.as_deref().cloned().map(Rc::new),
+      value: declaration.init.as_ref(),
     };
-    if let Some(owner) = &snapshot.value {
+    if let Some(owner) = snapshot.value {
       let id = self.next_initializer_id;
       self.next_initializer_id = id.checked_add(1)?;
       Rc::make_mut(&mut self.initializer_roots)
-        .insert(Rc::as_ptr(owner) as usize, (id, Rc::clone(owner)));
+        .insert(owner as *const Expr<'a> as usize, (id, owner));
     }
-    let result = (snapshot.span, snapshot.value.clone());
+    let result = (snapshot.span, snapshot.value);
     Rc::make_mut(&mut self.declaration_initializers).insert(position, snapshot);
     Some(result)
   }
 
-  pub fn retained_initializer_site(&self, expression: &Expr) -> Option<u64> {
-    let address = expression as *const Expr as usize;
+  pub fn retained_initializer_site(&self, expression: &Expr<'_>) -> Option<u64> {
+    let address = expression as *const Expr<'_> as usize;
     self.initializer_roots.get(&address).map(|(id, _)| *id)
   }
 
@@ -1176,21 +1357,23 @@ impl StateManager {
   }
 
   /// Look up the declarator for a full binding Id.
-  pub fn declaration_of(&self, ident: &Ident) -> Option<&VarDeclarator> {
+  pub fn declaration_of(&self, ident: &impl IdentLike<'a>) -> Option<&'a VarDeclarator<'a>> {
     let found = self
       .declaration_index
       .get(&ident.to_id())
-      .and_then(|position| self.declarations.get(*position));
+      .and_then(|position| self.declarations.get(*position))
+      .copied();
 
     debug_assert!(
       found.is_some()
-        == self.declarations.iter().any(|declarator| matches!(
-          &declarator.name,
-          Pat::Ident(binding) if binding.id.eq_ignore_span(ident)
-        )),
+        == self
+          .declarations
+          .iter()
+          .any(|declarator| binding_of(declarator)
+            .is_some_and(|binding| binding.to_id() == ident.to_id())),
       "`declaration_index` disagrees with `declarations` about `{}`; something \
        grew the list without going through `push_declaration`",
-      ident.sym
+      ident.sym()
     );
 
     found
@@ -1202,12 +1385,12 @@ impl StateManager {
   }
 
   /// The default marker's compiled values, if a previous call in this file already asked for them.
-  pub fn cached_default_marker_values(&self) -> Option<&Rc<FlatCompiledStyles>> {
+  pub fn cached_default_marker_values(&self) -> Option<&Rc<FlatCompiledStyles<'a>>> {
     self.cache.cached_default_marker_values()
   }
 
   /// Keeps `values` as this file's default marker.
-  pub fn insert_cached_default_marker_values(&mut self, values: Rc<FlatCompiledStyles>) {
+  pub fn insert_cached_default_marker_values(&mut self, values: Rc<FlatCompiledStyles<'a>>) {
     self.cache.insert_default_marker_values(values);
   }
 
@@ -1215,7 +1398,7 @@ impl StateManager {
   pub fn cached_rule_call_function_map(
     &mut self,
     helpers: RuleCallHelpers,
-  ) -> Option<&Rc<FunctionMap>> {
+  ) -> Option<&Rc<FunctionMap<'a>>> {
     self.cache.rule_call_function_maps.slot(helpers).as_ref()
   }
 
@@ -1223,7 +1406,7 @@ impl StateManager {
   pub fn insert_cached_rule_call_function_map(
     &mut self,
     helpers: RuleCallHelpers,
-    map: Rc<FunctionMap>,
+    map: Rc<FunctionMap<'a>>,
   ) {
     *self.cache.rule_call_function_maps.slot(helpers) = Some(map);
   }
@@ -1234,21 +1417,21 @@ impl StateManager {
       .insert_short_filename(absolute_path, short_filename);
   }
 
-  pub fn add_class_name_declaration(&mut self, ident: Ident) {
+  pub fn add_class_name_declaration(&mut self, ident: &impl IdentLike<'a>) {
     self.declarations_state.add_class_name_declaration(ident);
   }
 
-  pub fn add_function_name_declaration(&mut self, ident: Ident) {
+  pub fn add_function_name_declaration(&mut self, ident: &impl IdentLike<'a>) {
     self.declarations_state.add_function_name_declaration(ident);
   }
 
   /// Where the hoisted `class` binding `ident` names was declared, if one was.
-  pub fn class_name_declaration(&self, ident: &Ident) -> Option<Span> {
+  pub fn class_name_declaration(&self, ident: &impl IdentLike<'a>) -> Option<Span> {
     self.declarations_state.class_name_declaration(ident)
   }
 
   /// Where the hoisted `function` binding `ident` names was declared, if one was.
-  pub fn function_name_declaration(&self, ident: &Ident) -> Option<Span> {
+  pub fn function_name_declaration(&self, ident: &impl IdentLike<'a>) -> Option<Span> {
     self.declarations_state.function_name_declaration(ident)
   }
 
@@ -1262,7 +1445,7 @@ impl StateManager {
   }
 
   /// The next free module-level name built on `stem`, for an expression the compiler lifts to the top of the file.
-  pub fn next_hoisted_ident(&mut self, stem: &str) -> Ident {
+  pub fn next_hoisted_ident(&mut self, stem: &str) -> IdentifierReference<'a> {
     let stem = babel_uid_hint(stem);
     loop {
       let count = self.hoisted_ident_counts.entry(stem.clone()).or_default();
@@ -1282,7 +1465,7 @@ impl StateManager {
         name.push_str(&suffix.to_string());
       }
       if self.bound_names.insert(name.clone()) {
-        return Ident::new_no_ctxt(name.into(), DUMMY_SP);
+        return stylex_ast::ast::factories::create_ident(&*self.builder.0, &name);
       }
     }
   }
@@ -1292,46 +1475,47 @@ impl StateManager {
     self.local_rebinding_scopes.get(name).is_some_and(|scopes| {
       scopes
         .iter()
-        .any(|scope| scope.lo <= site.lo && scope.hi >= site.hi)
+        .any(|scope| scope.start <= site.start && scope.end >= site.end)
     })
   }
 
   /// Whether `ident`'s binding is rebound anywhere in the module.
-  pub fn has_binding_reassignment(&self, ident: &Ident) -> bool {
+  pub fn has_binding_reassignment(&self, ident: &impl IdentLike<'a>) -> bool {
     self.binding_reassignments.contains(&ident.to_id())
   }
 
   /// Whether the value `ident`'s binding references is mutated in place anywhere in the module.
-  pub fn has_binding_mutation(&self, ident: &Ident) -> bool {
+  pub fn has_binding_mutation(&self, ident: &impl IdentLike<'a>) -> bool {
     self.binding_mutations.contains(&ident.to_id())
   }
 
   /// Whether the value `ident`'s binding references is written to further down a member chain than upstream's `isMutated` looks.
-  pub fn has_deep_binding_mutation(&self, ident: &Ident) -> bool {
+  pub fn has_deep_binding_mutation(&self, ident: &impl IdentLike<'a>) -> bool {
     self.binding_deep_mutations.contains(&ident.to_id())
   }
 
   /// Whether this module declares a binding `ident` refers to.
-  pub fn declares_binding(&self, ident: &Ident) -> bool {
+  pub fn declares_binding(&self, ident: &impl IdentLike<'a>) -> bool {
     self.declared_bindings.contains(&ident.to_id())
   }
 
   /// Seeds an empty replacement entry for a JSX spread expression seen during discovery.
   /// The expression is stored alongside its (initially empty) replacement so later lookups can confirm structural equality and never act on a bare hash collision.
-  pub fn seed_jsx_spread_expr(&mut self, expr: &Expr) {
+  pub fn seed_jsx_spread_expr(&mut self, expr: &Expr<'a>) {
     let key = stable_hash_unspanned(expr);
+    let allocator = self.allocator();
     let bucket = self.jsx_spread_attr_exprs_map.entry(key).or_default();
 
     if !bucket
       .iter()
-      .any(|(seen, _)| seen.span() == expr.span() && seen.eq_ignore_span(expr))
+      .any(|(seen, _)| seen.span() == expr.span() && expr_eq_ignore_span(seen, expr))
     {
-      bucket.push((expr.clone(), Vec::new()));
+      bucket.push((alloc_keep(expr, allocator), Vec::new()));
     }
   }
 
   /// Whether `call` was recorded as a JSX spread expression during discovery, confirmed by root span and structural (`eq_ignore_span`) match.
-  pub fn has_jsx_spread_call(&self, call: &CallExpr) -> bool {
+  pub fn has_jsx_spread_call(&self, call: &CallExpr<'_>) -> bool {
     let key = stable_hash_unspanned_call(call);
     self
       .jsx_spread_attr_exprs_map
@@ -1339,15 +1523,15 @@ impl StateManager {
       .is_some_and(|bucket| {
         bucket
           .iter()
-          .any(|(seen, _)| matches!(seen, Expr::Call(seen_call) if seen_call.span == call.span && seen_call.eq_ignore_span(call)))
+          .any(|(seen, _)| matches!(seen, Expr::CallExpression(seen_call) if seen_call.span == call.span && call_eq_ignore_span(seen_call, call)))
       })
   }
 
   /// Records the replacement JSX attributes for a `stylex.props(...)` call previously seeded as a JSX spread.
   pub fn set_jsx_spread_replacement(
     &mut self,
-    call: &CallExpr,
-    attrs: Vec<JSXAttrOrSpread>,
+    call: &CallExpr<'_>,
+    attrs: Vec<&'a JSXAttributeItem<'a>>,
   ) -> bool {
     let key = stable_hash_unspanned_call(call);
 
@@ -1357,7 +1541,7 @@ impl StateManager {
       .and_then(|bucket| {
         bucket
           .iter_mut()
-          .find(|(seen, _)| matches!(seen, Expr::Call(seen_call) if seen_call.span == call.span && seen_call.eq_ignore_span(call)))
+          .find(|(seen, _)| matches!(seen, Expr::CallExpression(seen_call) if seen_call.span == call.span && call_eq_ignore_span(seen_call, call)))
       })
     else {
       return false;
@@ -1369,13 +1553,13 @@ impl StateManager {
   }
 
   /// Looks up the replacement JSX attributes recorded for a spread expression, confirming structural equality so a hash collision can never return a different expression's attributes.
-  pub fn jsx_spread_replacement(&self, expr: &Expr) -> Option<&[JSXAttrOrSpread]> {
+  pub fn jsx_spread_replacement(&self, expr: &Expr<'_>) -> Option<&[&'a JSXAttributeItem<'a>]> {
     let key = stable_hash_unspanned(expr);
     self
       .jsx_spread_attr_exprs_map
       .get(&key)?
       .iter()
-      .find(|(seen, _)| seen.span() == expr.span() && seen.eq_ignore_span(expr))
+      .find(|(seen, _)| seen.span() == expr.span() && expr_eq_ignore_span(seen, expr))
       .map(|(_, replacement)| replacement.as_slice())
   }
 
@@ -1406,23 +1590,26 @@ impl StateManager {
   }
 
   /// The namespaces `ident` names, where it names a style variable this module declared.
-  pub fn style_var_namespaces(&self, ident: &Ident) -> Option<&Rc<StylesObjectMap>> {
-    let namespaces = self.style_map.get(ident.sym.as_ref())?;
+  pub fn style_var_namespaces(
+    &self,
+    ident: &impl IdentLike<'a>,
+  ) -> Option<&Rc<StylesObjectMap<'a>>> {
+    let namespaces = self.style_map.get(ident.sym().as_str())?;
 
     self
       .style_vars
-      .get(ident.sym.as_ref())
-      .and_then(|decl| decl.name.as_ident())
-      .is_some_and(|bind_ident| bind_ident.id.to_id() == ident.to_id())
+      .get(ident.sym().as_str())
+      .and_then(|decl| binding_of(decl))
+      .is_some_and(|bind_ident| bind_ident.to_id() == ident.to_id())
       .then_some(namespaces)
   }
 
-  pub fn is_style_var_ident(&self, ident: &Ident) -> bool {
+  pub fn is_style_var_ident(&self, ident: &impl IdentLike<'a>) -> bool {
     self.style_var_namespaces(ident).is_some()
   }
 
   /// Check if an import of the given kind contains the given symbol.
-  pub(crate) fn has_stylex_api_import(&self, kind: ImportKind, sym: &Atom) -> bool {
+  pub(crate) fn has_stylex_api_import(&self, kind: ImportKind, sym: &str) -> bool {
     self.imports.has_stylex_api_import(kind, sym)
   }
 
@@ -1435,27 +1622,27 @@ impl StateManager {
     self.imports.authored_import_order.push(span);
   }
 
-  pub fn insert_stylex_namespace_binding(&mut self, id: Id) {
+  pub fn insert_stylex_namespace_binding(&mut self, id: Id<'a>) {
     self.imports.namespace_bindings.insert(id);
   }
 
-  pub fn insert_stylex_api_binding(&mut self, kind: ImportKind, id: Id) {
+  pub fn insert_stylex_api_binding(&mut self, kind: ImportKind, id: Id<'a>) {
     self.imports.api_bindings.insert(id, kind);
   }
 
-  pub fn namespace_bindings(&self) -> &IndexSet<Id> {
+  pub fn namespace_bindings(&self) -> &IndexSet<Id<'a>> {
     &self.imports.namespace_bindings
   }
 
-  pub fn matches_namespace(&self, ident: &Ident) -> bool {
+  pub fn matches_namespace(&self, ident: &impl IdentLike<'a>) -> bool {
     self.imports.namespace_bindings.contains(&ident.to_id())
   }
 
-  pub fn matches_method(&self, ident: &Ident, kind: ImportKind) -> bool {
+  pub fn matches_method(&self, ident: &impl IdentLike<'a>, kind: ImportKind) -> bool {
     self.imports.api_bindings.get(&ident.to_id()) == Some(&kind)
   }
 
-  pub fn is_stylex_binding_for_current_cycle(&self, ident: &Ident) -> bool {
+  pub fn is_stylex_binding_for_current_cycle(&self, ident: &impl IdentLike<'a>) -> bool {
     if self.matches_namespace(ident) {
       return true;
     }
@@ -1477,7 +1664,7 @@ impl StateManager {
   }
 
   /// Check if any import of the given kinds contains the given symbol.
-  pub fn any_stylex_api_import_contains(&self, kinds: &[ImportKind], sym: &Atom) -> bool {
+  pub fn any_stylex_api_import_contains(&self, kinds: &[ImportKind], sym: &str) -> bool {
     kinds
       .iter()
       .any(|kind| self.has_stylex_api_import(*kind, sym))
@@ -1508,11 +1695,11 @@ impl StateManager {
 
     self
       .imports
-      .has_stylex_api_import_for_the_consuming_cycle(&Atom::from(ident_sym), consumed)
+      .has_stylex_api_import_for_the_consuming_cycle(ident_sym, consumed)
   }
 
   /// Registers the `env` option on `function_map`, under every name the module can reach it by.
-  pub fn apply_stylex_env(&self, function_map: &mut FunctionMap) {
+  pub fn apply_stylex_env(&self, function_map: &mut FunctionMap<'a>) {
     if self.options.env.is_empty() {
       return;
     }
@@ -1552,16 +1739,17 @@ impl StateManager {
   }
 
   /// Keeps a copy of `module` where this build needs one.
-  pub fn keep_module_source_copy(&mut self, module: &Module, debug_build: bool) {
+  pub fn keep_module_source_copy(&mut self, module: &Program<'a>, debug_build: bool) {
     if debug_build || !self.options.use_real_file_for_source {
-      self.set_seen_module_source_code(module, None);
+      let copy: &'a Program<'a> = alloc_keep(module, self.allocator());
+      self.set_seen_module_source_code(copy, None);
     }
   }
 
   /// Sets the source code module (marks as not yet normalized)
   pub fn set_seen_module_source_code(
     &mut self,
-    module: &Module,
+    module: &'a Program<'a>,
     source_file: Option<Arc<SourceFile>>,
   ) {
     self
@@ -1734,7 +1922,7 @@ impl StateManager {
       Some((name, package_json_path.to_string_lossy().into_owned()))
     } else {
       if folder.parent().is_some() && !folder.as_os_str().is_empty() {
-        StateManager::get_package_name_and_path(
+        StateManager::<'static>::get_package_name_and_path(
           folder.to_string_lossy().as_ref(),
           package_json_seen,
         )
@@ -1748,7 +1936,9 @@ impl StateManager {
     file_path: &str,
     package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
   ) -> String {
-    if let Some(pkg_info) = StateManager::get_package_name_and_path(file_path, package_json_seen) {
+    if let Some(pkg_info) =
+      StateManager::<'static>::get_package_name_and_path(file_path, package_json_seen)
+    {
       let (package_name, package_dir) = pkg_info;
 
       let package_dir_path = Path::new(&package_dir);
@@ -1867,14 +2057,15 @@ impl StateManager {
         let filename = self.get_filename();
 
         // A file outside any package resolves against its own directory, as the Babel plugin's resolver does.
-        let root_dir = StateManager::get_package_name_and_path(filename, package_json_seen)
-          .map(|(_, root_dir)| root_dir)
-          .or_else(|| {
-            Path::new(filename)
-              .parent()
-              .map(|dir| dir.to_string_lossy().into_owned())
-          })
-          .unwrap_or_default();
+        let root_dir =
+          StateManager::<'static>::get_package_name_and_path(filename, package_json_seen)
+            .map(|(_, root_dir)| root_dir)
+            .or_else(|| {
+              Path::new(filename)
+                .parent()
+                .map(|dir| dir.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default();
 
         let aliases = self.options.aliases.as_ref().cloned().unwrap_or_default();
 
@@ -1909,7 +2100,7 @@ impl StateManager {
   }
 
   /// The recorded top-level expression that *is* `call`, earliest first.
-  pub fn find_top_level_expr(&self, call: &CallExpr) -> Option<&TopLevelExpression> {
+  pub fn find_top_level_expr(&self, call: &CallExpr<'_>) -> Option<&TopLevelExpression<'a>> {
     let found = self
       .find_top_level_expr_index(call)
       .and_then(|position| self.top_level_expressions.get(position));
@@ -1917,7 +2108,7 @@ impl StateManager {
     debug_assert_eq!(
       found.is_some(),
       self.top_level_expressions.iter().any(|tpe| {
-        matches!(normalize_expr(&tpe.1), Expr::Call(recorded) if recorded.eq_ignore_span(call))
+        matches!(normalize_expr(tpe.1), Expr::CallExpression(recorded) if call_eq_ignore_span(recorded, call))
       }),
       "`top_level_call_index` disagrees with `top_level_expressions`; something \
        changed the list without going through `push_top_level_expression` or \
@@ -1928,41 +2119,44 @@ impl StateManager {
   }
 
   /// Position of the earliest recorded top-level expression that is `call`.
-  fn find_top_level_expr_index(&self, call: &CallExpr) -> Option<usize> {
+  fn find_top_level_expr_index(&self, call: &CallExpr<'_>) -> Option<usize> {
     self.find_top_level_expr_index_keyed(call, || stable_hash_unspanned_call(call))
   }
 
   /// [`Self::find_top_level_expr_index`] with the call's key supplied by the caller, which asks the other indexes about the same call.
   fn find_top_level_expr_index_keyed(
     &self,
-    call: &CallExpr,
+    call: &CallExpr<'_>,
     call_key: impl FnOnce() -> u128,
   ) -> Option<usize> {
     earliest_confirmed(self.top_level_call_index.candidates(call_key), |position| {
-      matches!(self.top_level_expressions.get(position).map(|tpe| normalize_expr(&tpe.1)),
-          Some(Expr::Call(recorded)) if recorded.eq_ignore_span(call))
+      matches!(self.top_level_expressions.get(position).map(|tpe| normalize_expr(tpe.1)),
+          Some(Expr::CallExpression(recorded)) if call_eq_ignore_span(recorded, call))
     })
   }
 
   /// The recorded top-level expression bound to `name`, if it reads as `expr` does.
-  pub fn find_top_level_expr_named(&self, name: &Atom, expr: &Expr) -> Option<&TopLevelExpression> {
+  pub fn find_top_level_expr_named(
+    &self,
+    name: &Atom,
+    expr: &Expr<'_>,
+  ) -> Option<&TopLevelExpression<'a>> {
     let position = earliest_confirmed(
       self.top_level_name_index.candidates(|| name.clone()),
       |position| {
         self
           .top_level_expressions
           .get(position)
-          .is_some_and(|recorded| recorded.1.eq_ignore_span(expr))
+          .is_some_and(|recorded| expr_eq_ignore_span(recorded.1, expr))
       },
     );
 
     // The scan must not consult the index: it is the independent answer the index is checked against.
     debug_assert_eq!(
       position.is_some(),
-      self
-        .top_level_expressions
-        .iter()
-        .any(|recorded| { recorded.2.as_ref() == Some(name) && recorded.1.eq_ignore_span(expr) }),
+      self.top_level_expressions.iter().any(|recorded| {
+        recorded.2.as_ref() == Some(name) && expr_eq_ignore_span(recorded.1, expr)
+      }),
       "`top_level_name_index` disagrees with `top_level_expressions` about \
        `{name}`; something grew the list without going through \
        `push_top_level_expression`"
@@ -1974,15 +2168,15 @@ impl StateManager {
   /// The name and initializer of the style variable `declarator` is, if the module records one that reads the same.
   pub fn matching_style_var<'declarator>(
     &self,
-    declarator: &'declarator VarDeclarator,
-  ) -> Option<(&'declarator BindingIdent, &'declarator Expr)> {
-    let name = declarator.name.as_ident()?;
-    let init = declarator.init.as_deref()?;
+    declarator: &'declarator VarDeclarator<'a>,
+  ) -> Option<(&'declarator BindingIdentifier<'a>, &'declarator Expr<'a>)> {
+    let name = binding_of(declarator)?;
+    let init = declarator.init.as_ref()?;
 
     self
       .style_vars
-      .get(name.sym.as_str())
-      .is_some_and(|recorded| declarator.eq_ignore_span(recorded))
+      .get(name.name.as_str())
+      .is_some_and(|recorded| declarator_eq_ignore_span(declarator, recorded))
       .then_some((name, init))
   }
 
@@ -1992,25 +2186,28 @@ impl StateManager {
   }
 
   /// Whether `call` is written at program level -- inside a statement of the module itself, with no function and no second statement around it.
-  pub fn is_program_level_call(&self, call: &CallExpr) -> bool {
+  pub fn is_program_level_call(&self, call: &CallExpr<'_>) -> bool {
     self.call_positions.holds(call.span, Position::ProgramLevel)
   }
 
   /// Whether `call` is a whole expression statement -- `stylex.create({…});` with nothing reading what it answers.
-  pub fn is_bare_call_statement(&self, call: &CallExpr) -> bool {
+  pub fn is_bare_call_statement(&self, call: &CallExpr<'_>) -> bool {
     self
       .call_positions
       .holds(call.span, Position::BareStatement)
   }
 
   /// Whether a type assertion wraps `call` -- `stylex.create({…}) as Styles`.
-  pub fn is_type_asserted_call(&self, call: &CallExpr) -> bool {
+  pub fn is_type_asserted_call(&self, call: &CallExpr<'_>) -> bool {
     self.call_positions.holds(call.span, Position::TypeAsserted)
   }
 
   /// Find the top level expression recorded from *this* call node, matched by span.
-  pub fn find_top_level_expr_by_span(&self, call: &CallExpr) -> Option<&TopLevelExpression> {
-    if call.span.is_dummy() {
+  pub fn find_top_level_expr_by_span(
+    &self,
+    call: &CallExpr<'_>,
+  ) -> Option<&TopLevelExpression<'a>> {
+    if is_dummy(call.span) {
       return None;
     }
 
@@ -2018,13 +2215,13 @@ impl StateManager {
       .top_level_expressions
       .iter()
       .find(|TopLevelExpression(_, expr, _)| {
-        matches!(normalize_expr(expr), Expr::Call(recorded_call) if recorded_call.span == call.span)
+        matches!(normalize_expr(expr), Expr::CallExpression(recorded_call) if recorded_call.span == call.span)
       })
   }
 
   /// Locate the declarator initialized at this call's real source span.
-  pub fn find_call_declaration_index_by_span(&self, call: &CallExpr) -> Option<usize> {
-    if call.span.is_dummy() {
+  pub fn find_call_declaration_index_by_span(&self, call: &CallExpr<'_>) -> Option<usize> {
+    if is_dummy(call.span) {
       return None;
     }
 
@@ -2035,33 +2232,37 @@ impl StateManager {
   }
 
   /// The declarator initialised by *this* call node, for callers that only read it.
-  pub fn find_call_declaration_by_span(&self, call: &CallExpr) -> Option<&VarDeclarator> {
+  pub fn find_call_declaration_by_span(
+    &self,
+    call: &CallExpr<'_>,
+  ) -> Option<&'a VarDeclarator<'a>> {
     self
       .declarations
       .get(self.find_call_declaration_index_by_span(call)?)
+      .copied()
   }
 
   /// The declarator `call` initialises, earliest first.
-  pub fn find_call_declaration(&self, call: &CallExpr) -> Option<&VarDeclarator> {
+  pub fn find_call_declaration(&self, call: &CallExpr<'_>) -> Option<&'a VarDeclarator<'a>> {
     self.find_call_declaration_keyed(call, || stable_hash_unspanned_call(call))
   }
 
   /// [`Self::find_call_declaration`], with the call's key (its `stable_hash_unspanned_call`) supplied by a caller that asks about the same call more than once.
   pub fn find_call_declaration_keyed(
     &self,
-    call: &CallExpr,
+    call: &CallExpr<'_>,
     call_key: impl FnOnce() -> u128,
-  ) -> Option<&VarDeclarator> {
+  ) -> Option<&'a VarDeclarator<'a>> {
     let found = self
       .find_call_declaration_index_keyed(call, call_key)
-      .and_then(|position| self.declarations.get(position));
+      .and_then(|position| self.declarations.get(position))
+      .copied();
 
     debug_assert_eq!(
       found.is_some(),
-      self
-        .declarations
-        .iter()
-        .any(|decl| { init_call(decl).is_some_and(|recorded| recorded.eq_ignore_span(call)) }),
+      self.declarations.iter().any(|decl| {
+        init_call(decl).is_some_and(|recorded| call_eq_ignore_span(recorded, call))
+      }),
       "`declaration_call_index` disagrees with `declarations`; something changed \
        the list without going through `push_declaration` or `set_declaration_init`"
     );
@@ -2072,7 +2273,7 @@ impl StateManager {
   /// Position of the earliest declarator `call` initialises, with the call's key supplied by the caller.
   fn find_call_declaration_index_keyed(
     &self,
-    call: &CallExpr,
+    call: &CallExpr<'_>,
     call_key: impl FnOnce() -> u128,
   ) -> Option<usize> {
     earliest_confirmed(
@@ -2081,8 +2282,8 @@ impl StateManager {
         self
           .declarations
           .get(position)
-          .and_then(init_call)
-          .is_some_and(|recorded| recorded.eq_ignore_span(call))
+          .and_then(|decl| init_call(decl))
+          .is_some_and(|recorded| call_eq_ignore_span(recorded, call))
       },
     )
   }
@@ -2090,7 +2291,7 @@ impl StateManager {
   /// Name of the style variable `call` initialises.
   pub fn style_var_for_call_keyed(
     &self,
-    call: &CallExpr,
+    call: &CallExpr<'_>,
     call_key: impl FnOnce() -> u128,
   ) -> Option<String> {
     self.find_style_var_name(call, call_key)
@@ -2107,7 +2308,7 @@ impl StateManager {
 
   fn find_style_var_name(
     &self,
-    call: &CallExpr,
+    call: &CallExpr<'_>,
     call_key: impl FnOnce() -> u128,
   ) -> Option<String> {
     let found = self
@@ -2118,17 +2319,16 @@ impl StateManager {
         self
           .style_vars
           .get(*name)
-          .and_then(init_call)
-          .is_some_and(|recorded| recorded.eq_ignore_span(call))
+          .and_then(|decl| init_call(decl))
+          .is_some_and(|recorded| call_eq_ignore_span(recorded, call))
       })
       .cloned();
 
     debug_assert_eq!(
       found.is_some(),
-      self
-        .style_vars
-        .values()
-        .any(|decl| { init_call(decl).is_some_and(|recorded| recorded.eq_ignore_span(call)) }),
+      self.style_vars.values().any(|decl| {
+        init_call(decl).is_some_and(|recorded| call_eq_ignore_span(recorded, call))
+      }),
       "`style_var_call_index` disagrees with `style_vars`; something changed the \
        map without going through `insert_style_var` or `set_style_var_init`"
     );
@@ -2160,9 +2360,9 @@ impl StateManager {
   /// Files the styles of one call and points the call site at `ast`.
   pub fn register_styles(
     &mut self,
-    call: &CallExpr,
+    call: &CallExpr<'_>,
     style: &InjectableStylesMap,
-    ast: &Expr,
+    ast: &Expr<'a>,
     fallback_ast_hash: Option<u128>,
   ) {
     self.register_styles_keyed(call, style, ast, fallback_ast_hash, || {
@@ -2173,9 +2373,9 @@ impl StateManager {
   /// [`Self::register_styles`], with the call's key supplied by a caller that has already asked about the same call.
   pub fn register_styles_keyed(
     &mut self,
-    call: &CallExpr,
+    call: &CallExpr<'_>,
     style: &InjectableStylesMap,
-    ast: &Expr,
+    ast: &Expr<'a>,
     fallback_ast_hash: Option<u128>,
     key_of: impl Fn() -> u128,
   ) {
@@ -2191,7 +2391,7 @@ impl StateManager {
 
     for metadata in metadatas {
       if inject {
-        self.add_style_to_inject(&metadata, &inject_var_ident, &keys);
+        self.add_style_to_inject(&metadata, inject_var_ident, &keys);
       }
       self.add_style(metadata);
     }
@@ -2201,7 +2401,7 @@ impl StateManager {
 
   /// Points the call site at `ast` without filing styles: a call that compiled to no rules
   /// (`defineVars({ a: null })`) is still read by later calls in the file (`createTheme`).
-  pub fn record_compiled_call(&mut self, call: &CallExpr, ast: &Expr) {
+  pub fn record_compiled_call(&mut self, call: &CallExpr<'_>, ast: &Expr<'a>) {
     self.update_references(call, ast, || stable_hash_unspanned_call(call));
   }
 
@@ -2220,8 +2420,8 @@ impl StateManager {
     };
 
     for metadata in metadatas {
-      if let Some(ref inject_var_ident) = inject_var_ident {
-        let item = build_atom_inject_item(&metadata, inject_var_ident);
+      if let Some(inject_var_ident) = inject_var_ident {
+        let item = build_atom_inject_item(&*self.builder.0, &metadata, inject_var_ident);
         self.queue_at_current_statement(item);
       }
 
@@ -2229,9 +2429,9 @@ impl StateManager {
     }
   }
 
-  fn setup_injection_imports(&mut self) -> Ident {
+  fn setup_injection_imports(&mut self) -> &'a IdentifierReference<'a> {
     if let Some(idents) = self.injection.inject_import_inserted.as_ref() {
-      return idents.var.clone();
+      return idents.var;
     }
     let runtime = self
       .options
@@ -2243,33 +2443,37 @@ impl StateManager {
       RuntimeInjectionState::Regular(source) => (source, None),
       RuntimeInjectionState::Named(NamedImportSource { from, r#as }) => (from, Some(r#as)),
     };
-    let module_ident = self.next_hoisted_ident("inject");
-    let var_ident = self.next_hoisted_ident(name.as_deref().unwrap_or("inject"));
+    let module_ident: &'a IdentifierReference<'a> = {
+      let ident = self.next_hoisted_ident("inject");
+      self.allocator().alloc(ident)
+    };
+    let var_ident: &'a IdentifierReference<'a> = {
+      let ident = self.next_hoisted_ident(name.as_deref().unwrap_or("inject"));
+      self.allocator().alloc(ident)
+    };
     let idents = InjectImportIdents {
       module: module_ident,
       var: var_ident,
     };
-    self.injection.inject_import_inserted = Some(idents.clone());
-    let InjectImportIdents {
-      module: module_ident,
-      var: var_ident,
-    } = idents;
+    self.injection.inject_import_inserted = Some(idents);
+    let b = &*self.builder.0;
     let import = match &name {
-      Some(name) => add_inject_named_import_expression(&module_ident, name, &source),
-      None => add_inject_default_import_expression(&module_ident, Some(&source)),
+      Some(name) => add_inject_named_import_expression(b, module_ident, name, &source),
+      None => add_inject_default_import_expression(b, module_ident, Some(&source)),
     };
-    let alias = add_inject_var_decl_expression(&var_ident, &module_ident);
+    let alias = add_inject_var_decl_expression(b, var_ident, module_ident);
     // Babel's module-import helper reuses only the first value import, and merges a new specifier rather than reusing an existing local binding.
     let compatible = self
       .top_imports
       .iter()
-      .find(|import| !import.type_only)
+      .find(|import| !is_type_only(import))
       .filter(|import| {
-        import.src.value.as_str() == Some(source.as_str())
+        import_source(import) == Some(source.as_str())
           && !import
             .specifiers
             .iter()
-            .any(|specifier| matches!(specifier, ImportSpecifier::Namespace(_)))
+            .flatten()
+            .any(|specifier| matches!(specifier, ImportSpecifier::ImportNamespaceSpecifier(_)))
       })
       .map(|import| {
         (
@@ -2277,7 +2481,8 @@ impl StateManager {
           import
             .specifiers
             .iter()
-            .any(|specifier| matches!(specifier, ImportSpecifier::Default(_))),
+            .flatten()
+            .any(|specifier| matches!(specifier, ImportSpecifier::ImportDefaultSpecifier(_))),
         )
       });
     if let Some((span, has_default)) = compatible {
@@ -2301,23 +2506,28 @@ impl StateManager {
     var_ident
   }
 
-  fn update_references(&mut self, call: &CallExpr, ast: &Expr, key_of: impl Fn() -> u128) {
+  /// Points every record of `call` at `ast` (arena copies, so a later rewrite of the program
+  /// never reaches them).
+  fn update_references(&mut self, call: &CallExpr<'_>, ast: &Expr<'a>, key_of: impl Fn() -> u128) {
     let key = OnceCell::new();
     let call_key = || *key.get_or_init(&key_of);
+    let allocator = self.allocator();
 
     if let Some(position) = self.find_call_declaration_index_keyed(call, call_key) {
-      self.replace_declaration_init(position, ast.clone(), Some(call_key()));
+      self.replace_declaration_init(position, clone_keep(ast, allocator), Some(call_key()));
     }
 
     if let Some(name) = self.find_style_var_name(call, call_key) {
-      self.replace_style_var_init(name, ast.clone(), Some(call_key()));
+      self.replace_style_var_init(name, clone_keep(ast, allocator), Some(call_key()));
     }
 
     if let Some(position) = self.find_top_level_expr_index_keyed(call, call_key) {
-      self.replace_top_level_expr(position, ast.clone(), Some(call_key()));
+      self.replace_top_level_expr(position, clone_keep(ast, allocator), Some(call_key()));
     }
 
-    self.call_expressions.replace_call_expression(call, ast);
+    self
+      .call_expressions
+      .replace_call_expression(allocator, call, ast);
   }
 
   fn add_style(&mut self, metadata: MetaData) {
@@ -2326,7 +2536,13 @@ impl StateManager {
   }
 
   /// Queues the injection call for one rule before each statement it belongs to, once per statement.
-  fn add_style_to_inject(&mut self, metadata: &MetaData, inject_var_ident: &Ident, keys: &[u128]) {
+  fn add_style_to_inject(
+    &mut self,
+    metadata: &MetaData,
+    inject_var_ident: &'a IdentifierReference<'a>,
+    keys: &[u128],
+  ) {
+    let b = &*self.builder.0;
     let priority = metadata.get_priority();
     let css_ltr = metadata.get_css();
     let css_rtl = metadata.get_css_rtl();
@@ -2334,13 +2550,14 @@ impl StateManager {
     let const_value = metadata.get_const_value();
 
     // The Babel plugin writes `ltr`, then `rtl` when there is one, then `priority`, then the constant pair.
-    let mut stylex_inject_args = vec![create_string_key_value_prop("ltr", css_ltr)];
+    let mut stylex_inject_args = vec![create_string_key_value_prop(b, "ltr", css_ltr)];
     if let Some(rtl) = css_rtl {
-      stylex_inject_args.push(create_string_key_value_prop("rtl", rtl));
+      stylex_inject_args.push(create_string_key_value_prop(b, "rtl", rtl));
     }
     stylex_inject_args.push(create_key_value_prop(
+      b,
       "priority",
-      create_number_expr(*priority),
+      create_number_expr(b, *priority),
     ));
 
     if let Some(const_key) = const_key
@@ -2353,35 +2570,27 @@ impl StateManager {
         FlatCompiledStylesValue::Null | FlatCompiledStylesValue::Undefined
       ) {
         let const_value_expr = match const_value.as_number() {
-          Some(number) => create_js_number_expr(number),
-          None => create_string_expr(&const_value.to_js_text()),
+          Some(number) => create_js_number_expr(b, number),
+          None => create_string_expr(b, &const_value.to_js_text()),
         };
 
-        stylex_inject_args.push(create_string_key_value_prop("constKey", const_key));
-        stylex_inject_args.push(create_key_value_prop("constVal", const_value_expr));
+        stylex_inject_args.push(create_string_key_value_prop(b, "constKey", const_key));
+        stylex_inject_args.push(create_key_value_prop(b, "constVal", const_value_expr));
       }
     }
 
-    let stylex_inject_obj = create_object_expression(stylex_inject_args);
+    let stylex_inject_obj = create_object_expression(b, stylex_inject_args);
 
     let rule_key = stable_hash_unspanned(&stylex_inject_obj);
 
-    let stylex_call_expr = create_call_expr(
-      Expr::Ident(inject_var_ident.clone()),
-      vec![create_expr_or_spread(stylex_inject_obj)],
-    );
-
-    let item = ModuleItem::Stmt(Stmt::Expr(ExprStmt {
-      span: DUMMY_SP,
-      expr: Box::new(Expr::Call(stylex_call_expr)),
-    }));
+    let item = inject_call_statement(b, inject_var_ident, stylex_inject_obj);
 
     let mut previous: Option<u128> = None;
     for key in keys {
       if self.injection.queued_decl_rules.insert((*key, rule_key))
         && let Some(previous) = previous.replace(*key)
       {
-        self.queue_insertion(InsertionSlot::BeforeDecl(previous), item.clone());
+        self.queue_insertion(InsertionSlot::BeforeDecl(previous), item);
       }
     }
     if let Some(last) = previous {
@@ -2393,11 +2602,11 @@ impl StateManager {
     self.options.treeshake_compensation
   }
 
-  pub fn is_module_root_binding(&self, id: &Id) -> bool {
+  pub fn is_module_root_binding(&self, id: &Id<'a>) -> bool {
     self.module_root_bindings.contains(id)
   }
 
-  pub fn adopt_module_root_bindings(&mut self, ids: FxHashSet<Id>) {
+  pub fn adopt_module_root_bindings(&mut self, ids: FxHashSet<Id<'a>>) {
     self.module_root_bindings = ids;
   }
 
@@ -2409,9 +2618,9 @@ impl StateManager {
     self.current_statement_anchor
   }
 
-  pub fn queue_before_program_statement(&mut self, span: Span, item: ModuleItem) {
+  pub fn queue_before_program_statement(&mut self, span: Span, item: &'a Statement<'a>) {
     let anchor = self.current_statement_anchor.unwrap_or(span);
-    let slot = if anchor.is_dummy() {
+    let slot = if is_dummy(anchor) {
       InsertionSlot::AfterImports
     } else {
       InsertionSlot::BeforeStatement(anchor)
@@ -2419,12 +2628,12 @@ impl StateManager {
     self.queue_insertion(slot, item);
   }
 
-  pub fn queue_at_current_statement(&mut self, item: ModuleItem) {
+  pub fn queue_at_current_statement(&mut self, item: &'a Statement<'a>) {
     self.queue_before_program_statement(self.current_statement_anchor.unwrap_or(DUMMY_SP), item);
   }
 
-  /// Queue a `ModuleItem` for placement in the final module body.
-  pub fn queue_insertion(&mut self, slot: InsertionSlot, item: ModuleItem) {
+  /// Queue a statement (an arena node owned by no tree) for placement in the final module body.
+  pub fn queue_insertion(&mut self, slot: InsertionSlot, item: &'a Statement<'a>) {
     self
       .pending_module_items
       .push(PendingInsertion { slot, item });
@@ -2436,158 +2645,176 @@ impl StateManager {
   }
 
   /// Queue a `ThemeImports` item, deduped against earlier queues of the same import.
-  pub fn queue_theme_import_if_absent(&mut self, item: ModuleItem) {
+  pub fn queue_theme_import_if_absent(&mut self, item: &'a Statement<'a>) {
     self.queue_theme_import_at_slot(InsertionSlot::ThemeImports, item);
   }
 
-  pub fn queue_theme_import_at(&mut self, import: &ImportDecl) {
-    let mut item = add_import_expression(import.src.value.as_str().unwrap_or_default());
-    if let Some(bare) = item
-      .as_mut_module_decl()
-      .and_then(|decl| decl.as_mut_import())
-    {
-      bare.src = import.src.clone();
-      bare.src.span = DUMMY_SP;
-    }
+  pub fn queue_theme_import_at(&mut self, import: &ImportDecl<'a>) {
+    let b = &*self.builder.0;
+    let item = add_import_expression(b, import_source(import).unwrap_or_default());
+    let item: &'a Statement<'a> = match item {
+      Statement::ImportDeclaration(mut bare) => {
+        bare.source = clone_keep(&import.source, self.allocator());
+        bare.source.span = DUMMY_SP;
+        self.allocator().alloc(Statement::ImportDeclaration(bare))
+      },
+      item => self.allocator().alloc(item),
+    };
     self.queue_theme_import_at_slot(InsertionSlot::ThemeImportAt(import.span), item);
   }
 
-  fn queue_theme_import_at_slot(&mut self, slot: InsertionSlot, item: ModuleItem) {
-    let source = item
-      .as_module_decl()
-      .and_then(|decl| decl.as_import())
-      .map(|import| &import.src.value);
+  fn queue_theme_import_at_slot(&mut self, slot: InsertionSlot, item: &'a Statement<'a>) {
+    let source = match item {
+      Statement::ImportDeclaration(import) => Some(&import.source.value),
+      _ => None,
+    };
     if !self.injection.queued_theme_imports.iter().any(|existing| {
       if let Some(source) = source {
-        existing
-          .as_module_decl()
-          .and_then(|decl| decl.as_import())
-          .is_some_and(|import| &import.src.value == source)
+        matches!(existing, Statement::ImportDeclaration(import) if &import.source.value == source)
       } else {
-        existing == &item
+        std::ptr::eq(*existing, item)
+          || (existing.span() == item.span() && existing.content_eq(item))
       }
     }) {
-      self.injection.queued_theme_imports.push(item.clone());
+      self.injection.queued_theme_imports.push(item);
       self.queue_insertion(slot, item);
     }
   }
 }
 
+/// Whether `item` is a directive written as a statement: a string literal expression statement.
+fn is_string_statement(item: &Statement<'_>) -> bool {
+  matches!(item, Statement::ExpressionStatement(statement) if matches!(statement.expression, Expr::StringLiteral(_)))
+}
+
 /// Drain `state.pending_module_items` and splice every queued [`PendingInsertion`] into `module_body` according to its slot.
-pub fn flush_pending_insertions(
-  state: &mut StateManager,
-  module_body: &mut Vec<ModuleItem>,
+/// oxc keeps the directive prologue in `Program::directives`, so a body this walks holds no
+/// directive the parser read; the string-statement checks below only see generated ones.
+pub fn flush_pending_insertions<'a>(
+  state: &mut StateManager<'a>,
+  module_body: &mut ArenaVec<'a, Statement<'a>>,
   runtime_injection: bool,
 ) {
   if state.pending_module_items.is_empty() {
     return;
   }
 
+  let allocator = state.allocator();
+  let b = &*state.builder.0;
+  let place = |item: &'a Statement<'a>| clone_keep(item, allocator);
   let pending = std::mem::take(&mut state.pending_module_items);
 
-  let mut prepend_imports: Vec<ModuleItem> = Vec::new();
-  let mut before_imports: Vec<ModuleItem> = Vec::new();
-  let mut theme_imports: Vec<ModuleItem> = Vec::new();
-  let mut after_imports: Vec<ModuleItem> = Vec::new();
-  let mut before_decl: FxHashMap<u128, Vec<ModuleItem>> = FxHashMap::default();
-  let mut before_statements: FxHashMap<Span, Vec<ModuleItem>> = FxHashMap::default();
-  let mut after_statements: FxHashMap<Span, Vec<ModuleItem>> = FxHashMap::default();
-  let mut augmented_imports: FxHashMap<Span, Vec<ModuleItem>> = FxHashMap::default();
+  let mut prepend_imports: Vec<Statement<'a>> = Vec::new();
+  let mut before_imports: Vec<Statement<'a>> = Vec::new();
+  let mut theme_imports: Vec<Statement<'a>> = Vec::new();
+  let mut after_imports: Vec<Statement<'a>> = Vec::new();
+  let mut before_decl: FxHashMap<u128, Vec<Statement<'a>>> = FxHashMap::default();
+  let mut before_statements: FxHashMap<Span, Vec<Statement<'a>>> = FxHashMap::default();
+  let mut after_statements: FxHashMap<Span, Vec<Statement<'a>>> = FxHashMap::default();
+  let mut augmented_imports: FxHashMap<Span, Vec<Statement<'a>>> = FxHashMap::default();
 
   for PendingInsertion { slot, item } in pending {
     match slot {
-      InsertionSlot::PrependImport => prepend_imports.push(item),
+      InsertionSlot::PrependImport => prepend_imports.push(place(item)),
       InsertionSlot::BeforeImports => {
         if runtime_injection {
-          before_imports.push(item);
+          before_imports.push(place(item));
         }
       },
-      InsertionSlot::ThemeImports => theme_imports.push(item),
-      InsertionSlot::ThemeImportAt(span) => before_statements.entry(span).or_default().push(item),
-      InsertionSlot::AfterImports => after_imports.push(item),
-      InsertionSlot::BeforeStatement(span) => before_statements.entry(span).or_default().push(item),
-      InsertionSlot::AfterStatement(span) => after_statements.entry(span).or_default().push(item),
-      InsertionSlot::AugmentImport(span) => augmented_imports.entry(span).or_default().push(item),
+      InsertionSlot::ThemeImports => theme_imports.push(place(item)),
+      InsertionSlot::ThemeImportAt(span) => {
+        before_statements.entry(span).or_default().push(place(item))
+      },
+      InsertionSlot::AfterImports => after_imports.push(place(item)),
+      InsertionSlot::BeforeStatement(span) => {
+        before_statements.entry(span).or_default().push(place(item))
+      },
+      InsertionSlot::AfterStatement(span) => {
+        after_statements.entry(span).or_default().push(place(item))
+      },
+      InsertionSlot::AugmentImport(span) => {
+        augmented_imports.entry(span).or_default().push(place(item))
+      },
       InsertionSlot::BeforeDecl(hash) => {
         if runtime_injection {
-          before_decl.entry(hash).or_default().push(item);
+          before_decl.entry(hash).or_default().push(place(item));
         }
       },
     }
   }
 
-  let original = std::mem::take(module_body);
-  let mut themes = IndexMap::<String, ModuleItem>::new();
+  let original = std::mem::replace(module_body, ArenaVec::new_in(b));
+  let mut themes = IndexMap::<String, Statement<'a>>::new();
   let mut unmatched_themes = Vec::new();
   for item in theme_imports {
-    let source = item
-      .as_module_decl()
-      .and_then(|decl| decl.as_import())
-      .and_then(|import| import.src.value.as_str())
-      .map(str::to_owned);
+    let source = match &item {
+      Statement::ImportDeclaration(import) => import_source(import).map(str::to_owned),
+      _ => None,
+    };
     if let Some(source) = source {
       themes.entry(source).or_insert(item);
     } else {
       unmatched_themes.push(item);
     }
   }
-  let mut original_with_insertions = Vec::with_capacity(
+  let mut original_with_insertions: Vec<Statement<'a>> = Vec::with_capacity(
     original.len() + before_statements.values().map(Vec::len).sum::<usize>() + themes.len(),
   );
   for mut item in original {
     let original_span = item.span();
     if let Some(augmentations) = augmented_imports.remove(&original_span) {
-      let Some(target) = item
-        .as_mut_module_decl()
-        .and_then(|decl| decl.as_mut_import())
-      else {
+      let Statement::ImportDeclaration(target) = &mut item else {
         stylex_panic!("An import augmentation does not name an authored import.");
       };
       for augmentation in augmentations {
-        let ModuleItem::ModuleDecl(ModuleDecl::Import(mut source)) = augmentation else {
+        let Statement::ImportDeclaration(source) = augmentation else {
           stylex_panic!("Invalid import augmentation.");
         };
-        if target.src.value != source.src.value {
+        let mut source = source.unbox();
+        if target.source.value != source.source.value {
           stylex_panic!("An import augmentation names a different source.");
         }
-        if let Some(ImportSpecifier::Default(default)) = source.specifiers.first().cloned() {
-          if target
-            .specifiers
+        let mut source_specifiers = source
+          .specifiers
+          .take()
+          .unwrap_or_else(|| ArenaVec::new_in(b));
+        let target_specifiers = target.specifiers.get_or_insert_with(|| ArenaVec::new_in(b));
+        if let Some(ImportSpecifier::ImportDefaultSpecifier(default)) = source_specifiers.first() {
+          if target_specifiers
             .iter()
-            .any(|specifier| matches!(specifier, ImportSpecifier::Default(_)))
+            .any(|specifier| matches!(specifier, ImportSpecifier::ImportDefaultSpecifier(_)))
           {
-            source.specifiers[0] = ImportSpecifier::Named(ImportNamedSpecifier {
-              span: DUMMY_SP,
-              local: default.local,
-              imported: Some(ModuleExportName::Ident(Ident::new_no_ctxt(
-                "default".into(),
+            let local = clone_keep(&default.local, allocator);
+            source_specifiers[0] = ImportSpecifier::ImportSpecifier(ArenaBox::new_in(
+              stylex_oxc_ast::ast::ImportSpecifier::new(
                 DUMMY_SP,
-              ))),
-              is_type_only: false,
-            });
+                ModuleExportName::IdentifierName(stylex_oxc_ast::ast::IdentifierName::new(
+                  DUMMY_SP, "default", b,
+                )),
+                local,
+                ImportOrExportKind::Value,
+                b,
+              ),
+              b,
+            ));
           } else {
-            target.specifiers.insert(0, source.specifiers.remove(0));
+            target_specifiers.insert(0, source_specifiers.remove(0));
           }
         }
-        target.specifiers.extend(source.specifiers);
+        target_specifiers.extend(source_specifiers);
       }
     }
     if let Some(items) = before_statements.remove(&item.span()) {
       original_with_insertions.extend(items);
     }
-    if let Some(import) = item
-      .as_module_decl()
-      .and_then(|decl| decl.as_import())
-      .filter(|import| !import.type_only)
-      && let Some(source) = import.src.value.as_str()
+    if let Statement::ImportDeclaration(import) = &item
+      && !is_type_only(import)
+      && let Some(source) = import_source(import)
       && let Some(mut bare) = themes.shift_remove(source)
     {
-      if let Some(bare) = bare
-        .as_mut_module_decl()
-        .and_then(|decl| decl.as_mut_import())
-      {
-        bare.src = import.src.clone();
-        bare.src.span = DUMMY_SP;
+      if let Statement::ImportDeclaration(bare) = &mut bare {
+        bare.source = clone_keep(&import.source, allocator);
+        bare.source.span = DUMMY_SP;
       }
       original_with_insertions.push(bare);
     }
@@ -2607,18 +2834,13 @@ pub fn flush_pending_insertions(
   } else {
     let directive_end = original
       .iter()
-      .take_while(|item| {
-        item
-          .as_stmt()
-          .and_then(|stmt| stmt.as_expr())
-          .is_some_and(|expr_stmt| matches!(expr_stmt.expr.as_lit(), Some(Lit::Str(_))))
-      })
+      .take_while(|item| is_string_statement(item))
       .count();
     let import_end = original
       .iter()
       .enumerate()
       .skip(directive_end)
-      .find(|(_, item)| !matches!(item, ModuleItem::ModuleDecl(ModuleDecl::Import(_))))
+      .find(|(_, item)| !matches!(item, Statement::ImportDeclaration(_)))
       .map(|(idx, _)| idx)
       .unwrap_or(original.len());
     let mut merged = Vec::with_capacity(original.len() + after_imports.len());
@@ -2632,13 +2854,9 @@ pub fn flush_pending_insertions(
   };
 
   let mut iter = body_with_after_imports.into_iter().peekable();
-  let mut result: Vec<ModuleItem> = Vec::new();
+  let mut result: ArenaVec<'a, Statement<'a>> = ArenaVec::new_in(b);
 
-  let leading_directive = iter
-    .peek()
-    .and_then(|item| item.as_stmt())
-    .and_then(|stmt| stmt.as_expr())
-    .is_some_and(|expr_stmt| matches!(expr_stmt.expr.as_lit(), Some(Lit::Str(_))));
+  let leading_directive = iter.peek().is_some_and(is_string_statement);
 
   if leading_directive && let Some(directive) = iter.next() {
     result.push(directive);
@@ -2655,7 +2873,7 @@ pub fn flush_pending_insertions(
         placed: &mut result,
       };
 
-      item.visit_with(&mut walk);
+      walk.visit_statement(&item);
     }
 
     result.push(item);
@@ -2665,17 +2883,17 @@ pub fn flush_pending_insertions(
 }
 
 /// The keys the placement walk can find one call's styles by, in the order the walk should read them.
-pub fn placement_keys(ast: &Expr, fallback_ast_hash: Option<u128>) -> Vec<u128> {
+pub fn placement_keys(ast: &Expr<'_>, fallback_ast_hash: Option<u128>) -> Vec<u128> {
   placement_keys_for(ast, fallback_ast_hash, true)
 }
 
 /// [`placement_keys`], or no keys at all when `hash` is false -- for a caller that places nothing -- with the same warning either way.
-fn placement_keys_for(ast: &Expr, fallback_ast_hash: Option<u128>, hash: bool) -> Vec<u128> {
+fn placement_keys_for(ast: &Expr<'_>, fallback_ast_hash: Option<u128>, hash: bool) -> Vec<u128> {
   let mut keys = Vec::with_capacity(2);
 
   let placeable = matches!(
     normalize_expr(ast),
-    Expr::Object(_) | Expr::Lit(Lit::Str(_))
+    Expr::ObjectExpression(_) | Expr::StringLiteral(_)
   );
 
   if hash {
@@ -2698,16 +2916,16 @@ fn placement_keys_for(ast: &Expr, fallback_ast_hash: Option<u128>, hash: bool) -
 }
 
 /// The walk that finds the objects a module item holds and places the metadata queued for each of them in front of the item.
-struct RegisteredObjects<'a> {
+struct RegisteredObjects<'q, 'a> {
   /// The metadata still to place, keyed by the hash of the object it belongs to.
-  queued: &'a mut FxHashMap<u128, Vec<ModuleItem>>,
+  queued: &'q mut FxHashMap<u128, Vec<Statement<'a>>>,
   /// The module body being written, which the metadata is appended to directly in front of the item the walk is reading.
-  placed: &'a mut Vec<ModuleItem>,
+  placed: &'q mut ArenaVec<'a, Statement<'a>>,
 }
 
-impl RegisteredObjects<'_> {
+impl<'a> RegisteredObjects<'_, 'a> {
   /// Places the metadata queued for `expr`, and says whether there was any.
-  fn place_metadata_of(&mut self, expr: &Expr) -> bool {
+  fn place_metadata_of(&mut self, expr: &Expr<'a>) -> bool {
     match self.queued.remove(&stable_hash_unspanned(expr)) {
       Some(metadata) => {
         self.placed.extend(metadata);
@@ -2718,140 +2936,182 @@ impl RegisteredObjects<'_> {
   }
 }
 
-impl Visit for RegisteredObjects<'_> {
-  fn visit_expr(&mut self, expr: &Expr) {
+impl<'a> Visit<'a> for RegisteredObjects<'_, 'a> {
+  fn visit_expression(&mut self, expr: &Expr<'a>) {
     if self.queued.is_empty() {
       return;
     }
 
     match expr {
-      Expr::Lit(Lit::Str(_)) => {
+      Expr::StringLiteral(_) => {
         self.place_metadata_of(expr);
       },
-      Expr::Object(_) => {
+      Expr::ObjectExpression(_) => {
         if !self.place_metadata_of(expr) {
-          expr.visit_children_with(self);
+          walk::walk_expression(self, expr);
         }
       },
-      _ => expr.visit_children_with(self),
+      _ => walk::walk_expression(self, expr),
     }
   }
 
   /// Namespace bodies are below program level.
-  fn visit_ts_module_block(&mut self, _: &TsModuleBlock) {}
+  fn visit_ts_module_block(&mut self, _: &TSModuleBlock<'a>) {}
 
-  fn visit_function(&mut self, _: &Function) {}
+  /// Functions, methods, constructors, getters and setters are all `Function`s in oxc.
+  fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
 
-  fn visit_arrow_expr(&mut self, _: &ArrowExpr) {}
+  fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+}
 
-  fn visit_constructor(&mut self, _: &Constructor) {}
-
-  fn visit_getter_prop(&mut self, _: &GetterProp) {}
-
-  fn visit_setter_prop(&mut self, _: &SetterProp) {}
+/// `_inject2(<object>);`, an arena node owned by no tree.
+fn inject_call_statement<'a>(
+  b: &AstBuilder<'a>,
+  inject_var_ident: &IdentifierReference<'a>,
+  object: Expr<'a>,
+) -> &'a Statement<'a> {
+  let callee = Expr::Identifier(ArenaBox::new_in(
+    clone_keep(inject_var_ident, b.allocator()),
+    b,
+  ));
+  let call = create_call_expr(b, callee, vec![create_expr_or_spread(object)]);
+  b.allocator()
+    .alloc(Statement::ExpressionStatement(ArenaBox::new_in(
+      stylex_oxc_ast::ast::ExpressionStatement::new(
+        DUMMY_SP,
+        Expr::CallExpression(ArenaBox::new_in(call, b)),
+        b,
+      ),
+      b,
+    )))
 }
 
 /// Builds an `_inject2({ ltr, priority, [rtl] })` statement for an atom style.
-fn build_atom_inject_item(metadata: &MetaData, inject_var_ident: &Ident) -> ModuleItem {
+fn build_atom_inject_item<'a>(
+  b: &AstBuilder<'a>,
+  metadata: &MetaData,
+  inject_var_ident: &IdentifierReference<'a>,
+) -> &'a Statement<'a> {
   let priority = metadata.get_priority();
   let css_ltr = metadata.get_css();
   let css_rtl = metadata.get_css_rtl();
 
-  let mut stylex_inject_args = vec![create_string_key_value_prop("ltr", css_ltr)];
+  let mut stylex_inject_args = vec![create_string_key_value_prop(b, "ltr", css_ltr)];
   if let Some(rtl) = css_rtl {
-    stylex_inject_args.push(create_string_key_value_prop("rtl", rtl));
+    stylex_inject_args.push(create_string_key_value_prop(b, "rtl", rtl));
   }
   stylex_inject_args.push(create_key_value_prop(
+    b,
     "priority",
-    create_number_expr(*priority),
+    create_number_expr(b, *priority),
   ));
 
-  let stylex_inject_obj = create_object_expression(stylex_inject_args);
+  let stylex_inject_obj = create_object_expression(b, stylex_inject_args);
 
-  let stylex_call_expr = create_call_expr(
-    Expr::Ident(inject_var_ident.clone()),
-    vec![create_expr_or_spread(stylex_inject_obj)],
-  );
-
-  ModuleItem::Stmt(Stmt::Expr(ExprStmt {
-    span: DUMMY_SP,
-    expr: Box::new(Expr::Call(stylex_call_expr)),
-  }))
+  inject_call_statement(b, inject_var_ident, stylex_inject_obj)
 }
 
-fn add_inject_default_import_expression(ident: &Ident, inject_path: Option<&str>) -> ModuleItem {
-  ModuleItem::ModuleDecl(ModuleDecl::Import(ImportDecl {
-    span: DUMMY_SP,
-    specifiers: vec![ImportSpecifier::Default(ImportDefaultSpecifier {
-      span: DUMMY_SP,
-      local: ident.clone(),
-    })],
-    src: Box::new(Str {
-      span: DUMMY_SP,
-      raw: None,
-      value: inject_path.unwrap_or(DEFAULT_INJECT_PATH).into(),
-    }),
-    type_only: false,
-    with: None,
-    phase: ImportPhase::Evaluation,
-  }))
+/// `import <source>` with `specifiers`, as SWC's `ImportDecl` with `raw: None`.
+fn import_statement<'a>(
+  b: &AstBuilder<'a>,
+  specifiers: Vec<ImportSpecifier<'a>>,
+  source: &str,
+) -> Statement<'a> {
+  Statement::ImportDeclaration(ArenaBox::new_in(
+    ImportDecl::new(
+      DUMMY_SP,
+      Some(ArenaVec::from_iter_in(specifiers, b)),
+      stylex_ast::ast::factories::create_string_lit(b, source),
+      None,
+      None,
+      ImportOrExportKind::Value,
+      b,
+    ),
+    b,
+  ))
 }
 
-pub fn add_import_expression(path: &str) -> ModuleItem {
-  ModuleItem::ModuleDecl(ModuleDecl::Import(ImportDecl {
-    span: DUMMY_SP,
-    specifiers: vec![],
-    src: Box::new(Str {
-      span: DUMMY_SP,
-      raw: None,
-      value: path.into(),
-    }),
-    type_only: false,
-    with: None,
-    phase: ImportPhase::Evaluation,
-  }))
+/// A binding of `ident`'s name and context.
+fn binding_like<'a>(b: &AstBuilder<'a>, ident: &IdentifierReference<'a>) -> BindingIdentifier<'a> {
+  stylex_oxc_ast::binding_from(b, ident)
 }
 
-fn add_inject_named_import_expression(
-  ident: &Ident,
+fn add_inject_default_import_expression<'a>(
+  b: &AstBuilder<'a>,
+  ident: &IdentifierReference<'a>,
+  inject_path: Option<&str>,
+) -> &'a Statement<'a> {
+  let specifier = ImportSpecifier::ImportDefaultSpecifier(ArenaBox::new_in(
+    stylex_oxc_ast::ast::ImportDefaultSpecifier::new(DUMMY_SP, binding_like(b, ident), b),
+    b,
+  ));
+  b.allocator().alloc(import_statement(
+    b,
+    vec![specifier],
+    inject_path.unwrap_or(DEFAULT_INJECT_PATH),
+  ))
+}
+
+/// `import '<path>'`. SWC's empty specifier list prints as a bare import; oxc spells that as no
+/// specifier list at all.
+pub fn add_import_expression<'a>(b: &AstBuilder<'a>, path: &str) -> Statement<'a> {
+  Statement::ImportDeclaration(ArenaBox::new_in(
+    ImportDecl::new(
+      DUMMY_SP,
+      None,
+      stylex_ast::ast::factories::create_string_lit(b, path),
+      None,
+      None,
+      ImportOrExportKind::Value,
+      b,
+    ),
+    b,
+  ))
+}
+
+fn add_inject_named_import_expression<'a>(
+  b: &AstBuilder<'a>,
+  ident: &IdentifierReference<'a>,
   imported_name: &str,
   source: &str,
-) -> ModuleItem {
-  ModuleItem::ModuleDecl(ModuleDecl::Import(ImportDecl {
-    span: DUMMY_SP,
-    specifiers: vec![ImportSpecifier::Named(ImportNamedSpecifier {
-      span: DUMMY_SP,
-      local: ident.clone(),
-      imported: Some(ModuleExportName::Ident(Ident::new_no_ctxt(
-        imported_name.into(),
+) -> &'a Statement<'a> {
+  let specifier = ImportSpecifier::ImportSpecifier(ArenaBox::new_in(
+    stylex_oxc_ast::ast::ImportSpecifier::new(
+      DUMMY_SP,
+      ModuleExportName::IdentifierName(stylex_oxc_ast::ast::IdentifierName::new(
         DUMMY_SP,
-      ))),
-      is_type_only: false,
-    })],
-    src: Box::new(Str {
-      span: DUMMY_SP,
-      raw: None,
-      value: source.into(),
-    }),
-    type_only: false,
-    with: None,
-    phase: ImportPhase::Evaluation,
-  }))
+        Ident::from_str_in(imported_name, b),
+        b,
+      )),
+      binding_like(b, ident),
+      ImportOrExportKind::Value,
+      b,
+    ),
+    b,
+  ));
+  b.allocator()
+    .alloc(import_statement(b, vec![specifier], source))
 }
 
-fn add_inject_var_decl_expression(decl_ident: &Ident, value_ident: &Ident) -> ModuleItem {
-  ModuleItem::Stmt(Stmt::Decl(Decl::Var(Box::new(VarDecl {
-    declare: false,
-    decls: vec![VarDeclarator {
-      definite: false,
-      span: DUMMY_SP,
-      name: Pat::from(create_binding_ident(decl_ident.clone())),
-      init: Some(Box::new(Expr::from(value_ident.clone()))),
-    }],
-    kind: VarDeclKind::Var,
-    span: DUMMY_SP,
-    ctxt: SyntaxContext::empty(),
-  }))))
+fn add_inject_var_decl_expression<'a>(
+  b: &AstBuilder<'a>,
+  decl_ident: &IdentifierReference<'a>,
+  value_ident: &IdentifierReference<'a>,
+) -> &'a Statement<'a> {
+  let value = Expr::Identifier(ArenaBox::new_in(clone_keep(value_ident, b.allocator()), b));
+  let declarator =
+    stylex_ast::ast::factories::create_var_declarator(b, binding_like(b, decl_ident), value);
+  b.allocator()
+    .alloc(Statement::VariableDeclaration(ArenaBox::new_in(
+      stylex_oxc_ast::ast::VariableDeclaration::new(
+        DUMMY_SP,
+        VariableDeclarationKind::Var,
+        ArenaVec::from_iter_in([declarator], b),
+        false,
+        b,
+      ),
+      b,
+    )))
 }
 
 /// Whether `filename` carries `allowed_suffix`, either at its end or in front of a module extension -- `vars.stylex` and `vars.stylex.js` both carry `.stylex`.
@@ -2907,7 +3167,7 @@ fn file_path_resolver(
   Ok(resolved_path.display().to_string())
 }
 
-impl StateManager {
+impl StateManager<'_> {
   /// The memo of CSS values already normalized.
   pub fn css_property_seen(&self) -> &FxHashMap<String, String> {
     &self.cache.css_property_seen
@@ -2920,16 +3180,25 @@ impl StateManager {
 
 /// What a diagnostic asks of the traversal state.
 /// What the diagnostics remember -- the resolved spans and the bindings their refusals are about -- is a [`DiagnosticMemo`], which this manager stores as a field and never reads.
-impl DiagnosticState for StateManager {
+#[cfg(feature = "diagnostics")]
+impl<'a> DiagnosticState<'a> for StateManager<'a> {
+  fn allocator(&self) -> &'a Allocator {
+    self.allocator()
+  }
+
   fn get_filename(&self) -> &str {
     extract_path(&self.plugin_pass.filename)
   }
 
-  fn get_seen_module_source_code(&self) -> Option<(&Module, Option<&str>)> {
+  fn get_seen_module_source_code(&self) -> Option<(&'a Program<'a>, Option<&str>)> {
     self.module_source.get_seen_module_source_code()
   }
 
-  fn set_seen_module_source_code(&mut self, module: &Module, source_file: Option<Arc<SourceFile>>) {
+  fn set_seen_module_source_code(
+    &mut self,
+    module: &'a Program<'a>,
+    source_file: Option<Arc<SourceFile>>,
+  ) {
     self
       .module_source
       .set_seen_module_source_code(module, source_file);
@@ -2940,10 +3209,7 @@ impl DiagnosticState for StateManager {
   }
 
   fn input_source_text(&self) -> Option<&str> {
-    self
-      .input_source_file
-      .as_ref()
-      .map(|file| file.src.as_str())
+    self.input_source_file.as_ref().map(|file| &*file.src)
   }
 
   fn reads_source_from_disk(&self) -> bool {

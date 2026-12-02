@@ -20,11 +20,12 @@ log.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
-swc_core = { workspace = true, features = ["common", "ecma_visit"] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
+unicode-id-start = "1.5.0"
 
 stylex_ast = { path = "../stylex-ast" }
 stylex_constants = { path = "../stylex-constants" }
-stylex_diagnostics = { path = "../stylex-diagnostics" }
+stylex_diagnostics = { path = "../stylex-diagnostics", optional = true }
 stylex_enums = { path = "../stylex-enums" }
 stylex_js = { path = "../stylex-js" }
 stylex_macros = { path = "../stylex-macros" }
@@ -36,16 +37,19 @@ stylex_types = { path = "../stylex-types" }
 stylex_utils = { path = "../stylex-utils" }
 
 [dev-dependencies]
-stylex_diagnostics = { path = "../stylex-diagnostics", features = ["swc"] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
 criterion.workspace = true
 ctor.workspace = true
 path-clean.workspace = true
 pretty_env_logger.workspace = true
 stacker.workspace = true
-swc_core = { workspace = true, features = ["ecma_parser"] }
-swc_malloc.workspace = true
 
 
+
+[features]
+# Temporary while stylex-diagnostics is ported on its own branch.
+default = ["diagnostics"]
+diagnostics = ["dep:stylex_diagnostics"]
 
 [lints]
 workspace = true

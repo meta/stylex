@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 pub type StyleMap<V> = IndexMap<String, V>;
 pub type Transform<V> = Arc<dyn Fn(StyleMap<V>) -> StyleMap<V> + Send + Sync>;
 
-pub trait StyleqValue: Clone + Debug + Hash + 'static {
+pub trait StyleqValue: Clone + Debug + Hash {
   fn as_class_name(&self) -> Option<&str>;
   fn is_null(&self) -> bool;
   fn is_true_bool(&self) -> bool;

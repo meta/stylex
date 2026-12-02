@@ -1,7 +1,7 @@
 use std::{fmt::Debug, rc::Rc, sync::Arc};
 
 use indexmap::IndexMap;
-use swc_core::ecma::ast::Expr;
+use stylex_oxc_ast::{Id, ast::Expression};
 
 use crate::{
   evaluate_result_value::EvaluateResultValue, state_manager::StateManager, theme_ref::ThemeRef,
@@ -13,32 +13,36 @@ use crate::types::{FunctionConfigMap, FunctionMapIdentifiers, FunctionMapMemberE
 use stylex_structures::named_import_source::ImportSources;
 use stylex_structures::stylex_env::JSFunction;
 
-pub type StylexTypeFn = Rc<dyn Fn(ValueWithDefault) -> Expr + 'static>;
-pub type StylexExprFn = fn(Expr, &mut StateManager) -> Expr;
+pub type StylexTypeFn<'a> = Rc<dyn Fn(ValueWithDefault) -> Expression<'a> + 'a>;
+pub type StylexExprFn<'a> = fn(Expression<'a>, &mut StateManager<'a>) -> Expression<'a>;
 
 /// The `stylex.when.*` functions, which alone among the StyleX helpers take a second argument: an optional custom marker to observe instead of the default one.
-pub type StylexWhenFn =
-  fn(EvaluateResultValue, Option<EvaluateResultValue>, &mut StateManager) -> Expr;
+pub type StylexWhenFn<'a> = fn(
+  EvaluateResultValue<'a>,
+  Option<EvaluateResultValue<'a>>,
+  &mut StateManager<'a>,
+) -> Expression<'a>;
 
-pub enum FunctionType {
-  ArrayArgs(fn(Vec<Expr>, &mut StateManager, &FunctionMap) -> Expr),
-  StylexExprFn(StylexExprFn),
-  StylexWhenFn(StylexWhenFn),
-  StylexTypeFn(StylexTypeFn),
-  StylexFnsFactory(fn(input: String) -> StylexTypeFn),
+pub enum FunctionType<'a> {
+  ArrayArgs(fn(Vec<Expression<'a>>, &mut StateManager<'a>, &FunctionMap<'a>) -> Expression<'a>),
+  StylexExprFn(StylexExprFn<'a>),
+  StylexWhenFn(StylexWhenFn<'a>),
+  StylexTypeFn(StylexTypeFn<'a>),
+  StylexFnsFactory(fn(input: String) -> StylexTypeFn<'a>),
 
-  Mapper(Rc<dyn Fn() -> Expr + 'static>),
-  ValueMapper(Rc<dyn Fn() -> EvaluateResultValue + 'static>),
-  ThemeRefMapper(Rc<dyn Fn() -> ThemeRef + 'static>),
+  Mapper(Rc<dyn Fn() -> Expression<'a> + 'a>),
+  ValueMapper(Rc<dyn Fn() -> EvaluateResultValue<'a> + 'a>),
+  ThemeRefMapper(Rc<dyn Fn() -> ThemeRef + 'a>),
   /// A function the module wrote, called with evaluated arguments.
-  Callback(Box<Expr>),
-  DefaultMarker(Arc<IndexMap<String, StylexWhenFn>>),
+  /// An arena clone owned by no tree.
+  Callback(&'a Expression<'a>),
+  DefaultMarker(Arc<IndexMap<String, StylexWhenFn<'a>>>),
   /// An env function from the `env` config option.
   EnvFunction(JSFunction),
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
-impl Clone for FunctionType {
+impl Clone for FunctionType<'_> {
   fn clone(&self) -> Self {
     match self {
       Self::ArrayArgs(e) => Self::ArrayArgs(*e),
@@ -46,7 +50,7 @@ impl Clone for FunctionType {
       Self::StylexWhenFn(e) => Self::StylexWhenFn(*e),
       Self::StylexTypeFn(e) => Self::StylexTypeFn(e.clone()),
       Self::StylexFnsFactory(e) => Self::StylexFnsFactory(*e),
-      Self::Callback(v) => Self::Callback(v.clone()),
+      Self::Callback(v) => Self::Callback(v),
       Self::Mapper(c) => Self::Mapper(Rc::clone(c)),
       Self::ValueMapper(c) => Self::ValueMapper(Rc::clone(c)),
       Self::ThemeRefMapper(c) => Self::ThemeRefMapper(Rc::clone(c)),
@@ -57,7 +61,7 @@ impl Clone for FunctionType {
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
-impl std::fmt::Debug for FunctionType {
+impl std::fmt::Debug for FunctionType<'_> {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
       FunctionType::ArrayArgs(_) => write!(f, "ArrayArgs"),
@@ -76,7 +80,7 @@ impl std::fmt::Debug for FunctionType {
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
-impl PartialEq for FunctionType {
+impl PartialEq for FunctionType<'_> {
   /// Equality names the callable instance, never merely its enum variant.
   fn eq(&self, other: &Self) -> bool {
     match (self, other) {
@@ -88,7 +92,7 @@ impl PartialEq for FunctionType {
       (Self::Mapper(a), Self::Mapper(b)) => Rc::ptr_eq(a, b),
       (Self::ValueMapper(a), Self::ValueMapper(b)) => Rc::ptr_eq(a, b),
       (Self::ThemeRefMapper(a), Self::ThemeRefMapper(b)) => Rc::ptr_eq(a, b),
-      (Self::Callback(a), Self::Callback(b)) => a == b,
+      (Self::Callback(a), Self::Callback(b)) => stylex_utils::hash::expr_eq(a, b),
       (Self::DefaultMarker(a), Self::DefaultMarker(b)) => Arc::ptr_eq(a, b),
       (Self::EnvFunction(a), Self::EnvFunction(b)) => a.same_instance(b),
       _ => false,
@@ -97,7 +101,7 @@ impl PartialEq for FunctionType {
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
-impl std::hash::Hash for FunctionType {
+impl std::hash::Hash for FunctionType<'_> {
   fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
     std::mem::discriminant(self).hash(state);
     match self {
@@ -109,7 +113,7 @@ impl std::hash::Hash for FunctionType {
       Self::Mapper(f) => (Rc::as_ptr(f) as *const () as usize).hash(state),
       Self::ValueMapper(f) => (Rc::as_ptr(f) as *const () as usize).hash(state),
       Self::ThemeRefMapper(f) => (Rc::as_ptr(f) as *const () as usize).hash(state),
-      Self::Callback(expr) => expr.hash(state),
+      Self::Callback(expr) => stylex_utils::hash::stable_hash_spanned(expr).hash(state),
       Self::DefaultMarker(f) => (Arc::as_ptr(f) as usize).hash(state),
       Self::EnvFunction(f) => f.identity().hash(state),
     }
@@ -117,22 +121,22 @@ impl std::hash::Hash for FunctionType {
 }
 
 #[derive(Debug, Hash, PartialEq, Clone)]
-pub struct FunctionConfig {
-  pub fn_ptr: FunctionType,
+pub struct FunctionConfig<'a> {
+  pub fn_ptr: FunctionType<'a>,
   pub takes_path: bool,
 }
 
-pub enum FunctionConfigType {
-  Regular(FunctionConfig),
-  Map(FunctionConfigMap),
+pub enum FunctionConfigType<'a> {
+  Regular(FunctionConfig<'a>),
+  Map(FunctionConfigMap<'a>),
   /// A compiled style object registered under a name, shared rather than copied.
-  IndexMap(Rc<FlatCompiledStyles>),
+  IndexMap(Rc<FlatCompiledStyles<'a>>),
   /// An env object from the `env` config option.
   EnvObject(Rc<IndexMap<String, stylex_structures::stylex_env::EnvEntry>>),
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
-impl std::fmt::Debug for FunctionConfigType {
+impl std::fmt::Debug for FunctionConfigType<'_> {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
       Self::Regular(config) => f.debug_tuple("Regular").field(config).finish(),
@@ -144,7 +148,7 @@ impl std::fmt::Debug for FunctionConfigType {
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
-impl Clone for FunctionConfigType {
+impl Clone for FunctionConfigType<'_> {
   fn clone(&self) -> Self {
     match self {
       Self::Regular(config) => Self::Regular(config.clone()),
@@ -156,7 +160,7 @@ impl Clone for FunctionConfigType {
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
-impl PartialEq for FunctionConfigType {
+impl PartialEq for FunctionConfigType<'_> {
   fn eq(&self, other: &Self) -> bool {
     match (self, other) {
       (Self::Regular(a), Self::Regular(b)) => a == b,
@@ -169,7 +173,7 @@ impl PartialEq for FunctionConfigType {
   }
 }
 
-impl std::hash::Hash for FunctionConfigType {
+impl std::hash::Hash for FunctionConfigType<'_> {
   fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
     self.kind_tag().hash(state);
     match self {
@@ -190,7 +194,7 @@ impl std::hash::Hash for FunctionConfigType {
     }
   }
 }
-impl FunctionConfigType {
+impl<'a> FunctionConfigType<'a> {
   /// Which variant this is, for the memo fingerprint: a name bound to a callable and the same name bound to a style object are two entries.
   fn kind_tag(&self) -> u8 {
     match self {
@@ -201,7 +205,7 @@ impl FunctionConfigType {
     }
   }
 
-  pub fn as_map_mut(&mut self) -> Option<&mut FunctionConfigMap> {
+  pub fn as_map_mut(&mut self) -> Option<&mut FunctionConfigMap<'a>> {
     match self {
       Self::Map(map) => Some(map),
       Self::Regular(_) | Self::IndexMap(_) | Self::EnvObject(_) => None,
@@ -210,18 +214,18 @@ impl FunctionConfigType {
 }
 
 #[derive(Debug, PartialEq, Clone, Default)]
-pub struct FunctionMap {
-  pub identifiers: FunctionMapIdentifiers,
-  pub bindings: rustc_hash::FxHashMap<swc_core::ecma::ast::Id, Box<FunctionConfigType>>,
-  pub member_expressions: FunctionMapMemberExpression,
+pub struct FunctionMap<'a> {
+  pub identifiers: FunctionMapIdentifiers<'a>,
+  pub bindings: rustc_hash::FxHashMap<Id<'a>, Box<FunctionConfigType<'a>>>,
+  pub member_expressions: FunctionMapMemberExpression<'a>,
   /// If `true`, disables the generation or processing of imports for this function map.
   pub disable_imports: bool,
 }
 
-impl FunctionMap {
+impl<'a> FunctionMap<'a> {
   /// Only static module inventories may participate in AST memoization.
   pub fn is_static_memo_context(&self) -> bool {
-    fn static_config(config: &FunctionConfigType) -> bool {
+    fn static_config(config: &FunctionConfigType<'_>) -> bool {
       match config {
         FunctionConfigType::Regular(config) => !matches!(
           config.fn_ptr,
@@ -244,7 +248,7 @@ impl FunctionMap {
 
   /// Exact static-inventory comparison.
   pub fn same_memo_inventory(&self, other: &Self) -> bool {
-    fn equal_config(a: &FunctionConfigType, b: &FunctionConfigType) -> bool {
+    fn equal_config<'c>(a: &FunctionConfigType<'c>, b: &FunctionConfigType<'c>) -> bool {
       match (a, b) {
         (FunctionConfigType::Map(a), FunctionConfigType::Map(b)) => {
           a.len() == b.len()
@@ -283,7 +287,7 @@ impl FunctionMap {
   pub fn memo_fingerprint(&self) -> u64 {
     use std::hash::{Hash, Hasher};
 
-    fn entry_hash(parts: &[&str], tag: u8, config: &FunctionConfigType) -> u64 {
+    fn entry_hash(parts: &[&str], tag: u8, config: &FunctionConfigType<'_>) -> u64 {
       let mut hasher = rustc_hash::FxHasher::default();
       parts.hash(&mut hasher);
       tag.hash(&mut hasher);
@@ -295,7 +299,7 @@ impl FunctionMap {
 
     for (id, config) in &self.bindings {
       let mut entry = rustc_hash::FxHasher::default();
-      id.hash(&mut entry);
+      (id.0.as_str(), id.1).hash(&mut entry);
       config.hash(&mut entry);
       sum = sum.wrapping_add(entry.finish());
     }
@@ -335,14 +339,14 @@ pub enum RuleCallHelpers {
 
 /// The function maps the rule calls evaluate their argument with, one per set of helpers.
 #[derive(Clone, Debug, Default)]
-pub struct RuleCallFunctionMaps {
-  first_that_works: Option<Rc<FunctionMap>>,
-  with_keyframes: Option<Rc<FunctionMap>>,
+pub struct RuleCallFunctionMaps<'a> {
+  first_that_works: Option<Rc<FunctionMap<'a>>>,
+  with_keyframes: Option<Rc<FunctionMap<'a>>>,
 }
 
-impl RuleCallFunctionMaps {
+impl<'a> RuleCallFunctionMaps<'a> {
   /// The slot `helpers` is kept in.
-  pub fn slot(&mut self, helpers: RuleCallHelpers) -> &mut Option<Rc<FunctionMap>> {
+  pub fn slot(&mut self, helpers: RuleCallHelpers) -> &mut Option<Rc<FunctionMap<'a>>> {
     match helpers {
       RuleCallHelpers::FirstThatWorks => &mut self.first_that_works,
       RuleCallHelpers::FirstThatWorksAndKeyframes => &mut self.with_keyframes,

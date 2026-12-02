@@ -1,58 +1,67 @@
 //! Owner-scoped heap promotion, selective callback snapshots and effect publication. Release ledger borrows before host calls or getters.
 use super::*;
 use std::{
-  any::Any,
   cell::RefCell,
   rc::{Rc, Weak},
 };
+use stylex_ast::ast::views::{Prop, prop_of};
 use stylex_structures::stylex_env::{HostRef, HostValue};
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
 use stylex_types::structures::style_key::RuleKey;
-use swc_core::ecma::ast::{MemberProp, Prop, PropName};
+
+/// Anything the evaluation heap can witness by identity. SWC's port used `dyn Any`, which needs
+/// `'static`; evaluated values borrow the file's arena, so the heap keys any `T` by address
+/// and liveness instead.
+pub trait HeapAllocation {}
+
+impl<T: ?Sized> HeapAllocation for T {}
+
+/// An evaluated allocation the heap can promote, held as SWC's port held `Rc<dyn Any>`.
+pub type HeapRc<'a> = Rc<dyn HeapAllocation + 'a>;
 
 #[derive(Clone)]
-struct Promotion {
-  allocation: Weak<dyn Any>,
+struct Promotion<'a> {
+  allocation: Weak<dyn HeapAllocation + 'a>,
   reference: HostRef,
 }
 #[derive(Default)]
-pub struct EvaluationHeap {
-  promotions: FxHashMap<(u64, u8, usize), Promotion>,
-  functions: FxHashMap<(u64, usize), (Weak<dyn Any>, HostValue)>,
+pub struct EvaluationHeap<'a> {
+  promotions: FxHashMap<(u64, u8, usize), Promotion<'a>>,
+  functions: FxHashMap<(u64, usize), (Weak<dyn HeapAllocation + 'a>, HostValue)>,
   /// Effects an immutable host operation produced, waiting for a writer that holds the state mutably.
   pending: Vec<EvaluationEffect>,
   /// Whether the queue refused an effect for want of room, which is terminal.
   pending_overflowed: bool,
 }
-impl std::fmt::Debug for EvaluationHeap {
+impl std::fmt::Debug for EvaluationHeap<'_> {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     f.debug_struct("EvaluationHeap")
       .field("promotions", &self.promotions.len())
       .finish()
   }
 }
-impl EvaluationHeap {
-  pub fn function(&self, owner: u64, allocation: &Rc<dyn Any>) -> Option<HostValue> {
+impl<'a> EvaluationHeap<'a> {
+  pub fn function(&self, owner: u64, allocation: &HeapRc<'a>) -> Option<HostValue> {
     let (witness, value) = self
       .functions
       .get(&(owner, Rc::as_ptr(allocation) as *const () as usize))?;
     let alive = witness.upgrade()?;
     Rc::ptr_eq(&alive, allocation).then(|| value.clone())
   }
-  pub fn record_function(&mut self, owner: u64, allocation: &Rc<dyn Any>, value: HostValue) {
+  pub fn record_function(&mut self, owner: u64, allocation: &HeapRc<'a>, value: HostValue) {
     self.functions.insert(
       (owner, Rc::as_ptr(allocation) as *const () as usize),
       (Rc::downgrade(allocation), value),
     );
   }
 
-  pub fn reference(&self, owner: u64, kind: u8, allocation: &Rc<dyn Any>) -> Option<HostRef> {
+  pub fn reference(&self, owner: u64, kind: u8, allocation: &HeapRc<'a>) -> Option<HostRef> {
     let key = (owner, kind, Rc::as_ptr(allocation) as *const () as usize);
     let promoted = self.promotions.get(&key)?;
     let alive = promoted.allocation.upgrade()?;
     Rc::ptr_eq(&alive, allocation).then(|| promoted.reference.clone())
   }
-  pub fn record(&mut self, owner: u64, kind: u8, allocation: &Rc<dyn Any>, reference: HostRef) {
+  pub fn record(&mut self, owner: u64, kind: u8, allocation: &HeapRc<'a>, reference: HostRef) {
     let key = (owner, kind, Rc::as_ptr(allocation) as *const () as usize);
     self.promotions.insert(
       key,
@@ -63,8 +72,8 @@ impl EvaluationHeap {
     );
   }
 }
-impl StateManager {
-  pub fn evaluation_heap(&self) -> Rc<RefCell<EvaluationHeap>> {
+impl<'a> StateManager<'a> {
+  pub fn evaluation_heap(&self) -> Rc<RefCell<EvaluationHeap<'a>>> {
     self.evaluation_heap.clone()
   }
 }
@@ -95,15 +104,15 @@ pub fn snapshot_bounds(bytes: usize) -> SnapshotBounds {
 }
 
 /// The part of a module's state a retained callback can still read.
-pub struct EvaluationSnapshot {
-  state: StateManager,
-  reached: FxHashSet<Id>,
+pub struct EvaluationSnapshot<'a> {
+  state: StateManager<'a>,
+  reached: FxHashSet<Id<'a>>,
   /// The names the walk had left to follow when it hit its bound.
-  omitted: Vec<Id>,
+  omitted: Vec<Id<'a>>,
   bounds: SnapshotBounds,
 }
 
-impl std::fmt::Debug for EvaluationSnapshot {
+impl std::fmt::Debug for EvaluationSnapshot<'_> {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     f.debug_struct("EvaluationSnapshot")
       .field("bindings", &self.state.declarations().len())
@@ -115,14 +124,14 @@ impl std::fmt::Debug for EvaluationSnapshot {
   }
 }
 
-impl EvaluationSnapshot {
+impl<'a> EvaluationSnapshot<'a> {
   /// A state to run one invocation against, or nothing where the walk was cut.
-  pub fn spawn(&self) -> Option<StateManager> {
+  pub fn spawn(&self) -> Option<StateManager<'a>> {
     (!self.is_truncated()).then(|| self.state.clone())
   }
 
   /// Seeds the call shapes a body is about to be folded with.
-  pub fn observe_calls_in(&mut self, body: &Expr) {
+  pub fn observe_calls_in(&mut self, body: &Expr<'a>) {
     let ceiling = self.state.evaluation_ceiling();
     let mut walk = SeenCalls {
       state: &mut self.state,
@@ -130,16 +139,16 @@ impl EvaluationSnapshot {
       ceiling,
     };
 
-    body.visit_with(&mut walk);
+    walk.visit_expression(body);
   }
 
   /// How many names the walk resolved to something it carried.
-  pub fn reached(&self) -> &FxHashSet<Id> {
+  pub fn reached(&self) -> &FxHashSet<Id<'a>> {
     &self.reached
   }
 
   /// The dependencies the walk did not follow, which is empty unless the bound was hit.
-  pub fn omitted(&self) -> &[Id] {
+  pub fn omitted(&self) -> &[Id<'a>] {
     &self.omitted
   }
 
@@ -154,7 +163,7 @@ impl EvaluationSnapshot {
   }
 
   /// The declarations the snapshot carries, in the order the walk reached them.
-  pub fn declarations(&self) -> &[VarDeclarator] {
+  pub fn declarations(&self) -> &[&'a VarDeclarator<'a>] {
     self.state.declarations()
   }
 
@@ -176,10 +185,14 @@ impl EvaluationSnapshot {
   }
 }
 
-impl StateManager {
+impl<'a> StateManager<'a> {
   /// The state a callback that reads `ids` needs, and nothing else.
-  pub fn evaluation_snapshot_for(&self, ids: impl IntoIterator<Item = Id>) -> EvaluationSnapshot {
-    let mut small = StateManager::new(StyleXOptions::default());
+  pub fn evaluation_snapshot_for(
+    &self,
+    ids: impl IntoIterator<Item = Id<'a>>,
+  ) -> EvaluationSnapshot<'a> {
+    let mut small = StateManager::new(self.allocator(), StyleXOptions::default());
+    small.ctxt_gen = self.ctxt_gen.clone();
 
     small.options = self.options.clone();
 
@@ -208,12 +221,12 @@ impl StateManager {
     let mut reached = FxHashSet::default();
     let mut carried_import_spans: FxHashSet<Span> = FxHashSet::default();
     let mut root_bindings = FxHashSet::default();
-    let mut queue: Vec<Id> = ids.into_iter().collect();
+    let mut queue: Vec<Id<'a>> = ids.into_iter().collect();
     let mut omitted = Vec::new();
     let ceiling = self.evaluation_ceiling();
 
     while let Some(id) = queue.pop() {
-      if !reached.insert(id.clone()) {
+      if !reached.insert(id) {
         continue;
       }
 
@@ -224,21 +237,21 @@ impl StateManager {
         break;
       }
 
-      let ident = Ident::new(id.0.clone(), DUMMY_SP, id.1);
+      let ident = id;
 
       if self.is_module_root_binding(&id) {
-        root_bindings.insert(id.clone());
+        root_bindings.insert(id);
       }
 
       if let Some(declarator) = self.declaration_of(&ident) {
-        let declarator = declarator.clone();
         let mut complete = true;
 
-        if let Some(init) = declarator.init.as_deref() {
+        if let Some(init) = declarator.init.as_ref() {
           complete = collect_referenced_ids(init, ceiling, bounds.references, &mut queue);
         }
 
-        small.push_declaration(declarator);
+        // The node is immutable and shared: SWC cloned it, an arena reference is the same value.
+        small.push_declaration_node(declarator);
 
         // An initializer whose references outran the budget leaves names nobody followed, which is the same terminal answer as outrunning the binding bound: the snapshot may not be folded against.
         if !complete {
@@ -251,7 +264,7 @@ impl StateManager {
       if let Some((import, _specifier)) = self.import_binding(&ident) {
         // Keyed by span: one import binding several names is carried once.
         if carried_import_spans.insert(import.span) {
-          small.push_top_import(import.clone());
+          small.push_top_import_node(import);
         }
       }
     }
@@ -263,14 +276,14 @@ impl StateManager {
       .class_names
       .iter()
       .filter(|(id, _)| reached.contains(*id))
-      .map(|(id, span)| (id.clone(), *span))
+      .map(|(id, span)| (*id, *span))
       .collect();
     small.declarations_state.function_names = self
       .declarations_state
       .function_names
       .iter()
       .filter(|(id, _)| reached.contains(*id))
-      .map(|(id, span)| (id.clone(), *span))
+      .map(|(id, span)| (*id, *span))
       .collect();
 
     small.declarations_state.opaque_faults = self
@@ -278,13 +291,13 @@ impl StateManager {
       .opaque_faults
       .iter()
       .filter(|(id, _)| reached.contains(*id))
-      .map(|(id, fault)| (id.clone(), *fault))
+      .map(|(id, fault)| (*id, *fault))
       .collect();
 
     let carried_sources: FxHashSet<String> = small
       .top_imports
       .iter()
-      .filter_map(|import| import.src.value.as_str().map(str::to_owned))
+      .filter_map(|import| import.source.value.as_str().map(str::to_owned))
       .collect();
     let stylex_sources: FxHashSet<String> = self
       .stylex_imports()
@@ -318,11 +331,11 @@ impl StateManager {
 }
 
 /// Every identifier `init` reads, appended to `queue`.
-fn collect_referenced_ids(
-  init: &Expr,
+fn collect_referenced_ids<'a>(
+  init: &Expr<'a>,
   ceiling: usize,
   references: usize,
-  queue: &mut Vec<Id>,
+  queue: &mut Vec<Id<'a>>,
 ) -> bool {
   let mut walk = Referenced {
     queue,
@@ -332,13 +345,13 @@ fn collect_referenced_ids(
     complete: true,
   };
 
-  init.visit_with(&mut walk);
+  walk.visit_expression(init);
 
   walk.complete
 }
 
-struct Referenced<'a> {
-  queue: &'a mut Vec<Id>,
+struct Referenced<'q, 'a> {
+  queue: &'q mut Vec<Id<'a>>,
   budget: usize,
   depth: usize,
   ceiling: usize,
@@ -346,91 +359,102 @@ struct Referenced<'a> {
   complete: bool,
 }
 
-impl Referenced<'_> {
-  /// One level of the descent, refused at the ceiling.
-  fn one_level_of<N: VisitWith<Self> + ?Sized>(&mut self, node: &N) {
-    if self.budget == 0 {
-      self.complete = false;
-      return;
-    }
-
-    if self.depth >= self.ceiling {
-      self.complete = false;
-      return;
-    }
-
-    self.depth += 1;
-    node.visit_children_with(self);
-    self.depth -= 1;
-  }
-}
-
-impl Visit for Referenced<'_> {
-  fn visit_expr(&mut self, expr: &Expr) {
-    self.one_level_of(expr);
-  }
-
-  fn visit_ident(&mut self, ident: &Ident) {
+impl<'a> Referenced<'_, 'a> {
+  /// Records one identifier, SWC's `visit_ident` (references and bindings alike).
+  fn identifier(&mut self, id: Id<'a>) {
     if self.budget == 0 {
       self.complete = false;
       return;
     }
 
     self.budget -= 1;
-    self.queue.push(ident.to_id());
+    self.queue.push(id);
+  }
+}
+
+impl<'a> Visit<'a> for Referenced<'_, 'a> {
+  /// One level of the descent, refused at the ceiling.
+  fn visit_expression(&mut self, expr: &Expr<'a>) {
+    if self.budget == 0 {
+      self.complete = false;
+      return;
+    }
+
+    if self.depth >= self.ceiling {
+      self.complete = false;
+      return;
+    }
+
+    self.depth += 1;
+    walk::walk_expression(self, expr);
+    self.depth -= 1;
+  }
+
+  fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
+    self.identifier(ident.to_id());
+  }
+
+  fn visit_binding_identifier(&mut self, ident: &BindingIdentifier<'a>) {
+    self.identifier(ident.to_id());
   }
 
   /// A dotted property is a spelling, not a reference: `a.b` reads `a`.
-  fn visit_member_expr(&mut self, member: &MemberExpr) {
-    member.obj.visit_with(self);
+  fn visit_member_expression(&mut self, member: &MemberExpr<'a>) {
+    self.visit_expression(member.object());
 
-    if let MemberProp::Computed(key) = &member.prop {
-      key.expr.visit_with(self);
+    if let MemberExpr::ComputedMemberExpression(computed) = member {
+      self.visit_expression(&computed.expression);
     }
   }
 
-  fn visit_prop(&mut self, prop: &Prop) {
-    match prop {
-      Prop::Shorthand(ident) => self.visit_ident(ident),
+  fn visit_object_property(&mut self, prop: &ObjectProperty<'a>) {
+    match prop_of(prop) {
+      Prop::Shorthand(ident) => self.visit_identifier_reference(ident),
       Prop::KeyValue(key_value) => {
-        if let PropName::Computed(key) = &key_value.key {
-          key.expr.visit_with(self);
+        if key_value.computed
+          && let Some(key) = key_value.key.as_expression()
+        {
+          self.visit_expression(key);
         }
 
-        key_value.value.visit_with(self);
+        self.visit_expression(&key_value.value);
       },
-      other => other.visit_children_with(self),
+      _ => walk::walk_object_property(self, prop),
     }
   }
 }
 
 /// The calls one body writes, recorded on the state it will fold against.
-struct SeenCalls<'a> {
-  state: &'a mut StateManager,
+struct SeenCalls<'s, 'a> {
+  state: &'s mut StateManager<'a>,
   depth: usize,
   ceiling: usize,
 }
 
-impl SeenCalls<'_> {
-  fn one_level_of<N: VisitWith<Self> + ?Sized>(&mut self, node: &N) {
+impl<'a> Visit<'a> for SeenCalls<'_, 'a> {
+  fn visit_expression(&mut self, expr: &Expr<'a>) {
     if self.depth >= self.ceiling {
       return;
     }
 
-    self.depth += 1;
-    node.visit_children_with(self);
-    self.depth -= 1;
-  }
-}
-
-impl Visit for SeenCalls<'_> {
-  fn visit_expr(&mut self, expr: &Expr) {
-    self.one_level_of(expr);
-  }
-
-  fn visit_call_expr(&mut self, call: &CallExpr) {
-    self.state.add_call_expression(call);
-    self.one_level_of(call);
+    // SWC descended one level for the expression and one for the call node itself.
+    match expr {
+      Expr::CallExpression(call) => {
+        self.state.add_call_expression(call);
+        self.depth += 1;
+        if self.depth < self.ceiling {
+          self.depth += 1;
+          walk::walk_call_expression(self, call);
+          self.depth -= 1;
+        }
+        self.depth -= 1;
+      },
+      _ => {
+        self.depth += 1;
+        walk::walk_expression(self, expr);
+        self.depth -= 1;
+      },
+    }
   }
 }
 
@@ -444,7 +468,52 @@ pub enum EvaluationEffect {
   /// The filing itself, which the evaluator memo reads to decline to remember a fold that produced a rule.
   NestedRuleFiled,
   /// A theme side-effect import.
-  ThemeImport { at: Option<Span>, item: ModuleItem },
+  ThemeImport {
+    at: Option<Span>,
+    item: ThemeImportItem,
+  },
+}
+
+/// A queued theme import, held without its node: effects travel through thread-local journals,
+/// which need `'static` values, so the import is kept as its source and rebuilt on replay.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThemeImportItem {
+  /// The source's value (lossy where it holds a lone surrogate).
+  pub source: String,
+  /// The source as written, quotes included, when it came from the author.
+  pub raw: Option<String>,
+  /// Whether the statement was an import at all; any other item cannot be replayed.
+  pub is_import: bool,
+}
+
+impl ThemeImportItem {
+  /// The record of a queued statement.
+  pub fn of(item: &Statement<'_>) -> Self {
+    match item {
+      Statement::ImportDeclaration(import) => Self {
+        source: import.source.value.display().to_string(),
+        raw: import.source.raw.map(|raw| raw.to_string()),
+        is_import: true,
+      },
+      _ => Self {
+        source: String::new(),
+        raw: None,
+        is_import: false,
+      },
+    }
+  }
+
+  /// The statement again, in `b`'s arena.
+  pub fn build<'a>(&self, b: &AstBuilder<'a>) -> &'a Statement<'a> {
+    let mut statement = add_import_expression(b, &self.source);
+    if let Statement::ImportDeclaration(import) = &mut statement {
+      import.source.raw = self
+        .raw
+        .as_deref()
+        .map(|raw| stylex_oxc_ast::str::Str::from_str_in(raw, b));
+    }
+    b.allocator().alloc(statement)
+  }
 }
 
 /// An ordered, owned record of what one or more invocations did.
@@ -483,8 +552,11 @@ impl EvaluationEffects {
     self.record(EvaluationEffect::NestedRuleFiled);
   }
 
-  pub fn record_theme_import(&mut self, at: Option<Span>, item: ModuleItem) {
-    self.record(EvaluationEffect::ThemeImport { at, item });
+  pub fn record_theme_import(&mut self, at: Option<Span>, item: &Statement<'_>) {
+    self.record(EvaluationEffect::ThemeImport {
+      at,
+      item: ThemeImportItem::of(item),
+    });
   }
 
   /// Appends `other`'s entries after this journal's own, keeping both orders.
@@ -493,11 +565,11 @@ impl EvaluationEffects {
   }
 
   /// Everything `spawned` recorded, taken off it.
-  pub fn harvest(spawned: &mut StateManager) -> Self {
+  pub fn harvest(spawned: &mut StateManager<'_>) -> Self {
     Self::harvest_past(spawned, None)
   }
 
-  fn harvest_past(spawned: &mut StateManager, published: Option<&PublicationLedger>) -> Self {
+  fn harvest_past(spawned: &mut StateManager<'_>, published: Option<&PublicationLedger>) -> Self {
     let mut journal = Self::new();
 
     for (key, style) in std::mem::take(&mut spawned.other_injected_css_rules) {
@@ -531,13 +603,14 @@ impl EvaluationEffects {
   }
 
   /// Replays everything, in order, through the registration paths the module already has.
-  pub fn replay_into(self, state: &mut StateManager) {
+  pub fn replay_into(self, state: &mut StateManager<'_>) {
     for effect in self.entries {
       match effect {
         EvaluationEffect::Rule { key, style } => state.file_evaluation_rule(key, style),
         EvaluationEffect::NestedRuleFiled => state.note_evaluation_rule_filed(),
 
         EvaluationEffect::ThemeImport { at: None, item } => {
+          let item = item.build(state.builder());
           state.queue_theme_import_if_absent(item);
         },
 
@@ -545,30 +618,20 @@ impl EvaluationEffects {
           at: Some(span),
           item,
         } => {
-          match theme_import_source(&item) {
-            Some(src) => state.queue_theme_import_at(&ImportDecl {
-              span,
-              specifiers: vec![],
-              src: Box::new(src),
-              type_only: false,
-              with: None,
-              phase: ImportPhase::Evaluation,
-            }),
+          let built = item.build(state.builder());
+          match built {
+            Statement::ImportDeclaration(import) if item.is_import => {
+              let mut import = clone_keep(&**import, state.allocator());
+              import.span = span;
+              state.queue_theme_import_at(&import);
+            },
             // A missing source must still retain its side-effect import.
-            None => state.queue_theme_import_if_absent(item),
+            _ => state.queue_theme_import_if_absent(built),
           }
         },
       }
     }
   }
-}
-
-/// The source a queued theme import names.
-fn theme_import_source(item: &ModuleItem) -> Option<Str> {
-  item
-    .as_module_decl()
-    .and_then(|decl| decl.as_import())
-    .map(|import| (*import.src).clone())
 }
 
 thread_local! {
@@ -730,7 +793,7 @@ impl CallbackPublication {
   }
 
   /// What `spawned` is still holding that the collector has not already been given.
-  pub fn harvest(&self, spawned: &mut StateManager) -> EvaluationEffects {
+  pub fn harvest(&self, spawned: &mut StateManager<'_>) -> EvaluationEffects {
     // Whatever an immutable host operation queued and no writer has let out yet.
     spawned.replay_queued_evaluation_effects();
 
@@ -781,7 +844,7 @@ fn publish_against_the_ledger(
   true
 }
 
-impl StateManager {
+impl StateManager<'_> {
   /// Files one rule the evaluation produced, and publishes it where a callback is collecting.
   /// The local map is the cache this state answers its own reads from and is written whether or not anybody is collecting -- a producer that reads back what it filed must find it.
   pub fn file_evaluation_rule(&mut self, key: RuleKey, style: Rc<InjectableStyleKind>) {
@@ -852,7 +915,7 @@ impl UnreplayableEffects {
 }
 
 /// What `spawned` is holding that no journal can carry, or `None` where it is holding none of it.
-pub fn unreplayable_effects(spawned: &StateManager) -> Option<UnreplayableEffects> {
+pub fn unreplayable_effects(spawned: &StateManager<'_>) -> Option<UnreplayableEffects> {
   let left = UnreplayableEffects {
     placements: spawned.pending_module_items.len(),
     registered_styles: spawned.style_map.len(),
@@ -878,7 +941,7 @@ const EFFECTS_PER_ENTRY: usize = 4;
 /// Two events per source byte.
 const EFFECTS_PER_SOURCE_BYTE: usize = 2;
 
-impl EvaluationHeap {
+impl EvaluationHeap<'_> {
   /// Appends `effects` to the queue, or refuses them for want of room.
   fn queue_effects(&mut self, effects: EvaluationEffects, limit: usize) {
     let incoming = effects.len();
@@ -925,7 +988,7 @@ impl EvaluationEffects {
   }
 }
 
-impl StateManager {
+impl StateManager<'_> {
   /// Hands `effects` to the heap, to be replayed by the next writer.
   pub fn queue_evaluation_effects(&self, effects: EvaluationEffects) {
     if effects.is_empty() {
