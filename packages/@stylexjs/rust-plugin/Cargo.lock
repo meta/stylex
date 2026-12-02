@@ -2909,8 +2909,8 @@ dependencies = [
  "stylex_ast",
  "stylex_enums",
  "stylex_macros",
+ "stylex_oxc_ast",
  "stylex_structures",
- "stylex_swc_core",
 ]
 
 [[package]]

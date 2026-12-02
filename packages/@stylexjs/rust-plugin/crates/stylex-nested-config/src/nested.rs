@@ -6,11 +6,14 @@ use stylex_ast::ast::convertors::{
 use stylex_ast::ast::factories::{create_key_value_prop, create_object_expression};
 use stylex_enums::value_with_default::ValueWithDefault;
 use stylex_macros::{stylex_panic, stylex_unreachable};
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{Expression as Expr, ObjectExpression as ObjectLit},
+};
 use stylex_structures::base_css_type::BaseCSSType;
 use stylex_structures::nested::{
   KEY_SEPARATOR_ERROR_SUFFIX, NestedConstsValue, NestedNamespace, NestedStringValue, SEPARATOR,
 };
-use swc_core::ecma::ast::{Expr, Lit, ObjectLit};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum NestedVarsValue {
@@ -36,11 +39,14 @@ pub fn is_vars_leaf(value: &NestedVarsValue) -> bool {
   }
 }
 
-fn flatten_nested_vars_impl(
+type LeafTransform = for<'a> fn(&AstBuilder<'a>, &NestedVarsValue) -> Expr<'a>;
+
+fn flatten_nested_vars_impl<'a>(
+  b: &AstBuilder<'a>,
   obj: &IndexMap<String, NestedVarsValue>,
   prefix: &str,
-  result: &mut IndexMap<String, Expr>,
-  transform_leaf: fn(&NestedVarsValue) -> Expr,
+  result: &mut IndexMap<String, Expr<'a>>,
+  transform_leaf: LeafTransform,
 ) {
   for (key, value) in obj {
     if key.contains(SEPARATOR) {
@@ -55,19 +61,20 @@ fn flatten_nested_vars_impl(
 
     match value {
       NestedVarsValue::Str(_) | NestedVarsValue::CssType(_) | NestedVarsValue::Conditional(_) => {
-        result.insert(full_key, transform_leaf(value));
+        result.insert(full_key, transform_leaf(b, value));
       },
       NestedVarsValue::Namespace(namespace) => {
-        flatten_nested_vars_impl(namespace, &full_key, result, transform_leaf);
+        flatten_nested_vars_impl(b, namespace, &full_key, result, transform_leaf);
       },
     }
   }
 }
 
-fn flatten_nested_consts_impl(
+fn flatten_nested_consts_impl<'a>(
+  b: &AstBuilder<'a>,
   obj: &IndexMap<String, NestedConstsValue>,
   prefix: &str,
-  result: &mut IndexMap<String, Expr>,
+  result: &mut IndexMap<String, Expr<'a>>,
 ) {
   for (key, value) in obj {
     if key.contains(SEPARATOR) {
@@ -82,178 +89,196 @@ fn flatten_nested_consts_impl(
 
     match value {
       NestedConstsValue::Str(_) | NestedConstsValue::Num(_) => {
-        result.insert(full_key, flatten_nested_consts_leaf(value));
+        result.insert(full_key, flatten_nested_consts_leaf(b, value));
       },
       NestedConstsValue::Namespace(namespace) => {
-        flatten_nested_consts_impl(namespace, &full_key, result);
+        flatten_nested_consts_impl(b, namespace, &full_key, result);
       },
     }
   }
 }
 
 // The `Namespace` arm is unreachable: callers pass only `is_vars_leaf` values.
-fn transform_vars_leaf(value: &NestedVarsValue) -> Expr {
+fn transform_vars_leaf<'a>(b: &AstBuilder<'a>, value: &NestedVarsValue) -> Expr<'a> {
   match value {
-    NestedVarsValue::Str(value) => create_string_expr(value),
-    NestedVarsValue::CssType(value) => value.clone().into(),
-    NestedVarsValue::Conditional(_) => to_vars_config_value(value),
+    NestedVarsValue::Str(value) => create_string_expr(b, value),
+    NestedVarsValue::CssType(value) => value.clone().to_expr(b),
+    NestedVarsValue::Conditional(_) => to_vars_config_value(b, value),
     NestedVarsValue::Namespace(_) => {
       stylex_unreachable!("Nested namespace cannot be transformed as a vars leaf.")
     },
   }
 }
 
-fn transform_overrides_leaf(value: &NestedVarsValue) -> Expr {
+fn transform_overrides_leaf<'a>(b: &AstBuilder<'a>, value: &NestedVarsValue) -> Expr<'a> {
   match value {
-    NestedVarsValue::Str(value) => create_string_expr(value),
-    NestedVarsValue::CssType(value) => value_with_default_to_expr(&value.value),
-    NestedVarsValue::Conditional(_) => to_vars_config_value(value),
+    NestedVarsValue::Str(value) => create_string_expr(b, value),
+    NestedVarsValue::CssType(value) => value_with_default_to_expr(b, &value.value),
+    NestedVarsValue::Conditional(_) => to_vars_config_value(b, value),
     NestedVarsValue::Namespace(_) => {
       stylex_unreachable!("Nested namespace cannot be transformed as an overrides leaf.")
     },
   }
 }
 
-pub fn to_vars_config_value(value: &NestedVarsValue) -> Expr {
+pub fn to_vars_config_value<'a>(b: &AstBuilder<'a>, value: &NestedVarsValue) -> Expr<'a> {
   match value {
-    NestedVarsValue::Str(value) => create_string_expr(value),
-    NestedVarsValue::CssType(value) => value.clone().into(),
+    NestedVarsValue::Str(value) => create_string_expr(b, value),
+    NestedVarsValue::CssType(value) => value.clone().to_expr(b),
     NestedVarsValue::Conditional(map) | NestedVarsValue::Namespace(map) => {
       let props = map
         .iter()
-        .map(|(key, value)| create_key_value_prop(key, to_vars_config_value(value)))
+        .map(|(key, value)| create_key_value_prop(b, key, to_vars_config_value(b, value)))
         .collect();
 
-      create_object_expression(props)
+      create_object_expression(b, props)
     },
   }
 }
 
-pub fn flatten_nested_vars_config(
+pub fn flatten_nested_vars_config<'a>(
+  b: &AstBuilder<'a>,
   obj: &IndexMap<String, NestedVarsValue>,
-) -> IndexMap<String, Expr> {
+) -> IndexMap<String, Expr<'a>> {
   let mut result = IndexMap::new();
-  flatten_nested_vars_impl(obj, "", &mut result, transform_vars_leaf);
+  flatten_nested_vars_impl(b, obj, "", &mut result, transform_vars_leaf);
   result
 }
 
-pub fn flatten_nested_overrides_config(
+pub fn flatten_nested_overrides_config<'a>(
+  b: &AstBuilder<'a>,
   obj: &IndexMap<String, NestedVarsValue>,
-) -> IndexMap<String, Expr> {
+) -> IndexMap<String, Expr<'a>> {
   let mut result = IndexMap::new();
-  flatten_nested_vars_impl(obj, "", &mut result, transform_overrides_leaf);
+  flatten_nested_vars_impl(b, obj, "", &mut result, transform_overrides_leaf);
   result
 }
 
-fn flatten_nested_consts_leaf(value: &NestedConstsValue) -> Expr {
+fn flatten_nested_consts_leaf<'a>(b: &AstBuilder<'a>, value: &NestedConstsValue) -> Expr<'a> {
   match value {
-    NestedConstsValue::Str(value) => create_string_expr(value),
-    NestedConstsValue::Num(value) => create_number_expr(*value),
+    NestedConstsValue::Str(value) => create_string_expr(b, value),
+    NestedConstsValue::Num(value) => create_number_expr(b, *value),
     NestedConstsValue::Namespace(_) => {
       stylex_unreachable!("Nested namespace cannot be transformed as a consts leaf.")
     },
   }
 }
 
-pub fn flatten_nested_consts_config(
+pub fn flatten_nested_consts_config<'a>(
+  b: &AstBuilder<'a>,
   obj: &IndexMap<String, NestedConstsValue>,
-) -> IndexMap<String, Expr> {
+) -> IndexMap<String, Expr<'a>> {
   let mut result = IndexMap::new();
-  flatten_nested_consts_impl(obj, "", &mut result);
+  flatten_nested_consts_impl(b, obj, "", &mut result);
   result
 }
 
-pub fn object_lit_to_nested_vars_config(obj: &ObjectLit) -> IndexMap<String, NestedVarsValue> {
-  get_key_values_from_object(obj)
+pub fn object_lit_to_nested_vars_config<'a>(
+  b: &AstBuilder<'a>,
+  obj: &ObjectLit<'a>,
+) -> IndexMap<String, NestedVarsValue> {
+  get_key_values_from_object(b, obj)
     .into_iter()
     .filter_map(|key_value| {
-      expr_to_nested_vars_value(key_value.value.as_ref())
-        .map(|value| (convert_key_value_to_str(&key_value), value))
+      expr_to_nested_vars_value(b, &key_value.value)
+        .map(|value| (convert_key_value_to_str(key_value), value))
     })
     .collect()
 }
 
-pub fn object_lit_to_nested_string_config(obj: &ObjectLit) -> IndexMap<String, NestedStringValue> {
-  get_key_values_from_object(obj)
+pub fn object_lit_to_nested_string_config<'a>(
+  b: &AstBuilder<'a>,
+  obj: &ObjectLit<'a>,
+) -> IndexMap<String, NestedStringValue> {
+  get_key_values_from_object(b, obj)
     .into_iter()
     .filter_map(|key_value| {
-      expr_to_nested_string_value(key_value.value.as_ref())
-        .map(|value| (convert_key_value_to_str(&key_value), value))
+      expr_to_nested_string_value(b, &key_value.value)
+        .map(|value| (convert_key_value_to_str(key_value), value))
     })
     .collect()
 }
 
-pub fn object_lit_to_nested_consts_config(obj: &ObjectLit) -> IndexMap<String, NestedConstsValue> {
-  get_key_values_from_object(obj)
+pub fn object_lit_to_nested_consts_config<'a>(
+  b: &AstBuilder<'a>,
+  obj: &ObjectLit<'a>,
+) -> IndexMap<String, NestedConstsValue> {
+  get_key_values_from_object(b, obj)
     .into_iter()
     .filter_map(|key_value| {
-      expr_to_nested_consts_value(key_value.value.as_ref())
-        .map(|value| (convert_key_value_to_str(&key_value), value))
+      expr_to_nested_consts_value(b, &key_value.value)
+        .map(|value| (convert_key_value_to_str(key_value), value))
     })
     .collect()
 }
 
-fn expr_to_nested_vars_value(expr: &Expr) -> Option<NestedVarsValue> {
+fn expr_to_nested_vars_value<'a>(b: &AstBuilder<'a>, expr: &Expr<'a>) -> Option<NestedVarsValue> {
   match expr {
-    Expr::Lit(Lit::Str(strng)) => Some(NestedVarsValue::Str(convert_str_lit_to_string(strng))),
-    Expr::Object(obj) if is_css_type_object(obj) => {
-      Some(NestedVarsValue::CssType(obj.clone().into()))
+    Expr::StringLiteral(strng) => Some(NestedVarsValue::Str(convert_str_lit_to_string(strng))),
+    Expr::ObjectExpression(obj) if is_css_type_object(b, obj) => {
+      Some(NestedVarsValue::CssType(BaseCSSType::from_object(b, obj)))
     },
-    Expr::Object(obj) if is_conditional_object(obj) => {
-      let map = get_key_values_from_object(obj)
+    Expr::ObjectExpression(obj) if is_conditional_object(b, obj) => {
+      let map = get_key_values_from_object(b, obj)
         .into_iter()
         .map(|key_value| {
           (
-            convert_key_value_to_str(&key_value),
-            to_vars_config_nested_value(key_value.value.as_ref()),
+            convert_key_value_to_str(key_value),
+            to_vars_config_nested_value(b, &key_value.value),
           )
         })
         .collect();
 
       Some(NestedVarsValue::Conditional(map))
     },
-    Expr::Object(obj) => {
-      let map = object_lit_to_nested_vars_config(obj);
+    Expr::ObjectExpression(obj) => {
+      let map = object_lit_to_nested_vars_config(b, obj);
       Some(NestedVarsValue::Namespace(map))
     },
     _ => None,
   }
 }
 
-fn expr_to_nested_string_value(expr: &Expr) -> Option<NestedStringValue> {
+fn expr_to_nested_string_value<'a>(
+  b: &AstBuilder<'a>,
+  expr: &Expr<'a>,
+) -> Option<NestedStringValue> {
   match expr {
-    Expr::Lit(Lit::Str(strng)) => Some(NestedStringValue::Str(convert_str_lit_to_string(strng))),
-    Expr::Object(obj) => Some(NestedStringValue::Namespace(
-      object_lit_to_nested_string_config(obj),
+    Expr::StringLiteral(strng) => Some(NestedStringValue::Str(convert_str_lit_to_string(strng))),
+    Expr::ObjectExpression(obj) => Some(NestedStringValue::Namespace(
+      object_lit_to_nested_string_config(b, obj),
     )),
     _ => None,
   }
 }
 
-fn expr_to_nested_consts_value(expr: &Expr) -> Option<NestedConstsValue> {
+fn expr_to_nested_consts_value<'a>(
+  b: &AstBuilder<'a>,
+  expr: &Expr<'a>,
+) -> Option<NestedConstsValue> {
   match expr {
-    Expr::Lit(Lit::Str(strng)) => Some(NestedConstsValue::Str(convert_str_lit_to_string(strng))),
-    Expr::Lit(Lit::Num(num)) => Some(NestedConstsValue::Num(num.value)),
-    Expr::Object(obj) => Some(NestedConstsValue::Namespace(
-      object_lit_to_nested_consts_config(obj),
+    Expr::StringLiteral(strng) => Some(NestedConstsValue::Str(convert_str_lit_to_string(strng))),
+    Expr::NumericLiteral(num) => Some(NestedConstsValue::Num(num.value)),
+    Expr::ObjectExpression(obj) => Some(NestedConstsValue::Namespace(
+      object_lit_to_nested_consts_config(b, obj),
     )),
     _ => None,
   }
 }
 
-fn to_vars_config_nested_value(expr: &Expr) -> NestedVarsValue {
+fn to_vars_config_nested_value<'a>(b: &AstBuilder<'a>, expr: &Expr<'a>) -> NestedVarsValue {
   match expr {
-    Expr::Lit(Lit::Str(strng)) => NestedVarsValue::Str(convert_str_lit_to_string(strng)),
-    Expr::Lit(Lit::Num(num)) => NestedVarsValue::Str(num.value.to_string()),
-    Expr::Lit(Lit::Bool(boolean)) => NestedVarsValue::Str(boolean.value.to_string()),
-    Expr::Lit(Lit::Null(_)) => NestedVarsValue::Str(String::new()),
-    Expr::Object(obj) => NestedVarsValue::Namespace(
-      get_key_values_from_object(obj)
+    Expr::StringLiteral(strng) => NestedVarsValue::Str(convert_str_lit_to_string(strng)),
+    Expr::NumericLiteral(num) => NestedVarsValue::Str(num.value.to_string()),
+    Expr::BooleanLiteral(boolean) => NestedVarsValue::Str(boolean.value.to_string()),
+    Expr::NullLiteral(_) => NestedVarsValue::Str(String::new()),
+    Expr::ObjectExpression(obj) => NestedVarsValue::Namespace(
+      get_key_values_from_object(b, obj)
         .into_iter()
         .map(|key_value| {
           (
-            convert_key_value_to_str(&key_value),
-            to_vars_config_nested_value(key_value.value.as_ref()),
+            convert_key_value_to_str(key_value),
+            to_vars_config_nested_value(b, &key_value.value),
           )
         })
         .collect(),
@@ -262,12 +287,12 @@ fn to_vars_config_nested_value(expr: &Expr) -> NestedVarsValue {
   }
 }
 
-pub fn is_css_type_object(obj: &ObjectLit) -> bool {
+pub fn is_css_type_object<'a>(b: &AstBuilder<'a>, obj: &ObjectLit<'a>) -> bool {
   let mut has_syntax = false;
   let mut has_value = false;
 
-  for key_value in get_key_values_from_object(obj) {
-    let key = key_value_name(&key_value);
+  for key_value in get_key_values_from_object(b, obj) {
+    let key = key_value_name(key_value);
     has_syntax |= key == "syntax";
     has_value |= key == "value";
   }
@@ -275,8 +300,8 @@ pub fn is_css_type_object(obj: &ObjectLit) -> bool {
   has_syntax && has_value
 }
 
-pub fn is_conditional_object(obj: &ObjectLit) -> bool {
-  let key_values = get_key_values_from_object(obj);
+pub fn is_conditional_object<'a>(b: &AstBuilder<'a>, obj: &ObjectLit<'a>) -> bool {
+  let key_values = get_key_values_from_object(b, obj);
   let has_default = key_values
     .iter()
     .any(|key_value| key_value_name(key_value) == "default");
@@ -288,14 +313,15 @@ pub fn is_conditional_object(obj: &ObjectLit) -> bool {
     })
 }
 
-pub fn value_with_default_to_expr(value: &ValueWithDefault) -> Expr {
+pub fn value_with_default_to_expr<'a>(b: &AstBuilder<'a>, value: &ValueWithDefault) -> Expr<'a> {
   match value {
-    ValueWithDefault::Number(value) => create_string_expr(&value.to_string()),
-    ValueWithDefault::String(value) => create_string_expr(value),
+    ValueWithDefault::Number(value) => create_string_expr(b, &value.to_string()),
+    ValueWithDefault::String(value) => create_string_expr(b, value),
     ValueWithDefault::Map(map) => create_object_expression(
+      b,
       map
         .iter()
-        .map(|(key, value)| create_key_value_prop(key, value_with_default_to_expr(value)))
+        .map(|(key, value)| create_key_value_prop(b, key, value_with_default_to_expr(b, value)))
         .collect(),
     ),
   }

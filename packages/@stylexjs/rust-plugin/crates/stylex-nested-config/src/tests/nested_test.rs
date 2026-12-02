@@ -1,4 +1,4 @@
-//! Tests for the SWC-aware nested-config converters.
+//! Tests for the AST-aware nested-config converters.
 
 use crate::nested::{
   NestedVarsValue, flatten_nested_consts_config, flatten_nested_overrides_config, is_vars_leaf,
@@ -6,22 +6,28 @@ use crate::nested::{
   object_lit_to_nested_vars_config, to_vars_config_value, value_with_default_to_expr,
 };
 use indexmap::IndexMap;
-use stylex_ast::ast::convertors::create_number_expr;
-use stylex_ast::ast::factories::{create_key_value_prop, create_object_lit, create_string_lit};
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
+use stylex_oxc_ast::{
+  AstBuilder,
+  ast::{Expression as Expr, ObjectExpression as ObjectLit},
+  testing::{parse_expr, test_allocator},
+};
 use stylex_structures::base_css_type::BaseCSSType;
 use stylex_structures::nested::{NestedConstsValue, NestedStringValue};
-use swc_core::ecma::ast::{Expr, Lit, ObjectLit};
 
 // ---------- helpers ----------
 
-fn obj(props: Vec<(&str, Expr)>) -> ObjectLit {
-  create_object_lit(
-    props
-      .into_iter()
-      .map(|(k, v)| create_key_value_prop(k, v))
-      .collect(),
-  )
+fn b() -> &'static AstBuilder<'static> {
+  Box::leak(Box::new(AstBuilder::new(test_allocator())))
+}
+
+/// The object literal `source` spells. SWC's tests built these objects by hand.
+fn obj(source: &str) -> &'static ObjectLit<'static> {
+  let expr: &'static Expr<'static> = Box::leak(Box::new(parse_expr(&format!("({source})"))));
+  match expr.without_parentheses() {
+    Expr::ObjectExpression(object) => object,
+    other => panic!("`{source}` is not an object: {other:?}"),
+  }
 }
 
 fn simple_css_type() -> BaseCSSType {
@@ -54,8 +60,8 @@ fn nested_vars_is_not_leaf_for_namespace() {
 
 #[test]
 fn to_vars_config_value_css_type_into_expr() {
-  let e = to_vars_config_value(&NestedVarsValue::CssType(simple_css_type()));
-  assert!(matches!(e, Expr::Object(_)));
+  let e = to_vars_config_value(b(), &NestedVarsValue::CssType(simple_css_type()));
+  assert!(matches!(e, Expr::ObjectExpression(_)));
 }
 
 // ---------- flatten_nested_*_config ----------
@@ -64,9 +70,9 @@ fn to_vars_config_value_css_type_into_expr() {
 fn flatten_nested_overrides_config_csstype_uses_value_with_default() {
   let mut top = IndexMap::new();
   top.insert("a".to_string(), NestedVarsValue::CssType(simple_css_type()));
-  let out = flatten_nested_overrides_config(&top);
+  let out = flatten_nested_overrides_config(b(), &top);
   assert!(out.contains_key("a"));
-  assert!(matches!(out.get("a"), Some(Expr::Object(_))));
+  assert!(matches!(out.get("a"), Some(Expr::ObjectExpression(_))));
 }
 
 // ---------- object_lit_to_nested_*_config ----------
@@ -74,11 +80,8 @@ fn flatten_nested_overrides_config_csstype_uses_value_with_default() {
 #[test]
 fn object_lit_to_nested_vars_filters_unsupported_value_types() {
   // Expr::Ident is not supported → filter_map returns None.
-  let o = obj(vec![(
-    "a",
-    Expr::Ident(stylex_ast::ast::factories::create_ident("oops")),
-  )]);
-  let m = object_lit_to_nested_vars_config(&o);
+  let o = obj("{ a: oops }");
+  let m = object_lit_to_nested_vars_config(b(), o);
   assert!(m.is_empty());
 }
 
@@ -88,9 +91,9 @@ fn object_lit_to_nested_vars_filters_unsupported_value_types() {
 
 #[test]
 fn value_with_default_to_expr_number_emits_string_expr() {
-  let e = value_with_default_to_expr(&ValueWithDefault::Number(2.5));
+  let e = value_with_default_to_expr(b(), &ValueWithDefault::Number(2.5));
   match e {
-    Expr::Lit(Lit::Str(s)) => assert!(s.value.as_str().unwrap().contains("2.5")),
+    Expr::StringLiteral(s) => assert!(s.value.as_str().unwrap().contains("2.5")),
     _ => panic!("expected string expr"),
   }
 }
@@ -100,44 +103,17 @@ fn value_with_default_to_expr_number_emits_string_expr() {
 #[test]
 fn vars_config_handles_literal_value_kinds_via_conditional_object() {
   // `{ default, @… }` is conditional; the @-values hit the Lit::Num/Bool/Null arms.
-  let inner = obj(vec![
-    ("default", Expr::Lit(create_string_lit("d"))),
-    ("@media a", Expr::Lit(create_number_lit_2(3.0))),
-    ("@media b", Expr::Lit(create_bool_lit())),
-    ("@media c", Expr::Lit(create_null_lit())),
-  ]);
-  let outer = obj(vec![("a", Expr::Object(inner))]);
-  let m = object_lit_to_nested_vars_config(&outer);
+  let outer = obj("{ a: { default: 'd', '@media a': 3, '@media b': true, '@media c': null } }");
+  let m = object_lit_to_nested_vars_config(b(), outer);
   assert!(matches!(m.get("a"), Some(NestedVarsValue::Conditional(_))));
 }
 
 #[test]
 fn vars_config_handles_unsupported_value_via_conditional_nested_value() {
   // Ident inside the conditional → falls into the `_ =>` arm (empty string).
-  let inner = obj(vec![
-    ("default", Expr::Lit(create_string_lit("d"))),
-    (
-      "@media x",
-      Expr::Ident(stylex_ast::ast::factories::create_ident("ident")),
-    ),
-  ]);
-  let outer = obj(vec![("a", Expr::Object(inner))]);
-  let m = object_lit_to_nested_vars_config(&outer);
+  let outer = obj("{ a: { default: 'd', '@media x': ident } }");
+  let m = object_lit_to_nested_vars_config(b(), outer);
   assert!(matches!(m.get("a"), Some(NestedVarsValue::Conditional(_))));
-}
-
-// ---------- small literal helpers ----------
-
-fn create_number_lit_2(value: f64) -> Lit {
-  stylex_ast::ast::factories::create_number_lit(value)
-}
-
-fn create_bool_lit() -> Lit {
-  stylex_ast::ast::factories::create_boolean_lit(true)
-}
-
-fn create_null_lit() -> Lit {
-  stylex_ast::ast::factories::create_null_lit()
 }
 
 // ---------- additional coverage ----------
@@ -170,27 +146,26 @@ fn nested_vars_as_namespace_returns_map_for_namespace_variant() {
 #[test]
 #[should_panic(expected = "Nested namespace cannot be transformed as a vars leaf.")]
 fn transform_vars_leaf_panics_for_namespace() {
-  let _ = super::transform_vars_leaf(&NestedVarsValue::Namespace(IndexMap::new()));
+  let _ = super::transform_vars_leaf(b(), &NestedVarsValue::Namespace(IndexMap::new()));
 }
 
 #[test]
 #[should_panic(expected = "Nested namespace cannot be transformed as an overrides leaf.")]
 fn transform_overrides_leaf_panics_for_namespace() {
-  let _ = super::transform_overrides_leaf(&NestedVarsValue::Namespace(IndexMap::new()));
+  let _ = super::transform_overrides_leaf(b(), &NestedVarsValue::Namespace(IndexMap::new()));
 }
 
 #[test]
 #[should_panic(expected = "Nested namespace cannot be transformed as a consts leaf.")]
 fn flatten_nested_consts_leaf_panics_for_namespace() {
-  let _ = super::flatten_nested_consts_leaf(&NestedConstsValue::Namespace(IndexMap::new()));
+  let _ = super::flatten_nested_consts_leaf(b(), &NestedConstsValue::Namespace(IndexMap::new()));
 }
 
 #[test]
 fn object_lit_to_nested_string_config_skips_non_str_non_object() {
   // Number lit isn't supported in string-only nesting → filtered.
-  let inner = obj(vec![("nope", create_number_expr(1.0))]);
-  let outer = obj(vec![("n", Expr::Object(inner))]);
-  let m = object_lit_to_nested_string_config(&outer);
+  let outer = obj("{ n: { nope: 1 } }");
+  let m = object_lit_to_nested_string_config(b(), outer);
   // The outer key still maps to a Namespace; only the inner entry is filtered.
   if let Some(NestedStringValue::Namespace(map)) = m.get("n") {
     assert!(!map.contains_key("nope"));
@@ -201,11 +176,8 @@ fn object_lit_to_nested_string_config_skips_non_str_non_object() {
 
 #[test]
 fn object_lit_to_nested_consts_config_skips_unsupported_value_types() {
-  let outer = obj(vec![(
-    "x",
-    Expr::Ident(stylex_ast::ast::factories::create_ident("oops")),
-  )]);
-  let m = object_lit_to_nested_consts_config(&outer);
+  let outer = obj("{ x: oops }");
+  let m = object_lit_to_nested_consts_config(b(), outer);
   assert!(m.is_empty());
 }
 
@@ -214,5 +186,5 @@ fn object_lit_to_nested_consts_config_skips_unsupported_value_types() {
 fn flatten_nested_consts_config_panics_on_key_with_dot() {
   let mut input = IndexMap::new();
   input.insert("a.b".to_string(), NestedConstsValue::Str("nope".into()));
-  let _ = flatten_nested_consts_config(&input);
+  let _ = flatten_nested_consts_config(b(), &input);
 }

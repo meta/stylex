@@ -14,7 +14,7 @@ doctest = false
 
 [dependencies]
 indexmap.workspace = true
-swc_core = { workspace = true, features = ["ecma_ast"] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
 
 stylex_ast = { path = "../stylex-ast" }
 stylex_enums = { path = "../stylex-enums" }
@@ -22,6 +22,7 @@ stylex_macros = { path = "../stylex-macros" }
 stylex_structures = { path = "../stylex-structures" }
 
 [dev-dependencies]
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
 ctor.workspace = true
 pretty_env_logger.workspace = true
 
