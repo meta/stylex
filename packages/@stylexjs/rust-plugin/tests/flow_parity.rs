@@ -49,7 +49,13 @@ fn parse_errors_in_flow_files_name_the_error() {
         let source = format!("{DOCBLOCK}{body}");
         let message = format!(
             "{:#}",
-            transform_source(&source, "/app/Foo.js", &options(serde_json::json!({}))).unwrap_err()
+            transform_source(
+                &source,
+                "/app/Foo.js",
+                // The pre-parse gate skips files with no StyleX import unparsed.
+                &options(serde_json::json!({ "__preParseGate": false }))
+            )
+            .unwrap_err()
         );
         assert!(!message.contains("Flow is not supported"), "{message}");
     }
