@@ -592,11 +592,22 @@ impl<'a> Walker<'_, 'a, '_> {
     }
     if let Some(rest) = &params.rest {
       self.visit_decorators(&rest.decorators);
-      self.pat(PatRef {
-        pat: &rest.rest.argument,
-        ann: None,
-        optional: false,
-      });
+      // The Flow front end gives the argument SWC's span, which runs through
+      // the annotation (and in an arrow from the `...`). The printer writes
+      // the `...` and the annotation itself, so such an argument is printed,
+      // not copied.
+      let argument = rest.rest.argument.span();
+      let past_annotation = rest
+        .type_annotation
+        .as_ref()
+        .is_some_and(|ann| argument.end > ann.span.start);
+      if !past_annotation && argument.start >= rest.rest.span.start + 3 {
+        self.pat(PatRef {
+          pat: &rest.rest.argument,
+          ann: None,
+          optional: false,
+        });
+      }
       if let Some(ann) = &rest.type_annotation {
         self.visit_ts_type_annotation(ann);
       }

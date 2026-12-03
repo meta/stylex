@@ -435,3 +435,39 @@ export const C=()=>_jsx('div',{{sx:s.a,c:class {{
         }
     }
 }
+
+/// A typed rest parameter in a reprinted Flow function keeps one `...` and
+/// one annotation.
+#[test]
+fn reprinted_flow_rest_parameters_keep_one_annotation() {
+    for (filename, header) in [("/app/review.js", "// @flow\n"), ("/app/review.ts", "")] {
+        for member in [
+            "c:class X { m(...rest: Array<number>): void {} x=z.props(s.a); }",
+            "c:class X { m(a: number, ...rest: Array<number>) { return z.props(s.a); } }",
+            "f:function(...rest: Array<number>) { return z.props(s.a); }",
+            "g:(...rest: Array<number>) => z.props(s.a)",
+            "h(...rest: Array<number>) { return z.props(s.a); }",
+        ] {
+            let source = format!(
+                "{header}import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+import {{jsx as _jsx}} from 'react/jsx-runtime';
+export const C=()=>_jsx('div',{{sx:s.a,{member}}});
+"
+            );
+            let code = compile(&source, filename, json!({"sxPropName": "sx"}))
+                .unwrap_or_else(|error| panic!("{filename} {member}: {error}"));
+            let line = code.lines().find(|line| line.contains("rest")).unwrap();
+            assert_eq!(
+                line.matches("...").count(),
+                1,
+                "{filename} {member}: {code}"
+            );
+            assert_eq!(
+                line.matches("Array<number>").count(),
+                1,
+                "{filename} {member}: {code}"
+            );
+        }
+    }
+}
