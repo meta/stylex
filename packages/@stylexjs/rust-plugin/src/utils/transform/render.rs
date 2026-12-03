@@ -189,6 +189,8 @@ pub(super) fn emit_program<'a>(
         stylex_frontend_oxc::emit::EmitOptions {
             source_map: options.source_map,
             file_name: options.file_name,
+            // The blanked Flow syntax a reprinted block may copy back.
+            gaps: authored.flow_unrestorable().flatten(),
         },
     )?;
     super::edits::check_flow_regenerated(authored.flow_unrestorable(), &output.regenerated)?;

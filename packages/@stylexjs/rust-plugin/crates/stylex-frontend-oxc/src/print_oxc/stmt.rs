@@ -297,7 +297,7 @@ impl P<'_> {
     if stmts.is_empty() {
       format -= ListFormat::MultiLine | ListFormat::Indented;
     }
-    let gaps = self.reuse.is_some() && self.src.is_some();
+    let gaps = self.reuse.is_some() && self.src.is_some() && self.gaps.is_some();
     // Where the authored text before the next statement starts, while the
     // statements keep their authored order.
     let mut previous = span
@@ -334,10 +334,16 @@ impl P<'_> {
   }
 
   /// Copies the significant authored text in `from..to` (outside white space
-  /// and comments), as its own line, and records it as written.
+  /// and comments), as its own line, and records it as written: only when all
+  /// of it lies in [`PrintOptions::gaps`](super::PrintOptions), never a
+  /// statement the transform removed.
   fn authored_gap(&mut self, from: u32, to: u32) {
-    let (Some(src), Some(reuse)) = (self.src, self.reuse) else {
+    let (Some(src), Some(reuse), Some(allowed)) = (self.src, self.reuse, self.gaps) else {
       return;
+    };
+    let inside = |at: usize| {
+      let at = at as u32;
+      allowed.iter().any(|range| range.start <= at && at < range.end)
     };
     if src.get(from as usize..to as usize).is_none() {
       return;
@@ -354,6 +360,9 @@ impl P<'_> {
       }
       let c = src[at..].chars().next().unwrap_or(' ');
       if !(c.is_whitespace() || c == '\u{feff}') {
+        if !inside(at) {
+          return;
+        }
         first.get_or_insert(at);
         last = Some(at + c.len_utf8());
       }

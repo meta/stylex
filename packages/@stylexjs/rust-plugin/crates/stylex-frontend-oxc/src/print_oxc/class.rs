@@ -437,6 +437,7 @@ impl P<'_> {
           src: None,
           reuse: None,
           comments: None,
+          gaps: None,
         };
         scratch.prop_key(&m.key, m.computed)?;
       }

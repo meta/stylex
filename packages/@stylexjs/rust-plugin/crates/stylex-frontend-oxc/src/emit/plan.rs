@@ -22,6 +22,8 @@ pub(crate) struct Planner<'s, 'a> {
   /// The authored ranges whose text was printed rather than kept: each
   /// replaced region less the subtrees copied into it.
   pub(crate) regenerated: std::cell::RefCell<Vec<Range<usize>>>,
+  /// [`super::EmitOptions::gaps`].
+  pub(crate) gaps: Option<&'s [Range<u32>]>,
 }
 
 fn range(span: Span) -> Range<usize> {
@@ -209,6 +211,7 @@ impl<'s, 'a> Planner<'s, 'a> {
       source: Some(self.source),
       reuse,
       comments: Some(self.comments),
+      gaps: self.gaps,
     }
   }
 

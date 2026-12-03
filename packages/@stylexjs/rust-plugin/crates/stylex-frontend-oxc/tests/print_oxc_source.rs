@@ -34,6 +34,7 @@ fn check(source: &str) {
       source: Some(source),
       reuse: None,
       comments: Some(&comments),
+      gaps: None,
     };
     assert_eq!(
       print_oxc::print_statement_with(stmt, options).unwrap(),

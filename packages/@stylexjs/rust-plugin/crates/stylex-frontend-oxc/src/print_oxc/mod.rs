@@ -61,6 +61,10 @@ pub struct PrintOptions<'s> {
   /// parenthesized targets and empty class members is read exactly.
   /// Without them, block comments are recognized by their delimiters.
   pub comments: Option<&'s [std::ops::Range<usize>]>,
+  /// Authored text the AST does not carry that a printed block may copy back
+  /// between its statements (the Flow declarations a front end blanked), as
+  /// sorted byte ranges of `source`. Text outside them is never copied.
+  pub gaps: Option<&'s [std::ops::Range<u32>]>,
 }
 
 /// The kind of subtree a [`Reuse`] entry stands for.
@@ -229,6 +233,7 @@ fn run(options: PrintOptions<'_>, print: impl FnOnce(&mut P<'_>) -> R) -> Result
     src: options.source,
     reuse: options.reuse,
     comments: options.comments,
+    gaps: options.gaps,
   };
   print(&mut printer)?;
   Ok(printer.w.out)
@@ -239,6 +244,7 @@ pub(crate) struct P<'s> {
   pub(crate) src: Option<&'s str>,
   pub(crate) reuse: Option<&'s Reuse>,
   pub(crate) comments: Option<&'s [std::ops::Range<usize>]>,
+  pub(crate) gaps: Option<&'s [std::ops::Range<u32>]>,
 }
 
 /// SWC's `ExprPrecedence` (only non-finite numbers read it).

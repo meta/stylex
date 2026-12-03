@@ -268,6 +268,7 @@ fn source_recovers_assignment_target_parentheses_and_empty_members() {
     source: Some(source),
     reuse: None,
     comments: None,
+    gaps: None,
   };
   let printed: Vec<String> = ret
     .program
@@ -336,4 +337,36 @@ fn a_new_without_arguments_prints_them_where_it_would_change_meaning() {
   let mut bare = inner.clone_in(&alloc);
   bare.callee = authored();
   assert_eq!(print(&Expression::NewExpression(bare)), "new new C");
+}
+
+#[test]
+fn a_printed_block_copies_back_only_the_allowed_authored_gaps() {
+  // Text between a printed block's statements that the AST lacks is copied
+  // back only inside `gaps` (blanked Flow declarations), never a statement
+  // the transform removed.
+  let alloc = Allocator::default();
+  let source = "function f() { a(); b(); c(); }";
+  let mut ret = oxc_parser::Parser::new(&alloc, source, oxc_span::SourceType::mjs())
+    .with_options(stylex_frontend_oxc::testing::parse_options())
+    .parse();
+  let Statement::FunctionDeclaration(f) = &mut ret.program.body[0] else {
+    panic!()
+  };
+  f.body.as_mut().unwrap().statements.remove(1);
+  let reuse = print_oxc::Reuse::default();
+  let b = source.find("b();").unwrap() as u32;
+  let print = |gaps: &[std::ops::Range<u32>]| {
+    print_oxc::print_statement_with(
+      &ret.program.body[0],
+      PrintOptions {
+        source: Some(source),
+        reuse: Some(&reuse),
+        comments: Some(&[]),
+        gaps: Some(gaps),
+      },
+    )
+    .unwrap()
+  };
+  assert!(!print(&[]).contains("b()"), "{}", print(&[]));
+  assert!(print(&[b..b + 4]).contains("b();"), "{}", print(&[b..b + 4]));
 }

@@ -98,6 +98,9 @@ pub struct EmitOptions<'s> {
   pub source_map: bool,
   /// The name the map gives the file (`file` and `sources`).
   pub file_name: &'s str,
+  /// Authored text the AST lacks that a reprinted block may copy back
+  /// ([`crate::print_oxc::PrintOptions::gaps`]).
+  pub gaps: Option<&'s [std::ops::Range<u32>]>,
 }
 
 #[derive(Clone, Debug)]
@@ -446,6 +449,7 @@ pub fn emit<'a>(
     comments: &comments,
     allocator,
     regenerated: std::cell::RefCell::new(Vec::new()),
+    gaps: options.gaps,
   };
   let mut text_edits = Vec::new();
   let mut inserts: Vec<(u32, Vec<Statement<'a>>)> = Vec::new();

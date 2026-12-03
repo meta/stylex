@@ -50,6 +50,7 @@ fn options() -> EmitOptions<'static> {
   EmitOptions {
     source_map: true,
     file_name: "a.js",
+    gaps: None,
   }
 }
 
