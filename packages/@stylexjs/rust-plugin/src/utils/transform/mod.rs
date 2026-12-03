@@ -260,7 +260,8 @@ fn transform_on_large_stack(
     // keeps the stack it maps for its later transforms. The Node addon
     // marshals JavaScript calls to the JS thread, so no JS frame ever runs on
     // this stack.
-    crate::utils::parser::check_parser(&options.additional_options)?;
+    let per_file = PerFile::read(options);
+    crate::utils::parser::check_parser_values(per_file.parser, per_file.front_end)?;
     // Looking options up in the cache (and preparing them on a miss) recurses
     // once per level of option data, at most `prepared::CACHED_DEPTH` deep. With
     // `PREPARE_STACK` left that runs here, so a file the gate passes over needs
@@ -268,7 +269,7 @@ fn transform_on_large_stack(
     let roomy = stylex_stack::remaining_stack().is_some_and(|left| left >= PREPARE_STACK);
     if roomy {
         if let Some(prepared) = prepared::cached(options) {
-            return transform_prepared(source, filename, options, host, &prepared);
+            return transform_prepared(source, filename, per_file, host, &prepared);
         }
     }
     large_stack(|| {
@@ -276,7 +277,7 @@ fn transform_on_large_stack(
         // freed here, as before the cache.
         let prepared =
             prepared::cached(options).unwrap_or_else(|| Rc::new(prepared::prepare(options)));
-        transform_prepared(source, filename, options, host, &prepared)
+        transform_prepared(source, filename, per_file, host, &prepared)
     })
 }
 
@@ -292,14 +293,14 @@ fn large_stack<R>(work: impl FnOnce() -> R) -> R {
 fn transform_prepared(
     source: &str,
     filename: &str,
-    options: &StyleXTransformOptions,
+    per_file: PerFile<'_>,
     host: Host,
     prepared: &Prepared,
 ) -> Result<TransformOutput> {
     // What the host lends the transform is freed on the large stack (its drop
     // may recurse), also when this returns early.
     let mut host = HostGuard(Some(host));
-    let (dialect, source_type) = parse_options(options, filename)?;
+    let (dialect, source_type) = parse_options(&per_file, filename)?;
     prepared
         .params
         .as_ref()
@@ -313,9 +314,9 @@ fn transform_prepared(
             .is_some_and(|gate| !gate.may_match(source))
     {
         // Composing an input map walks it recursively.
-        return match maps_asked(options).1 {
-            Some(_) => large_stack(|| unchanged(source, filename, options, prepared)),
-            None => unchanged(source, filename, options, prepared),
+        return match per_file.maps().1 {
+            Some(_) => large_stack(|| unchanged(source, filename, per_file, prepared)),
+            None => unchanged(source, filename, per_file, prepared),
         };
     }
     let params = prepared.params.clone().map_err(|error| anyhow!(error))?;
@@ -324,7 +325,7 @@ fn transform_prepared(
     let file = File {
         source,
         filename,
-        options,
+        per_file,
         prepared,
         dialect,
         source_type,
@@ -365,29 +366,63 @@ impl Drop for HostGuard {
 struct File<'s> {
     source: &'s str,
     filename: &'s str,
-    options: &'s StyleXTransformOptions,
+    per_file: PerFile<'s>,
     prepared: &'s Prepared,
     dialect: Dialect,
     source_type: SourceType,
 }
 
-/// Whether the caller asked for a source map, and the input map to compose.
-fn maps_asked(options: &StyleXTransformOptions) -> (bool, Option<&serde_json::Value>) {
-    let input_map = options
-        .additional_options
-        .get("inputSourceMap")
-        .filter(|map| map.is_object());
-    (options.bool_option("sourceMaps", false), input_map)
+/// The per-file option values a transform reads (and `parser`), found in one
+/// pass over the caller's options.
+#[derive(Clone, Copy, Default)]
+struct PerFile<'o> {
+    parser: Option<&'o serde_json::Value>,
+    front_end: Option<&'o serde_json::Value>,
+    syntax: Option<&'o serde_json::Value>,
+    source_type: Option<&'o serde_json::Value>,
+    source_file_name: Option<&'o serde_json::Value>,
+    input_source_map: Option<&'o serde_json::Value>,
+    source_maps: Option<&'o serde_json::Value>,
+}
+
+impl<'o> PerFile<'o> {
+    fn read(options: &'o StyleXTransformOptions) -> Self {
+        let mut found = Self::default();
+        for (name, value) in &options.additional_options {
+            let slot = match name.as_str() {
+                "parser" => &mut found.parser,
+                "__frontEnd" => &mut found.front_end,
+                "__syntax" => &mut found.syntax,
+                "__sourceType" => &mut found.source_type,
+                "__sourceFileName" => &mut found.source_file_name,
+                "inputSourceMap" => &mut found.input_source_map,
+                "sourceMaps" => &mut found.source_maps,
+                _ => continue,
+            };
+            *slot = Some(value);
+        }
+        found
+    }
+
+    /// Whether the caller asked for a source map, and the input map to compose.
+    fn maps(&self) -> (bool, Option<&'o serde_json::Value>) {
+        (
+            self.source_maps
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false),
+            self.input_source_map.filter(|map| map.is_object()),
+        )
+    }
 }
 
 /// The output for a module the compiler leaves as it is.
 fn unchanged(
     source: &str,
     filename: &str,
-    options: &StyleXTransformOptions,
+    per_file: PerFile<'_>,
     prepared: &Prepared,
 ) -> Result<TransformOutput> {
-    let (maps, input_map) = maps_asked(options);
+    let (maps, input_map) = per_file.maps();
     let emitted = render::emit_verbatim(source, filename, maps || input_map.is_some())?;
     let emitted = render::compose_input_source_map(emitted, input_map)?;
     Ok(TransformOutput {
@@ -448,13 +483,10 @@ fn with_arena<R>(work: impl FnOnce(&Rc<Allocator>) -> R) -> R {
     )
 }
 
-fn parse_options(
-    options: &StyleXTransformOptions,
-    filename: &str,
-) -> Result<(Dialect, SourceType)> {
+fn parse_options(per_file: &PerFile<'_>, filename: &str) -> Result<(Dialect, SourceType)> {
     // Integrations that already chose a grammar or source type for a file (a
     // bundler's extracted `<script lang="ts">`, Babel's `sourceType`) pass it.
-    let dialect = match options.additional_options.get("__syntax") {
+    let dialect = match per_file.syntax {
         None => dialect_for_file(filename),
         Some(syntax) => match syntax.as_str() {
             Some("flow") => dialect_for_file("file.js"),
@@ -467,7 +499,7 @@ fn parse_options(
             }
         },
     };
-    let source_type = match options.additional_options.get("__sourceType") {
+    let source_type = match per_file.source_type {
         None => SourceType::Module,
         Some(source_type) => match source_type.as_str() {
             Some("module") => SourceType::Module,
@@ -670,7 +702,7 @@ fn transform_on_stack<'a>(
     let File {
         source,
         filename,
-        options: raw_options,
+        per_file,
         prepared,
         dialect,
         source_type,
@@ -686,7 +718,7 @@ fn transform_on_stack<'a>(
     params.import_resolver = host.resolver;
     params.debug_file_namer = host.debug_file_namer;
 
-    let (maps, input_map) = maps_asked(raw_options);
+    let (maps, input_map) = per_file.maps();
 
     let started = std::time::Instant::now();
     let text: &str = allocator.alloc_str(source);
@@ -703,7 +735,7 @@ fn transform_on_stack<'a>(
     // conservative no-change proof bypasses the core and the emitter;
     // matching/unused/type-only imports stay slow.
     if !ordinary_pipeline && !fast_path::may_transform(&program, options) {
-        return unchanged(source, filename, raw_options, prepared);
+        return unchanged(source, filename, per_file, prepared);
     }
 
     let started = std::time::Instant::now();
@@ -744,11 +776,7 @@ fn transform_on_stack<'a>(
     // The Babel adapter passes `__sourceFileName: ''` for a file Babel has
     // no name for; the core then sees the empty name the Babel plugin
     // works with (`currentFile.opts.filename || ''`).
-    let unnamed = raw_options
-        .additional_options
-        .get("__sourceFileName")
-        .and_then(|value| value.as_str())
-        == Some("");
+    let unnamed = per_file.source_file_name.and_then(|value| value.as_str()) == Some("");
     let plugin_pass = PluginPass {
         // The core asks for the working directory only when it needs it.
         cwd: None,

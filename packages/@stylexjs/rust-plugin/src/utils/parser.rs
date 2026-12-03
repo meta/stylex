@@ -113,16 +113,20 @@ pub(crate) const PARSERS: &[&str] = &["oxc"];
 /// Checks the `parser` option (`__frontEnd` is an older spelling) and the
 /// `STYLEX_PARSER` environment variable (or the older `STYLEX_FRONT_END`).
 /// Only `"oxc"` is accepted; the SWC front end was removed.
-pub(crate) fn check_parser(options: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
+/// Takes the values of the `parser` and `__frontEnd` options.
+pub(crate) fn check_parser_values(
+    parser: Option<&serde_json::Value>,
+    front_end: Option<&serde_json::Value>,
+) -> Result<()> {
     let removed = |source: &str| {
         anyhow!(
             "{source} \"swc\": the SWC front end was removed from the StyleX compiler; the only \
              parser is \"oxc\" (omit the option)"
         )
     };
-    let named = ["parser", "__frontEnd"]
+    let named = [parser, front_end]
         .into_iter()
-        .find_map(|key| options.get(key).filter(|value| !value.is_null()));
+        .find_map(|value| value.filter(|value| !value.is_null()));
     if let Some(name) = named {
         return match name.as_str() {
             Some("oxc") => Ok(()),
