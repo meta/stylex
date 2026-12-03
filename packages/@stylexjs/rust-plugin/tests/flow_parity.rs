@@ -374,3 +374,42 @@ fn prologue_guards_survive_insertions() {
         "{code}"
     );
 }
+
+/// Numeric keys compare as JavaScript spells them (`String(1e-7)` is
+/// `"1e-7"`), and cases after an unguarded catch-all are not checked, as
+/// Babel stops reading there.
+#[test]
+fn match_key_names_and_reachability_follow_babel() {
+    let wrap = |cases: &str| {
+        format!("{DOCBLOCK}{STYLES}export const v = (x: mixed) => match (x) {{\n  {cases}\n  _ => 1,\n}};\nexport const p = stylex.props(styles.root);\n")
+    };
+    for cases in [
+        "{1e-7: _, \"0.0000001\": _} => 0,",
+        "{0: _, \"-0\": _} => 0,",
+        "{0.5: _, \".5\": _} => 0,",
+        "_ => 0,\n  {a: 1, a: 2} => 2,",
+        "const y => y,\n  {a: 1, a: 2} => 2,",
+        "(1 | _) => 0,\n  {a: 1, a: 2} => 2,",
+    ] {
+        compile(&wrap(cases), "/app/a.js", serde_json::json!({}));
+    }
+    for (cases, name) in [
+        ("{1e-7: _, \"1e-7\": _} => 0,", "1e-7"),
+        ("{1e21: _, \"1e+21\": _} => 0,", "1e+21"),
+        (
+            "{123456789012345680000: _, \"123456789012345680000\": _} => 0,",
+            "123456789012345680000",
+        ),
+        ("{1e400: _, \"Infinity\": _} => 0,", "Infinity"),
+        ("_ if (true) => 0,\n  {a: 1, a: 2} => 2,", "a"),
+    ] {
+        let error = transform_source(&wrap(cases), "/app/a.js", &options(serde_json::json!({})))
+            .map(|output| output.code)
+            .unwrap_err();
+        let expected = format!("Duplicate property name '{name}' in match object pattern.");
+        assert!(
+            format!("{error:#}").contains(&expected),
+            "{cases}\n{error:#}"
+        );
+    }
+}

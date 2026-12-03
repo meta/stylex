@@ -2054,6 +2054,7 @@ impl Blanker<'_> {
       }
     };
     self.write(open, if statement { ";" } else { "," });
+    let mut caught_all = false;
     for case in m.cases.iter() {
       if self.error.is_some() {
         return;
@@ -2075,9 +2076,13 @@ impl Blanker<'_> {
         pattern_start..pattern_start,
         if statement { "{let [" } else { "(" }.into(),
       ));
-      if let Err((message, loc)) = validate_match_case(&case.pattern) {
-        self.invalid(message, loc);
-        return;
+      // Babel reads no case after an unguarded catch-all.
+      if !caught_all {
+        if let Err((message, loc)) = validate_match_case(&case.pattern) {
+          self.invalid(message, loc);
+          return;
+        }
+        caught_all = case.guard.is_none() && catches_all(&case.pattern);
       }
       if self.match_pattern(&case.pattern, true).is_err() {
         self.unsupported("match patterns in this form", case.pattern.loc());
@@ -2673,12 +2678,31 @@ fn validate_match_case(
   walk(pattern, &mut rustc_hash::FxHashSet::default()).map(|_| ())
 }
 
-/// `String(value)` in JavaScript, for the numbers object keys spell.
+/// Whether a match pattern matches every value (Babel's analysis gives it
+/// no condition): a wildcard, a binding, `as` over one, or `|` with one.
+fn catches_all(pattern: &ast::match_pattern::MatchPattern<Loc, Loc>) -> bool {
+  use ast::match_pattern::MatchPattern as P;
+  match pattern {
+    P::WildcardPattern { .. } | P::BindingPattern { .. } => true,
+    P::AsPattern { inner, .. } => catches_all(&inner.pattern),
+    P::OrPattern { inner, .. } => inner.patterns.iter().any(catches_all),
+    _ => false,
+  }
+}
+
+/// `String(value)` in JavaScript (`Number::toString`), for the numbers
+/// object keys spell.
 fn js_number(value: f64) -> String {
-  if value.fract() == 0.0 && value.abs() < 1e21 {
-    format!("{value:.0}")
+  if value.is_nan() {
+    "NaN".to_owned()
+  } else if value.is_infinite() {
+    if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+  } else if value == 0.0 {
+    "0".to_owned()
   } else {
-    format!("{value}")
+    dragonbox_ecma::Buffer::new()
+      .format_finite(value)
+      .to_owned()
   }
 }
 
