@@ -93,12 +93,19 @@ fn evaluated_object_or_array<'a>(
 
     EvaluateResultValue::Expr(Expr::ArrayExpression(array)) => written_array_receiver(b, array),
     EvaluateResultValue::Vec(items) => evaluated_array_receiver(b, &items),
-    // An evaluated object this route cannot write down: answering no keys would drop its own
-    // entries, so it refuses unless it has none.
-    EvaluateResultValue::Object(object) if object.entries.is_empty() => {
-      ObjectMethodReceiver::NoOwnKeys
+    // An evaluated object (one with a custom prototype reaches here): its own entries, which
+    // are all the own-key questions read. One it cannot write down refuses, never answering a
+    // shortened list.
+    EvaluateResultValue::Object(object) => {
+      let mut props = Vec::with_capacity(object.entries.len());
+      for (key, value) in &object.entries {
+        let Some(expr) = array_element_expr(b, value) else {
+          return ObjectMethodReceiver::Unreadable;
+        };
+        props.push(create_ident_key_value_prop(b, key, expr));
+      }
+      ObjectMethodReceiver::Object(create_object_lit(b, props))
     },
-    EvaluateResultValue::Object(_) => ObjectMethodReceiver::Unreadable,
     _ => ObjectMethodReceiver::NoOwnKeys,
   }
 }

@@ -598,6 +598,11 @@ fn changed_flow_callbacks_keep_local_declarations() {
         "m(x){switch(x){default: f(); type T=number; return z.props(s.a);}}",
         "m(){switch(x){default:return z.props(s.a); type T=number;}}",
         "m(x){switch(x){case 1: return z.props(s.a); type T=number; case 2: return null;}}",
+        "m(){try {type T=number;}finally{use(z.props(s.a));}}",
+        "m(x){switch(x){case 1: type T=number; case 2:return z.props(s.a);}}",
+        "m(x){switch(x){case 1 /* : hi */ :type T=number; return z.props(s.a);}}",
+        "c: class { static {type T=number; use(z.props(s.a));} }",
+        "c: class { static {use(z.props(s.a)); type T=number;} }",
     ] {
         let source = format!(
             "// @flow
@@ -694,6 +699,12 @@ fn proto_assignments_follow_babel() {
             "({__proto__:'x'}).hasOwnProperty('__proto__')?'blue':'red'",
             "red",
         ),
+        (
+            "Object.keys({['__proto__']:{__proto__:null},['__proto__']:null,x:1}).length===1?'red':'blue'",
+            "blue",
+        ),
+        ("String({['__proto__']:{},x:1})==='[object Object]'?'red':'blue'", "red"),
+        ("Object.keys({['__proto__']:{},x:1}).length===1?'red':'blue'", "red"),
     ] {
         let source = format!(
             "import * as z from '@stylexjs/stylex';
@@ -744,6 +755,9 @@ fn changed_flow_callbacks_keep_this_parameters() {
         "m:function(this: any){return z.props(s.a);}",
         "m(this: {x: number}, a: number){return z.props(s.a);}",
         "m:function(this /* c */ : any, ...r){return z.props(s.a);}",
+        "m(/*c*/this:any){return z.props(s.a);}",
+        "m(\u{feff}this:any){return z.props(s.a);}",
+        "m(\u{2028}this:any, a){return z.props(s.a);}",
     ] {
         let source = format!(
             "// @flow
@@ -757,5 +771,71 @@ export const C=()=>_jsx('div',{{sx:s.a,{member}}});
             .unwrap_or_else(|error| panic!("{member}: {error}"));
         assert!(code.contains("this"), "{member}: {code}");
         assert!(!code.contains("z.props"), "{member}: {code}");
+    }
+}
+
+/// A changed nested Flow hook is reprinted as the function Babel prints.
+#[test]
+fn changed_nested_flow_hooks_reprint_as_functions() {
+    for member in [
+        "m(){hook useV<T>(x:T):mixed{return z.props(s.a);}return useV;}",
+        "m(){hook useV(){return z.props(s.a);}return useV;}",
+    ] {
+        let source = format!(
+            "// @flow
+import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+import {{jsx as _jsx}} from 'react/jsx-runtime';
+export const C=()=>_jsx('div',{{sx:s.a,{member}}});
+"
+        );
+        let code = compile(&source, "/app/review.js", json!({"sxPropName": "sx"}))
+            .unwrap_or_else(|error| panic!("{member}: {error}"));
+        assert!(code.contains("function useV"), "{member}: {code}");
+        assert!(!code.contains("z.props"), "{member}: {code}");
+    }
+}
+
+/// A reprinted typed concise arrow body that starts with an object is grouped.
+#[test]
+fn reprinted_typed_arrow_bodies_stay_expressions() {
+    for body in [
+        "()=>z.props(s.a) as any",
+        "()=>z.props(s.a) satisfies object",
+        "()=>z.props(s.a)!",
+        "async ()=>z.props(s.a).className as string",
+    ] {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+export const p=<div sx={{s.a}} f={{{body}}}/>;
+"
+        );
+        let code = compile(&source, "/app/review.tsx", json!({"sxPropName": "sx"}))
+            .unwrap_or_else(|error| panic!("{body}: {error}"));
+        assert!(code.contains("=>({"), "{body}: {code}");
+    }
+}
+
+/// A reprinted private method keeps `?` and `override`.
+#[test]
+fn reprinted_private_methods_keep_their_modifiers() {
+    for (class, expect) in [
+        ("class {#m?(){} p=z.props(s.a);}", "#m?()"),
+        ("class {static async #m?(){} p=z.props(s.a);}", "#m?()"),
+        (
+            "class extends B {override #m(){return z.props(s.a);}}",
+            "override #m",
+        ),
+    ] {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+export const p=<div sx={{s.a}} c={{{class}}}/>;
+"
+        );
+        let code = compile(&source, "/app/review.tsx", json!({"sxPropName": "sx"}))
+            .unwrap_or_else(|error| panic!("{class}: {error}"));
+        assert!(code.contains(expect), "{class}: {code}");
     }
 }

@@ -110,6 +110,9 @@ pub(in super::super) fn evaluate<'a>(
   let mut typed = false;
   let mut null_prototype = false;
   let mut custom_prototype = false;
+  // Whether the prototype chain still has Object.prototype's `__proto__` setter.
+  let mut setter = Setter::Present;
+  let mut prototype: Option<Rc<stylex_state::evaluate_result_value::EvaluatedObject<'a>>> = None;
 
   for prop in &obj_path.properties {
     match prop {
@@ -143,8 +146,16 @@ pub(in super::super) fn evaluate<'a>(
             for (key, value) in entries {
               // A spread assigns each entry (Object.assign), so an own `__proto__` entry runs
               // the setter as a written one does.
-              if key == "__proto__" && !null_prototype {
-                if assign_proto(&value, &mut null_prototype, &mut custom_prototype).is_none() {
+              if key == "__proto__" && setter != Setter::Absent {
+                if assign_proto(
+                  &value,
+                  &mut null_prototype,
+                  &mut custom_prototype,
+                  &mut setter,
+                  &mut prototype,
+                )
+                  .is_none()
+                {
                   deopt_unsupported!(deopt, refusal_path, state, ILLEGAL_PROP_VALUE);
                 }
                 continue;
@@ -274,10 +285,18 @@ pub(in super::super) fn evaluate<'a>(
             // A value this evaluator cannot write down is a refusal, never an omission.
             // Babel evaluates an object by assigning each property in order, for every
             // spelling of the key: `__proto__` runs Object.prototype's setter, which sets the
-            // prototype to an object or null and ignores anything else, until the prototype is
-            // null; after that the key is an own property.
-            if key == "__proto__" && !null_prototype {
-              if assign_proto(&value, &mut null_prototype, &mut custom_prototype).is_none() {
+            // prototype to an object or null and ignores anything else, while the prototype
+            // chain has that setter; without it the key is an own property.
+            if key == "__proto__" && setter != Setter::Absent {
+              if assign_proto(
+                  &value,
+                  &mut null_prototype,
+                  &mut custom_prototype,
+                  &mut setter,
+                  &mut prototype,
+                )
+                .is_none()
+              {
                 deopt_unsupported!(deopt, refusal_path, state, ILLEGAL_PROP_VALUE);
               }
               typed = true;
@@ -368,6 +387,7 @@ pub(in super::super) fn evaluate<'a>(
         entries,
         null_prototype,
         custom_prototype,
+        prototype,
       },
     )));
   }
@@ -382,29 +402,76 @@ mod object_shape_tests;
 #[path = "tests/object_key_tests.rs"]
 mod object_key_tests;
 
+/// Whether an object's prototype chain has Object.prototype's `__proto__` setter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Setter {
+  Present,
+  /// A null prototype, or one whose own chain ends in null: `__proto__` is an own key.
+  Absent,
+  /// A prototype the evaluator does not model: a later `__proto__` refuses.
+  Unknown,
+}
+
 /// What assigning a value to `__proto__` does through Object.prototype's setter.
 enum ProtoAssignment {
   /// The prototype becomes null.
   Null,
-  /// The prototype becomes this object.
-  Object,
+  /// The prototype becomes an empty ordinary object, which reads as the
+  /// default one.
+  EmptyOrdinary,
+  /// The prototype becomes an object whose chain reaches Object.prototype.
+  Ordinary,
+  /// The prototype becomes an object whose own prototype is null.
+  NullChain,
+  /// The prototype becomes an object whose chain the evaluator does not model.
+  Unmodeled,
   /// A primitive: nothing changes.
   Ignored,
 }
 
-/// Applies a `__proto__` assignment of `value` to the object's prototype flags, or `None`
-/// for a value whose kind the evaluator does not know.
-fn assign_proto(
-  value: &EvaluateResultValue<'_>,
+/// Applies a `__proto__` assignment of `value` through the setter, or `None` for a value
+/// whose kind the evaluator does not know.
+fn assign_proto<'a>(
+  value: &EvaluateResultValue<'a>,
   null_prototype: &mut bool,
   custom_prototype: &mut bool,
+  setter: &mut Setter,
+  prototype: &mut Option<Rc<stylex_state::evaluate_result_value::EvaluatedObject<'a>>>,
 ) -> Option<()> {
-  match proto_assignment(value)? {
+  if *setter == Setter::Unknown {
+    return None;
+  }
+  let assignment = proto_assignment(value)?;
+  if !matches!(assignment, ProtoAssignment::Ignored) {
+    *prototype = match assignment {
+      ProtoAssignment::Ordinary | ProtoAssignment::NullChain => known_prototype(value),
+      _ => None,
+    };
+  }
+  match assignment {
     ProtoAssignment::Null => {
       *null_prototype = true;
       *custom_prototype = false;
+      *setter = Setter::Absent;
     },
-    ProtoAssignment::Object => *custom_prototype = true,
+    ProtoAssignment::EmptyOrdinary => {
+      *null_prototype = false;
+      *custom_prototype = false;
+    },
+    ProtoAssignment::Ordinary => {
+      *null_prototype = false;
+      *custom_prototype = true;
+    },
+    ProtoAssignment::NullChain => {
+      *null_prototype = false;
+      *custom_prototype = true;
+      *setter = Setter::Absent;
+    },
+    ProtoAssignment::Unmodeled => {
+      *null_prototype = false;
+      *custom_prototype = true;
+      *setter = Setter::Unknown;
+    },
     ProtoAssignment::Ignored => {},
   }
   Some(())
@@ -423,15 +490,35 @@ fn proto_assignment(value: &EvaluateResultValue<'_>) -> Option<ProtoAssignment> 
       | HostValue::Number(_)
       | HostValue::String(_)
       | HostValue::Utf16(_) => ProtoAssignment::Ignored,
-      _ => ProtoAssignment::Object,
+      HostValue::Object(entries) if entries.is_empty() => ProtoAssignment::EmptyOrdinary,
+      HostValue::Object(_) | HostValue::Array(_) => ProtoAssignment::Ordinary,
+      _ => ProtoAssignment::Unmodeled,
     },
+    EvaluateResultValue::Object(object) => {
+      if object.null_prototype {
+        ProtoAssignment::NullChain
+      } else if object.custom_prototype {
+        ProtoAssignment::Unmodeled
+      } else if object.entries.is_empty() {
+        ProtoAssignment::EmptyOrdinary
+      } else {
+        ProtoAssignment::Ordinary
+      }
+    },
+    EvaluateResultValue::Vec(_)
+    | EvaluateResultValue::NativeArray(_)
+    | EvaluateResultValue::SharedArray(_)
+    | EvaluateResultValue::Callback(_) => ProtoAssignment::Ordinary,
     EvaluateResultValue::Expr(expr) => match expr {
       Expr::NullLiteral(_) => ProtoAssignment::Null,
+      // An object the evaluator kept as written has no `__proto__` key.
+      Expr::ObjectExpression(object) if object.properties.is_empty() => {
+        ProtoAssignment::EmptyOrdinary
+      },
       Expr::ObjectExpression(_)
       | Expr::ArrayExpression(_)
       | Expr::FunctionExpression(_)
-      | Expr::ArrowFunctionExpression(_)
-      | Expr::ClassExpression(_) => ProtoAssignment::Object,
+      | Expr::ArrowFunctionExpression(_) => ProtoAssignment::Ordinary,
       Expr::StringLiteral(_)
       | Expr::NumericLiteral(_)
       | Expr::BooleanLiteral(_)
@@ -443,6 +530,32 @@ fn proto_assignment(value: &EvaluateResultValue<'_>) -> Option<ProtoAssignment> 
       Expr::UnaryExpression(unary) if unary.operator.is_void() => ProtoAssignment::Ignored,
       _ => return None,
     },
-    _ => ProtoAssignment::Object,
+    _ => ProtoAssignment::Unmodeled,
   })
+}
+
+/// The object a prototype assignment of `value` installs, when the evaluator can read it.
+fn known_prototype<'a>(
+  value: &EvaluateResultValue<'a>,
+) -> Option<Rc<stylex_state::evaluate_result_value::EvaluatedObject<'a>>> {
+  match value {
+    EvaluateResultValue::Object(object) => Some(Rc::clone(object)),
+    EvaluateResultValue::Expr(Expr::ObjectExpression(object)) => {
+      let mut entries = IndexMap::default();
+      for prop in &object.properties {
+        let kv = as_key_value(prop)?;
+        entries.insert(
+          key_value_name(kv).into_owned(),
+          EvaluateResultValue::Expr(&kv.value),
+        );
+      }
+      Some(Rc::new(stylex_state::evaluate_result_value::EvaluatedObject {
+        entries,
+        null_prototype: false,
+        custom_prototype: false,
+        prototype: None,
+      }))
+    },
+    _ => None,
+  }
 }

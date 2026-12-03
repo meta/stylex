@@ -38,6 +38,40 @@ pub struct EvaluatedObject<'a> {
   pub entries: IndexMap<String, EvaluateResultValue<'a>>,
   pub null_prototype: bool,
   pub custom_prototype: bool,
+  /// The custom prototype, when the evaluator knows it (`custom_prototype`).
+  pub prototype: Option<Rc<EvaluatedObject<'a>>>,
+}
+
+impl<'a> EvaluatedObject<'a> {
+  /// What a read of `key` finds along the prototype chain: the value, `Some(None)` when no
+  /// object on the chain has it (the read is undefined; Object.prototype's own members are
+  /// not modeled here), or `None` when a prototype on the way is unknown.
+  pub fn lookup(&self, key: &str) -> Option<Option<&EvaluateResultValue<'a>>> {
+    if let Some(value) = self.entries.get(key) {
+      return Some(Some(value));
+    }
+    if self.null_prototype {
+      return Some(None);
+    }
+    if self.custom_prototype {
+      return self.prototype.as_deref()?.lookup(key);
+    }
+    Some(None)
+  }
+
+  /// Whether the prototype chain is known and ends at Object.prototype.
+  pub fn reaches_object_prototype(&self) -> bool {
+    if self.null_prototype {
+      return false;
+    }
+    if self.custom_prototype {
+      return self
+        .prototype
+        .as_deref()
+        .is_some_and(EvaluatedObject::reaches_object_prototype);
+    }
+    true
+  }
 }
 /// An evaluated value. A value that holds a node holds an arena clone owned by no tree
 /// (`&'a`), so values copy freely and the program can be rewritten while they are alive.

@@ -31,6 +31,7 @@ pub(super) fn host_result<'a>(
           .collect(),
         null_prototype: false,
         custom_prototype: false,
+        prototype: None,
       },
     )),
     value => match host_primitive_expr(&AstBuilder::new(allocator), &value) {

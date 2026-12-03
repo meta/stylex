@@ -52,7 +52,13 @@ pub(super) fn primitive<'a>(
       create_string_expr(&b, &reference.to_string_value()),
     )),
     EvaluateResultValue::Object(object) => {
-      if object.custom_prototype {
+      // A custom prototype chain that is known, reaches Object.prototype and adds no
+      // conversion method converts as an ordinary object.
+      let ordinary_chain = object.reaches_object_prototype()
+        && object.prototype.as_deref().is_some_and(|prototype| {
+          prototype.lookup("toString") == Some(None) && prototype.lookup("valueOf") == Some(None)
+        });
+      if object.custom_prototype && !ordinary_chain {
         return Err(failure(
           "Unsupported custom prototype during static coercion.",
           span,

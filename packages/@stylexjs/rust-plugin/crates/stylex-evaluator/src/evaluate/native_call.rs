@@ -848,6 +848,7 @@ fn object_result<'a>(
         .collect::<Option<_>>()?,
       null_prototype,
       custom_prototype: false,
+      prototype: None,
     },
   )))
 }

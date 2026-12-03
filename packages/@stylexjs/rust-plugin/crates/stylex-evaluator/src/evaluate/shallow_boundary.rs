@@ -64,6 +64,7 @@ pub fn materialize_result_shallow<'a>(
                 .collect(),
               null_prototype,
               custom_prototype: false,
+              prototype: None,
             },
           ))))
         },

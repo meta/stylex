@@ -828,13 +828,12 @@ pub(in super::super) fn evaluate<'a>(
           let Some(key) = spelled_name(&b, &spelled, &property) else {
             return deopt(path, state, UNEXPECTED_MEMBER_LOOKUP);
           };
-          Some(
-            value
-              .entries
-              .get(key)
-              .cloned()
-              .unwrap_or_else(|| js_undefined(allocator)),
-          )
+          match value.lookup(key) {
+            Some(Some(found)) => Some(found.clone()),
+            Some(None) => Some(js_undefined(allocator)),
+            // A prototype on the chain the evaluator does not model.
+            None => deopt(path, state, UNEXPECTED_MEMBER_LOOKUP),
+          }
         },
         EvaluateResultValue::Host(value) => {
           let Some(key) = spelled_name(&b, &spelled, &property) else {

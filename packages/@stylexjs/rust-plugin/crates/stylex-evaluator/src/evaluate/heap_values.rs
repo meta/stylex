@@ -37,6 +37,7 @@ pub(super) fn share(value: EvaluateResultValue<'_>) -> EvaluateResultValue<'_> {
         entries,
         null_prototype: false,
         custom_prototype: false,
+        prototype: None,
       }))
     },
     value => value,
