@@ -20,6 +20,10 @@ fn on_driver_stack(work: impl FnOnce() + Send + 'static) {
 
 fn parse(source: &str, filename: &str, script: bool) -> Result<(), String> {
     let mut options = StyleXTransformOptions::default();
+    // Parse every file: these test the parser's bounds.
+    options
+        .additional_options
+        .insert("__preParseGate".into(), false.into());
     if script {
         options
             .additional_options

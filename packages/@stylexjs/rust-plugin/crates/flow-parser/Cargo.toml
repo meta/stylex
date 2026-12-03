@@ -17,4 +17,4 @@ logos = "0.16.1"
 regex = "1.13.1"
 serde = { workspace = true, features = ["derive", "rc"] }
 # The stack guard (src/depth.rs), added when vendoring.
-stacker = { workspace = true }
+stylex_stack = { path = "../stylex-stack" }

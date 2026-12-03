@@ -26,8 +26,8 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
   | apps500 (354 files) | 0.986 ms/file | 0.927 | 0.734 |
 
   Per pass on apps500: parse (and lowering) 85 ms before, 36 ms now; core 164
-  ms, now 138; emit 47 ms, now 64 (it reparses the authored text for the
-  splice planner).
+  ms, now 138; emit 47 ms, then 64 (it reparsed the authored text for the
+  splice planner; it now copies the program before the core instead).
 - React Native Flow sample (935 files, 3 option sets): 2,796 transforms give
   the SWC build's output and metadata, 9 fail only with SWC (3 files), none
   fail only here. Mostly files without StyleX, so the cost is parsing: 0.333
@@ -42,7 +42,21 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
 1. Options are checked (`parser` must be `oxc`, see Selection) and the file's
    grammar comes from its name: `.tsx` is TSX, `.ts`/`.mts`/`.cts`
    TypeScript, anything else JavaScript with JSX (`Dialect::Flow`).
-2. `stylex_frontend_oxc::parse_program` parses into the thread's arena with
+   Validation, Babel's defaults and the core's parameters are prepared once
+   per options object (`prepared.rs`, a per-thread cache keyed by the options
+   without the per-file keys the integrations set; option data nested deeper
+   than 64 levels is prepared on the large stack for every file instead), and
+   environment variables are read once per process.
+2. The pre-parse gate (`gate.rs`) returns a file as it is, unparsed, when its
+   text holds no import source, `sx` name or runtime path the options name
+   (`stylex` covers every built-in one) and no escape or character reference
+   that could spell one. Such a file reports no grammar error (the bundler
+   that parses it does); option errors are reported as before. The direct
+   Node API (`index.js` `transformSync`) parses every file, as Babel does, by
+   passing `__preParseGate: false`; through the Babel plugin Babel has parsed
+   the file already, and Rust callers get the gate unless they pass that
+   option. Otherwise
+   `stylex_frontend_oxc::parse_program` parses into the thread's arena with
    the compiler's checks (see Parsing), then `src/utils/nesting.rs` applies
    the nesting budgets.
 3. A conservative no-change proof (`fast_path.rs`) returns the source as is
@@ -51,7 +65,9 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
    stores them in the identifiers' and scopes' semantic-id cells, where the
    core reads them.
 5. The core (`crates/stylex-transform`, oxc `VisitMut` passes) rewrites the
-   program in place and logs its rewrites (`EmitLog`).
+   program in place and logs its rewrites (`EmitLog`). A copy of the bound
+   program taken just before (`clone_keep`, contexts and node ids kept) is the
+   authored program the emitter and error frames read.
 6. `src/utils/transform/edits.rs` turns the log into splice-emitter edits and
    `stylex_frontend_oxc::emit` applies them to the authored text, with a source
    map when asked.
@@ -59,6 +75,27 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
 Flow input that goes through Flow's parser is parsed from rewritten text,
 but every span is an original offset by the time the core runs, so edits
 splice into the original source (see Parsing).
+
+## Stack
+
+The recursive passes (parsing, binding, the core, emission, freeing the
+program) run with 256 MiB of stack left at least (the deepest input the
+parser accepts). On a thread with less room, `crates/stylex-stack` maps a
+512 MiB stack once and keeps it for the thread's later transforms; the pages
+below its top 1 MiB are returned to the system after each run. That is on
+Unix targets where psm can switch stacks (not OpenBSD); elsewhere `stacker`
+maps a fresh stack for every transform, as before. The Node addon's compiler
+thread has 512 MiB of its own, so nothing is mapped there.
+
+Before the switch, on the caller's thread: the `parser` option check, and,
+when at least 1 MiB is left, the options cache (option data at most 64 levels
+deep) and the pre-parse gate. A file the gate passes over returns from there;
+host data lent to the transform (resolver, environment, `env` values) is
+still freed on the large stack.
+
+Every stack check (`limits.rs`, the binder, the Flow rewrite, Flow's parser,
+the evaluator) measures the room left with `stylex_stack::remaining_stack`,
+because `stacker`'s own measure is wrong on a stack it did not map.
 
 ## Arena and compiler callbacks
 

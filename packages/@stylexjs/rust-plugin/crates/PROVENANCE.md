@@ -176,6 +176,8 @@ Changes:
   4,000,000 `?` in a type overflowed the stack and aborted the process. Now,
   with less than 1 MiB of stack left, parsing unwinds with a `DepthExceeded`
   payload (`resume_unwind`, so no panic message), and the oxc front end
-  reports the resource-limit error. This adds a `stacker` dependency.
-- The manifests are written for this workspace (`serde` and `stacker` from
-  the workspace). Code is otherwise unchanged.
+  reports the resource-limit error. The room left is measured with
+  `stylex_stack::remaining_stack` (`crates/stylex-stack`), which also knows
+  the stacks the compiler keeps per thread.
+- The manifests are written for this workspace (`serde` from the workspace,
+  `stylex_stack` by path). Code is otherwise unchanged.

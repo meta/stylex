@@ -684,7 +684,7 @@ dependencies = [
  "logos",
  "regex",
  "serde",
- "stacker",
+ "stylex_stack",
 ]
 
 [[package]]
@@ -2365,6 +2365,7 @@ dependencies = [
  "stylex_macros",
  "stylex_oxc_ast",
  "stylex_regex",
+ "stylex_stack",
  "stylex_state",
  "stylex_structures",
  "stylex_utils",
@@ -2392,7 +2393,7 @@ dependencies = [
  "pretty_assertions",
  "rustc-hash",
  "serde_json",
- "stacker",
+ "stylex_stack",
  "swc_malloc",
  "unicode-width",
 ]
@@ -2490,6 +2491,7 @@ dependencies = [
  "icu_locale_core",
  "indexmap",
  "log",
+ "memchr",
  "napi",
  "napi-build",
  "napi-derive",
@@ -2509,6 +2511,7 @@ dependencies = [
  "stylex_frontend_oxc",
  "stylex_macros",
  "stylex_oxc_ast",
+ "stylex_stack",
  "stylex_state",
  "stylex_structures",
  "stylex_transform",
@@ -2516,6 +2519,15 @@ dependencies = [
  "stylex_utils",
  "stylex_values",
  "swc_malloc",
+]
+
+[[package]]
+name = "stylex_stack"
+version = "0.19.2"
+dependencies = [
+ "libc",
+ "psm",
+ "stacker",
 ]
 
 [[package]]

@@ -201,7 +201,7 @@ fn located_line(report: &CodeFrameReport) -> Option<(usize, usize, &str, usize)>
 
   let file = &report.source_file;
   let line = file.line_of(report.span.start);
-  let line_start = file.lines.line_start(line)? as usize;
+  let line_start = file.lines().line_start(line)? as usize;
   let rest = file.src.get(line_start..)?;
   let text = rest.split(['\n', '\r']).next().unwrap_or("");
   let before = file.src.get(line_start..report.span.start as usize)?;

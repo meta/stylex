@@ -319,13 +319,13 @@ impl<'a> ModuleBindingsCollector<'a> {
   /// `local_rebinding_scopes` (function scope if `hoisted`, else innermost) only for `sx`.
   fn add_local_binding(&mut self, ident: &impl IdentLike<'a>, hoisted: bool) {
     self.declared_bindings.insert(ident.to_id());
-    self.bound_names.insert(ident.sym().to_string());
+    let name = ident.sym();
+    self.bound_name(name.as_str());
 
     if !self.collect_sx_bindings {
       return;
     }
 
-    let name = ident.sym().to_string();
     let scope = if hoisted {
       self.nearest_function_scope()
     } else {
@@ -336,12 +336,18 @@ impl<'a> ModuleBindingsCollector<'a> {
     if scope == MODULE_SCOPE_SPAN {
       return;
     }
-    self.bound_names.insert(name.clone());
     self
       .local_rebinding_scopes
-      .entry(name)
+      .entry(name.as_str().to_owned())
       .or_default()
       .push(scope);
+  }
+
+  /// Adds `name` to [`Self::bound_names`], allocating only for a new name.
+  fn bound_name(&mut self, name: &str) {
+    if !self.bound_names.contains(name) {
+      self.bound_names.insert(name.to_owned());
+    }
   }
 
   /// SWC's `visit_binding_ident`: a binding the walk meets in a pattern.
@@ -353,7 +359,7 @@ impl<'a> ModuleBindingsCollector<'a> {
   /// SWC's `visit_ident` for a name that is not a binding pattern there (type and declaration
   /// names SWC held as a plain `Ident`, export specifier names, JSX element names).
   fn ident_name(&mut self, name: &str) {
-    self.bound_names.insert(name.to_string());
+    self.bound_name(name);
   }
 
   /// Record a write to `ident`'s binding (rebinding or mutation); either makes the initializer
@@ -783,7 +789,7 @@ impl<'a> Visit<'a> for ModuleBindingsCollector<'a> {
   fn visit_labeled_statement(&mut self, node: &LabeledStatement<'a>) {
     // Function-local labels do not belong to the program's UID namespace.
     if self.nearest_function_scope() == MODULE_SCOPE_SPAN {
-      self.bound_names.insert(node.label.name.to_string());
+      self.bound_name(node.label.name.as_str());
     }
     self.visit_statement(&node.body);
   }
@@ -836,7 +842,7 @@ impl<'a> Visit<'a> for ModuleBindingsCollector<'a> {
   }
 
   fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
-    self.bound_names.insert(ident.name.to_string());
+    self.bound_name(ident.name.as_str());
   }
 
   fn visit_import_declaration(&mut self, import_decl: &ImportDeclaration<'a>) {
@@ -845,12 +851,8 @@ impl<'a> Visit<'a> for ModuleBindingsCollector<'a> {
       let local = local_binding_of(specifier);
 
       self.declared_bindings.insert(local.to_id());
-      self.bound_names.insert(local.name.to_string());
-
-      if self.collect_sx_bindings {
-        // Import locals never count as a re-binding that shadows another import.
-        self.bound_names.insert(local.name.to_string());
-      }
+      // Import locals never count as a re-binding that shadows another import.
+      self.bound_name(local.name.as_str());
     }
 
     if !self.collect_sx_bindings {

@@ -4,7 +4,9 @@
 mod core_options;
 mod edits;
 mod fast_path;
+mod gate;
 mod options;
+mod prepared;
 mod render;
 
 use anyhow::{anyhow, Result};
@@ -33,7 +35,7 @@ use crate::shared::{StyleXTransformOptions, TransformOutput};
 use crate::stylesheet::{process_stylex_rules, ProcessStylexRulesConfig, RuleEntry, RuleFields};
 use crate::utils::parser::{dialect_for_file, SourceType};
 
-use options::{normalize_options, TransformState};
+use prepared::Prepared;
 use render::Verify;
 
 pub(crate) use render::print_program;
@@ -254,19 +256,146 @@ fn transform_on_large_stack(
     // Embedders call this from threads of any size (a 512 KiB worker thread is
     // common), so the whole transform runs on a stack known to fit the deepest
     // input the parser accepts. On a thread that already has that much room
-    // (the Node addon's compiler thread) this is a no-op. The Node addon
+    // (the Node addon's compiler thread) this is a no-op; elsewhere the thread
+    // keeps the stack it maps for its later transforms. The Node addon
     // marshals JavaScript calls to the JS thread, so no JS frame ever runs on
     // this stack.
     crate::utils::parser::check_parser(&options.additional_options)?;
+    // Looking options up in the cache (and preparing them on a miss) recurses
+    // once per level of option data, at most `prepared::CACHED_DEPTH` deep. With
+    // `PREPARE_STACK` left that runs here, so a file the gate passes over needs
+    // no stack switch; otherwise everything runs on the large stack.
+    let roomy = stylex_stack::remaining_stack().is_some_and(|left| left >= PREPARE_STACK);
+    if roomy {
+        if let Some(prepared) = prepared::cached(options) {
+            return transform_prepared(source, filename, options, host, &prepared);
+        }
+    }
+    large_stack(|| {
+        // Option data nested deeper than the cache keeps is prepared, used and
+        // freed here, as before the cache.
+        let prepared =
+            prepared::cached(options).unwrap_or_else(|| Rc::new(prepared::prepare(options)));
+        transform_prepared(source, filename, options, host, &prepared)
+    })
+}
+
+/// The stack the options cache may use on the caller's thread (see
+/// `transform_on_large_stack`).
+const PREPARE_STACK: usize = 1 << 20;
+
+/// Runs `work` with the stack the transform needs (see `transform_on_large_stack`).
+fn large_stack<R>(work: impl FnOnce() -> R) -> R {
+    stylex_stack::with_large_stack(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, work)
+}
+
+fn transform_prepared(
+    source: &str,
+    filename: &str,
+    options: &StyleXTransformOptions,
+    host: Host,
+    prepared: &Prepared,
+) -> Result<TransformOutput> {
+    // What the host lends the transform is freed on the large stack (its drop
+    // may recurse), also when this returns early.
+    let mut host = HostGuard(Some(host));
+    let (dialect, source_type) = parse_options(options, filename)?;
+    prepared
+        .params
+        .as_ref()
+        .map_err(|error| anyhow!(error.clone()))?;
+    let ordinary_pipeline = host.0.as_ref().is_some_and(|host| host.ordinary_pipeline);
+    // A file the compiler cannot act on is returned as it is, unparsed.
+    if !ordinary_pipeline
+        && prepared
+            .gate
+            .as_ref()
+            .is_some_and(|gate| !gate.may_match(source))
+    {
+        // Composing an input map walks it recursively.
+        return match maps_asked(options).1 {
+            Some(_) => large_stack(|| unchanged(source, filename, options, prepared)),
+            None => unchanged(source, filename, options, prepared),
+        };
+    }
+    let params = prepared.params.clone().map_err(|error| anyhow!(error))?;
+    let host = host.0.take().expect("the host is held until here");
     render::install_core_hooks();
-    stacker::maybe_grow(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, || {
+    let file = File {
+        source,
+        filename,
+        options,
+        prepared,
+        dialect,
+        source_type,
+    };
+    large_stack(|| {
         isolated(|| {
             with_arena(|arena| {
                 stylex_state::callback_scope::with_callback_scope(arena, |allocator, scope| {
-                    transform_on_stack(allocator, scope, source, filename, options, host)
+                    transform_on_stack(allocator, scope, file, params, host)
                 })
             })
         })
+    })
+}
+
+/// Frees a host the transform did not take on the large stack, unless it lends
+/// nothing (the default host of `transform_source`).
+struct HostGuard(Option<Host>);
+
+impl Drop for HostGuard {
+    fn drop(&mut self) {
+        let Some(host) = self.0.take() else {
+            return;
+        };
+        let lends = host.environment.is_some()
+            || !host.env.is_empty()
+            || host.resolver.is_some()
+            || host.debug_file_namer.is_some();
+        if lends {
+            large_stack(move || drop(host));
+        }
+    }
+}
+
+/// One transform's input: the caller's options (read for the per-file keys)
+/// and their prepared form.
+#[derive(Clone, Copy)]
+struct File<'s> {
+    source: &'s str,
+    filename: &'s str,
+    options: &'s StyleXTransformOptions,
+    prepared: &'s Prepared,
+    dialect: Dialect,
+    source_type: SourceType,
+}
+
+/// Whether the caller asked for a source map, and the input map to compose.
+fn maps_asked(options: &StyleXTransformOptions) -> (bool, Option<&serde_json::Value>) {
+    let input_map = options
+        .additional_options
+        .get("inputSourceMap")
+        .filter(|map| map.is_object());
+    (options.bool_option("sourceMaps", false), input_map)
+}
+
+/// The output for a module the compiler leaves as it is.
+fn unchanged(
+    source: &str,
+    filename: &str,
+    options: &StyleXTransformOptions,
+    prepared: &Prepared,
+) -> Result<TransformOutput> {
+    let (maps, input_map) = maps_asked(options);
+    let emitted = render::emit_verbatim(source, filename, maps || input_map.is_some())?;
+    let emitted = render::compose_input_source_map(emitted, input_map)?;
+    Ok(TransformOutput {
+        code: emitted.code,
+        metadata_stylex: Vec::new(),
+        source_map: maps.then_some(emitted.map),
+        errors: prepared.errors.clone(),
+        warnings: Vec::new(),
     })
 }
 
@@ -534,16 +663,22 @@ fn core_error(
 fn transform_on_stack<'a>(
     allocator: &'a Allocator,
     scope: stylex_state::callback_scope::CallbackScope<'a>,
-    source: &str,
-    filename: &str,
-    options: &StyleXTransformOptions,
+    file: File<'_>,
+    mut params: stylex_structures::stylex_options::StyleXOptionsParams,
     host: Host,
 ) -> Result<TransformOutput> {
+    let File {
+        source,
+        filename,
+        options: raw_options,
+        prepared,
+        dialect,
+        source_type,
+    } = file;
     let ordinary_pipeline = host.ordinary_pipeline;
-    let mut state = TransformState { errors: Vec::new() };
-    let options = normalize_options(options, &mut state);
-    let (dialect, source_type) = parse_options(&options, filename)?;
-    let mut params = core_options::core_params(&options, host.environment, host.env)?;
+    let options = &prepared.options;
+    params.env = Some(host.env);
+    params.host_environment = host.environment;
     let rewriter = options
         .rewrite_aliases
         .then(|| host.resolver.clone())
@@ -551,11 +686,7 @@ fn transform_on_stack<'a>(
     params.import_resolver = host.resolver;
     params.debug_file_namer = host.debug_file_namer;
 
-    let input_map = options
-        .additional_options
-        .get("inputSourceMap")
-        .filter(|map| map.is_object());
-    let maps = options.bool_option("sourceMaps", false);
+    let (maps, input_map) = maps_asked(raw_options);
 
     let started = std::time::Instant::now();
     let text: &str = allocator.alloc_str(source);
@@ -567,19 +698,12 @@ fn transform_on_stack<'a>(
         _ => SourceType::Module,
     };
     phase_timing::add(phase_timing::PARSE, started);
-    // Parsing (including grammar errors/resource bounds) and option validation
-    // are never skipped. Only a conservative no-change proof bypasses the core
-    // and the emitter; matching/unused/type-only imports stay slow.
-    if !ordinary_pipeline && !fast_path::may_transform(&program, &options) {
-        let emitted = render::emit_verbatim(source, filename, maps || input_map.is_some())?;
-        let emitted = render::compose_input_source_map(emitted, input_map)?;
-        return Ok(TransformOutput {
-            code: emitted.code,
-            metadata_stylex: Vec::new(),
-            source_map: maps.then_some(emitted.map),
-            errors: state.errors,
-            warnings: Vec::new(),
-        });
+    // Option validation is never skipped, and a file that passed the pre-parse
+    // gate is always parsed (grammar errors and resource bounds included). Only a
+    // conservative no-change proof bypasses the core and the emitter;
+    // matching/unused/type-only imports stay slow.
+    if !ordinary_pipeline && !fast_path::may_transform(&program, options) {
+        return unchanged(source, filename, raw_options, prepared);
     }
 
     let started = std::time::Instant::now();
@@ -588,9 +712,9 @@ fn transform_on_stack<'a>(
     stylex_frontend_oxc::bind::write_contexts(&program, &bindings);
     // Flow input read through Flow's parser: its types back as opaque types, and
     // SWC's spans (after binding, which sees the JavaScript).
-    if let Some(flow) = &flow {
-        stylex_frontend_oxc::flow_ast::apply(&mut program, allocator, text, flow);
-    }
+    let restored = flow
+        .as_ref()
+        .map(|flow| stylex_frontend_oxc::flow_ast::apply(&mut program, allocator, text, flow));
     // The `;`s the Flow rewrite left as statement guards are authored text.
     let kept_empty_statements: rustc_hash::FxHashSet<u32> = flow
         .as_ref()
@@ -606,9 +730,9 @@ fn transform_on_stack<'a>(
         .unwrap_or_default();
     phase_timing::add(phase_timing::BIND, started);
 
-    // The authored program, parsed again from the text and bound the same way, when the
-    // emitter or an error frame needs it.
-    let authored = render::Authored::new(allocator, text, dialect, source_type, &bindings);
+    // The authored program, copied before the core rewrites it, for the emitter
+    // and error frames.
+    let authored = render::Authored::new(allocator, text, &program, flow.as_ref().zip(restored));
 
     let top_level_spans: Vec<_> = program
         .body
@@ -619,13 +743,14 @@ fn transform_on_stack<'a>(
     // The Babel adapter passes `__sourceFileName: ''` for a file Babel has
     // no name for; the core then sees the empty name the Babel plugin
     // works with (`currentFile.opts.filename || ''`).
-    let unnamed = options
+    let unnamed = raw_options
         .additional_options
         .get("__sourceFileName")
         .and_then(|value| value.as_str())
         == Some("");
     let plugin_pass = PluginPass {
-        cwd: std::env::current_dir().ok(),
+        // The core asks for the working directory only when it needs it.
+        cwd: None,
         filename: FileName::Real(PathBuf::from(if unnamed { "" } else { filename })),
     };
     // The core reports a StyleX error by panicking with its message; the
@@ -640,7 +765,7 @@ fn transform_on_stack<'a>(
     let (compiled, core_warnings) = warnings::collect(|| {
         let _quiet = stylex_macros::stylex_error::SuppressPanicStderr::new();
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut core = StyleXTransform::new(allocator, plugin_pass, &mut params);
+            let mut core = StyleXTransform::with_params(allocator, plugin_pass, params);
             core.state.set_callback_scope(scope);
             core.state.set_input_source_file(Arc::clone(&source_file));
             core.kept_empty_statements = kept_empty_statements.clone();
@@ -678,7 +803,7 @@ fn transform_on_stack<'a>(
     let started = std::time::Instant::now();
     let emit_options = render::EmitOptions {
         source_map: maps || input_map.is_some(),
-        verify: verify_output(&options),
+        verify: prepared.verify,
         file_name: filename,
         dialect,
         source_type: resolved_source_type,
@@ -701,7 +826,7 @@ fn transform_on_stack<'a>(
     Ok(TransformOutput {
         code: emitted.code,
         metadata_stylex,
-        errors: state.errors,
+        errors: prepared.errors.clone(),
         warnings: core_warnings,
         source_map,
     })
@@ -721,7 +846,9 @@ fn verify_output(options: &StyleXTransformOptions) -> Verify {
     {
         return always(value);
     }
-    match std::env::var_os("STYLEX_VERIFY_OUTPUT") {
+    // Read once per process.
+    static FROM_ENV: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+    match FROM_ENV.get_or_init(|| std::env::var_os("STYLEX_VERIFY_OUTPUT")) {
         Some(value) if value == "auto" => Verify::Unguided,
         Some(value) => always(value != "0"),
         None => Verify::Unguided,

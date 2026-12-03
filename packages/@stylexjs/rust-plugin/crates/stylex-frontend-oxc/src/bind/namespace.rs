@@ -246,7 +246,7 @@ impl NamespaceResolver<'_> {
 
 impl<'a> Visit<'a> for NamespaceResolver<'_> {
   fn visit_expression(&mut self, it: &Expression<'a>) {
-    stacker::maybe_grow(64 * 1024, 1024 * 1024, || walk::walk_expression(self, it));
+    stylex_stack::maybe_grow(64 * 1024, 1024 * 1024, || walk::walk_expression(self, it));
   }
 
   fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {

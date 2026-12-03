@@ -1,7 +1,10 @@
 //! A source file the compiler read: its name, text and line index. Replaces
 //! SWC's `SourceFile` and `FileName` for what the core asks of them.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+  path::PathBuf,
+  sync::{Arc, OnceLock},
+};
 
 use crate::line_index::LineIndex;
 
@@ -41,19 +44,27 @@ impl std::fmt::Display for FileName {
 pub struct SourceFile {
   pub name: FileName,
   pub src: Arc<str>,
-  pub lines: LineIndex,
+  /// Built on first use: most transforms never ask for a line.
+  lines: OnceLock<LineIndex>,
 }
 
 impl SourceFile {
   pub fn new(name: FileName, src: impl Into<Arc<str>>) -> Arc<Self> {
-    let src = src.into();
-    let lines = LineIndex::new(&src);
-    Arc::new(Self { name, src, lines })
+    Arc::new(Self {
+      name,
+      src: src.into(),
+      lines: OnceLock::new(),
+    })
+  }
+
+  /// The text's line index.
+  pub fn lines(&self) -> &LineIndex {
+    self.lines.get_or_init(|| LineIndex::new(&self.src))
   }
 
   /// The 1-based line of byte `offset`.
   pub fn line_of(&self, offset: u32) -> usize {
-    self.lines.line(offset)
+    self.lines().line(offset)
   }
 
   /// The text of `span`, if it lies on character boundaries of the source.

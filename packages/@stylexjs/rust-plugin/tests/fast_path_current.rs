@@ -102,10 +102,12 @@ fn input_maps_compose_and_invalid_maps_fail_even_when_maps_are_disabled() {
 
 #[test]
 fn no_stylex_fast_path_preserves_parser_and_option_errors() {
+    // The comment's needle takes each file past the pre-parse gate, so it is
+    // parsed and reaches the fast path.
     for source in [
-        "const bad=;",
-        "export const x=1;",
-        "const legacy=010; with (obj) { read(value); }",
+        "// stylex\nconst bad=;",
+        "// stylex\nexport const x=1;",
+        "// stylex\nconst legacy=010; with (obj) { read(value); }",
     ] {
         for source_type in ["module", "script", "unambiguous"] {
             equal(
@@ -120,4 +122,58 @@ fn no_stylex_fast_path_preserves_parser_and_option_errors() {
         "surrogate.js",
         json!({"sourceMaps":true}),
     );
+}
+
+#[test]
+fn the_pre_parse_gate_returns_files_without_needles_unparsed() {
+    let raw = |maps: bool| json!({"sourceMaps":maps,"dev":"bad","styleResolution":"invalid","runtimeInjection":[]});
+    for maps in [false, true] {
+        let options: StyleXTransformOptions = serde_json::from_value(raw(maps)).unwrap();
+        // A file that parses: the same output as the ordinary pipeline.
+        equal("export const x=1;\n", "gated.js", raw(maps));
+        let reference =
+            transform_source_without_fast_path("export const x=1;\n", "gated.js", &options)
+                .unwrap();
+        assert_eq!(reference.errors.len(), 3, "{:?}", reference.errors);
+        // A file that would not parse is not parsed: returned as it is, with
+        // the option errors and no grammar error.
+        for source in [
+            "const bad=;",
+            "const legacy=010; with (obj) { read(value); }",
+        ] {
+            let gated = transform_source(source, "gated.js", &options).unwrap();
+            assert_eq!(gated.code, source);
+            assert!(gated.metadata_stylex.is_empty());
+            assert!(gated.warnings.is_empty());
+            assert_eq!(gated.errors, reference.errors);
+            assert_eq!(gated.source_map.is_some(), maps);
+            assert!(transform_source_without_fast_path(source, "gated.js", &options).is_err());
+            // `__preParseGate: false` parses every file (the direct Node API sets it).
+            let mut every = raw(maps);
+            every["__preParseGate"] = json!(false);
+            let every: StyleXTransformOptions = serde_json::from_value(every).unwrap();
+            assert!(transform_source(source, "gated.js", &every).is_err());
+        }
+    }
+}
+
+#[test]
+fn needles_with_control_characters_reach_the_compiler() {
+    // `\b`, `\f`, `\t` and `\v` stand for control characters an import
+    // source may hold.
+    for (escape, control) in [
+        ("\\b", '\u{8}'),
+        ("\\f", '\u{c}'),
+        ("\\t", '\t'),
+        ("\\v", '\u{b}'),
+    ] {
+        let source = format!(
+            "import * as css from '@acme/{escape}css';\nexport const rules = css.create({{root: {{color: 'red'}}}});\n"
+        );
+        let raw = json!({"importSources": [format!("@acme/{control}css")]});
+        equal(&source, "control.js", raw.clone());
+        let options: StyleXTransformOptions = serde_json::from_value(raw).unwrap();
+        let output = transform_source(&source, "control.js", &options).unwrap();
+        assert_eq!(output.metadata_stylex.len(), 1, "{escape}");
+    }
 }

@@ -419,14 +419,25 @@ pub fn emit<'a>(
   Ok(output)
 }
 
+const OPTIMIZER_MARKERS: [&str; 4] = [
+  "#__PURE__",
+  "@__PURE__",
+  "#__NO_SIDE_EFFECTS__",
+  "@__NO_SIDE_EFFECTS__",
+];
+
+/// Whether `text` holds an optimizer marker (one scan for most comments,
+/// which have no `__`).
+fn has_optimizer_marker(text: &str) -> bool {
+  text.contains("__") && OPTIMIZER_MARKERS.iter().any(|marker| text.contains(marker))
+}
+
 fn optimizer_marker_ranges(text: &str) -> Vec<Range<usize>> {
   let mut ranges = Vec::new();
-  for marker in [
-    "#__PURE__",
-    "@__PURE__",
-    "#__NO_SIDE_EFFECTS__",
-    "@__NO_SIDE_EFFECTS__",
-  ] {
+  if !text.contains("__") {
+    return ranges;
+  }
+  for marker in OPTIMIZER_MARKERS {
     for (start, _) in text.match_indices(marker) {
       ranges.push(start..start + marker.len());
     }
@@ -472,7 +483,7 @@ fn annotation_changes(
 ) -> Vec<AnnotationChange> {
   let annotations: Vec<_> = comments
     .iter()
-    .filter(|range| !optimizer_marker_ranges(&source[(*range).clone()]).is_empty())
+    .filter(|range| has_optimizer_marker(&source[(*range).clone()]))
     .collect();
   if annotations.is_empty() || edits.is_empty() {
     return Vec::new();
@@ -923,6 +934,7 @@ pub fn check_output(
       enable_ident_hashes: true,
       ..oxc_parser::ParseOptions::default()
     },
+    false,
   );
   // The input's parse tolerates these (see `tolerated`); the output keeps that
   // syntax as authored.

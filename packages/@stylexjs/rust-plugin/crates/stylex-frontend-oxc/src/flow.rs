@@ -533,7 +533,7 @@ pub fn to_javascript(source: &str) -> Result<FlowSource, FlowError> {
   // is freed recursively, one frame per level, and each level takes at least
   // two bytes of source. Run on a stack that holds that many frames.
   let stack = STACK_PER_BYTE * source.len() + (16 << 20);
-  let rewritten = stacker::maybe_grow(stack, stack, || {
+  let rewritten = stylex_stack::maybe_grow(stack, stack, || {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rewrite(source)))
   });
   match rewritten {

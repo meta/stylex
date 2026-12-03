@@ -4,7 +4,7 @@
 use anyhow::{anyhow, Result};
 use std::cell::OnceCell;
 
-use stylex_frontend_oxc::{bind::Bindings, Dialect};
+use stylex_frontend_oxc::Dialect;
 use stylex_oxc_ast::{
     allocator::Allocator,
     ast::Program,
@@ -46,64 +46,53 @@ pub(super) struct EmitOptions<'s> {
     pub source_type: SourceType,
 }
 
-/// The authored program, parsed again from the text and bound like the
-/// transformed one, made only when something needs it (the emitter's old
-/// nodes, an error frame's declaration).
-pub(super) struct Authored<'s, 'a> {
-    pub allocator: &'a Allocator,
-    pub text: &'a str,
-    pub dialect: Dialect,
-    pub source_type: SourceType,
-    pub bindings: &'s Bindings,
-    program: OnceCell<Program<'a>>,
-    /// Flow input read through Flow's parser: the original ranges a reprint
-    /// would lose (`FlowSource::unrestorable`).
+/// Flow input read through Flow's parser, and the ranges `flow_ast::apply`
+/// restored in the program.
+pub(super) type FlowRestored<'f> = (
+    &'f stylex_frontend_oxc::flow::FlowSource,
+    Vec<std::ops::Range<u32>>,
+);
+
+/// The authored program: a copy of the parsed program (contexts and node ids
+/// kept), taken before the core rewrites it in place, for the emitter's old
+/// nodes and an error frame's declaration.
+pub(super) struct Authored<'f, 'a> {
+    text: &'a str,
+    program: Program<'a>,
+    flow: Option<FlowRestored<'f>>,
+    /// The original ranges a reprint would lose (`FlowSource::unrestorable`).
     flow_unrestorable: OnceCell<Option<Vec<std::ops::Range<u32>>>>,
 }
 
-impl<'s, 'a> Authored<'s, 'a> {
+impl<'f, 'a> Authored<'f, 'a> {
+    /// `program` as parsed, bound (`write_contexts`) and, for Flow input,
+    /// with `flow_ast::apply` run (which returned `restored`).
     pub fn new(
         allocator: &'a Allocator,
         text: &'a str,
-        dialect: Dialect,
-        source_type: SourceType,
-        bindings: &'s Bindings,
+        program: &Program<'a>,
+        flow: Option<FlowRestored<'f>>,
     ) -> Self {
         Self {
-            allocator,
             text,
-            dialect,
-            source_type,
-            bindings,
-            program: OnceCell::new(),
+            program: stylex_oxc_ast::clone_keep(program, allocator),
+            flow,
             flow_unrestorable: OnceCell::new(),
         }
     }
 
     pub fn program(&self) -> Result<&Program<'a>> {
-        if let Some(program) = self.program.get() {
-            return Ok(program);
-        }
-        let parsed =
-            crate::utils::parser::parse(self.allocator, self.text, self.dialect, self.source_type)?;
-        stylex_frontend_oxc::bind::write_contexts(&parsed.program, self.bindings);
-        let mut program = parsed.program;
-        let unrestorable = parsed.flow.as_ref().map(|flow| {
-            let restored =
-                stylex_frontend_oxc::flow_ast::apply(&mut program, self.allocator, self.text, flow);
-            flow.unrestorable(self.text, &restored)
-        });
-        let _ = self.flow_unrestorable.set(unrestorable);
-        Ok(self.program.get_or_init(|| program))
+        Ok(&self.program)
     }
 
     /// For Flow input read through Flow's parser, the original ranges a reprint of an
     /// authored statement would lose (`None` inside: any reprint would). `None` otherwise.
     pub fn flow_unrestorable(&self) -> Option<Option<&[std::ops::Range<u32>]>> {
-        self.flow_unrestorable
-            .get()
-            .and_then(|flow| flow.as_ref())
-            .map(|ranges| Some(ranges.as_slice()))
+        let (flow, restored) = self.flow.as_ref()?;
+        let ranges = self
+            .flow_unrestorable
+            .get_or_init(|| Some(flow.unrestorable(self.text, restored)));
+        ranges.as_ref().map(|ranges| Some(ranges.as_slice()))
     }
 }
 

@@ -27,7 +27,7 @@ const _: () = assert!(DEEPEST_CARRIED * BYTES_PER_LEVEL == LARGEST_CLAIM);
 
 /// Runs `work` with room for a few more levels, for a caller that will ask again at the next one.
 pub fn grown_per_level<R>(work: impl FnOnce() -> R) -> R {
-  stacker::maybe_grow(HEADROOM_PER_LEVEL, SEGMENT, work)
+  stylex_stack::maybe_grow(HEADROOM_PER_LEVEL, SEGMENT, work)
 }
 
 /// Runs `work` with room for a descent `levels` deep, for a caller that will not ask again.
@@ -35,7 +35,7 @@ pub fn grown_for_depth<R>(levels: usize, work: impl FnOnce() -> R) -> R {
   let claim = claim_for(levels);
   let with_reserve = claim.saturating_add(STACK_ENTRY_RESERVE);
 
-  stacker::maybe_grow(with_reserve, with_reserve, work)
+  stylex_stack::maybe_grow(with_reserve, with_reserve, work)
 }
 
 /// Whether a descent `levels` deep is one [`grown_for_depth`] can be asked for.
