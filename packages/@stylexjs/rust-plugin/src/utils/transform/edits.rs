@@ -454,7 +454,9 @@ fn general_list<'p, 'a>(
 }
 
 /// Refuses to reprint the authored statement at `span` of Flow input when the reprint would
-/// lose Flow syntax the AST does not carry (see `FlowSource::unrestorable`).
+/// lose Flow syntax the AST does not carry (see `FlowSource::unrestorable`). The parts of
+/// replaced expressions the emitter prints are checked after emission, against
+/// `EmitOutput::regenerated` (see `check_flow_regenerated`): copied subtrees keep their text.
 fn check_flow_reprint(
     flow_unrestorable: Option<Option<&[std::ops::Range<u32>]>>,
     span: Span,
@@ -477,34 +479,19 @@ fn check_flow_reprint(
     Ok(())
 }
 
-/// `check_flow_reprint` for the nodes `edits` replace: the emitter may reprint them.
-fn check_flow_replacements(
+/// `check_flow_reprint` for the authored ranges the emitter printed rather than kept or copied.
+pub(super) fn check_flow_regenerated(
     flow_unrestorable: Option<Option<&[std::ops::Range<u32>]>>,
-    edits: &[Edit<'_, '_>],
+    regenerated: &[std::ops::Range<usize>],
 ) -> Result<()> {
     if flow_unrestorable.is_none() {
         return Ok(());
     }
-    for edit in edits {
-        match edit {
-            Edit::ReplaceExpr { old, .. } => check_flow_reprint(flow_unrestorable, old.span())?,
-            // The header stays and so do attributes kept as written; an attribute kept in
-            // place with other content may be reprinted in part.
-            Edit::ReplaceJsxOpening { old, new } => {
-                for attribute in &old.attributes {
-                    let span = attribute.span();
-                    let changed = new
-                        .attributes
-                        .iter()
-                        .find(|kept| kept.span() == span)
-                        .is_some_and(|kept| !kept.content_eq(attribute));
-                    if changed {
-                        check_flow_reprint(flow_unrestorable, span)?;
-                    }
-                }
-            }
-            _ => {}
-        }
+    for range in regenerated {
+        check_flow_reprint(
+            flow_unrestorable,
+            Span::new(range.start as u32, range.end as u32),
+        )?;
     }
     Ok(())
 }
@@ -713,7 +700,6 @@ pub(super) fn build<'p, 'a>(
                     _ => {}
                 }
             }
-            check_flow_replacements(flow_unrestorable, &substitute.edits)?;
             item_edits.extend(substitute.edits);
         }
         // Rewrites the transform did not log, outside every node a logged rewrite replaces:
@@ -734,7 +720,6 @@ pub(super) fn build<'p, 'a>(
             let mut general_edits: Vec<Edit<'p, 'a>> = Vec::new();
             match general_root(allocator, old, statement, &removed_set, &mut general_edits) {
                 Some(()) => {
-                    check_flow_replacements(flow_unrestorable, &general_edits)?;
                     if !pending.is_empty() {
                         edits.push(Edit::InsertItems {
                             at: flow_insert_at(flow_ranges, origin, span.start),

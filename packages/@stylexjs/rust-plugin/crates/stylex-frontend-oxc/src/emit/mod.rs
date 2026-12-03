@@ -110,6 +110,11 @@ pub struct EmitOutput {
   /// is not a generated import or `const`, or a statement boundary the
   /// guard could not decide (today's `Verify::Unguided`).
   pub unguided: bool,
+  /// Authored source ranges whose text was printed from the AST rather than
+  /// kept or copied, sorted: what the output holds of them is only what the
+  /// AST carries (a Flow front end's caller checks them against the syntax
+  /// its AST lost).
+  pub regenerated: Vec<Range<usize>>,
 }
 
 /// A statement of a list: a directive (the IR's string statement) or a
@@ -440,6 +445,7 @@ pub fn emit<'a>(
     source,
     comments: &comments,
     allocator,
+    regenerated: std::cell::RefCell::new(Vec::new()),
   };
   let mut text_edits = Vec::new();
   let mut inserts: Vec<(u32, Vec<Statement<'a>>)> = Vec::new();
@@ -518,6 +524,9 @@ pub fn emit<'a>(
   apply_annotation_changes(source, program, &comments, &mut text_edits)?;
   let mut output = apply_text_edits(source, options.file_name, text_edits, options.source_map)?;
   output.unguided = unguided;
+  let mut regenerated = planner.regenerated.into_inner();
+  regenerated.sort_unstable_by_key(|r| (r.start, r.end));
+  output.regenerated = regenerated;
   Ok(output)
 }
 
@@ -1058,6 +1067,7 @@ pub fn apply_text_edits(
     edits,
     map,
     unguided: false,
+    regenerated: Vec::new(),
   })
 }
 

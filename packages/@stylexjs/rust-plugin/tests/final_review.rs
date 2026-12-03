@@ -95,3 +95,53 @@ fn compact_flow_enums_keep_statement_boundaries() {
         assert!(code.contains("x1e2nbdu"), "{body:?}: {code}");
     }
 }
+
+/// An unchanged callback with Flow-only syntax next to the rewritten `sx`
+/// property is copied as written rather than refused.
+#[test]
+fn flow_syntax_in_reused_siblings_does_not_refuse_the_rewrite() {
+    let source = "/* @flow */
+import * as stylex from '@stylexjs/stylex';
+import {jsx as _jsx} from 'react/jsx-runtime';
+const s=stylex.create({a:{color:'red'}});
+export const C=()=>_jsx('div',{sx:s.a,onClick:()=>{
+  type T=number;
+  const n:T=1;
+  use(n);
+}});
+";
+    for extra in [
+        json!({"sxPropName": "sx"}),
+        json!({"sxPropName": "sx", "dev": true}),
+        json!({"sxPropName": "sx", "runtimeInjection": true}),
+    ] {
+        let code = compile(source, "/app/review.js", extra.clone())
+            .unwrap_or_else(|error| panic!("{extra}: {error}"));
+        assert!(
+            code.contains("()=>{\n  type T=number;\n  const n:T=1;\n  use(n);\n}"),
+            "{extra}: {code}"
+        );
+        assert!(!code.contains("sx:s.a"), "{extra}: {code}");
+    }
+    // A rewrite that does reprint the Flow syntax is still refused.
+    let lost = "/* @flow */
+import * as stylex from '@stylexjs/stylex';
+const s=stylex.create({a:{color:'red'}});
+export const p=stylex.props(s.a, (()=>{type T=number; return null;})());
+";
+    match compile(lost, "/app/review.js", json!({})) {
+        Ok(code) => assert!(code.contains("type T=number;"), "{code}"),
+        Err(error) => assert!(error.contains("Flow syntax it cannot reproduce"), "{error}"),
+    }
+    // A rewritten object whose printed part holds a type cast loses it: refused.
+    let cast = "/* @flow */
+import * as stylex from '@stylexjs/stylex';
+import {jsx as _jsx} from 'react/jsx-runtime';
+const s=stylex.create({a:{color:'red'}});
+export const C=()=>_jsx('div',{sx:s.a,[(k: string)]:1});
+";
+    match compile(cast, "/app/review.js", json!({"sxPropName": "sx"})) {
+        Ok(code) => assert!(code.contains("(k: string)"), "{code}"),
+        Err(error) => assert!(error.contains("Flow syntax it cannot reproduce"), "{error}"),
+    }
+}

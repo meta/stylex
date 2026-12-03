@@ -19,10 +19,35 @@ pub(crate) struct Planner<'s, 'a> {
   pub(crate) source: &'s str,
   pub(crate) comments: &'s [Range<usize>],
   pub(crate) allocator: &'a Allocator,
+  /// The authored ranges whose text was printed rather than kept: each
+  /// replaced region less the subtrees copied into it.
+  pub(crate) regenerated: std::cell::RefCell<Vec<Range<usize>>>,
 }
 
 fn range(span: Span) -> Range<usize> {
   span.start as usize..span.end as usize
+}
+
+/// `region` less the `reused` ranges copied into it, as sorted ranges.
+fn printed_parts(region: &Range<usize>, reused: &[Range<usize>]) -> Vec<Range<usize>> {
+  let mut kept: Vec<Range<usize>> = reused
+    .iter()
+    .filter(|r| r.start < region.end && region.start < r.end)
+    .cloned()
+    .collect();
+  kept.sort_unstable_by_key(|r| (r.start, r.end));
+  let mut parts = Vec::new();
+  let mut at = region.start;
+  for r in kept {
+    if r.start > at {
+      parts.push(at..r.start);
+    }
+    at = at.max(r.end);
+  }
+  if at < region.end {
+    parts.push(at..region.end);
+  }
+  parts
 }
 
 /// `keyword_operands`: a retained `(…)`, `yield …` or `await …` around an
@@ -426,6 +451,7 @@ impl<'s, 'a> Planner<'s, 'a> {
     }
     let r = range(span);
     let (code, reused) = self.region_expr(Old::Expr(before), after)?;
+    self.regenerated.borrow_mut().extend(printed_parts(&r, &reused));
     let text = retain_expression_comments(
       self.source,
       self.comments,
@@ -565,6 +591,7 @@ impl<'s, 'a> Planner<'s, 'a> {
   ) -> Result<TextEdit> {
     let r = self.jsx_attribute_range(original);
     let (code, reused) = self.region_attr(Old::Attr(original), attribute)?;
+    self.regenerated.borrow_mut().extend(printed_parts(&r, &reused));
     let text = retain_comments(self.source, self.comments, &r, &reused, code)?;
     Ok(TextEdit {
       start: r.start,

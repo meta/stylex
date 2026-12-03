@@ -191,6 +191,7 @@ pub(super) fn emit_program<'a>(
             file_name: options.file_name,
         },
     )?;
+    super::edits::check_flow_regenerated(authored.flow_unrestorable(), &output.regenerated)?;
     let verify = match options.verify {
         Verify::Always => true,
         Verify::Never => false,
