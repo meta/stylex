@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use indexmap::IndexMap;
 use stylex_oxc_ast::{
   AstBuilder, Atom,
   allocator::GetAllocator,
@@ -27,7 +26,7 @@ use stylex_structures::stylex_env::EnvEntry;
 pub(super) fn resolve_env_entry_to_result<'a>(
   b: &AstBuilder<'a>,
   entry: &EnvEntry,
-  parent_map: &Rc<IndexMap<String, EnvEntry>>,
+  parent_map: &Rc<indexmap::IndexMap<String, EnvEntry>>,
 ) -> EvaluateResultValue<'a> {
   match entry {
     EnvEntry::Host(value) => super::host_dispatch::host_result(b.allocator(), value.clone(), None),

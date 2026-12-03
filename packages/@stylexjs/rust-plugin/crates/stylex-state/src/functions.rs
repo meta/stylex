@@ -1,7 +1,7 @@
 use std::{fmt::Debug, rc::Rc, sync::Arc};
 
-use indexmap::IndexMap;
 use stylex_oxc_ast::{Id, ast::Expression};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::{
   evaluate_result_value::EvaluateResultValue, state_manager::StateManager, theme_ref::ThemeRef,
@@ -134,7 +134,7 @@ pub enum FunctionConfigType<'a> {
   /// A compiled style object registered under a name, shared rather than copied.
   IndexMap(Rc<FlatCompiledStyles>),
   /// An env object from the `env` config option.
-  EnvObject(Rc<IndexMap<String, stylex_structures::stylex_env::EnvEntry>>),
+  EnvObject(Rc<indexmap::IndexMap<String, stylex_structures::stylex_env::EnvEntry>>),
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]

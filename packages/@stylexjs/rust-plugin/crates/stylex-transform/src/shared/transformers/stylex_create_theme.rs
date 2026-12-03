@@ -1,11 +1,11 @@
 use std::{cmp::Ordering, rc::Rc};
 
-use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
 use stylex_structures::{
   base_css_type::css_value_of,
   value_read::{key_name, key_values},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_values::Node;
 
 use crate::shared::{
@@ -53,7 +53,7 @@ pub(crate) fn stylex_create_theme_from_group(
 ) -> (FlatCompiledStyles, InjectableStylesMap) {
   let (var_group_hash, mut theme_vars) = theme_group;
 
-  let mut rules_by_at_rule = IndexMap::new();
+  let mut rules_by_at_rule = IndexMap::default();
 
   let variables_obj = match variables.value.as_object() {
     Some(obj) => obj,
@@ -137,8 +137,8 @@ pub(crate) fn stylex_create_theme_from_group(
     create_hash(at_rules_string_for_hash.as_str())
   );
 
-  let mut resolved_theme_vars = IndexMap::new();
-  let mut styles_to_inject = IndexMap::new();
+  let mut resolved_theme_vars = IndexMap::default();
+  let mut styles_to_inject = IndexMap::default();
 
   for (at_rule, declarations) in declarations_by_at_rule.iter() {
     let rule = format!(".{override_class_name}, .{override_class_name}:root{{{declarations}}}");

@@ -42,7 +42,7 @@ mod flatten_style_object_with_legacy_shorthand_expansion {
 
 #[cfg(test)]
 mod multiple_levels_of_nesting {
-  use indexmap::IndexMap;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
 
   use stylex_state::functions::FunctionMap;
   use crate::shared::structures::tests::flatten_raw_style_objects_test::flatten_style_object_with_legacy_shorthand_expansion::{
@@ -65,7 +65,7 @@ mod multiple_levels_of_nesting {
 
     assert_eq!(result.len(), 1);
 
-    let mut expected_result = IndexMap::new();
+    let mut expected_result = IndexMap::default();
 
     expected_result.insert(
       "color".to_string(),

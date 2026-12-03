@@ -109,7 +109,7 @@ fn from_object_promotes_a_plain_value_to_the_default() {
   let css = BaseCSSType::from_object(&outer);
   assert_eq!(
     css.value,
-    ValueWithDefault::Map(indexmap::IndexMap::from([(
+    ValueWithDefault::Map(stylex_utils::collections::FxIndexMap::from_iter([(
       "default".to_owned(),
       ValueWithDefault::String("1px".into())
     )]))
@@ -212,7 +212,7 @@ fn from_object_panics_when_deep_level_value_is_non_lit() {
 fn to_node_writes_syntax_then_value() {
   let css = BaseCSSType {
     syntax: "<length>".to_string().into(),
-    value: ValueWithDefault::Map(indexmap::IndexMap::from([(
+    value: ValueWithDefault::Map(stylex_utils::collections::FxIndexMap::from_iter([(
       "default".to_owned(),
       ValueWithDefault::String("1px".into()),
     )])),

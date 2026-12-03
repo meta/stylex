@@ -23,8 +23,8 @@ fn deserializes_json_null_as_null() {
 mod string_key {}
 
 mod accessors {
-  use indexmap::IndexMap;
   use stylex_oxc_ast::ast::{Expression, ObjectProperty};
+  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_utils::hash::ExprKey;
 
   use crate::tests::prelude::{expr_ref, string_expr};
@@ -42,7 +42,7 @@ mod accessors {
 
   fn every_readable_variant() -> Vec<EvaluateResultValue<'static>> {
     let mut map: IndexMap<ExprKey<'static>, Vec<&'static ObjectProperty<'static>>> =
-      IndexMap::new();
+      IndexMap::default();
 
     map.insert(
       ExprKey::new(expr_ref("base")),
@@ -91,7 +91,6 @@ mod accessors {
 mod when_marker {
   use std::rc::Rc;
 
-  use indexmap::IndexMap;
   use stylex_types::traits::WhenMarkerValue;
 
   use crate::tests::prelude::expr_ref;
@@ -136,7 +135,7 @@ mod when_marker {
 
   #[test]
   fn an_env_object_answers_no_marker_question() {
-    let value = EvaluateResultValue::EnvObject(Rc::new(IndexMap::new()));
+    let value = EvaluateResultValue::EnvObject(Rc::new(indexmap::IndexMap::default()));
 
     assert_eq!(value.as_str_value(), None);
     assert!(!value.is_proxy());

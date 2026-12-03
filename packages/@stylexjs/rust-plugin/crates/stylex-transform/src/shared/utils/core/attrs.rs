@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use indexmap::IndexMap;
 use stylex_css::css::common::inline_style_to_css_string;
 use stylex_structures::pair::PairCow;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::enums::data_structures::fn_result::FnResult;
 use stylex_state::flat_compiled_styles_value::FlatCompiledStylesValue;
@@ -15,7 +15,7 @@ use super::{parse_nullable_style::ResolvedArg, props::props_map};
 pub(crate) fn attrs<'a>(styles: &[ResolvedArg<'a>]) -> FnResult {
   let attrs = props_map(styles);
 
-  let mut attrs_map: IndexMap<String, Rc<FlatCompiledStylesValue>> = IndexMap::new();
+  let mut attrs_map: IndexMap<String, Rc<FlatCompiledStylesValue>> = IndexMap::default();
 
   if let Some(class_name) = attrs.get("className") {
     attrs_map.insert("class".to_string(), class_name.clone());

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::{
   enums::data_structures::fn_result::FnResult,
@@ -25,7 +25,7 @@ pub(crate) fn props_map<'a>(styles: &[ResolvedArg<'a>]) -> FlatCompiledStyles {
     data_style_src,
   } = styleq(styles);
 
-  let mut props_map: FlatCompiledStyles = IndexMap::new();
+  let mut props_map: FlatCompiledStyles = IndexMap::default();
 
   if !class_name.is_empty() {
     props_map.insert(

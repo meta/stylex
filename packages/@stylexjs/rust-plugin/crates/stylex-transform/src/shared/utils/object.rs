@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use crate::shared::style_host::StyleState;
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use stylex_macros::stylex_panic;
 use stylex_structures::pre_rule_value::PreRuleValue;
@@ -23,7 +23,7 @@ pub(crate) fn obj_entries(obj: &Node) -> Vec<&KeyValue> {
 }
 
 pub(crate) fn obj_from_entries(entries: &[OrderPair]) -> IndexMap<String, TRawValue> {
-  let mut map = IndexMap::with_capacity(entries.len());
+  let mut map = IndexMap::with_capacity_and_hasher(entries.len(), Default::default());
 
   for OrderPair(key, value) in entries {
     map.insert(
@@ -45,7 +45,8 @@ pub(crate) fn obj_map_keys_and_transform_values(
   state: &mut dyn StyleState,
   mapper: impl Fn(&str) -> String,
 ) -> Vec<Pair> {
-  let mut map: IndexMap<String, String> = IndexMap::with_capacity(entries.len());
+  let mut map: IndexMap<String, String> =
+    IndexMap::with_capacity_and_hasher(entries.len(), Default::default());
 
   for (key, value) in entries {
     let mapped_key = mapper(key);
@@ -67,7 +68,8 @@ pub(crate) fn obj_transform_values_then_map_keys(
   state: &mut dyn StyleState,
   mapper: impl Fn(&str) -> String,
 ) -> Vec<Pair> {
-  let mut map: IndexMap<String, String> = IndexMap::with_capacity(entries.len());
+  let mut map: IndexMap<String, String> =
+    IndexMap::with_capacity_and_hasher(entries.len(), Default::default());
   for (key, value) in entries {
     let transformed = transform_value_cached(key, value, state);
     map.insert(mapper(key), transformed);

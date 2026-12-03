@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use super::source_evaluation::*;
 use stylex_ast::ast::convertors::{create_number_expr, create_string_expr};

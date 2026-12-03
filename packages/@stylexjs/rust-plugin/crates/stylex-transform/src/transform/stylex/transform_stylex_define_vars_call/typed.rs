@@ -3,7 +3,6 @@
 use std::{cell::RefCell, rc::Rc};
 use stylex_oxc_ast::allocator::GetAllocator;
 
-use indexmap::{IndexMap, IndexSet};
 use rustc_hash::FxHashMap;
 use stylex_ast::ast::{
   convertors::{get_key_values_from_object, key_value_name, normalize_expr},
@@ -29,6 +28,7 @@ use stylex_state::{
   state_manager::StateManager,
   theme_ref::{IS_PROXY_KEY, ThemeRef},
 };
+use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 
 use crate::shared::utils::validators::reported_at;
 
@@ -216,9 +216,9 @@ pub(super) fn normalize_typed_define_vars<'a>(
       overlay,
     };
     let mut properties = Vec::with_capacity(object.entries.len());
-    let mut graph = IndexMap::with_capacity(object.entries.len());
+    let mut graph = IndexMap::with_capacity_and_hasher(object.entries.len(), Default::default());
     for (key, value) in &object.entries {
-      let dependencies = Rc::new(RefCell::new(IndexSet::new()));
+      let dependencies = Rc::new(RefCell::new(IndexSet::default()));
       let expression = normalizer.value(value, key, true, &dependencies);
       properties.push(create_key_value_prop(b, key, expression));
       let mut dependencies = dependencies.borrow().clone();
@@ -232,7 +232,7 @@ pub(super) fn normalize_typed_define_vars<'a>(
         }
       }
     }
-    let mut visited = IndexSet::new();
+    let mut visited = IndexSet::default();
     let mut stack = Vec::new();
     for key in graph.keys() {
       visit_cycle(key, &graph, &mut visited, &mut stack);

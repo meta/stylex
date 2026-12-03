@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
 use stylex_oxc_ast::{
   AstBuilder, Id,
@@ -9,6 +8,7 @@ use stylex_oxc_ast::{
   span::GetSpan,
   visit::VisitMut,
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::{
   StyleXTransform,
@@ -152,7 +152,7 @@ impl<'a> Compile<'a> for StyleXTransform<'a> {
       return;
     }
 
-    let mut style_map: InjectableStylesMap = IndexMap::new();
+    let mut style_map: InjectableStylesMap = IndexMap::default();
 
     for style in injected {
       let kind = match &style.rtl {

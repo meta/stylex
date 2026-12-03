@@ -65,7 +65,7 @@ fn the_nullish_bridge_answers_no_for_the_evaluator_s_own_variants() {
     IndexMap::default()
   )));
   assert!(!evaluate_result_is_nullish(
-    &EvaluateResultValue::EnvObject(IndexMap::default().into())
+    &EvaluateResultValue::EnvObject(indexmap::IndexMap::default().into())
   ));
   assert!(!evaluate_result_is_nullish(
     &EvaluateResultValue::FunctionConfigMap(FunctionConfigMap::default())
@@ -141,7 +141,7 @@ fn a_var_group_answers_its_hash_as_a_string_and_an_object_as_a_kind() {
 fn the_values_that_stand_for_a_plain_object_take_the_object_default() {
   for value in [
     EvaluateResultValue::Map(IndexMap::default()),
-    EvaluateResultValue::EnvObject(IndexMap::default().into()),
+    EvaluateResultValue::EnvObject(indexmap::IndexMap::default().into()),
   ] {
     assert_eq!(
       string_of(&value, coercions::FunctionForm::Refuse).as_deref(),

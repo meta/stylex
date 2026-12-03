@@ -1,7 +1,7 @@
 //! Explicit pure-data allowlists. Never dispatch through a prototype or mutate an input.
 use super::{Context, Value, output_limit, value::*};
-use indexmap::IndexMap;
 use stylex_oxc_ast::DUMMY_SP;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 fn arg(args: &[Value], i: usize) -> Value {
   args.get(i).cloned().unwrap_or(Value::Undefined)
@@ -93,7 +93,7 @@ pub(super) fn global(name: &str, args: &[Value], ctx: &mut Context<'_>) -> Optio
         Some(v.clone())
       },
       Some(v) if v.is_string() => None,
-      None | Some(Value::Null | Value::Undefined) => Some(object(IndexMap::new())),
+      None | Some(Value::Null | Value::Undefined) => Some(object(IndexMap::default())),
       _ => None,
     },
     _ => None,
@@ -415,7 +415,7 @@ fn object_static(name: &str, args: &[Value], ctx: &mut Context<'_>) -> Option<Va
     },
     "fromEntries" => {
       let entries = ctx.iterable(&v)?;
-      let mut out = IndexMap::new();
+      let mut out = IndexMap::default();
       for entry in entries {
         let (key, value) = if let Value::Array(parts) = entry {
           (
@@ -472,7 +472,7 @@ fn object_static(name: &str, args: &[Value], ctx: &mut Context<'_>) -> Option<Va
     "groupBy" => {
       let items = ctx.iterable(&v)?;
       let f = args.get(1)?;
-      let mut groups: IndexMap<String, Vec<Value>> = IndexMap::new();
+      let mut groups: IndexMap<String, Vec<Value>> = IndexMap::default();
       for (i, v) in items.into_iter().enumerate() {
         let key = callback(f, vec![v.clone(), Value::Number(i as f64)], ctx)?.to_js_string()?;
         if blocked(&key) {

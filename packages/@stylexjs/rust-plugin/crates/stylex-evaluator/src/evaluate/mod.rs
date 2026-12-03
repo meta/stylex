@@ -42,7 +42,6 @@ use rebuild::resolve_env_entry_to_result;
 pub(crate) use rebuild::{array_element_expr, evaluate_result_as_expr, fold_placeholder_function};
 pub use rebuild::{evaluate_result_vec_to_array_expr, function_fold_to_object};
 
-use indexmap::IndexMap;
 use log::{debug, warn};
 use rustc_hash::FxHashMap;
 use stylex_macros::deopt_unsupported;
@@ -61,6 +60,7 @@ use stylex_oxc_ast::{
   owned_id,
   span::{GetSpan, Span},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::convertors::expr_to_num;
 use crate::{evaluate_result::EvaluateResult, state::EvaluationState};
@@ -238,12 +238,70 @@ pub fn evaluate_with_functions<'a>(
     evaluate_with_functions_inner(path, traversal_state, fns)
   })
 }
+/// What [`evaluate_cached`] answers for a literal under a fresh state, without making one: the
+/// same budget scope, result limits, charge and value. `None` for anything else, and when the
+/// charge would fail, so the full path runs and refuses exactly as before.
+fn literal_fold<'a>(
+  path: &Expr<'a>,
+  traversal_state: &mut StateManager<'a>,
+) -> Option<EvaluateResultValue<'a>> {
+  let normalized = normalize_expr(path);
+  if !matches!(
+    normalized,
+    Expr::StringLiteral(_)
+      | Expr::NumericLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::NullLiteral(_)
+  ) {
+    return None;
+  }
+  let bytes = traversal_state.input_source_file.as_ref().map_or_else(
+    || path.span().end.saturating_sub(path.span().start) as usize,
+    |source| source.src.len(),
+  );
+  let allocator = traversal_state.allocator();
+  stylex_js::native::with_evaluation_sized(bytes, || {
+    if traversal_state.evaluation_depth == 0 {
+      traversal_state.depth_refused = false;
+      stylex_js::native::set_result_limits(
+        traversal_state.character_ceiling(),
+        traversal_state.entry_ceiling(),
+      );
+    }
+    if stylex_js::native::budget_exhausted() || !stylex_js::native::can_charge_work(1) {
+      return None;
+    }
+    stylex_js::native::charge_work(1)?;
+    Some(kept_expr_value(allocator, normalized))
+  })
+}
+
 fn evaluate_with_functions_inner<'a>(
   path: &Expr<'a>,
   traversal_state: &mut StateManager<'a>,
   fns: Rc<FunctionMap<'a>>,
 ) -> Box<EvaluateResult<'a>> {
   traversal_state.keep_evaluation_functions(Rc::clone(&fns));
+  if let Some(value) = literal_fold(path, traversal_state) {
+    traversal_state.replay_queued_evaluation_effects();
+    return Box::new(EvaluateResult {
+      confident: true,
+      value: Some(value),
+      deopt: None,
+      reason: None,
+      inline_styles: None,
+      fns: None,
+    });
+  }
+  fold_with_fresh_state(path, traversal_state, fns)
+}
+
+/// [`evaluate_with_functions`]'s fold under a fresh evaluation state.
+fn fold_with_fresh_state<'a>(
+  path: &Expr<'a>,
+  traversal_state: &mut StateManager<'a>,
+  fns: Rc<FunctionMap<'a>>,
+) -> Box<EvaluateResult<'a>> {
   let mut state = Box::new(EvaluationState::with_functions(
     Rc::clone(&fns),
     traversal_state.allocator(),
@@ -433,6 +491,10 @@ fn _evaluate<'a>(
 #[cfg(test)]
 #[path = "tests/source_evaluation.rs"]
 pub(crate) mod source_evaluation;
+
+#[cfg(test)]
+#[path = "tests/literal_fold_tests.rs"]
+mod literal_fold_tests;
 
 #[cfg(test)]
 #[path = "tests/typescript_expression_tests.rs"]

@@ -2,9 +2,9 @@
 mod stylex_create {
   use std::rc::Rc;
 
-  use indexmap::IndexMap;
   use stylex_ast::ast::convertors::{create_null_expr, create_string_expr};
   use stylex_oxc_ast::ast::{Expression as Expr, ObjectProperty, ObjectPropertyKind};
+  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_utils::hash::ExprKey;
 
   use crate::tests::support::builder;
@@ -44,7 +44,7 @@ mod stylex_create {
 
   fn style_object_factory(args: &[(&str, &[(&str, &str)])]) -> StyleObject {
     let b = builder();
-    let mut object = IndexMap::new();
+    let mut object = IndexMap::default();
 
     for (key, value) in args {
       object.insert(
@@ -69,7 +69,7 @@ mod stylex_create {
 
   fn style_nested_object_factory(args: &StyleNestedObjectFactoryArgs) -> StyleObject {
     let b = builder();
-    let mut object = IndexMap::new();
+    let mut object = IndexMap::default();
 
     for (key, value) in args {
       object.insert(
@@ -117,7 +117,7 @@ mod stylex_create {
   ) -> StyleObject {
     let b = builder();
     let b = &b;
-    let mut object = IndexMap::new();
+    let mut object = IndexMap::default();
 
     for (key, value) in args {
       object.insert(
@@ -179,7 +179,7 @@ mod stylex_create {
   type StyleArrayObjectFactoryArgs<'a> = [(&'a str, &'a [(&'a str, &'a [&'a str])])];
   fn style_array_object_factory(args: &StyleArrayObjectFactoryArgs) -> StyleObject {
     let b = builder();
-    let mut object = IndexMap::new();
+    let mut object = IndexMap::default();
 
     for (key, value) in args {
       object.insert(
@@ -213,12 +213,12 @@ mod stylex_create {
     injected_styles: &InjectedStylesArg,
     class_paths_in_namespace: &ClassPathsArg,
   ) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
-    let mut expected_resolved_namespaces = IndexMap::new();
-    let mut expected_injected_styles = IndexMap::new();
-    let mut expected_class_paths_in_namespace = IndexMap::new();
+    let mut expected_resolved_namespaces = IndexMap::default();
+    let mut expected_injected_styles = IndexMap::default();
+    let mut expected_class_paths_in_namespace = IndexMap::default();
 
     for (resolved_namespace, namespace) in resolved_namespaces {
-      let mut default_val = IndexMap::new();
+      let mut default_val = IndexMap::default();
 
       default_val.insert(
         COMPILED_KEY.to_string(),
@@ -250,7 +250,7 @@ mod stylex_create {
     }
 
     for (namespace, class_paths) in class_paths_in_namespace {
-      let mut default_val = IndexMap::new();
+      let mut default_val = IndexMap::default();
 
       for (key, value) in class_paths.iter() {
         default_val.insert(
@@ -1085,7 +1085,7 @@ mod stylex_create {
   #[should_panic(expected = "Expected a string value but received a non-string expression.")]
   fn refuses_a_namespace_name_that_spells_no_text() {
     let b = builder();
-    let mut object = IndexMap::new();
+    let mut object = IndexMap::default();
 
     object.insert(
       name_key(create_object_expression(&b, vec![])),
@@ -1103,7 +1103,7 @@ mod stylex_create {
   #[test]
   fn names_a_property_that_declares_nothing_and_injects_no_rule() {
     let b = builder();
-    let mut object = IndexMap::new();
+    let mut object = IndexMap::default();
 
     object.insert(
       name_key(create_string_expr(&b, "default")),
@@ -1137,7 +1137,7 @@ mod stylex_create {
   #[test]
   fn names_a_set_of_rules_that_all_declare_nothing() {
     let b = builder();
-    let mut object = IndexMap::new();
+    let mut object = IndexMap::default();
 
     object.insert(
       name_key(create_string_expr(&b, "default")),

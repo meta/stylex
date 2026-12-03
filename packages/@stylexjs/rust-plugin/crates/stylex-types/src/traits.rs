@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use stylex_structures::stylex_state_options::StyleXStateOptions;
 

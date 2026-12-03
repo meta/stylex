@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
 use stylex_macros::stylex_panic;
 use stylex_oxc_ast::{
   AstBuilder,
   ast::{CallExpression as CallExpr, Expression as Expr},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_utils::identifier::gen_file_based_identifier;
 
 use crate::{
@@ -65,7 +65,7 @@ impl<'a> StyleXTransform<'a> {
     id.push_str(&self.state.options.class_name_prefix);
     id.push_str(&hash);
 
-    let mut marker_result = IndexMap::new();
+    let mut marker_result = IndexMap::default();
 
     marker_result.insert(id.clone(), Rc::new(FlatCompiledStylesValue::String(id)));
 

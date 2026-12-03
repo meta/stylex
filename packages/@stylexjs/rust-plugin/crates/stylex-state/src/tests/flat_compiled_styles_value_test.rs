@@ -19,7 +19,7 @@ fn injectable() -> InjectableStyle {
 }
 
 fn object_value() -> FlatCompiledStyles {
-  let mut values = FlatCompiledStyles::new();
+  let mut values = FlatCompiledStyles::default();
 
   values.insert(
     "color".to_owned(),

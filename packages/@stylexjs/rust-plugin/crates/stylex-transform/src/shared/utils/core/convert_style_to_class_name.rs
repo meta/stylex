@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use crate::shared::style_host::StyleState;
 use stylex_css::css::common::generate_css_rule;
 use stylex_macros::stylex_panic;
-use stylex_structures::pre_rule_value::PreRuleValue;
+use stylex_structures::{pre_rule_value::PreRuleValue, stylex_state_options::StyleXStateOptions};
 use stylex_types::structures::style_key::{ClassName, RuleKey};
 
 use crate::shared::utils::css::common::transform_value_cached;
@@ -17,6 +17,11 @@ use stylex_utils::{
 
 /// Compiles a resolved property/value pair into its class name and injected rule.
 /// `None` when the *transformed* value is blank (e.g. `color:`); a blank `content` becomes `""`.
+///
+/// The values go through the file's value cache exactly as before (its reads and writes are part
+/// of the answer: its keys can collide). What follows is a pure function of the property, the
+/// transformed values, the three condition lists and four options, so that part is kept per
+/// thread across files ([`rule_cache`]). A compile that refuses (panics) keeps nothing.
 pub(crate) fn convert_style_to_class_name(
   obj_entry: (&str, &PreRuleValue),
   pseudos: &mut [String],
@@ -25,7 +30,75 @@ pub(crate) fn convert_style_to_class_name(
   state: &mut dyn StyleState,
 ) -> Option<(RuleKey, ClassName, InjectableStyle)> {
   let (key, raw_value) = obj_entry;
+  let (values, list) = transformed_values(key, raw_value, state);
+  let options = state.options();
+  let memo_key =
+    match rule_cache::lookup(key, list, &values, pseudos, at_rules, const_rules, options) {
+      Ok(answer) => {
+        return answer.map(|(class_name, rule)| (RuleKey::from(key), class_name, rule));
+      },
+      Err(memo_key) => memo_key,
+    };
+  // A compile that refuses unwinds past here, and nothing is kept.
+  let compiled = rule_from_values(key, values, list, pseudos, at_rules, const_rules, options);
+  rule_cache::keep(memo_key, compiled.as_ref());
+  compiled.map(|(class_name, rule)| (RuleKey::from(key), class_name, rule))
+}
 
+/// [`convert_style_to_class_name`] without the memo, for tests.
+#[cfg(test)]
+pub(crate) fn compile_style_class_name(
+  obj_entry: (&str, &PreRuleValue),
+  pseudos: &mut [String],
+  at_rules: &mut [String],
+  const_rules: &mut [String],
+  state: &mut dyn StyleState,
+) -> Option<(RuleKey, ClassName, InjectableStyle)> {
+  let (key, raw_value) = obj_entry;
+  let (values, list) = transformed_values(key, raw_value, state);
+  rule_from_values(
+    key,
+    values,
+    list,
+    pseudos,
+    at_rules,
+    const_rules,
+    state.options(),
+  )
+  .map(|(class_name, rule)| (RuleKey::from(key), class_name, rule))
+}
+
+/// The value (or each value of a fallback list, `true`) through the file's value cache, in order.
+fn transformed_values(
+  key: &str,
+  raw_value: &PreRuleValue,
+  state: &mut dyn StyleState,
+) -> (Vec<String>, bool) {
+  match raw_value {
+    PreRuleValue::Raw(raw_value) => (vec![transform_value_cached(key, raw_value, state)], false),
+    PreRuleValue::Vec(values) => (
+      values
+        .iter()
+        .map(|each_value| transform_value_cached(key, each_value, state))
+        .collect(),
+      true,
+    ),
+    PreRuleValue::Value(_) | PreRuleValue::Null => stylex_panic!("{}", ILLEGAL_PROP_VALUE),
+  }
+}
+
+/// The class name and rule of a property given its transformed values. Reads four options: the
+/// class name prefix, `styleResolution`, `enableLogicalStylesPolyfill` and
+/// `enableLegacyValueFlipping`.
+fn rule_from_values(
+  key: &str,
+  values: Vec<String>,
+  list: bool,
+  pseudos: &mut [String],
+  at_rules: &mut [String],
+  const_rules: &mut [String],
+  options: &StyleXStateOptions,
+) -> Option<(ClassName, InjectableStyle)> {
   let dashed_key = if key.starts_with("--") {
     Cow::Borrowed(key)
   } else {
@@ -58,23 +131,20 @@ pub(crate) fn convert_style_to_class_name(
       }
     };
 
-  let value: Vec<String> = match raw_value {
-    PreRuleValue::Raw(raw_value) => vec![transform_value_cached(key, raw_value, state)],
-    PreRuleValue::Vec(values) => {
-      // Drop blank entries before hashing and before `variable_fallbacks`, which needs
-      // contiguous `var()` entries.
-      let values: Vec<String> = values
-        .iter()
-        .map(|each_value| transform_value_cached(key, each_value, state))
-        .filter(|value| !is_blank_css_text(value))
-        .collect();
+  let value: Vec<String> = if list {
+    // Drop blank entries before hashing and before `variable_fallbacks`, which needs
+    // contiguous `var()` entries.
+    let values: Vec<String> = values
+      .into_iter()
+      .filter(|value| !is_blank_css_text(value))
+      .collect();
 
-      match values.iter().position(|value| is_css_var(value)) {
-        Some(first_var) => variable_fallbacks(&values, first_var),
-        None => values,
-      }
-    },
-    PreRuleValue::Value(_) | PreRuleValue::Null => stylex_panic!("{}", ILLEGAL_PROP_VALUE),
+    match values.iter().position(|value| is_css_var(value)) {
+      Some(first_var) => variable_fallbacks(&values, first_var),
+      None => values,
+    }
+  } else {
+    values
   };
 
   // Fallback arrays arrive without blanks, so an emptied array is also all-blank.
@@ -96,7 +166,7 @@ pub(crate) fn convert_style_to_class_name(
   }
   string_to_hash.push_str(&modifier_hash_string);
 
-  let prefix = &state.options().class_name_prefix;
+  let prefix = &options.class_name_prefix;
   let hash = create_hash(string_to_hash.as_str());
 
   let mut class_name_hashed = String::with_capacity(prefix.len() + hash.len());
@@ -110,14 +180,121 @@ pub(crate) fn convert_style_to_class_name(
     pseudos,
     at_rules,
     const_rules,
-    state.options(),
+    options,
   );
 
-  Some((
-    RuleKey::from(key),
-    ClassName::from(class_name_hashed),
-    css_rules,
-  ))
+  Some((ClassName::from(class_name_hashed), css_rules))
+}
+
+/// The per-thread memo behind [`convert_style_to_class_name`], as oj_stylex keeps compiled
+/// declarations across files (`shared/generate_rule.rs`).
+pub(crate) mod rule_cache {
+  use stylex_enums::style_resolution::StyleResolution;
+  use stylex_structures::stylex_state_options::StyleXStateOptions;
+  use stylex_types::structures::{injectable_style::InjectableStyle, style_key::ClassName};
+
+  use crate::shared::utils::memo::BoundedMemo;
+
+  pub(crate) type Answer = Option<(ClassName, InjectableStyle)>;
+
+  thread_local! {
+    static MEMO: BoundedMemo<Answer> = BoundedMemo::default();
+  }
+
+  fn answer_bytes(answer: &Answer) -> usize {
+    answer.as_ref().map_or(0, |(class_name, rule)| {
+      class_name.as_str().len() + rule.ltr.len() + rule.rtl.as_ref().map_or(0, String::len)
+    })
+  }
+
+  fn push_str(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&(text.len() as u64).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+  }
+
+  fn push_list(out: &mut Vec<u8>, list: &[String]) {
+    out.extend_from_slice(&(list.len() as u64).to_le_bytes());
+    for item in list {
+      push_str(out, item);
+    }
+  }
+
+  /// Every input the rule reads, each with its length, so distinct inputs never share a key.
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn write_key(
+    out: &mut Vec<u8>,
+    property: &str,
+    list: bool,
+    values: &[String],
+    pseudos: &[String],
+    at_rules: &[String],
+    const_rules: &[String],
+    options: &StyleXStateOptions,
+  ) {
+    out.clear();
+    push_str(out, &options.class_name_prefix);
+    out.push(match options.style_resolution {
+      StyleResolution::ApplicationOrder => 0,
+      StyleResolution::PropertySpecificity => 1,
+      StyleResolution::LegacyExpandShorthands => 2,
+    });
+    out.push(
+      u8::from(options.enable_logical_styles_polyfill)
+        | u8::from(options.enable_legacy_value_flipping) << 1
+        | u8::from(list) << 2,
+    );
+    push_str(out, property);
+    push_list(out, values);
+    push_list(out, pseudos);
+    push_list(out, at_rules);
+    push_list(out, const_rules);
+  }
+
+  /// The memo's answer for these inputs, else the key to [`keep`] the compiled answer under.
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn lookup(
+    property: &str,
+    list: bool,
+    values: &[String],
+    pseudos: &[String],
+    at_rules: &[String],
+    const_rules: &[String],
+    options: &StyleXStateOptions,
+  ) -> Result<Answer, Vec<u8>> {
+    MEMO.with(|memo| {
+      memo.lookup(|key| {
+        write_key(
+          key,
+          property,
+          list,
+          values,
+          pseudos,
+          at_rules,
+          const_rules,
+          options,
+        )
+      })
+    })
+  }
+
+  /// Keeps `answer` under the key [`lookup`] gave.
+  pub(crate) fn keep(key: Vec<u8>, answer: Option<&(ClassName, InjectableStyle)>) {
+    let answer = answer.cloned();
+    let bytes = answer_bytes(&answer);
+    MEMO.with(|memo| memo.keep(key, answer, bytes));
+  }
+
+  /// Entries the memo holds on this thread, for tests.
+  #[cfg(test)]
+  pub(crate) fn len() -> usize {
+    MEMO.with(BoundedMemo::len)
+  }
+
+  /// Bytes the memo holds on this thread, for tests.
+  #[cfg(test)]
+  pub(crate) fn bytes() -> usize {
+    MEMO.with(BoundedMemo::bytes)
+  }
 }
 
 /// Whether a value is one whole `var()` reference (looser than `IS_CSS_VAR`, matching the

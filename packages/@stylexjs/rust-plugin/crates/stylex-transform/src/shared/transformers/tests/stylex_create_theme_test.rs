@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod stylex_create_theme {
 
-  use indexmap::IndexMap;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
 
   use crate::shared::transformers::stylex_create_theme::stylex_create_theme;
   use crate::transform::value_host::{AstHost, folded_object, theme_vars_input};

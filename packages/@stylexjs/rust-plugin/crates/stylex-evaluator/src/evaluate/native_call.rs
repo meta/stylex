@@ -157,7 +157,7 @@ impl<'a> Bridge<'_, 'a> {
           .collect::<Option<_>>()?,
       )),
       Expr::ObjectExpression(o) => {
-        let mut values = IndexMap::new();
+        let mut values = IndexMap::default();
         for p in &o.properties {
           let PropOrSpread::ObjectProperty(p) = p else {
             return None;

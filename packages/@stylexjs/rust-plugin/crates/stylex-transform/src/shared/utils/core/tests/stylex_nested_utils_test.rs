@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use indexmap::IndexMap;
 use stylex_ast::ast::convertors::convert_lit_to_number;
 use stylex_ast::ast::views::as_key_value;
 use stylex_nested_config::nested::{NestedVarsValue, flatten_nested_vars_config};
 use stylex_oxc_ast::ast::Expression as Expr;
 use stylex_structures::nested::{NestedStringValue, flatten_nested_string_config};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::utils::core::{
   js_to_ast::convert_unflattened_object_to_ast,
@@ -71,7 +71,7 @@ fn object_prop<'e, 'a>(expr: &'e Expr<'a>, name: &str) -> &'e Expr<'a> {
 #[test]
 #[should_panic(expected = "Key \"button.primary\" must not contain the \".\" character")]
 fn flatten_nested_vars_throws_on_dotted_keys() {
-  let input = IndexMap::from([(
+  let input = IndexMap::from_iter([(
     "button.primary".to_string(),
     NestedVarsValue::Str("red".to_string()),
   )]);
@@ -140,7 +140,7 @@ fn unflattened_leaf_string(value: &UnflattenedCompiledStylesValue) -> String {
 
 #[test]
 fn flattens_a_deeply_nested_object_3_levels() {
-  let input = IndexMap::from([(
+  let input = IndexMap::from_iter([(
     "button".to_string(),
     namespace(vec![
       ("primary", namespace(vec![("background", s("#00FF00"))])),
@@ -158,7 +158,7 @@ fn flattens_a_deeply_nested_object_3_levels() {
 
 #[test]
 fn flattens_4_levels_deep() {
-  let input = IndexMap::from([(
+  let input = IndexMap::from_iter([(
     "a".to_string(),
     namespace(vec![(
       "b",
@@ -180,7 +180,7 @@ fn stops_at_deeply_nested_conditional_at_rule_values() {
     ("default", s("blue")),
     ("@media (prefers-color-scheme: dark)", inner_cond),
   ]);
-  let input = IndexMap::from([(
+  let input = IndexMap::from_iter([(
     "button".to_string(),
     namespace(vec![("primary", namespace(vec![("color", outer_cond)]))]),
   )]);
@@ -192,7 +192,7 @@ fn stops_at_deeply_nested_conditional_at_rule_values() {
 #[test]
 #[should_panic(expected = "Key \"color.brand\" must not contain the \".\" character")]
 fn string_throws_on_keys_containing_dots() {
-  let input = IndexMap::from([(
+  let input = IndexMap::from_iter([(
     "color.brand".to_string(),
     NestedStringValue::Str("var(--x1)".to_string()),
   )]);

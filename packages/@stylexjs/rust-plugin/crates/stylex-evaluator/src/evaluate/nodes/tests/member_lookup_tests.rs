@@ -15,7 +15,6 @@
 use std::rc::Rc;
 
 use crate::evaluate::source_evaluation::*;
-use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
 use stylex_ast::ast::convertors::create_string_expr;
 use stylex_constants::constants::evaluation_errors::{
@@ -32,6 +31,7 @@ use stylex_state::{
 };
 use stylex_structures::named_import_source::ImportSources;
 use stylex_structures::stylex_env::{EnvEntry, EnvExpr, JSFunction};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 // ==================== a key the receiver does not carry ====================
 
@@ -208,7 +208,7 @@ fn an_unconfigured_env_object_is_empty_at_the_evaluator_boundary() {
 
   entries.insert(
     "env".into(),
-    FunctionConfigType::EnvObject(Rc::new(IndexMap::default())),
+    FunctionConfigType::EnvObject(Rc::new(indexmap::IndexMap::default())),
   );
 
   let fns = map_binding("sx", FunctionConfigType::Map(entries));
@@ -388,7 +388,7 @@ fn nested_namespace() -> FunctionConfigType<'static> {
 
 /// The `env` option's object, as the function map carries it.
 fn the_env_object() -> FunctionConfigType<'static> {
-  let mut env: IndexMap<String, EnvEntry> = IndexMap::default();
+  let mut env: indexmap::IndexMap<String, EnvEntry> = indexmap::IndexMap::default();
 
   env.insert(
     "breakpoint".to_string(),

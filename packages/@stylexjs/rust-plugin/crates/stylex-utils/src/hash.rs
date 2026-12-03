@@ -4,7 +4,7 @@ use std::{
   mem::discriminant,
 };
 
-use xxhash_rust::xxh3::Xxh3Default;
+use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 
 use stylex_oxc_ast::{
   ast::{
@@ -130,30 +130,76 @@ pub fn stable_hash<T: Hash>(t: &T) -> u64 {
 
 /// The structural key's hasher: xxh3 with a 128-bit digest.
 /// The width matters because some consumers act on a key hit without confirming it.
+///
+/// Writes are gathered in a stack buffer and hashed in one shot, which gives the digest the
+/// streaming state gives for the same bytes. Keys longer than the buffer spill into a streaming
+/// state made on first need.
 struct WideHasher {
-  state: Xxh3Default,
+  buf: [u8; WIDE_HASHER_BUFFER],
+  len: usize,
+  stream: Option<Box<Xxh3Default>>,
 }
 
+const WIDE_HASHER_BUFFER: usize = 512;
+
 impl WideHasher {
+  #[inline]
   fn new() -> Self {
     Self {
-      state: Xxh3Default::new(),
+      buf: [0; WIDE_HASHER_BUFFER],
+      len: 0,
+      stream: None,
+    }
+  }
+
+  fn spill(&mut self, bytes: &[u8]) {
+    let stream = self
+      .stream
+      .get_or_insert_with(|| Box::new(Xxh3Default::new()));
+    stream.update(&self.buf[..self.len]);
+    self.len = 0;
+    if bytes.len() > WIDE_HASHER_BUFFER {
+      stream.update(bytes);
+    } else {
+      self.buf[..bytes.len()].copy_from_slice(bytes);
+      self.len = bytes.len();
     }
   }
 
   fn finish_wide(&self) -> u128 {
-    self.state.digest128()
+    match &self.stream {
+      None => xxh3_128(&self.buf[..self.len]),
+      Some(stream) => {
+        let mut stream = stream.clone();
+        stream.update(&self.buf[..self.len]);
+        stream.digest128()
+      },
+    }
   }
 }
 
 impl Hasher for WideHasher {
+  #[inline]
   fn write(&mut self, bytes: &[u8]) {
-    self.state.update(bytes);
+    let end = self.len + bytes.len();
+    if end <= WIDE_HASHER_BUFFER {
+      self.buf[self.len..end].copy_from_slice(bytes);
+      self.len = end;
+    } else {
+      self.spill(bytes);
+    }
   }
 
   /// The 64-bit xxh3 digest, which is unrelated to the low half of `finish_wide`.
   fn finish(&self) -> u64 {
-    self.state.digest()
+    match &self.stream {
+      None => xxh3_64(&self.buf[..self.len]),
+      Some(stream) => {
+        let mut stream = stream.clone();
+        stream.update(&self.buf[..self.len]);
+        stream.digest()
+      },
+    }
   }
 }
 
@@ -354,6 +400,19 @@ pub fn expr_eq(left: &Expression<'_>, right: &Expression<'_>) -> bool {
 /// context, any other pattern by its printed text and contexts), the type annotation, the
 /// initializer's [`stable_hash_unspanned`] key and `definite`.
 pub fn stable_hash_unspanned_declarator(declarator: &VariableDeclarator<'_>) -> u128 {
+  stable_hash_unspanned_declarator_with_init(
+    declarator,
+    declarator.init.as_ref().map(stable_hash_unspanned),
+  )
+}
+
+/// [`stable_hash_unspanned_declarator`] given the initializer's [`stable_hash_unspanned`] key,
+/// for a caller that already holds it. A call initializer's key is its
+/// [`stable_hash_unspanned_call`].
+pub fn stable_hash_unspanned_declarator_with_init(
+  declarator: &VariableDeclarator<'_>,
+  init_key: Option<u128>,
+) -> u128 {
   let mut hasher = WideHasher::new();
   match &declarator.id {
     BindingPattern::BindingIdentifier(binding) => {
@@ -384,11 +443,8 @@ pub fn stable_hash_unspanned_declarator(declarator: &VariableDeclarator<'_>) -> 
     );
     codegen.into_source_text().hash(&mut hasher);
   }
-  declarator
-    .init
-    .as_ref()
-    .map(stable_hash_unspanned)
-    .hash(&mut hasher);
+  debug_assert_eq!(init_key.is_some(), declarator.init.is_some());
+  init_key.hash(&mut hasher);
   declarator.definite.hash(&mut hasher);
   hasher.finish_wide()
 }

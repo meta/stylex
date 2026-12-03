@@ -2427,6 +2427,7 @@ dependencies = [
  "ctor",
  "indexmap",
  "pretty_env_logger",
+ "rustc-hash",
  "stylex_ast",
  "stylex_enums",
  "stylex_macros",

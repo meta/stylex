@@ -1,4 +1,4 @@
-use indexmap::IndexMap;
+type IndexMap<K, V> = indexmap::IndexMap<K, V, rustc_hash::FxBuildHasher>;
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum ValueWithDefault {

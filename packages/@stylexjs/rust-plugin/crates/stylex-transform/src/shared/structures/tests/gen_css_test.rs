@@ -1,8 +1,8 @@
 #[cfg(test)]
 mod converting_pre_rule_to_css {
-  use indexmap::IndexMap;
   use stylex_structures::pre_rule_value::PreRuleValue;
   use stylex_types::structures::style_key::ClassName;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
 
   use crate::{
     shared::structures::pre_rule::CompiledResult, shared::structures::pre_rule::ComputedStyle,
@@ -40,7 +40,7 @@ mod converting_pre_rule_to_css {
     )
     .compiled(&mut get_state());
 
-    let mut classes_to_original_paths: ClassNameToOriginalPaths = IndexMap::new();
+    let mut classes_to_original_paths: ClassNameToOriginalPaths = IndexMap::default();
     classes_to_original_paths.insert(ClassName::from("x1e2nbdu"), vec!["color".to_string()]);
 
     assert_eq!(

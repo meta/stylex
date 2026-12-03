@@ -1,7 +1,7 @@
 use super::{Value, output_limit};
-use indexmap::IndexMap;
 use std::{cmp::Ordering, rc::Rc};
 use stylex_oxc_ast::ops::BinaryOp;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 pub fn array(v: Vec<Value>) -> Value {
   Value::Array(Rc::new(v))
@@ -539,7 +539,7 @@ pub fn own_entries(v: &Value) -> Option<IndexMap<String, Value>> {
       .enumerate()
       .map(|(i, c)| (i.to_string(), string_units(vec![c])))
       .collect(),
-    Value::Null | Value::Undefined | Value::Bool(_) | Value::Number(_) => IndexMap::new(),
+    Value::Null | Value::Undefined | Value::Bool(_) | Value::Number(_) => IndexMap::default(),
     _ => return None,
   };
   let mut numeric = out
@@ -551,7 +551,7 @@ pub fn own_entries(v: &Value) -> Option<IndexMap<String, Value>> {
     })
     .collect::<Vec<_>>();
   numeric.sort_by_key(|(i, _)| *i);
-  let mut sorted = IndexMap::new();
+  let mut sorted = IndexMap::default();
   for (_, key) in numeric {
     sorted.insert(key.clone(), out[&key].clone());
   }

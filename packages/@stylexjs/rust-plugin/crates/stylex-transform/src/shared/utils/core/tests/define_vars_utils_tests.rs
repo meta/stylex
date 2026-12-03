@@ -1,11 +1,11 @@
 //! The CSS a variable group is written out as.
 
-use indexmap::IndexMap;
 use stylex_ast::ast::values::Numbering;
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
 use stylex_state::types::{ClassPathsInNamespace, InjectableStylesMap};
 use stylex_structures::base_css_type::BaseCSSType;
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_values::Node;
 
 use crate::shared::utils::core::define_vars_utils::{DefinedVar, collect_vars_by_at_rules};
@@ -40,14 +40,14 @@ fn typed_variable(code: &str, value: ValueWithDefault) -> Variable {
 
 /// The declarations the value writes, keyed by the at-rule they belong under.
 fn collect(value: &Variable) -> ClassPathsInNamespace {
-  let mut collection = ClassPathsInNamespace::new();
+  let mut collection = ClassPathsInNamespace::default();
 
   collect_vars_by_at_rules(
     &"cornerRadius".to_owned(),
     &value.defined(),
     &mut collection,
     &[],
-    &mut InjectableStylesMap::new(),
+    &mut InjectableStylesMap::default(),
   );
 
   collection
@@ -73,20 +73,20 @@ fn writes_nothing_for_a_value_that_did_not_fold() {
 
 #[test]
 fn reads_the_initial_value_through_a_nested_default() {
-  let mut inner: IndexMap<String, ValueWithDefault> = IndexMap::new();
+  let mut inner: IndexMap<String, ValueWithDefault> = IndexMap::default();
 
   inner.insert("default".to_owned(), ValueWithDefault::Number(8.0));
 
-  let mut outer: IndexMap<String, ValueWithDefault> = IndexMap::new();
+  let mut outer: IndexMap<String, ValueWithDefault> = IndexMap::default();
 
   outer.insert("default".to_owned(), ValueWithDefault::Map(inner));
 
-  let mut typed_variables = InjectableStylesMap::new();
+  let mut typed_variables = InjectableStylesMap::default();
 
   collect_vars_by_at_rules(
     &"colour".to_owned(),
     &typed_variable("'red'", ValueWithDefault::Map(outer)).defined(),
-    &mut ClassPathsInNamespace::new(),
+    &mut ClassPathsInNamespace::default(),
     &[],
     &mut typed_variables,
   );
@@ -102,7 +102,7 @@ fn reads_the_initial_value_through_a_nested_default() {
 fn refuses_a_declared_syntax_that_names_no_default() {
   collect(&typed_variable(
     "'red'",
-    ValueWithDefault::Map(IndexMap::new()),
+    ValueWithDefault::Map(IndexMap::default()),
   ));
 }
 

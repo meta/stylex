@@ -2,6 +2,7 @@ pub mod ast;
 pub mod core;
 pub mod css;
 pub(crate) mod live_declarations;
+pub(crate) mod memo;
 pub mod object;
 pub(crate) mod style_validators;
 pub(crate) mod validators;

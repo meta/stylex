@@ -11,7 +11,6 @@ use std::{rc::Rc, sync::Arc};
 use stylex_macros::stylex_panic;
 use stylex_path_resolver::package_json::PackageJsonExtended;
 
-use indexmap::IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use stylex_ast::ast::convertors::{convert_lit_to_string, create_null_expr, create_string_expr};
 use stylex_oxc_ast::{
@@ -23,6 +22,7 @@ use stylex_oxc_ast::{
   clone_keep,
 };
 use stylex_structures::pre_rule_value::PreRuleValue;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::{
   ast_ext::BuilderExt,
@@ -163,13 +163,13 @@ impl<'a> StyleXTransform<'a> {
       // Read from the positions recorded by the discovery pass.
       let is_program_level = self.state.is_program_level_call(call);
 
-      // The only producer that rewrites its argument, so the only one that copies it.
-      let first_arg = clone_keep(argument_at(call, 0, STYLEX_CREATE), b.arena());
+      // Read in place: evaluation keeps its own arena copies of whatever it holds on to.
+      let first_arg = argument_at(call, 0, STYLEX_CREATE);
 
-      let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::new();
+      let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::default();
       let function_map = build_runtime_function_map(self);
 
-      let evaluated_arg = evaluate_stylex_create_arg(&first_arg, &mut self.state, &function_map);
+      let evaluated_arg = evaluate_stylex_create_arg(first_arg, &mut self.state, &function_map);
 
       // A refusal keeps its own message and position; a confident fold with no value (only the
       // evaluator's memo produces one, unreachable here) uses this message.
@@ -178,7 +178,7 @@ impl<'a> StyleXTransform<'a> {
           "{}",
           build_code_frame_error(
             &Expr::CallExpression(b.alloc(clone_keep(call, b.arena()))),
-            refusal_site(evaluated_arg.deopt, &first_arg),
+            refusal_site(evaluated_arg.deopt, first_arg),
             evaluated_arg
               .reason
               .as_deref()
@@ -322,15 +322,16 @@ impl<'a> StyleXTransform<'a> {
       );
 
       if let Some((var_name, declarator)) = style_var {
-        let declarator = VariableDeclarator::new(
+        // Built in the arena and owned by no tree, so the state keeps it without a second copy.
+        let declarator = b.arena().alloc(VariableDeclarator::new(
           declarator.span,
           clone_keep(&declarator.id, b.arena()),
           clone_keep(&declarator.type_annotation, b.arena()),
           Some(clone_keep(&result_ast, b.arena())),
           declarator.definite,
           b,
-        );
-        self.state.insert_style_var(var_name, &declarator);
+        ));
+        self.state.insert_style_var_node(var_name, declarator);
       }
 
       Some(result_ast)

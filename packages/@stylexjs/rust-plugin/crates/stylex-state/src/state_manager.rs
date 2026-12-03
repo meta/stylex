@@ -6,7 +6,6 @@ use std::cell::OnceCell;
 use std::{borrow::Cow, env, option::Option, path::Path, rc::Rc, sync::Arc};
 use stylex_macros::stylex_panic;
 
-use indexmap::{IndexMap, IndexSet};
 use log::{debug, warn};
 use stylex_oxc_ast::{
   AstBuilder, Atom, CtxtGen, DUMMY_SP, FileName, Id, IdentLike, SourceFile, alloc_keep,
@@ -31,6 +30,7 @@ use stylex_path_resolver::{
   resolvers::{EXTENSIONS, resolve_file_path},
   utils::relative_path,
 };
+use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 
 use crate::call_positions::{CallPositions, Position};
 use crate::flat_compiled_styles_value::FlatCompiledStylesValue;
@@ -71,7 +71,7 @@ use stylex_structures::{
 use stylex_utils::{
   hash::{
     stable_hash_unspanned, stable_hash_unspanned_call, stable_hash_unspanned_declarator,
-    stable_hash_unspanned_member,
+    stable_hash_unspanned_declarator_with_init, stable_hash_unspanned_member,
   },
   node_kind::get_expr_node_kind,
 };
@@ -139,6 +139,69 @@ fn is_valid_continue(character: char) -> bool {
 /// SWC's `Ident::eq_ignore_span` for two calls: the same call with the same contexts.
 fn call_eq_ignore_span(left: &CallExpr<'_>, right: &CallExpr<'_>) -> bool {
   stable_hash_unspanned_call(left) == stable_hash_unspanned_call(right)
+}
+
+/// A copy of `declarator` (contexts kept) initialised by `init`: what cloning the whole
+/// declarator and then replacing its initializer gives, without copying the initializer it drops.
+fn with_init<'a>(
+  declarator: &VarDeclarator<'a>,
+  init: Expr<'a>,
+  allocator: &'a Allocator,
+) -> VarDeclarator<'a> {
+  let rewritten = VarDeclarator::new(
+    declarator.span,
+    clone_keep(&declarator.id, allocator),
+    clone_keep(&declarator.type_annotation, allocator),
+    Some(init),
+    declarator.definite,
+    &AstBuilder::new(allocator),
+  );
+  rewritten
+    .node_id
+    .set(clone_keep(&declarator.node_id, allocator).get());
+  rewritten
+}
+
+/// Whether a call the call indexes hold under `call`'s key reads as `call`.
+///
+/// Every candidate is recorded under its own call's `stable_hash_unspanned_call`, the indexes are
+/// asked with `call`'s, and recorded nodes are immutable arena clones whose keys never change. So a
+/// candidate's key equals `call`'s, which is what `call_eq_ignore_span` compares: the answer is
+/// yes without hashing either call again. Debug builds hash both and check.
+#[inline]
+fn indexed_call_reads_as(recorded: &CallExpr<'_>, call: &CallExpr<'_>) -> bool {
+  debug_assert!(
+    call_eq_ignore_span(recorded, call),
+    "a call index holds a call under a key it does not hash to"
+  );
+  let _ = (recorded, call);
+  true
+}
+
+/// The keys [`StateManager::holds_declaration`] compares, per recorded declarator.
+#[derive(Clone, Debug, Default)]
+struct DeclarationKeys {
+  /// The initializer's `stable_hash_unspanned_call` when the initializer is itself a call, which
+  /// is its `stable_hash_unspanned` too.
+  direct_call_init: Option<u128>,
+  declarator: OnceCell<u128>,
+}
+
+impl DeclarationKeys {
+  fn new(declarator: &VarDeclarator<'_>, init_call_key: Option<u128>) -> Self {
+    Self {
+      direct_call_init: init_call_key
+        .filter(|_| matches!(declarator.init, Some(Expr::CallExpression(_)))),
+      declarator: OnceCell::new(),
+    }
+  }
+
+  fn declarator_key(&self, recorded: &VarDeclarator<'_>) -> u128 {
+    *self.declarator.get_or_init(|| match self.direct_call_init {
+      Some(init) => stable_hash_unspanned_declarator_with_init(recorded, Some(init)),
+      None => stable_hash_unspanned_declarator(recorded),
+    })
+  }
 }
 
 /// SWC's `eq_ignore_span` for two expressions.
@@ -722,7 +785,7 @@ pub(crate) struct StyleInjectionState<'a> {
 impl StyleInjectionState<'_> {
   fn metadata(&self) -> &IndexMap<String, IndexSet<MetaData>> {
     self.metadata.get_or_init(|| {
-      let mut metadata = IndexMap::new();
+      let mut metadata = IndexMap::default();
       if !self.reported_rules.is_empty() {
         metadata.insert(
           "stylex".to_owned(),
@@ -781,6 +844,11 @@ pub struct StateManager<'a> {
   pub(crate) declarations_state: DeclarationState<'a>,
   /// The declarators, as arena nodes the state holds; a write replaces an entry with a new node.
   pub(crate) declarations: Vec<&'a VarDeclarator<'a>>,
+  /// Per position in [`Self::declarations`]: the key of the declarator's initializer when it is a
+  /// call (the call index's key), and the declarator's own `stable_hash_unspanned_declarator`,
+  /// made on first need. Recorded declarators are immutable arena nodes, so their keys never
+  /// change; a write that replaces one resets its entry.
+  declaration_keys: Vec<DeclarationKeys>,
   /// Position in [`Self::declarations`] of the declarator binding each named `Id`, so a reference resolves with one hash probe instead of a scan of every declarator in the module.
   declaration_index: Rc<FxHashMap<Id<'a>, usize>>,
   /// Immutable initializer handles, created once per indexed declaration and invalidated by its initializer writer.
@@ -920,6 +988,7 @@ impl<'a> StateManager<'a> {
       named_exports: Vec::new(),
 
       declarations: vec![],
+      declaration_keys: vec![],
       declaration_index: Rc::default(),
       declaration_initializers: Rc::default(),
       initializer_roots: Rc::default(),
@@ -947,7 +1016,7 @@ impl<'a> StateManager<'a> {
       current_statement_anchor: None,
       module_root_bindings: FxHashSet::default(),
 
-      other_injected_css_rules: IndexMap::new(),
+      other_injected_css_rules: IndexMap::default(),
       nested_rules_filed: 0,
 
       cycle: TransformationCycle::Discover,
@@ -1114,26 +1183,34 @@ impl<'a> StateManager<'a> {
         .or_insert(position);
     }
 
-    if let Some(key) = call_key_of(declarator.init.as_ref()) {
+    let init_call_key = call_key_of(declarator.init.as_ref());
+    if let Some(key) = init_call_key {
       Rc::make_mut(&mut self.declaration_call_index).record(key, position);
     }
 
     Rc::make_mut(&mut self.declaration_span_index).record(declarator.span, position);
 
     self.declarations.push(declarator);
+    self
+      .declaration_keys
+      .resize_with(position, DeclarationKeys::default);
+    self
+      .declaration_keys
+      .push(DeclarationKeys::new(declarator, init_call_key));
   }
 
   /// Whether a declarator written at `declarator`'s position and reading the same is already recorded -- the question the discovery cycle asks before storing one.
   pub(crate) fn holds_declaration(&self, declarator: &VarDeclarator<'_>) -> bool {
+    let wanted = OnceCell::new();
     let found = self
       .declaration_span_index
       .candidates(|| declarator.span)
       .iter()
       .any(|position| {
-        self
-          .declarations
-          .get(*position)
-          .is_some_and(|recorded| declarator_eq_ignore_span(recorded, declarator))
+        self.declarations.get(*position).is_some_and(|recorded| {
+          self.declaration_key(*position, recorded)
+            == *wanted.get_or_init(|| stable_hash_unspanned_declarator(declarator))
+        })
       });
 
     debug_assert_eq!(
@@ -1146,6 +1223,14 @@ impl<'a> StateManager<'a> {
     );
 
     found
+  }
+
+  /// The `stable_hash_unspanned_declarator` of the declarator recorded at `position`, kept once made.
+  fn declaration_key(&self, position: usize, recorded: &VarDeclarator<'a>) -> u128 {
+    match self.declaration_keys.get(position) {
+      Some(keys) => keys.declarator_key(recorded),
+      None => stable_hash_unspanned_declarator(recorded),
+    }
   }
 
   /// Replaces the initializer of the declarator at `position`, keeping the call index beside it in step.
@@ -1167,12 +1252,14 @@ impl<'a> StateManager<'a> {
 
     let recorded = call_key_of_expr(&init);
     // Copy on write: a snapshot may still hold the replaced node.
-    let rewritten = allocator.alloc(clone_keep(*declarator, allocator));
-    let replaced = rewritten.init.replace(init);
-    *declarator = rewritten;
+    let replaced: &'a VarDeclarator<'a> = declarator;
+    *declarator = allocator.alloc(with_init(replaced, init, allocator));
+    if let Some(keys) = self.declaration_keys.get_mut(position) {
+      *keys = DeclarationKeys::new(declarator, recorded);
+    }
 
     Rc::make_mut(&mut self.declaration_call_index).move_entry(
-      replaced_key.or_else(|| call_key_of(replaced.as_ref())),
+      replaced_key.or_else(|| call_key_of(replaced.init.as_ref())),
       recorded,
       position,
     );
@@ -1297,6 +1384,11 @@ impl<'a> StateManager<'a> {
   /// Records the declarator `name` is bound by, and the call it is initialised by.
   pub fn insert_style_var(&mut self, name: String, declarator: &VarDeclarator<'a>) {
     let declarator: &'a VarDeclarator<'a> = alloc_keep(declarator, self.allocator());
+    self.insert_style_var_node(name, declarator);
+  }
+
+  /// [`Self::insert_style_var`] for a node already in the arena and owned by no tree.
+  pub fn insert_style_var_node(&mut self, name: String, declarator: &'a VarDeclarator<'a>) {
     let recorded = call_key_of(declarator.init.as_ref());
     let replaced = self.style_vars.insert(name.clone(), declarator);
 
@@ -1321,12 +1413,11 @@ impl<'a> StateManager<'a> {
     };
 
     let recorded = call_key_of_expr(&init);
-    let rewritten = allocator.alloc(clone_keep(*declarator, allocator));
-    let replaced = rewritten.init.replace(init);
-    *declarator = rewritten;
+    let replaced: &'a VarDeclarator<'a> = declarator;
+    *declarator = allocator.alloc(with_init(replaced, init, allocator));
 
     Rc::make_mut(&mut self.style_var_call_index).move_entry(
-      replaced_key.or_else(|| call_key_of(replaced.as_ref())),
+      replaced_key.or_else(|| call_key_of(replaced.init.as_ref())),
       recorded,
       name,
     );
@@ -2140,7 +2231,7 @@ impl<'a> StateManager<'a> {
   ) -> Option<usize> {
     earliest_confirmed(self.top_level_call_index.candidates(call_key), |position| {
       matches!(self.top_level_expressions.get(position).map(|tpe| normalize_expr(tpe.1)),
-          Some(Expr::CallExpression(recorded)) if call_eq_ignore_span(recorded, call))
+          Some(Expr::CallExpression(recorded)) if indexed_call_reads_as(recorded, call))
     })
   }
 
@@ -2292,7 +2383,7 @@ impl<'a> StateManager<'a> {
           .declarations
           .get(position)
           .and_then(|decl| init_call(decl))
-          .is_some_and(|recorded| call_eq_ignore_span(recorded, call))
+          .is_some_and(|recorded| indexed_call_reads_as(recorded, call))
       },
     )
   }
@@ -2329,7 +2420,7 @@ impl<'a> StateManager<'a> {
           .style_vars
           .get(*name)
           .and_then(|decl| init_call(decl))
-          .is_some_and(|recorded| call_eq_ignore_span(recorded, call))
+          .is_some_and(|recorded| indexed_call_reads_as(recorded, call))
       })
       .cloned();
 
@@ -2770,7 +2861,7 @@ pub fn flush_pending_insertions<'a>(
   }
 
   let original = std::mem::replace(module_body, ArenaVec::new_in(b));
-  let mut themes = IndexMap::<String, Statement<'a>>::new();
+  let mut themes = IndexMap::<String, Statement<'a>>::default();
   let mut unmatched_themes = Vec::new();
   for item in theme_imports {
     let source = match &item {

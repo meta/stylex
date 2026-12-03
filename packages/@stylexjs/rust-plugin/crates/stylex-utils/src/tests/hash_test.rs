@@ -407,3 +407,100 @@ mod key_edge_case_tests {
     assert_eq!(stable_hash_unspanned(&wide), stable_hash_unspanned(&wide));
   }
 }
+
+#[cfg(test)]
+mod wide_hasher {
+  use super::super::{WIDE_HASHER_BUFFER, WideHasher};
+  use std::hash::Hasher;
+  use xxhash_rust::xxh3::Xxh3Default;
+
+  /// The buffered hasher gives the streaming state's digests for any split of the same bytes,
+  /// below, at and past the buffer.
+  #[test]
+  fn buffered_digests_match_the_streaming_state() {
+    let bytes: Vec<u8> = (0..5000u32).map(|i| (i * 31 + i / 7) as u8).collect();
+    let splits: &[&[usize]] = &[
+      &[0],
+      &[1],
+      &[17, 3, 0, 9],
+      &[WIDE_HASHER_BUFFER],
+      &[WIDE_HASHER_BUFFER - 1, 1, 1],
+      &[WIDE_HASHER_BUFFER + 1],
+      &[200, 200, 200, 200],
+      &[3000, 5, 1500],
+      &[1; 700],
+    ];
+    for split in splits {
+      let mut buffered = WideHasher::new();
+      let mut streaming = Xxh3Default::new();
+      let mut at = 0;
+      for &n in split.iter() {
+        buffered.write(&bytes[at..at + n]);
+        streaming.update(&bytes[at..at + n]);
+        at += n;
+        assert_eq!(
+          buffered.finish_wide(),
+          streaming.digest128(),
+          "{split:?} at {at}"
+        );
+        assert_eq!(buffered.finish(), streaming.digest(), "{split:?} at {at}");
+      }
+    }
+  }
+}
+
+#[cfg(test)]
+mod declarator_key_tests {
+  use stylex_oxc_ast::{
+    ast::{Expression, Statement},
+    testing::{bind, parse_program},
+  };
+
+  use super::super::{
+    stable_hash_unspanned, stable_hash_unspanned_call, stable_hash_unspanned_declarator,
+    stable_hash_unspanned_declarator_with_init,
+  };
+
+  /// A call's expression key is its call key, on the walk and on the fallback (a function
+  /// argument), so a declarator key can reuse the call index's key of a call initializer.
+  #[test]
+  fn a_call_initializer_key_is_the_call_key_and_reusable() {
+    for source in [
+      "const a = f(1, { b: 'c' });",
+      "const a = stylex.create({ root: { color: 'red' } });",
+      "const a = f(function () { return 1; });",
+      "let a: T = f(x => <div />);",
+      "const [a] = f();",
+      "var a = (f()), b = 1, c;",
+    ] {
+      let program = parse_program(source, stylex_oxc_ast::span::SourceType::tsx());
+      bind(&program);
+      let Statement::VariableDeclaration(decl) = &program.body[0] else {
+        panic!("{source}")
+      };
+      for declarator in &decl.declarations {
+        if let Some(Expression::CallExpression(call)) = &declarator.init {
+          let call_key = stable_hash_unspanned_call(call);
+          assert_eq!(
+            stable_hash_unspanned(declarator.init.as_ref().unwrap()),
+            call_key,
+            "{source}"
+          );
+          assert_eq!(
+            stable_hash_unspanned_declarator_with_init(declarator, Some(call_key)),
+            stable_hash_unspanned_declarator(declarator),
+            "{source}"
+          );
+        }
+        assert_eq!(
+          stable_hash_unspanned_declarator_with_init(
+            declarator,
+            declarator.init.as_ref().map(stable_hash_unspanned)
+          ),
+          stable_hash_unspanned_declarator(declarator),
+          "{source}"
+        );
+      }
+    }
+  }
+}

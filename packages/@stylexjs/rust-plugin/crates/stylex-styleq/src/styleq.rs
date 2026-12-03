@@ -281,7 +281,7 @@ impl<V: StyleqValue> Styleq<V> {
       if !defined_properties.contains(prop.as_str()) {
         if !value.is_null() {
           sub_style
-            .get_or_insert_with(StyleMap::new)
+            .get_or_insert_with(StyleMap::default)
             .insert(prop.clone(), value.clone());
         }
 

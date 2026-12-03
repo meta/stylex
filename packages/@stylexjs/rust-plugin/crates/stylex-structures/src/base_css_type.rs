@@ -1,4 +1,3 @@
-use indexmap::IndexMap;
 use stylex_ast::ast::factories::{
   create_key_value_prop, create_object_expression, create_string_key_value_prop,
 };
@@ -9,6 +8,7 @@ use stylex_oxc_ast::{
   AstBuilder,
   ast::{Expression as Expr, ObjectPropertyKind as PropOrSpread},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_values::{Node, Object, Prop, Value};
 
 use crate::value_read::{key_name, key_name_lenient, key_values, literal_text};
@@ -119,7 +119,7 @@ impl BaseCSSType {
     let entries = key_values(obj);
     let mut syntax: Option<CSSSyntax> = None;
 
-    let mut values: IndexMap<String, ValueWithDefault> = IndexMap::new();
+    let mut values: IndexMap<String, ValueWithDefault> = IndexMap::default();
 
     for key_value in entries {
       let key = key_name(&key_value.key);
@@ -140,7 +140,7 @@ impl BaseCSSType {
 
               match &key_value.value.value {
                 Value::Object(obj) => {
-                  let mut obj_map = IndexMap::new();
+                  let mut obj_map = IndexMap::default();
 
                   for key_value in key_values(obj) {
                     let key = key_name(&key_value.key).into_owned();

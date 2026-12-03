@@ -1,8 +1,8 @@
 use std::fmt::Write;
 
 use crate::shared::style_host::StyleState;
-use indexmap::IndexMap;
 use stylex_macros::stylex_panic;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::utils::object::{
   obj_transform_values_then_map_keys, preprocess_object_properties,
@@ -33,7 +33,8 @@ pub(crate) fn stylex_view_transition_class(
 
   let key_values = key_values(styles);
 
-  let mut parts = ViewTransitionParts::with_capacity(key_values.len());
+  let mut parts =
+    ViewTransitionParts::with_capacity_and_hasher(key_values.len(), Default::default());
 
   for key_value in key_values.iter() {
     let part = key_name(&key_value.key).into_owned();

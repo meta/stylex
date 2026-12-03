@@ -2,17 +2,17 @@
 
 use std::rc::Rc;
 
-use indexmap::IndexMap;
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles,
 };
 use stylex_types::structures::injectable_style::InjectableStyle;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::utils::core::js_to_ast::convert_values_to_ast;
 use crate::tests::support::builder;
 
 fn values_of(pairs: &[(&str, FlatCompiledStylesValue)]) -> FlatCompiledStyles {
-  let mut values: FlatCompiledStyles = IndexMap::new();
+  let mut values: FlatCompiledStyles = IndexMap::default();
 
   for (key, value) in pairs {
     values.insert((*key).to_owned(), Rc::new(value.clone()));

@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod transformer_refusals {
-  use indexmap::IndexMap;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
 
   use crate::shared::transformers as plain;
   use crate::shared::utils::core::stylex_nested_utils::UnflattenedCompiledStylesValue;

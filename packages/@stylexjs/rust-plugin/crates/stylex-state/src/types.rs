@@ -2,13 +2,13 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
 use stylex_oxc_ast::{
   Atom, Id, SourceFile,
   ast::{ArrowFunctionExpression, IdentifierReference, Program},
   span::Span,
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_utils::collections::FxIndexMap;
 
 use crate::{

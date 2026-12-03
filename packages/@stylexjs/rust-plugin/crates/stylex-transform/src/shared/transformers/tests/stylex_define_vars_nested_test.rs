@@ -15,7 +15,7 @@ mod stylex_define_vars_nested {
     value: &EvaluateResultValue<'static>,
     state: &mut StateManager<'static>,
   ) -> (
-    indexmap::IndexMap<String, UnflattenedCompiledStylesValue>,
+    stylex_utils::collections::FxIndexMap<String, UnflattenedCompiledStylesValue>,
     stylex_state::types::InjectableStylesMap,
   ) {
     let mut host = AstHost::without_functions(state);

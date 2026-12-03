@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use indexmap::{IndexMap, IndexSet};
 use stylex_macros::stylex_panic;
 use stylex_types::structures::style_key::RuleKey;
+use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 
 use crate::shared::{
   structures::pre_rule::{CompiledResult, ComputedStyle, PreRule, PreRules},
@@ -31,9 +31,11 @@ pub(crate) fn stylex_create_set(
   namespaces: Vec<CreateNamespace>,
   host: &mut dyn StyleHost,
 ) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
-  let mut resolved_namespaces = IndexMap::with_capacity(namespaces.len());
-  let mut injected_styles_map = IndexMap::new();
-  let mut namespace_to_class_paths = IndexMap::with_capacity(namespaces.len());
+  let mut resolved_namespaces =
+    IndexMap::with_capacity_and_hasher(namespaces.len(), Default::default());
+  let mut injected_styles_map = IndexMap::default();
+  let mut namespace_to_class_paths =
+    IndexMap::with_capacity_and_hasher(namespaces.len(), Default::default());
 
   for (namespace_name, namespace) in namespaces {
     validate_namespace(&namespace.iter().collect::<Vec<_>>(), &[], host);
@@ -75,25 +77,31 @@ pub(crate) fn stylex_create_set(
       .collect::<Vec<(String, CompiledResult)>>();
 
     let mut namespace_obj: FlatCompiledStyles =
-      IndexMap::with_capacity(compiled_namespace_tuples.len() + 1);
+      IndexMap::with_capacity_and_hasher(compiled_namespace_tuples.len() + 1, Default::default());
     let mut class_paths_in_namespace: ClassPathsInNamespace =
-      IndexMap::with_capacity(compiled_namespace_tuples.len());
+      IndexMap::with_capacity_and_hasher(compiled_namespace_tuples.len(), Default::default());
     injected_styles_map.reserve(compiled_namespace_tuples.len());
 
     for (key, value) in compiled_namespace_tuples {
       match value {
         CompiledResult::ComputedStyles(class_name_tuples) => {
-          let mut unique_class_names = IndexSet::new();
+          // One rule (the usual case) is its own class name list.
+          let class_name = match class_name_tuples.as_slice() {
+            [ComputedStyle(only, _, _)] => only.as_str().to_owned(),
+            _ => {
+              let mut unique_class_names = IndexSet::default();
 
-          for ComputedStyle(class_name, _, _) in class_name_tuples.iter() {
-            unique_class_names.insert(class_name.as_str());
-          }
+              for ComputedStyle(class_name, _, _) in class_name_tuples.iter() {
+                unique_class_names.insert(class_name.as_str());
+              }
 
-          let class_name = unique_class_names
-            .iter()
-            .copied()
-            .collect::<Vec<&str>>()
-            .join(" ");
+              unique_class_names
+                .iter()
+                .copied()
+                .collect::<Vec<&str>>()
+                .join(" ")
+            },
+          };
 
           namespace_obj.insert(
             key,

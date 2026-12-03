@@ -1,13 +1,13 @@
 use std::rc::Rc;
 use stylex_constants::constants::messages::expected_call_expression;
 
-use indexmap::IndexMap;
 use stylex_ast::ast::convertors::create_string_expr;
 use stylex_macros::stylex_panic;
 use stylex_oxc_ast::{
   AstBuilder,
   ast::{Expression as Expr, VariableDeclarator as VarDeclarator},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::{
   StyleXTransform,
@@ -71,7 +71,7 @@ impl<'a> StyleXTransform<'a> {
       let (animation_name, injectable_style) = stylex_keyframes(&frames, &mut host);
       drop(host);
 
-      let mut injected_styles = IndexMap::new();
+      let mut injected_styles = IndexMap::default();
 
       injected_styles.insert(animation_name.clone().into(), Rc::new(injectable_style));
 

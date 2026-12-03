@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use indexmap::IndexMap;
 use stylex_ast::ast::convertors::{
   create_bool_expr, create_js_number_expr, create_null_expr, create_string_expr,
 };
@@ -9,6 +8,7 @@ use stylex_oxc_ast::{
   AstBuilder,
   ast::{Expression as Expr, ObjectPropertyKind as PropOrSpread},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::utils::core::stylex_nested_utils::UnflattenedCompiledStylesValue;
 use stylex_ast::ast::factories::{create_key_value_prop, create_object_expression};
@@ -30,7 +30,7 @@ pub(crate) type CompiledValues<'k, 'a> = Vec<NamedProp<'k, Expr<'a>>>;
 pub(crate) type CompiledNamespaces<'k, 'a> = Vec<NamedProp<'k, CompiledValues<'k, 'a>>>;
 
 pub(crate) fn remove_objects_with_spreads(obj: &StylesObjectMap) -> StylesObjectMap {
-  let mut new_obj = IndexMap::with_capacity(obj.len());
+  let mut new_obj = IndexMap::with_capacity_and_hasher(obj.len(), Default::default());
 
   for (key, value) in obj.iter() {
     new_obj.insert(key.clone(), value.clone());

@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
-use indexmap::IndexMap;
 use stylex_constants::constants::common::{COMPILED_KEY, VAR_GROUP_HASH_KEY};
 use stylex_macros::stylex_unreachable;
 use stylex_structures::nested::SEPARATOR;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles,
@@ -19,7 +19,7 @@ pub(crate) enum UnflattenedCompiledStylesValue {
 pub(crate) fn unflatten_object(
   flat_obj: &FlatCompiledStyles,
 ) -> IndexMap<String, UnflattenedCompiledStylesValue> {
-  let mut result = IndexMap::new();
+  let mut result = IndexMap::default();
 
   for (key, value) in flat_obj {
     if is_special_key(key) || !key.contains(SEPARATOR) {
@@ -37,11 +37,11 @@ pub(crate) fn unflatten_object(
     for part in &parts[..parts.len() - 1] {
       let entry = current
         .entry((*part).to_string())
-        .or_insert_with(|| UnflattenedCompiledStylesValue::Object(IndexMap::new()));
+        .or_insert_with(|| UnflattenedCompiledStylesValue::Object(IndexMap::default()));
 
       // An existing leaf gives way to an object for the deeper parts.
       if !matches!(entry, UnflattenedCompiledStylesValue::Object(_)) {
-        *entry = UnflattenedCompiledStylesValue::Object(IndexMap::new());
+        *entry = UnflattenedCompiledStylesValue::Object(IndexMap::default());
       }
 
       current = object_under(entry);
