@@ -165,6 +165,12 @@ fn dynamic_namespace_fn<'a>(
       continue;
     }
 
+    // A shorthand's longhand reset stays `null`, as in static styles (upstream #2055).
+    if matches!(value, Expr::NullLiteral(_)) {
+      static_props.push(create_key_value_prop(b, key, value));
+      continue;
+    }
+
     let class_list = convert_lit_to_string(&value)
       .map(|classes| {
         classes
