@@ -1311,9 +1311,12 @@ impl<'a> StyleXTransform<'a> {
     // Discovery collects lexical binding writes before CommonJS loaders or sx bindings are
     // classified.
 
+    self.sites = self.find_sites();
     self.transform_producers(module);
+    self.add_logged_sites();
     self.transform_atoms(module);
     self.transform_consumers(module);
+    self.sites = None;
     self.finalize_module(module);
   }
 

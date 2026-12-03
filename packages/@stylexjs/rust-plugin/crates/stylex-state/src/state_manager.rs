@@ -1753,6 +1753,16 @@ impl<'a> StateManager<'a> {
     &self.imports.namespace_bindings
   }
 
+  /// The names of every StyleX namespace and API binding (any cycle's).
+  pub fn stylex_binding_names(&self) -> impl Iterator<Item = &str> + '_ {
+    self
+      .imports
+      .namespace_bindings
+      .iter()
+      .chain(self.imports.api_bindings.keys())
+      .map(|id| id.0.as_str())
+  }
+
   pub fn matches_namespace(&self, ident: &impl IdentLike<'a>) -> bool {
     self.imports.namespace_bindings.contains(&ident.to_id())
   }

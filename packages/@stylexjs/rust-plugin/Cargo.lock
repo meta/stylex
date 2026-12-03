@@ -2613,6 +2613,7 @@ dependencies = [
  "indexmap",
  "insta",
  "log",
+ "memchr",
  "path-clean",
  "phf",
  "pretty_env_logger",

@@ -29,6 +29,7 @@ use stylex_structures::{
   stylex_options::{ModuleResolution, StyleXOptionsParams},
 };
 
+mod sites;
 pub(crate) mod stylex;
 #[cfg(test)]
 mod tests;
@@ -49,6 +50,13 @@ pub struct StyleXTransform<'a> {
   pub kept_empty_statements: rustc_hash::FxHashSet<u32>,
   /// The `stylex.when` helpers, built once per transform (see `stylex_when_map`).
   pub(crate) when_map: std::cell::OnceCell<WhenMap<'a>>,
+  /// The authored text the program's spans index. When set, the producer and
+  /// consumer walks skip the statements and expressions that hold no StyleX
+  /// site (`sites`).
+  pub site_text: Option<&'a str>,
+  /// While the producer and consumer walks run with `site_text`: the sorted
+  /// positions a node must cover to be walked.
+  pub(crate) sites: Option<sites::Sites>,
 }
 
 pub(crate) type WhenMap<'a> =
@@ -319,6 +327,8 @@ impl StyleXTransformBuilder {
       emit_log: EmitLog::default(),
       kept_empty_statements: Default::default(),
       when_map: std::cell::OnceCell::new(),
+      site_text: None,
+      sites: None,
     }
   }
 }
@@ -342,6 +352,8 @@ impl<'a> StyleXTransform<'a> {
       emit_log: EmitLog::default(),
       kept_empty_statements: Default::default(),
       when_map: std::cell::OnceCell::new(),
+      site_text: None,
+      sites: None,
     }
   }
 
@@ -364,6 +376,8 @@ impl<'a> StyleXTransform<'a> {
       emit_log: EmitLog::default(),
       kept_empty_statements: Default::default(),
       when_map: std::cell::OnceCell::new(),
+      site_text: None,
+      sites: None,
     }
   }
 

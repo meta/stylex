@@ -712,6 +712,7 @@ fn transform_on_stack<'a>(
     stylex_frontend_oxc::bind::write_contexts(&program, &bindings);
     // Flow input read through Flow's parser: its types back as opaque types, and
     // SWC's spans (after binding, which sees the JavaScript).
+    let flow_restored = flow.is_some();
     let restored = flow
         .as_ref()
         .map(|flow| stylex_frontend_oxc::flow_ast::apply(&mut program, allocator, text, flow));
@@ -769,6 +770,11 @@ fn transform_on_stack<'a>(
             core.state.set_callback_scope(scope);
             core.state.set_input_source_file(Arc::clone(&source_file));
             core.kept_empty_statements = kept_empty_statements.clone();
+            // Spans index `text` (Flow input read through Flow's parser is left out:
+            // its program was rewritten after the parse).
+            if !flow_restored {
+                core.site_text = Some(text);
+            }
             core.transform_program(&mut program);
             core.state.replay_queued_evaluation_effects();
             let metadata = core

@@ -15,6 +15,7 @@ doctest = false
 [dependencies]
 indexmap.workspace = true
 log.workspace = true
+memchr = "2.8.3"
 path-clean.workspace = true
 phf = { workspace = true, features = ["macros"] }
 rustc-hash.workspace = true
