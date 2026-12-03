@@ -138,6 +138,17 @@ pub fn fill_state_declarations<'a>(state: &mut StateManager<'a>, decl: &VarDecla
   }
 }
 
+/// [`fill_state_declarations`] for a declarator the discovery walk is about to enter: nothing
+/// has changed it since an earlier call recorded it.
+pub fn fill_unvisited_state_declarations<'a>(
+  state: &mut StateManager<'a>,
+  decl: &VarDeclarator<'a>,
+) {
+  if !state.holds_unvisited_declaration(decl) {
+    state.push_declaration(decl);
+  }
+}
+
 /// Records where every call in the module is written, so a later phase can ask the position of a call without walking the module again.
 /// A pass that transforms `stylex.create` must call this.
 pub fn fill_call_positions<'a>(module: &Program<'a>, state: &mut StateManager<'a>) {

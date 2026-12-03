@@ -188,6 +188,8 @@ struct DeclarationKeys {
   /// is its `stable_hash_unspanned` too.
   direct_call_init: Option<u128>,
   declarator: OnceCell<u128>,
+  /// The address of the program's declarator the recorded one was copied from.
+  origin: Option<usize>,
 }
 
 impl DeclarationKeys {
@@ -196,6 +198,7 @@ impl DeclarationKeys {
       direct_call_init: init_call_key
         .filter(|_| matches!(declarator.init, Some(Expr::CallExpression(_)))),
       declarator: OnceCell::new(),
+      origin: None,
     }
   }
 
@@ -1186,8 +1189,12 @@ impl<'a> StateManager<'a> {
 
   /// Appends a declarator (an arena clone, contexts kept) and records where it went.
   pub fn push_declaration(&mut self, declarator: &VarDeclarator<'a>) {
+    let origin = std::ptr::from_ref(declarator) as usize;
     let declarator: &'a VarDeclarator<'a> = alloc_keep(declarator, self.allocator());
     self.push_declaration_node(declarator);
+    if let Some(keys) = self.declaration_keys.last_mut() {
+      keys.origin = Some(origin);
+    }
   }
 
   /// [`Self::push_declaration`] for a node already in the arena and owned by no tree.
@@ -1216,6 +1223,31 @@ impl<'a> StateManager<'a> {
     self
       .declaration_keys
       .push(DeclarationKeys::new(declarator, init_call_key));
+  }
+
+  /// [`Self::holds_declaration`] for a declarator of the program the discovery walk has not
+  /// yet entered: one recorded as a copy of this very node reads the same, as nothing has
+  /// changed the node since (the walk changes only what it has entered).
+  pub(crate) fn holds_unvisited_declaration(&self, declarator: &VarDeclarator<'_>) -> bool {
+    let address = std::ptr::from_ref(declarator) as usize;
+    let copied = self
+      .declaration_span_index
+      .candidates(|| declarator.span)
+      .iter()
+      .any(|position| {
+        self
+          .declaration_keys
+          .get(*position)
+          .is_some_and(|keys| keys.origin == Some(address))
+      });
+    if copied {
+      debug_assert!(
+        self.holds_declaration(declarator),
+        "a declarator copied before the discovery walk entered it changed"
+      );
+      return true;
+    }
+    self.holds_declaration(declarator)
   }
 
   /// Whether a declarator written at `declarator`'s position and reading the same is already recorded -- the question the discovery cycle asks before storing one.

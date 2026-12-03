@@ -10,7 +10,7 @@ use stylex_oxc_ast::{
   },
   visit::walk_mut,
 };
-use stylex_state::state_writers::fill_state_declarations;
+use stylex_state::state_writers::fill_unvisited_state_declarations;
 
 use stylex_ast::ast::convertors::{convert_str_lit_to_string, init_call, normalize_expr};
 use stylex_ast::ast::views::{as_key_value, prop_name, prop_name_of};
@@ -33,7 +33,7 @@ impl<'a> StyleXTransform<'a> {
   pub(crate) fn visit_mut_var_declarator_impl(&mut self, var_declarator: &mut VarDeclarator<'a>) {
     match self.state.cycle {
       TransformationCycle::Discover => {
-        fill_state_declarations(&mut self.state, var_declarator);
+        fill_unvisited_state_declarations(&mut self.state, var_declarator);
         self.discover_commonjs_stylex_require(var_declarator);
         self.discover_commonjs_atoms_require(var_declarator);
 
