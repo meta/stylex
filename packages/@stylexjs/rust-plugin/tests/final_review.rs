@@ -519,6 +519,8 @@ fn reprinted_object_statements_stay_expressions() {
         ("static { if(ok){z.props(s.a).className} }", false),
         ("m(){<const>z.props(s.a);}", false),
         ("m(){<const>z.props(s.a).className;}", true),
+        ("m(){z.props(s.a)<any>;}", false),
+        ("m(){z.props(s.a).k<string>;}", true),
     ] {
         let source = format!(
             "import * as z from '@stylexjs/stylex';
@@ -594,6 +596,8 @@ fn changed_flow_callbacks_keep_local_declarations() {
         "m(){try{ f(); }finally{type T=number; g(z.props(s.a));}}",
         "m(x){switch(x){case 1: type T=number; return z.props(s.a); default: return null;}}",
         "m(x){switch(x){default: f(); type T=number; return z.props(s.a);}}",
+        "m(){switch(x){default:return z.props(s.a); type T=number;}}",
+        "m(x){switch(x){case 1: return z.props(s.a); type T=number; case 2: return null;}}",
     ] {
         let source = format!(
             "// @flow
@@ -636,6 +640,8 @@ fn flow_typeof_references_keep_their_declarations() {
         "interface I { p: typeof s }\n",
         "declare var v: typeof s.a;\n",
         "function f(x: typeof s) { return x; }\n",
+        "type T=typeof \\u0073;\n",
+        "type T=typeof \\u{73}.a;\n",
     ] {
         let source = format!(
             "import * as z from '@stylexjs/stylex';
@@ -700,6 +706,14 @@ export const out=z.props(s.a);
         let css = serde_json::to_string(&output.metadata_stylex).unwrap();
         assert!(css.contains(&format!("color:{expected}")), "{color}: {css}");
     }
+    // A spread assigns its own entries through the setter too.
+    let source = "import * as z from '@stylexjs/stylex';
+const s=z.create({a:{color:Object.keys({...{__proto__:null,['__proto__']:0}}).length?'red':'blue'}});
+export const out=z.props(s.a);
+";
+    let output = transform_source(source, "/app/proto.js", &options(json!({}))).unwrap();
+    let css = serde_json::to_string(&output.metadata_stylex).unwrap();
+    assert!(css.contains("color:blue"), "{css}");
     // A shorthand assigns too.
     let source = "import * as z from '@stylexjs/stylex';
 const __proto__='red';
@@ -720,5 +734,28 @@ export const out=z.props(s.a);
             assert!(css.contains("color:red"), "{css}");
         }
         Err(error) => assert!(!format!("{error:#}").is_empty()),
+    }
+}
+
+/// A changed Flow callback with a `this` parameter keeps it.
+#[test]
+fn changed_flow_callbacks_keep_this_parameters() {
+    for member in [
+        "m:function(this: any){return z.props(s.a);}",
+        "m(this: {x: number}, a: number){return z.props(s.a);}",
+        "m:function(this /* c */ : any, ...r){return z.props(s.a);}",
+    ] {
+        let source = format!(
+            "// @flow
+import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+import {{jsx as _jsx}} from 'react/jsx-runtime';
+export const C=()=>_jsx('div',{{sx:s.a,{member}}});
+"
+        );
+        let code = compile(&source, "/app/review.js", json!({"sxPropName": "sx"}))
+            .unwrap_or_else(|error| panic!("{member}: {error}"));
+        assert!(code.contains("this"), "{member}: {code}");
+        assert!(!code.contains("z.props"), "{member}: {code}");
     }
 }

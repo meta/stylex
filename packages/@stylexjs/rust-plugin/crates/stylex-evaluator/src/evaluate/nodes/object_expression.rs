@@ -141,6 +141,14 @@ pub(in super::super) fn evaluate<'a>(
             }
             let mut added = Vec::with_capacity(entries.len());
             for (key, value) in entries {
+              // A spread assigns each entry (Object.assign), so an own `__proto__` entry runs
+              // the setter as a written one does.
+              if key == "__proto__" && !null_prototype {
+                if assign_proto(&value, &mut null_prototype, &mut custom_prototype).is_none() {
+                  deopt_unsupported!(deopt, refusal_path, state, ILLEGAL_PROP_VALUE);
+                }
+                continue;
+              }
               typed_entries.push((key.clone(), value));
               added.push(create_ident_key_value_prop(&b, &key, undefined_expr(&b)));
             }
@@ -153,6 +161,15 @@ pub(in super::super) fn evaluate<'a>(
         else {
           deopt_unsupported!(deopt, refusal_path, state, SPREAD_PROPERTIES_UNREADABLE);
         };
+        // An own `__proto__` spread this way would be assigned through the setter; this
+        // route writes properties, so it refuses.
+        if new_props
+          .iter()
+          .filter_map(as_key_value)
+          .any(|kv| key_value_name(kv) == "__proto__")
+        {
+          deopt_unsupported!(deopt, refusal_path, state, SPREAD_PROPERTIES_UNREADABLE);
+        }
 
         let merged_object = assign_props(props, new_props);
 
@@ -260,14 +277,8 @@ pub(in super::super) fn evaluate<'a>(
             // prototype to an object or null and ignores anything else, until the prototype is
             // null; after that the key is an own property.
             if key == "__proto__" && !null_prototype {
-              match proto_assignment(&value) {
-                Some(ProtoAssignment::Null) => {
-                  null_prototype = true;
-                  custom_prototype = false;
-                },
-                Some(ProtoAssignment::Object) => custom_prototype = true,
-                Some(ProtoAssignment::Ignored) => {},
-                None => deopt_unsupported!(deopt, refusal_path, state, ILLEGAL_PROP_VALUE),
+              if assign_proto(&value, &mut null_prototype, &mut custom_prototype).is_none() {
+                deopt_unsupported!(deopt, refusal_path, state, ILLEGAL_PROP_VALUE);
               }
               typed = true;
               continue;
@@ -379,6 +390,24 @@ enum ProtoAssignment {
   Object,
   /// A primitive: nothing changes.
   Ignored,
+}
+
+/// Applies a `__proto__` assignment of `value` to the object's prototype flags, or `None`
+/// for a value whose kind the evaluator does not know.
+fn assign_proto(
+  value: &EvaluateResultValue<'_>,
+  null_prototype: &mut bool,
+  custom_prototype: &mut bool,
+) -> Option<()> {
+  match proto_assignment(value)? {
+    ProtoAssignment::Null => {
+      *null_prototype = true;
+      *custom_prototype = false;
+    },
+    ProtoAssignment::Object => *custom_prototype = true,
+    ProtoAssignment::Ignored => {},
+  }
+  Some(())
 }
 
 /// How a `__proto__` assignment of `value` acts, or `None` for a value whose kind the
