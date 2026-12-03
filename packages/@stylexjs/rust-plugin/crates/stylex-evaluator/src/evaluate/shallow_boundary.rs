@@ -65,6 +65,7 @@ pub fn materialize_result_shallow<'a>(
               null_prototype,
               custom_prototype: false,
               prototype: None,
+              builtin_prototype: false,
             },
           ))))
         },

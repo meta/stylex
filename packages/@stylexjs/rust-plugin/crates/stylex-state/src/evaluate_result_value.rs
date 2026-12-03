@@ -40,6 +40,10 @@ pub struct EvaluatedObject<'a> {
   pub custom_prototype: bool,
   /// The custom prototype, when the evaluator knows it (`custom_prototype`).
   pub prototype: Option<Rc<EvaluatedObject<'a>>>,
+  /// The custom prototype is an array or a function: its chain reaches
+  /// Object.prototype through Array.prototype or Function.prototype, which
+  /// redefine none of Object.prototype's own-property methods.
+  pub builtin_prototype: bool,
 }
 
 impl<'a> EvaluatedObject<'a> {
@@ -65,12 +69,28 @@ impl<'a> EvaluatedObject<'a> {
       return false;
     }
     if self.custom_prototype {
-      return self
-        .prototype
-        .as_deref()
-        .is_some_and(EvaluatedObject::reaches_object_prototype);
+      return self.builtin_prototype
+        || self
+          .prototype
+          .as_deref()
+          .is_some_and(EvaluatedObject::reaches_object_prototype);
     }
     true
+  }
+
+  /// Whether the prototype chain is known and leaves Object.prototype's
+  /// `method` (an own-property question) as it is.
+  pub fn inherits_object_method(&self, method: &str) -> bool {
+    if !self.reaches_object_prototype() {
+      return false;
+    }
+    !self.custom_prototype
+      || self.builtin_prototype
+      || self
+        .prototype
+        .as_deref()
+        .is_some_and(|prototype| prototype.lookup(method) == Some(None)
+          && prototype.inherits_object_method(method))
   }
 }
 /// An evaluated value. A value that holds a node holds an arena clone owned by no tree

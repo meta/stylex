@@ -509,8 +509,10 @@ pub(super) fn fold<'a>(
   // Object.prototype without redefining the method: the bridge cannot carry a
   // custom prototype, and the answer reads only the object's own entries.
   let own_question = match (namespace.as_deref(), receiver.as_ref()) {
+    // Not when the object has its own entry under the method's name: that is called.
     (None, Some(EvaluateResultValue::Object(object)))
-      if matches!(method.as_str(), "hasOwnProperty" | "propertyIsEnumerable") =>
+      if matches!(method.as_str(), "hasOwnProperty" | "propertyIsEnumerable")
+        && !object.entries.contains_key(&method) =>
     {
       Some((object, args.first()))
     },
@@ -522,11 +524,8 @@ pub(super) fn fold<'a>(
   };
   if let Some((object, key)) = own_question
     && object.custom_prototype
-    && object.reaches_object_prototype()
-    && object
-      .prototype
-      .as_deref()
-      .is_some_and(|prototype| namespace.is_some() || prototype.lookup(&method) == Some(None))
+    && (namespace.is_some() && object.reaches_object_prototype()
+      || object.inherits_object_method(&method))
     && let Some(key) = key.and_then(own_key_name)
   {
     let own = object.entries.contains_key(&key);
@@ -876,6 +875,7 @@ fn object_result<'a>(
       null_prototype,
       custom_prototype: false,
       prototype: None,
+      builtin_prototype: false,
     },
   )))
 }

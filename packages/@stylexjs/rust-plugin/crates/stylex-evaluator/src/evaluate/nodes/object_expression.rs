@@ -113,6 +113,7 @@ pub(in super::super) fn evaluate<'a>(
   // Whether the prototype chain still has Object.prototype's `__proto__` setter.
   let mut setter = Setter::Present;
   let mut prototype: Option<Rc<stylex_state::evaluate_result_value::EvaluatedObject<'a>>> = None;
+  let mut builtin_prototype = false;
 
   for prop in &obj_path.properties {
     match prop {
@@ -153,6 +154,7 @@ pub(in super::super) fn evaluate<'a>(
                   &mut custom_prototype,
                   &mut setter,
                   &mut prototype,
+                  &mut builtin_prototype,
                 )
                   .is_none()
                 {
@@ -294,6 +296,7 @@ pub(in super::super) fn evaluate<'a>(
                   &mut custom_prototype,
                   &mut setter,
                   &mut prototype,
+                  &mut builtin_prototype,
                 )
                 .is_none()
               {
@@ -388,6 +391,7 @@ pub(in super::super) fn evaluate<'a>(
         null_prototype,
         custom_prototype,
         prototype,
+        builtin_prototype,
       },
     )));
   }
@@ -437,6 +441,7 @@ fn assign_proto<'a>(
   custom_prototype: &mut bool,
   setter: &mut Setter,
   prototype: &mut Option<Rc<stylex_state::evaluate_result_value::EvaluatedObject<'a>>>,
+  builtin_prototype: &mut bool,
 ) -> Option<()> {
   if *setter == Setter::Unknown {
     return None;
@@ -447,6 +452,9 @@ fn assign_proto<'a>(
       ProtoAssignment::Ordinary | ProtoAssignment::NullChain => known_prototype(value),
       _ => None,
     };
+    *builtin_prototype = matches!(assignment, ProtoAssignment::Ordinary)
+      && prototype.is_none()
+      && is_array_or_function(value);
   }
   match assignment {
     ProtoAssignment::Null => {
@@ -498,7 +506,14 @@ fn proto_assignment(value: &EvaluateResultValue<'_>) -> Option<ProtoAssignment> 
       if object.null_prototype {
         ProtoAssignment::NullChain
       } else if object.custom_prototype {
-        ProtoAssignment::Unmodeled
+        // Its own chain, when known, decides whether the setter stays.
+        if object.reaches_object_prototype() {
+          ProtoAssignment::Ordinary
+        } else if ends_in_null(object) {
+          ProtoAssignment::NullChain
+        } else {
+          ProtoAssignment::Unmodeled
+        }
       } else if object.entries.is_empty() {
         ProtoAssignment::EmptyOrdinary
       } else {
@@ -554,8 +569,34 @@ fn known_prototype<'a>(
         null_prototype: false,
         custom_prototype: false,
         prototype: None,
+        builtin_prototype: false,
       }))
     },
     _ => None,
   }
+}
+
+/// Whether a known prototype chain ends in null.
+fn ends_in_null(object: &stylex_state::evaluate_result_value::EvaluatedObject<'_>) -> bool {
+  if object.null_prototype {
+    return true;
+  }
+  object.custom_prototype
+    && !object.builtin_prototype
+    && object.prototype.as_deref().is_some_and(ends_in_null)
+}
+
+/// Whether `value` is an array or a function (whose prototypes reach
+/// Object.prototype).
+fn is_array_or_function(value: &EvaluateResultValue<'_>) -> bool {
+  matches!(
+    value,
+    EvaluateResultValue::Vec(_)
+      | EvaluateResultValue::NativeArray(_)
+      | EvaluateResultValue::SharedArray(_)
+      | EvaluateResultValue::Callback(_)
+      | EvaluateResultValue::Expr(
+        Expr::ArrayExpression(_) | Expr::FunctionExpression(_) | Expr::ArrowFunctionExpression(_)
+      )
+  )
 }
