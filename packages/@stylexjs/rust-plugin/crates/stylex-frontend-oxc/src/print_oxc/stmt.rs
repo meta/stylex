@@ -304,11 +304,7 @@ impl P<'_> {
           .map_or(case.span.start + "default".len() as u32, |test| {
             oxc_span::GetSpan::span(test).end
           });
-        let src = self.src?;
-        src
-          .get(from as usize..case.span.end as usize)?
-          .find(':')
-          .map(|at| from + at as u32 + 1)
+        self.after_token(from, b':')
       })
       .flatten();
     let stmts = items(&[], &case.consequent);
@@ -320,12 +316,7 @@ impl P<'_> {
     )
   }
 
-  /// `emit_braced_stmts`.
-  pub(crate) fn braced(&mut self, stmts: &[Item<'_, '_>]) -> R {
-    self.braced_in(None, stmts)
-  }
-
-  /// [`P::braced`] for the authored block at `span`: authored text between its
+  /// `emit_braced_stmts`, for the authored block at `span`: authored text between its
   /// statements that the AST does not carry (a Flow declaration the front end
   /// blanked) is copied in place when the block is printed with reuse.
   pub(crate) fn braced_in(&mut self, span: Option<oxc_span::Span>, stmts: &[Item<'_, '_>]) -> R {
@@ -358,6 +349,19 @@ impl P<'_> {
     format: ListFormat,
   ) -> R {
     let gaps = self.reuse.is_some() && self.src.is_some() && self.gaps.is_some();
+    // A list the blanking emptied: its declarations alone, on their own lines.
+    if gaps
+      && stmts.is_empty()
+      && let (Some(from), Some(to)) = (start, end)
+      && from <= to
+      && self.significant_gap(from, to).is_some()
+    {
+      self.w.indent();
+      self.w.line();
+      self.authored_gap(from, to);
+      self.w.dedent();
+      return Ok(());
+    }
     // Where the authored text before the next statement starts, while the
     // statements keep their authored order.
     let mut previous = start.filter(|_| gaps);
@@ -402,16 +406,27 @@ impl P<'_> {
   /// of it lies in [`PrintOptions::gaps`](super::PrintOptions), never a
   /// statement the transform removed.
   fn authored_gap(&mut self, from: u32, to: u32) {
-    let (Some(src), Some(reuse), Some(allowed)) = (self.src, self.reuse, self.gaps) else {
+    let (Some(src), Some(reuse)) = (self.src, self.reuse) else {
       return;
+    };
+    if let Some(range) = self.significant_gap(from, to) {
+      self.w.write(&src[range.clone()]);
+      reuse.record(range);
+      self.w.line();
+    }
+  }
+
+  /// The significant authored text in `from..to` (outside white space and
+  /// comments) when all of it lies in the allowed gaps.
+  fn significant_gap(&self, from: u32, to: u32) -> Option<std::ops::Range<usize>> {
+    let (Some(src), Some(_), Some(allowed)) = (self.src, self.reuse, self.gaps) else {
+      return None;
     };
     let inside = |at: usize| {
       let at = at as u32;
       allowed.iter().any(|range| range.start <= at && at < range.end)
     };
-    if src.get(from as usize..to as usize).is_none() {
-      return;
-    }
+    src.get(from as usize..to as usize)?;
     let comments = self.comments.unwrap_or(&[]);
     let mut first = None;
     let mut last = None;
@@ -425,18 +440,35 @@ impl P<'_> {
       let c = src[at..].chars().next().unwrap_or(' ');
       if !(c.is_whitespace() || c == '\u{feff}') {
         if !inside(at) {
-          return;
+          return None;
         }
         first.get_or_insert(at);
         last = Some(at + c.len_utf8());
       }
       at += c.len_utf8();
     }
-    if let (Some(first), Some(last)) = (first, last) {
-      self.w.write(&src[first..last]);
-      reuse.record(first..last);
-      self.w.line();
+    Some(first?..last?)
+  }
+
+  /// The offset right after the next significant byte from `from` (past
+  /// white space and comments), when that byte is `byte`.
+  pub(crate) fn after_token(&self, from: u32, byte: u8) -> Option<u32> {
+    let src = self.src?;
+    let comments = self.comments.unwrap_or(&[]);
+    let mut at = from as usize;
+    while at < src.len() {
+      if let Some(comment) = comments.iter().find(|c| c.start == at) {
+        at = comment.end.max(at + 1);
+        continue;
+      }
+      let c = src[at..].chars().next()?;
+      if c.is_whitespace() || c == '\u{feff}' {
+        at += c.len_utf8();
+        continue;
+      }
+      return (c as u32 == u32::from(byte)).then_some(at as u32 + 1);
     }
+    None
   }
 
   pub(crate) fn function_body(&mut self, body: &FunctionBody<'_>) -> R {
@@ -820,42 +852,60 @@ fn export_is_shorthand(s: &ExportSpecifier<'_>) -> bool {
 /// function or class declaration: its leftmost token is `{`, `function` or
 /// `class` (as in `{}.x`, `function(){}()`, `class{}.y`).
 fn starts_like_a_declaration(e: &Expression<'_>) -> bool {
+  leftmost_is(e, &|e| {
+    matches!(
+      e,
+      Expression::ObjectExpression(_)
+        | Expression::FunctionExpression(_)
+        | Expression::ClassExpression(_)
+    )
+  })
+}
+
+/// Whether a concise arrow body written as `e` would start with `{` and read
+/// as a block (as in `() => {}.x` or `() => {} as T`).
+pub(crate) fn starts_with_a_brace(e: &Expression<'_>) -> bool {
+  leftmost_is(e, &|e| matches!(e, Expression::ObjectExpression(_)))
+}
+
+/// Whether the expression the printer writes first in `e` matches `first`.
+/// An object pattern on the left of an assignment counts as an object.
+fn leftmost_is(e: &Expression<'_>, first: &dyn Fn(&Expression<'_>) -> bool) -> bool {
+  if first(e) {
+    return true;
+  }
+  let next = |e: &Expression<'_>| leftmost_is(e, first);
   match e {
-    Expression::ObjectExpression(_)
-    | Expression::FunctionExpression(_)
-    | Expression::ClassExpression(_) => true,
-    Expression::StaticMemberExpression(m) => starts_like_a_declaration(&m.object),
-    Expression::ComputedMemberExpression(m) => starts_like_a_declaration(&m.object),
-    Expression::PrivateFieldExpression(m) => starts_like_a_declaration(&m.object),
-    Expression::CallExpression(c) => starts_like_a_declaration(&c.callee),
-    Expression::TaggedTemplateExpression(t) => starts_like_a_declaration(&t.tag),
-    Expression::BinaryExpression(b) => starts_like_a_declaration(&b.left),
-    Expression::LogicalExpression(l) => starts_like_a_declaration(&l.left),
-    Expression::ConditionalExpression(c) => starts_like_a_declaration(&c.test),
-    Expression::SequenceExpression(s) => {
-      s.expressions.first().is_some_and(starts_like_a_declaration)
+    Expression::StaticMemberExpression(m) => next(&m.object),
+    Expression::ComputedMemberExpression(m) => next(&m.object),
+    Expression::PrivateFieldExpression(m) => next(&m.object),
+    Expression::CallExpression(c) => next(&c.callee),
+    Expression::TaggedTemplateExpression(t) => next(&t.tag),
+    Expression::BinaryExpression(b) => next(&b.left),
+    Expression::LogicalExpression(l) => next(&l.left),
+    Expression::ConditionalExpression(c) => next(&c.test),
+    Expression::SequenceExpression(s) => s.expressions.first().is_some_and(next),
+    Expression::AssignmentExpression(a) => {
+      matches!(a.left, AssignmentTarget::ObjectAssignmentTarget(_))
+        || a
+          .left
+          .as_member_expression()
+          .is_some_and(|m| next(m.object()))
     },
-    Expression::AssignmentExpression(a) => matches!(
-      a.left,
-      AssignmentTarget::ObjectAssignmentTarget(_)
-    ) || a
-      .left
-      .as_member_expression()
-      .is_some_and(|m| starts_like_a_declaration(m.object())),
     Expression::UpdateExpression(u) if !u.prefix => u
       .argument
       .as_member_expression()
-      .is_some_and(|m| starts_like_a_declaration(m.object())),
-    Expression::TSAsExpression(t) => starts_like_a_declaration(&t.expression),
-    Expression::TSSatisfiesExpression(t) => starts_like_a_declaration(&t.expression),
-    Expression::TSNonNullExpression(t) => starts_like_a_declaration(&t.expression),
-    Expression::TSInstantiationExpression(t) => starts_like_a_declaration(&t.expression),
+      .is_some_and(|m| next(m.object())),
+    Expression::TSAsExpression(t) => next(&t.expression),
+    Expression::TSSatisfiesExpression(t) => next(&t.expression),
+    Expression::TSNonNullExpression(t) => next(&t.expression),
+    Expression::TSInstantiationExpression(t) => next(&t.expression),
     Expression::ChainExpression(c) => match &c.expression {
-      ChainElement::CallExpression(call) => starts_like_a_declaration(&call.callee),
-      ChainElement::TSNonNullExpression(t) => starts_like_a_declaration(&t.expression),
+      ChainElement::CallExpression(call) => next(&call.callee),
+      ChainElement::TSNonNullExpression(t) => next(&t.expression),
       member => member
         .as_member_expression()
-        .is_some_and(|m| starts_like_a_declaration(m.object())),
+        .is_some_and(|m| next(m.object())),
     },
     _ => false,
   }

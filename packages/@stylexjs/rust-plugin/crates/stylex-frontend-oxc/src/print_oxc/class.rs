@@ -381,7 +381,12 @@ impl P<'_> {
     match e {
       ClassElement::StaticBlock(b) => {
         self.p("static");
-        self.braced(&items(&[], &b.body))
+        // The authored block starts at the `{` after `static`.
+        let span = (!super::is_dummy(b.span))
+          .then(|| self.after_token(b.span.start + "static".len() as u32, b'{'))
+          .flatten()
+          .map(|open| oxc_span::Span::new(open - 1, b.span.end));
+        self.braced_in(span, &items(&[], &b.body))
       },
       ClassElement::MethodDefinition(m) => self.method(m),
       ClassElement::PropertyDefinition(p) => self.property(p),
@@ -468,10 +473,17 @@ impl P<'_> {
         self.p("static");
         self.sp();
       }
+      if m.r#override {
+        self.p("override");
+        self.sp();
+      }
       self.method_key(m.kind, f, |p| {
         p.private_name(id);
         Ok(())
       })?;
+      if m.optional {
+        self.p("?");
+      }
       return self.fn_trailing(f);
     }
     for d in &m.decorators {

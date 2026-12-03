@@ -971,8 +971,21 @@ impl P<'_> {
     match &a.body {
       ArrowFunctionBody::FunctionBody(body) => self.function_body(body),
       body => {
+        // A body whose first token is `{` would read as a block (the
+        // generated pass groups a bare object; this covers `{}.x`, `{} as T`).
+        let body = body.to_expression();
+        let copied = self
+          .reuse
+          .is_some_and(|reuse| reuse.contains(ReuseKind::Expr, body.address()));
+        let group = !copied && stmt::starts_with_a_brace(body);
         self.w.indent();
-        self.expr(body.to_expression())?;
+        if group {
+          self.p("(");
+        }
+        self.expr(body)?;
+        if group {
+          self.p(")");
+        }
         self.w.dedent();
         Ok(())
       },
