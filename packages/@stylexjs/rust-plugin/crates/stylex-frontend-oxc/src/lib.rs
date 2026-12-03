@@ -269,6 +269,9 @@ fn flow_type_argument_tokens(tokens: &[oxc_parser::Token]) -> Option<oxc_span::S
 /// `Script`).
 pub struct ParsedProgram<'a> {
   pub program: oxc_ast::ast::Program<'a>,
+  /// The tokens, recorded only where the Flow guards read them (a `.js` file
+  /// oxc reads as it is); empty for TypeScript, rewritten Flow and printed
+  /// programs.
   pub tokens: oxc_allocator::Vec<'a, oxc_parser::Token>,
   pub source_type: SourceType,
   /// Past the bounds the compiler walks (`limits::scan`): parsed only so the
