@@ -15,7 +15,6 @@
 use std::rc::Rc;
 
 use crate::evaluate::source_evaluation::*;
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use rustc_hash::FxHashMap;
 use stylex_ast::ast::convertors::create_string_expr;
 use stylex_constants::constants::evaluation_errors::{
@@ -32,6 +31,7 @@ use stylex_state::{
 };
 use stylex_structures::named_import_source::ImportSources;
 use stylex_structures::stylex_env::{EnvEntry, EnvExpr, JSFunction};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 // ==================== a key the receiver does not carry ====================
 

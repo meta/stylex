@@ -1,4 +1,3 @@
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::factories::{
   create_key_value_prop, create_object_expression, create_string_key_value_prop,
 };
@@ -9,6 +8,7 @@ use stylex_oxc_ast::{
   AstBuilder,
   ast::{Expression as Expr, ObjectPropertyKind as PropOrSpread},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_values::{Node, Object, Prop, Value};
 
 use crate::value_read::{key_name, key_name_lenient, key_values, literal_text};

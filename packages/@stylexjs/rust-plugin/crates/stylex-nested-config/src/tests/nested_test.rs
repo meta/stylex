@@ -45,12 +45,16 @@ fn simple_css_type() -> BaseCSSType {
 fn nested_vars_is_leaf_for_str_csstype_conditional() {
   assert!(is_vars_leaf(&NestedVarsValue::Str("v".into())));
   assert!(is_vars_leaf(&NestedVarsValue::CssType(simple_css_type())));
-  assert!(is_vars_leaf(&NestedVarsValue::Conditional(IndexMap::default())));
+  assert!(is_vars_leaf(&NestedVarsValue::Conditional(
+    IndexMap::default()
+  )));
 }
 
 #[test]
 fn nested_vars_is_not_leaf_for_namespace() {
-  assert!(!is_vars_leaf(&NestedVarsValue::Namespace(IndexMap::default())));
+  assert!(!is_vars_leaf(&NestedVarsValue::Namespace(
+    IndexMap::default()
+  )));
 }
 
 // ---------- to_vars_config_value ----------

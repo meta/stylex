@@ -1,7 +1,7 @@
 use std::{fmt::Debug, rc::Rc, sync::Arc};
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_oxc_ast::{Id, ast::Expression};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::{
   evaluate_result_value::EvaluateResultValue, state_manager::StateManager, theme_ref::ThemeRef,

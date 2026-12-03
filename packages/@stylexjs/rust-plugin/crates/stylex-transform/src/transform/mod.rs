@@ -1,4 +1,3 @@
-use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 use rustc_hash::FxHashMap;
 use stylex_oxc_ast::{
   AstBuilder, Id, IdentLike,
@@ -11,6 +10,7 @@ use stylex_oxc_ast::{
   syntax::node::NodeId,
   visit::VisitMut,
 };
+use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 
 use stylex_ast::ast::{
   convertors::normalize_expr,

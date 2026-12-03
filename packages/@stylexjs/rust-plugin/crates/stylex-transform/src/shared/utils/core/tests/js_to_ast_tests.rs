@@ -2,11 +2,11 @@
 
 use std::rc::Rc;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles,
 };
 use stylex_types::structures::injectable_style::InjectableStyle;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::utils::core::js_to_ast::convert_values_to_ast;
 use crate::tests::support::builder;

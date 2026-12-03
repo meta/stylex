@@ -1,4 +1,3 @@
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use std::rc::Rc;
 use stylex_constants::constants::{
   api_names::STYLEX_UNSTABLE_CREATE_THEME_NESTED,
@@ -9,6 +8,7 @@ use stylex_oxc_ast::{
   AstBuilder,
   ast::{CallExpression as CallExpr, Expression as Expr},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::{
   StyleXTransform,

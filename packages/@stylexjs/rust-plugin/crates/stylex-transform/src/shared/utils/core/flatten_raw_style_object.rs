@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 
-use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 use log::warn;
 use rustc_hash::FxHashSet;
 use stylex_css_parser::at_queries::media_query_transform::last_media_query_wins_transform;
 use stylex_macros::stylex_panic;
 use stylex_structures::pre_rule_value::PreRuleValue;
 use stylex_structures::value_read::{key_name, key_values, raw_value};
+use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 use stylex_values::{KeyValue, Node, OpaqueKind, Prop, Value};
 
 use crate::shared::{
@@ -356,7 +356,8 @@ fn flatten_entries<'n>(
           if obj.props.is_empty() {
             return flattened;
           }
-          let mut equivalent_pairs: IndexMap<String, IndexMap<String, PreRules>> = IndexMap::default();
+          let mut equivalent_pairs: IndexMap<String, IndexMap<String, PreRules>> =
+            IndexMap::default();
 
           for prop in &obj.props {
             if let Prop::KeyValue(inner_key_value) = prop {

@@ -1,11 +1,11 @@
 //! Bounded modeled JavaScript values and pure builtins; never source evaluation.
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use std::{
   any::Any,
   cell::{Cell, RefCell},
   rc::{Rc, Weak},
 };
 use stylex_oxc_ast::{OwnedId as Id, span::Span};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 #[cfg(test)]
 #[path = "quota_refusal_tests.rs"]
 mod quota_refusal_tests;

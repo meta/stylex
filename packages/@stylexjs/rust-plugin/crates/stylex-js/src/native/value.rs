@@ -1,7 +1,7 @@
 use super::{Value, output_limit};
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use std::{cmp::Ordering, rc::Rc};
 use stylex_oxc_ast::ops::BinaryOp;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 pub fn array(v: Vec<Value>) -> Value {
   Value::Array(Rc::new(v))

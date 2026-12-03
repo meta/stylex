@@ -1,7 +1,7 @@
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use phf::phf_map;
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
 use stylex_structures::base_css_type::BaseCSSType;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 pub trait HasBase {
   fn new(value: ValueWithDefault) -> Self

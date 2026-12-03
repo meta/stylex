@@ -1,9 +1,9 @@
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use log::{debug, info, warn};
 use rustc_hash::FxHashMap;
 use std::{path::Path, rc::Rc, sync::LazyLock};
 use stylex_macros::stylex_panic;
 use stylex_path_resolver::package_json::PackageJsonExtended;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use stylex_oxc_ast::{
   AstBuilder, DUMMY_SP,
@@ -43,7 +43,8 @@ pub(crate) fn add_source_map_data<'a>(
   functions: &FunctionMap<'a>,
 ) -> StylesObjectMap {
   let b = &AstBuilder::new(state.allocator());
-  let mut result: StylesObjectMap = IndexMap::with_capacity_and_hasher(obj.len(), Default::default());
+  let mut result: StylesObjectMap =
+    IndexMap::with_capacity_and_hasher(obj.len(), Default::default());
   let mut style_node_paths: FxHashMap<String, &'a KeyValueProp<'a>> = FxHashMap::default();
 
   match call_expr.arguments.first() {

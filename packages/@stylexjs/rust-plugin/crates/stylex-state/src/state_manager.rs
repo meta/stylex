@@ -6,7 +6,6 @@ use std::cell::OnceCell;
 use std::{borrow::Cow, env, option::Option, path::Path, rc::Rc, sync::Arc};
 use stylex_macros::stylex_panic;
 
-use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 use log::{debug, warn};
 use stylex_oxc_ast::{
   AstBuilder, Atom, CtxtGen, DUMMY_SP, FileName, Id, IdentLike, SourceFile, alloc_keep,
@@ -31,6 +30,7 @@ use stylex_path_resolver::{
   resolvers::{EXTENSIONS, resolve_file_path},
   utils::relative_path,
 };
+use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 
 use crate::call_positions::{CallPositions, Position};
 use crate::flat_compiled_styles_value::FlatCompiledStylesValue;
@@ -71,8 +71,7 @@ use stylex_structures::{
 use stylex_utils::{
   hash::{
     stable_hash_unspanned, stable_hash_unspanned_call, stable_hash_unspanned_declarator,
-    stable_hash_unspanned_declarator_with_init,
-    stable_hash_unspanned_member,
+    stable_hash_unspanned_declarator_with_init, stable_hash_unspanned_member,
   },
   node_kind::get_expr_node_kind,
 };
@@ -1192,7 +1191,9 @@ impl<'a> StateManager<'a> {
     Rc::make_mut(&mut self.declaration_span_index).record(declarator.span, position);
 
     self.declarations.push(declarator);
-    self.declaration_keys.resize_with(position, DeclarationKeys::default);
+    self
+      .declaration_keys
+      .resize_with(position, DeclarationKeys::default);
     self
       .declaration_keys
       .push(DeclarationKeys::new(declarator, init_call_key));

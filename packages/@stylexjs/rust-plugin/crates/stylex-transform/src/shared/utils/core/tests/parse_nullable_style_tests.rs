@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::factories::arena_box;
 use stylex_oxc_ast::{
   DUMMY_SP,
@@ -16,6 +15,7 @@ use stylex_state::{
   state_manager::StateManager,
   types::{FlatCompiledStyles, StylesObjectMap},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use super::{StyleObject, parse_compiled_styles, parse_nullable_object, parse_nullable_style};
 use crate::tests::support::{builder, expr, value};

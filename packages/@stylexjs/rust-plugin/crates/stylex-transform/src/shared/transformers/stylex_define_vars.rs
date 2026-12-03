@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use crate::shared::style_host::StyleState;
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::stylex_panic;
 use stylex_structures::{
   base_css_type::css_value_of,
   value_read::{key_name, key_values},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_values::Node;
 
 use crate::shared::utils::core::define_vars_utils::{DefinedVar, construct_css_variables_string};
@@ -44,7 +44,8 @@ pub(crate) fn stylex_define_vars(
   let key_values = key_values(variables);
 
   let mut variables_map = IndexMap::with_capacity_and_hasher(key_values.len(), Default::default());
-  let mut theme_variables_objects = FlatCompiledStyles::with_capacity_and_hasher(key_values.len() + 1, Default::default());
+  let mut theme_variables_objects =
+    FlatCompiledStyles::with_capacity_and_hasher(key_values.len() + 1, Default::default());
 
   for key_value in key_values.iter() {
     let key = key_name(&key_value.key).into_owned();
@@ -73,7 +74,8 @@ pub(crate) fn stylex_define_vars(
   }
 
   // `@property` rules come first; the variable rules are appended after them.
-  let mut injectable_types = InjectableStylesMap::with_capacity_and_hasher(key_values.len(), Default::default());
+  let mut injectable_types =
+    InjectableStylesMap::with_capacity_and_hasher(key_values.len(), Default::default());
 
   let injectable_styles =
     construct_css_variables_string(&variables_map, &var_group_hash, &mut injectable_types);

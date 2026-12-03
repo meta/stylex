@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_constants::constants::{
   common::SPLIT_TOKEN,
   messages::{EXPECTED_CSS_VAR, missing_default_value},
@@ -16,6 +15,7 @@ use stylex_types::{
   enums::data_structures::injectable_style::InjectableStyleKind,
   structures::injectable_style::InjectableStyle,
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_utils::hash::create_hash;
 use stylex_values::{Node, Object, Value};
 

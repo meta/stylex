@@ -438,7 +438,11 @@ mod wide_hasher {
         buffered.write(&bytes[at..at + n]);
         streaming.update(&bytes[at..at + n]);
         at += n;
-        assert_eq!(buffered.finish_wide(), streaming.digest128(), "{split:?} at {at}");
+        assert_eq!(
+          buffered.finish_wide(),
+          streaming.digest128(),
+          "{split:?} at {at}"
+        );
         assert_eq!(buffered.finish(), streaming.digest(), "{split:?} at {at}");
       }
     }

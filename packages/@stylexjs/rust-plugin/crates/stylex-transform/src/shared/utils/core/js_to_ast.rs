@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::convertors::{
   create_bool_expr, create_js_number_expr, create_null_expr, create_string_expr,
 };
@@ -9,6 +8,7 @@ use stylex_oxc_ast::{
   AstBuilder,
   ast::{Expression as Expr, ObjectPropertyKind as PropOrSpread},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::utils::core::stylex_nested_utils::UnflattenedCompiledStylesValue;
 use stylex_ast::ast::factories::{create_key_value_prop, create_object_expression};

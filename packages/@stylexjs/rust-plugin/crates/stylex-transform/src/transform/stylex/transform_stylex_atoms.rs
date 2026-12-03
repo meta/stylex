@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use rustc_hash::FxHashMap;
 use stylex_oxc_ast::{
   AstBuilder, Id,
@@ -9,6 +8,7 @@ use stylex_oxc_ast::{
   span::GetSpan,
   visit::VisitMut,
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::{
   StyleXTransform,

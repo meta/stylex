@@ -44,7 +44,6 @@ mod short_filenames {
   use std::path::PathBuf;
   use std::rc::Rc;
 
-  use stylex_utils::collections::FxIndexMap as IndexMap;
   use rustc_hash::FxHashMap;
   use stylex_ast::ast::convertors::create_string_expr;
   use stylex_constants::constants::common::COMPILED_KEY;
@@ -57,6 +56,7 @@ mod short_filenames {
     stylex_env::JSFunction,
     stylex_options::{CheckModuleResolution, StyleXOptions},
   };
+  use stylex_utils::collections::FxIndexMap as IndexMap;
 
   use super::super::{
     NodePath, create_short_filename, get_package_prefix, get_short_path, insert_compiled_entry,
@@ -490,7 +490,6 @@ mod short_filenames {
 mod annotations {
   use std::rc::Rc;
 
-  use stylex_utils::collections::FxIndexMap as IndexMap;
   use log::Level;
   use rustc_hash::FxHashMap;
   use stylex_constants::constants::common::COMPILED_KEY;
@@ -501,6 +500,7 @@ mod annotations {
     state_manager::StateManager,
     types::{FlatCompiledStyles, StylesObjectMap},
   };
+  use stylex_utils::collections::FxIndexMap as IndexMap;
 
   use super::super::add_source_map_data;
   use crate::tests::capturing_logger::logged_at;
@@ -645,7 +645,6 @@ mod annotations {
 mod over_the_authored_text {
   use std::sync::Arc;
 
-  use stylex_utils::collections::FxIndexMap as IndexMap;
   use log::Level;
   use rustc_hash::FxHashMap;
   use std::rc::Rc;
@@ -662,6 +661,7 @@ mod over_the_authored_text {
     types::{FlatCompiledStyles, StylesObjectMap},
   };
   use stylex_structures::plugin_pass::PluginPass;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
 
   use super::super::add_source_map_data;
   use crate::tests::capturing_logger::logged_at;

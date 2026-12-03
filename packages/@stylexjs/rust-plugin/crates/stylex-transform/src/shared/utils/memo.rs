@@ -62,7 +62,11 @@ impl<V: Clone> BoundedMemo<V> {
         inner.entries.clear();
         inner.bytes = 0;
       }
-      if inner.entries.insert(key.as_slice().into(), answer).is_none() {
+      if inner
+        .entries
+        .insert(key.as_slice().into(), answer)
+        .is_none()
+      {
         inner.bytes += entry_bytes;
       }
     }

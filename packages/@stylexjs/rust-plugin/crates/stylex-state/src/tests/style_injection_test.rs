@@ -1,5 +1,5 @@
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use std::rc::Rc;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use stylex_oxc_ast::{
   DUMMY_SP,
@@ -147,7 +147,12 @@ fn parsed_item(source: &str) -> Statement<'static> {
 fn an_empty_style_map_registers_nothing() {
   let mut state = state_with(Some(RuntimeInjectionState::Boolean(true)));
 
-  state.register_styles(&call_expr("create"), &IndexMap::default(), &object_expr(), None);
+  state.register_styles(
+    &call_expr("create"),
+    &IndexMap::default(),
+    &object_expr(),
+    None,
+  );
   state.register_atom_styles(&IndexMap::default());
 
   assert!(state.metadata().is_empty());
@@ -784,11 +789,11 @@ fn the_treeshake_setting_is_read_off_the_project() {
 mod rewriting_the_call {
   use std::rc::Rc;
 
-  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_oxc_ast::{
     Ctxt, CtxtCarrier,
     ast::{CallExpression, Expression},
   };
+  use stylex_utils::collections::FxIndexMap as IndexMap;
 
   use stylex_ast::ast::factories::{arena_box, create_ident, create_ident_call_expr};
   use stylex_enums::top_level_expression::TopLevelExpressionKind;

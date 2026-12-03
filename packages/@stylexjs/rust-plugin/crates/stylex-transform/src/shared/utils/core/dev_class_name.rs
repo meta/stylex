@@ -1,7 +1,7 @@
 use std::{path::Path, rc::Rc};
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::stylex_panic;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use stylex_constants::constants::common::COMPILED_KEY;
 use stylex_regex::regex::SANITIZE_CLASS_NAME_REGEX;
@@ -24,7 +24,8 @@ pub(crate) fn inject_dev_class_names<'a>(
 
 /// Prepends the name `label` gives each namespace, keyed by itself; consumes the styles.
 fn with_dev_class_names(obj: StylesObjectMap, label: impl Fn(&str) -> String) -> StylesObjectMap {
-  let mut result: StylesObjectMap = IndexMap::with_capacity_and_hasher(obj.len(), Default::default());
+  let mut result: StylesObjectMap =
+    IndexMap::with_capacity_and_hasher(obj.len(), Default::default());
 
   for (key, value) in obj {
     let dev_class_name = label(&key);
@@ -51,7 +52,8 @@ pub(crate) fn convert_to_test_styles<'a>(
   state: &StateManager<'a>,
 ) -> StylesObjectMap {
   let prefix = dev_class_name_prefix(var_name, state.get_short_filename().as_str());
-  let mut result: StylesObjectMap = IndexMap::with_capacity_and_hasher(obj.len(), Default::default());
+  let mut result: StylesObjectMap =
+    IndexMap::with_capacity_and_hasher(obj.len(), Default::default());
 
   for (key, _value) in obj {
     let dev_class_name = dev_class_name(&prefix, &key);

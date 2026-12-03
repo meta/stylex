@@ -23,8 +23,8 @@ fn deserializes_json_null_as_null() {
 mod string_key {}
 
 mod accessors {
-  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_oxc_ast::ast::{Expression, ObjectProperty};
+  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_utils::hash::ExprKey;
 
   use crate::tests::prelude::{expr_ref, string_expr};

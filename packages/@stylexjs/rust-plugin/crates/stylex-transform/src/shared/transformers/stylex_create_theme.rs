@@ -1,11 +1,11 @@
 use std::{cmp::Ordering, rc::Rc};
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::stylex_panic;
 use stylex_structures::{
   base_css_type::css_value_of,
   value_read::{key_name, key_values},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_values::Node;
 
 use crate::shared::{

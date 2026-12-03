@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 use stylex_macros::stylex_panic;
 use stylex_types::structures::style_key::RuleKey;
+use stylex_utils::collections::{FxIndexMap as IndexMap, FxIndexSet as IndexSet};
 
 use crate::shared::{
   structures::pre_rule::{CompiledResult, ComputedStyle, PreRule, PreRules},
@@ -31,9 +31,11 @@ pub(crate) fn stylex_create_set(
   namespaces: Vec<CreateNamespace>,
   host: &mut dyn StyleHost,
 ) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
-  let mut resolved_namespaces = IndexMap::with_capacity_and_hasher(namespaces.len(), Default::default());
+  let mut resolved_namespaces =
+    IndexMap::with_capacity_and_hasher(namespaces.len(), Default::default());
   let mut injected_styles_map = IndexMap::default();
-  let mut namespace_to_class_paths = IndexMap::with_capacity_and_hasher(namespaces.len(), Default::default());
+  let mut namespace_to_class_paths =
+    IndexMap::with_capacity_and_hasher(namespaces.len(), Default::default());
 
   for (namespace_name, namespace) in namespaces {
     validate_namespace(&namespace.iter().collect::<Vec<_>>(), &[], host);

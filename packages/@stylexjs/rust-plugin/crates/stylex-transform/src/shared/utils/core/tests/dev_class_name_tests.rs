@@ -99,7 +99,6 @@ fn reads_a_base_name_that_needs_no_change() {
 mod test_styles {
   use std::rc::Rc;
 
-  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_constants::constants::common::COMPILED_KEY;
   use stylex_oxc_ast::FileName;
   use stylex_state::{
@@ -108,6 +107,7 @@ mod test_styles {
     types::{FlatCompiledStyles, StylesObjectMap},
   };
   use stylex_structures::plugin_pass::PluginPass;
+  use stylex_utils::collections::FxIndexMap as IndexMap;
 
   use crate::shared::utils::core::dev_class_name::{
     convert_theme_to_dev_styles, convert_theme_to_test_styles, convert_to_test_styles,

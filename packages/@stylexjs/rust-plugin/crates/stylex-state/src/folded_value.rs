@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use crate::flat_compiled_styles_value::FlatCompiledStylesValue;
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::{stylex_panic, stylex_unimplemented};
 use stylex_structures::value_read::{key_name, string_text, template_text};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_values::{Node, Object, OpaqueKind, Prop, Value};
 
 const PROTOTYPE_KEY: &str = "__proto__";

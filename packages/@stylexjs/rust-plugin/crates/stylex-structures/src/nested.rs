@@ -1,5 +1,5 @@
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::stylex_panic;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 pub const SEPARATOR: &str = ".";
 

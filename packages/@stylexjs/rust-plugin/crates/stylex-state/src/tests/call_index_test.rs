@@ -1,5 +1,5 @@
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use std::rc::Rc;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use stylex_oxc_ast::{
   CloneKeep, DUMMY_SP,

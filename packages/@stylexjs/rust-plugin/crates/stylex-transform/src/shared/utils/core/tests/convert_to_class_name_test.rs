@@ -59,10 +59,30 @@ mod rule_memo {
       ("marginLeft", PreRuleValue::number(10.0), vec![], vec![]),
       ("marginLeft", PreRuleValue::string("10"), vec![], vec![]),
       ("marginLeft", PreRuleValue::number(-0.0), vec![], vec![]),
-      ("fontSize", PreRuleValue::string("16px"), vec![s(":hover")], vec![]),
-      ("float", PreRuleValue::string("left"), vec![], vec![s("@media (max-width: 600px)")]),
-      ("boxShadow", PreRuleValue::string("1px 2px 3px red"), vec![s("::before")], vec![]),
-      ("insetInlineStart", PreRuleValue::number(4.0), vec![s(":focus"), s(":hover")], vec![]),
+      (
+        "fontSize",
+        PreRuleValue::string("16px"),
+        vec![s(":hover")],
+        vec![],
+      ),
+      (
+        "float",
+        PreRuleValue::string("left"),
+        vec![],
+        vec![s("@media (max-width: 600px)")],
+      ),
+      (
+        "boxShadow",
+        PreRuleValue::string("1px 2px 3px red"),
+        vec![s("::before")],
+        vec![],
+      ),
+      (
+        "insetInlineStart",
+        PreRuleValue::number(4.0),
+        vec![s(":focus"), s(":hover")],
+        vec![],
+      ),
       ("color", PreRuleValue::string(""), vec![], vec![]),
       (
         "position",
@@ -75,7 +95,10 @@ mod rule_memo {
       ),
       (
         "color",
-        PreRuleValue::Vec(vec![TRawValue::String(s("var(--a)")), TRawValue::String(s("red"))]),
+        PreRuleValue::Vec(vec![
+          TRawValue::String(s("var(--a)")),
+          TRawValue::String(s("red")),
+        ]),
         vec![],
         vec![],
       ),
@@ -113,10 +136,15 @@ mod rule_memo {
       for state in states.iter_mut() {
         for (property, value, pseudos, at_rules) in inputs() {
           let (mut p1, mut a1) = (pseudos.clone(), at_rules.clone());
-          let fresh = compile_style_class_name((property, &value), &mut p1, &mut a1, &mut [], state);
+          let fresh =
+            compile_style_class_name((property, &value), &mut p1, &mut a1, &mut [], state);
           let (mut p2, mut a2) = (pseudos.clone(), at_rules.clone());
-          let memo = convert_style_to_class_name((property, &value), &mut p2, &mut a2, &mut [], state);
-          assert_eq!(memo, fresh, "round {round}: {property} {value:?} {pseudos:?} {at_rules:?}");
+          let memo =
+            convert_style_to_class_name((property, &value), &mut p2, &mut a2, &mut [], state);
+          assert_eq!(
+            memo, fresh,
+            "round {round}: {property} {value:?} {pseudos:?} {at_rules:?}"
+          );
           assert_eq!((p1, a1), (p2, a2));
         }
       }
@@ -213,7 +241,10 @@ mod rule_memo_and_file_cache {
     let before = (rule_cache::len(), rule_cache::bytes(), value_memo::size());
     let big = "a".repeat(64 << 10);
     let mut fresh = StateManager::leaked_default();
-    assert_eq!(memo(&mut state, "content", &big), plain(&mut fresh, "content", &big));
+    assert_eq!(
+      memo(&mut state, "content", &big),
+      plain(&mut fresh, "content", &big)
+    );
     assert_eq!(
       (rule_cache::len(), rule_cache::bytes(), value_memo::size()),
       before

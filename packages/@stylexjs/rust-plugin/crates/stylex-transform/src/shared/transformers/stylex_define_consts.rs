@@ -32,8 +32,10 @@ pub(crate) fn stylex_define_consts(
 
   let key_values = key_values(constants);
 
-  let mut js_output = FlatCompiledStyles::with_capacity_and_hasher(key_values.len(), Default::default());
-  let mut injectable_types = InjectableStylesMap::with_capacity_and_hasher(key_values.len(), Default::default());
+  let mut js_output =
+    FlatCompiledStyles::with_capacity_and_hasher(key_values.len(), Default::default());
+  let mut injectable_types =
+    InjectableStylesMap::with_capacity_and_hasher(key_values.len(), Default::default());
 
   for key_value in key_values.iter() {
     let key = key_name(&key_value.key).into_owned();

@@ -11,7 +11,6 @@ use std::{rc::Rc, sync::Arc};
 use stylex_macros::stylex_panic;
 use stylex_path_resolver::package_json::PackageJsonExtended;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use stylex_ast::ast::convertors::{convert_lit_to_string, create_null_expr, create_string_expr};
 use stylex_oxc_ast::{
@@ -23,6 +22,7 @@ use stylex_oxc_ast::{
   clone_keep,
 };
 use stylex_structures::pre_rule_value::PreRuleValue;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::{
   ast_ext::BuilderExt,

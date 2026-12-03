@@ -2,9 +2,9 @@
 mod stylex_create {
   use std::rc::Rc;
 
-  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_ast::ast::convertors::{create_null_expr, create_string_expr};
   use stylex_oxc_ast::ast::{Expression as Expr, ObjectProperty, ObjectPropertyKind};
+  use stylex_utils::collections::FxIndexMap as IndexMap;
   use stylex_utils::hash::ExprKey;
 
   use crate::tests::support::builder;

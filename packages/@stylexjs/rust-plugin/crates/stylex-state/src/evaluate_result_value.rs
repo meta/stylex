@@ -1,6 +1,5 @@
 use std::{fmt, rc::Rc};
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use serde::{
   Deserialize, Deserializer, Serialize,
   de::{Error, Visitor},
@@ -9,6 +8,7 @@ use serde::{
 use stylex_ast::ast::views::{PropName, as_key_value, prop_name};
 use stylex_macros::stylex_unimplemented;
 use stylex_oxc_ast::ast::{Expression as Expr, ObjectExpression as ObjectLit, ObjectProperty};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_utils::hash::{ExprKey, expr_eq};
 
 use crate::{

@@ -544,7 +544,6 @@ fn a_file_outside_every_package_is_named_from_the_project_root() {
 fn a_namespace_import_carries_env_without_a_direct_import() {
   use std::rc::Rc;
 
-
   use stylex_structures::named_import_source::ImportSources;
   use stylex_structures::stylex_env::{EnvEntry, EnvExpr};
 

@@ -1,11 +1,11 @@
 //! The CSS a variable group is written out as.
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::values::Numbering;
 use stylex_enums::{css_syntax::CSSSyntax, value_with_default::ValueWithDefault};
 use stylex_state::types::{ClassPathsInNamespace, InjectableStylesMap};
 use stylex_structures::base_css_type::BaseCSSType;
 use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_values::Node;
 
 use crate::shared::utils::core::define_vars_utils::{DefinedVar, collect_vars_by_at_rules};

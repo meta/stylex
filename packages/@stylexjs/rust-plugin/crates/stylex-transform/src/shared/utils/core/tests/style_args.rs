@@ -2,12 +2,12 @@
 
 use std::rc::Rc;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_constants::constants::common::COMPILED_KEY;
 use stylex_state::{
   flat_compiled_styles_value::FlatCompiledStylesValue, types::FlatCompiledStyles,
 };
 use stylex_types::structures::injectable_style::InjectableStyle;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::enums::data_structures::fn_result::FnResult;
 use crate::shared::utils::core::parse_nullable_style::{ResolvedArg, StyleObject};

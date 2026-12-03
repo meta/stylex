@@ -42,7 +42,6 @@ use rebuild::resolve_env_entry_to_result;
 pub(crate) use rebuild::{array_element_expr, evaluate_result_as_expr, fold_placeholder_function};
 pub use rebuild::{evaluate_result_vec_to_array_expr, function_fold_to_object};
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use log::{debug, warn};
 use rustc_hash::FxHashMap;
 use stylex_macros::deopt_unsupported;
@@ -61,6 +60,7 @@ use stylex_oxc_ast::{
   owned_id,
   span::{GetSpan, Span},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::convertors::expr_to_num;
 use crate::{evaluate_result::EvaluateResult, state::EvaluationState};

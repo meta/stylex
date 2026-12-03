@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::stylex_panic;
 use stylex_structures::pre_rule_value::PreRuleValue;
 use stylex_structures::value_read::{key_name, key_values};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_values::{Node, Value};
 
 use crate::shared::style_host::StyleHost;
@@ -40,7 +40,8 @@ pub(crate) fn stylex_keyframes(
   let key_values = key_values(frames);
 
   // A repeated step merges; the last declaration wins. Shorthands are expanded once.
-  let mut expanded_steps = KeyframeSteps::with_capacity_and_hasher(key_values.len(), Default::default());
+  let mut expanded_steps =
+    KeyframeSteps::with_capacity_and_hasher(key_values.len(), Default::default());
 
   for key_value in key_values.iter() {
     let step = key_name(&key_value.key).into_owned();

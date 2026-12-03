@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::objects::{assign_props, order_own_map_keys};
 use stylex_css::css::common::get_number_suffix;
 use stylex_macros::{stylex_panic, stylex_unimplemented};
@@ -13,6 +12,7 @@ use stylex_oxc_ast::{
   },
   clone_keep,
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::utils::validators::validate_dynamic_style_params;
 use stylex_ast::ast::convertors::{

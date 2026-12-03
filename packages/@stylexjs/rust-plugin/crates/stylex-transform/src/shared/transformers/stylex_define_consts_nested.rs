@@ -1,7 +1,7 @@
 use crate::shared::style_host::StyleState;
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_macros::stylex_panic;
 use stylex_nested_config::nested::{flatten_nested_consts_config, object_to_nested_consts_config};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::{
   transformers::stylex_define_consts::stylex_define_consts,

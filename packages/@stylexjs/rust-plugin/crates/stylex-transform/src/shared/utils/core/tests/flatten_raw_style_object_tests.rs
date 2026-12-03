@@ -1,9 +1,9 @@
 //! Flattening one authored style object into the rules it stands for.
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::views::as_key_value;
 use stylex_oxc_ast::ast::{ObjectProperty, Statement};
 use stylex_state::{functions::FunctionMap, state_manager::StateManager};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use super::{PreRules, flatten_raw_style_object_logic};
 use crate::tests::support::{module, object};

@@ -1,7 +1,7 @@
 //! Explicit pure-data allowlists. Never dispatch through a prototype or mutate an input.
 use super::{Context, Value, output_limit, value::*};
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_oxc_ast::DUMMY_SP;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 fn arg(args: &[Value], i: usize) -> Value {
   args.get(i).cloned().unwrap_or(Value::Undefined)

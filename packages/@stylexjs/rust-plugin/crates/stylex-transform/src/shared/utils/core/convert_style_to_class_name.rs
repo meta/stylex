@@ -32,13 +32,13 @@ pub(crate) fn convert_style_to_class_name(
   let (key, raw_value) = obj_entry;
   let (values, list) = transformed_values(key, raw_value, state);
   let options = state.options();
-  let memo_key = match rule_cache::lookup(key, list, &values, pseudos, at_rules, const_rules, options)
-  {
-    Ok(answer) => {
-      return answer.map(|(class_name, rule)| (RuleKey::from(key), class_name, rule));
-    },
-    Err(memo_key) => memo_key,
-  };
+  let memo_key =
+    match rule_cache::lookup(key, list, &values, pseudos, at_rules, const_rules, options) {
+      Ok(answer) => {
+        return answer.map(|(class_name, rule)| (RuleKey::from(key), class_name, rule));
+      },
+      Err(memo_key) => memo_key,
+    };
   // A compile that refuses unwinds past here, and nothing is kept.
   let compiled = rule_from_values(key, values, list, pseudos, at_rules, const_rules, options);
   rule_cache::keep(memo_key, compiled.as_ref());
@@ -56,8 +56,16 @@ pub(crate) fn compile_style_class_name(
 ) -> Option<(RuleKey, ClassName, InjectableStyle)> {
   let (key, raw_value) = obj_entry;
   let (values, list) = transformed_values(key, raw_value, state);
-  rule_from_values(key, values, list, pseudos, at_rules, const_rules, state.options())
-    .map(|(class_name, rule)| (RuleKey::from(key), class_name, rule))
+  rule_from_values(
+    key,
+    values,
+    list,
+    pseudos,
+    at_rules,
+    const_rules,
+    state.options(),
+  )
+  .map(|(class_name, rule)| (RuleKey::from(key), class_name, rule))
 }
 
 /// The value (or each value of a fallback list, `true`) through the file's value cache, in order.
@@ -255,7 +263,16 @@ pub(crate) mod rule_cache {
   ) -> Result<Answer, Vec<u8>> {
     MEMO.with(|memo| {
       memo.lookup(|key| {
-        write_key(key, property, list, values, pseudos, at_rules, const_rules, options)
+        write_key(
+          key,
+          property,
+          list,
+          values,
+          pseudos,
+          at_rules,
+          const_rules,
+          options,
+        )
       })
     })
   }

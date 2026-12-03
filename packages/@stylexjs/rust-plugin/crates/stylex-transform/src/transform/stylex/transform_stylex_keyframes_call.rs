@@ -1,13 +1,13 @@
 use std::rc::Rc;
 use stylex_constants::constants::messages::expected_call_expression;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::convertors::create_string_expr;
 use stylex_macros::stylex_panic;
 use stylex_oxc_ast::{
   AstBuilder,
   ast::{Expression as Expr, VariableDeclarator as VarDeclarator},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::{
   StyleXTransform,

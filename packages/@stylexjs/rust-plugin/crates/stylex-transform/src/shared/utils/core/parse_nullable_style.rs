@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::convertors::{convert_lit_to_string, is_js_undefined, normalize_expr};
 use stylex_ast::ast::values::Numbering;
 use stylex_ast::ast::views::{MemberProp, member_prop};
 use stylex_macros::stylex_unimplemented;
 use stylex_oxc_ast::ast::Expression as Expr;
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_values::{Element, Node, Object, Value};
 
 use stylex_evaluator::evaluate::evaluate_with_functions;

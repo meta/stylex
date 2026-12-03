@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use rustc_hash::FxHashMap;
 use stylex_macros::stylex_panic;
 use stylex_oxc_ast::{
   AstBuilder,
   ast::{CallExpression as CallExpr, Expression as Expr},
 };
+use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_utils::identifier::gen_file_based_identifier;
 
 use crate::{

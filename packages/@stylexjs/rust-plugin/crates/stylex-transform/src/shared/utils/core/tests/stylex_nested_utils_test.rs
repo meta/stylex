@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use stylex_utils::collections::FxIndexMap as IndexMap;
 use stylex_ast::ast::convertors::convert_lit_to_number;
 use stylex_ast::ast::views::as_key_value;
 use stylex_nested_config::nested::{NestedVarsValue, flatten_nested_vars_config};
 use stylex_oxc_ast::ast::Expression as Expr;
 use stylex_structures::nested::{NestedStringValue, flatten_nested_string_config};
+use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::utils::core::{
   js_to_ast::convert_unflattened_object_to_ast,
