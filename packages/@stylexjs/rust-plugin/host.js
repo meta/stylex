@@ -589,33 +589,22 @@ function createHost(options, filename, binding) {
     return value;
   }
   const serialized = serialize(options);
-  const resolutionCache = new Map();
-  const canonicalCache = new Map();
+  // Resolution, canonical paths and package details are looked up every
+  // time, as Babel looks them up: a host call between two lookups may change
+  // the files or the custom resolver's answer.
   function canonical(file) {
-    if (canonicalCache.has(file)) return canonicalCache.get(file);
     const mode = options.unstable_moduleResolution || {};
     if (mode.type === 'custom') return mode.getCanonicalFilePath(file);
-    const result = canonicalFilePath(file, mode.rootDir);
-    canonicalCache.set(file, result);
-    return result;
+    return canonicalFilePath(file, mode.rootDir);
   }
 
   function resolve(source, from = filename) {
     const mode = options.unstable_moduleResolution || {};
-    // A custom resolver is asked every time, as Babel asks it: a host call
-    // between two lookups may change its answer.
-    if (mode.type === 'custom') {
-      return mode.filePathResolver(source, from, options.aliases);
-    }
-    const key = `${from}\0${source}`;
-    if (resolutionCache.has(key)) return resolutionCache.get(key);
-    const resolved = resolveFile(source, from, options.aliases, mode.rootDir);
-    resolutionCache.set(key, resolved);
-    return resolved;
+    return mode.type === 'custom'
+      ? mode.filePathResolver(source, from, options.aliases)
+      : resolveFile(source, from, options.aliases, mode.rootDir);
   }
-  const packageCache = new Map();
   function packageDetails(file) {
-    if (packageCache.has(file)) return packageCache.get(file);
     let directory = path.dirname(file);
     let result;
     for (;;) {
@@ -635,7 +624,6 @@ function createHost(options, filename, binding) {
       if (parent === directory || directory === '') break;
       directory = parent;
     }
-    packageCache.set(file, result);
     return result;
   }
   function debugFile(file) {

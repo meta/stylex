@@ -155,3 +155,50 @@ test('a custom resolver is asked again after a host call changes its answer', ()
     'resolve inner',
   );
 });
+test('commonJS lookups read package.json again after a host call changes it', () => {
+  // Review: the host kept the first canonical answer for the whole transform.
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const source =
+    "import * as z from '@stylexjs/stylex';import {tokens as a} from 'theme/a.stylex';export const s=z.create({r:{color:a.color,padding:z.env.change(),backgroundColor:a.other}});";
+  const run = (compile) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stylex-cjs-'));
+    try {
+      fs.writeFileSync(path.join(root, 'package.json'), '{"name":"outer"}');
+      fs.mkdirSync(path.join(root, 'theme'));
+      fs.writeFileSync(path.join(root, 'theme', 'a.stylex.js'), '');
+      const options = {
+        runtimeInjection: false,
+        aliases: { 'theme/*': [path.join(root, 'theme', '*')] },
+        unstable_moduleResolution: { type: 'commonJS', rootDir: root },
+        env: {
+          change() {
+            fs.writeFileSync(
+              path.join(root, 'package.json'),
+              '{"name":"inner"}',
+            );
+            return 4;
+          },
+        },
+      };
+      return compile(path.join(root, 'input.js'), options);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const expected = run(
+    (file, options) =>
+      babel.transformSync(source, {
+        ...syntax,
+        filename: file,
+        plugins: [[plugin, options]],
+      }).metadata.stylex,
+  );
+  const actual = run(
+    (file, options) =>
+      native.transformSync(source, { ...options, filename: file }).metadata
+        .stylex,
+  );
+  assert.deepEqual(actual, expected);
+});
