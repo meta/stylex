@@ -93,6 +93,12 @@ fn evaluated_object_or_array<'a>(
 
     EvaluateResultValue::Expr(Expr::ArrayExpression(array)) => written_array_receiver(b, array),
     EvaluateResultValue::Vec(items) => evaluated_array_receiver(b, &items),
+    // An evaluated object this route cannot write down: answering no keys would drop its own
+    // entries, so it refuses unless it has none.
+    EvaluateResultValue::Object(object) if object.entries.is_empty() => {
+      ObjectMethodReceiver::NoOwnKeys
+    },
+    EvaluateResultValue::Object(_) => ObjectMethodReceiver::Unreadable,
     _ => ObjectMethodReceiver::NoOwnKeys,
   }
 }

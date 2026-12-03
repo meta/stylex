@@ -661,3 +661,64 @@ export const p=z.props(s.a);
     .unwrap();
     assert!(!code.contains("const s="), "{code}");
 }
+
+/// `__proto__` assignments follow Babel's ordered evaluation: the setter
+/// takes objects and null, ignores primitives, and after a null prototype the
+/// key is an own property.
+#[test]
+fn proto_assignments_follow_babel() {
+    for (color, expected) in [
+        (
+            "Object.keys({__proto__:null,['__proto__']:0}).length?'red':'blue'",
+            "red",
+        ),
+        (
+            "Object.keys({['__proto__']:null,__proto__:0}).length?'red':'blue'",
+            "red",
+        ),
+        (
+            "String({['__proto__']:void 0})==='[object Object]'?'red':'blue'",
+            "red",
+        ),
+        (
+            "({['__proto__']:void 0}).hasOwnProperty('x')?'blue':'red'",
+            "red",
+        ),
+        (
+            "({__proto__:'x'}).hasOwnProperty('__proto__')?'blue':'red'",
+            "red",
+        ),
+    ] {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:{color}}}}});
+export const out=z.props(s.a);
+"
+        );
+        let output = transform_source(&source, "/app/proto.js", &options(json!({})))
+            .unwrap_or_else(|error| panic!("{color}: {error:#}"));
+        let css = serde_json::to_string(&output.metadata_stylex).unwrap();
+        assert!(css.contains(&format!("color:{expected}")), "{color}: {css}");
+    }
+    // A shorthand assigns too.
+    let source = "import * as z from '@stylexjs/stylex';
+const __proto__='red';
+const s=z.create({a:{color:({__proto__}).hasOwnProperty('__proto__')?'red':'blue'}});
+export const out=z.props(s.a);
+";
+    let output = transform_source(source, "/app/proto.js", &options(json!({}))).unwrap();
+    let css = serde_json::to_string(&output.metadata_stylex).unwrap();
+    assert!(css.contains("color:blue"), "{css}");
+    // Object.keys on an object with a custom prototype keeps its own keys, or refuses.
+    let source = "import * as z from '@stylexjs/stylex';
+const s=z.create({a:{color:Object.keys({['__proto__']:{},x:1}).length===1?'red':'blue'}});
+export const out=z.props(s.a);
+";
+    match transform_source(source, "/app/proto.js", &options(json!({}))) {
+        Ok(output) => {
+            let css = serde_json::to_string(&output.metadata_stylex).unwrap();
+            assert!(css.contains("color:red"), "{css}");
+        }
+        Err(error) => assert!(!format!("{error:#}").is_empty()),
+    }
+}

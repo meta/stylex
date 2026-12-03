@@ -170,7 +170,6 @@ pub(in super::super) fn evaluate<'a>(
 
         // A shorthand reads as the key-value pair it stands for. oxc already writes its key
         // and its value.
-        let shorthand = matches!(form, Prop::Shorthand(_));
 
         match form {
           Prop::KeyValue(_) | Prop::Shorthand(_) => {
@@ -256,18 +255,26 @@ pub(in super::super) fn evaluate<'a>(
             };
 
             // A value this evaluator cannot write down is a refusal, never an omission.
-            // Babel evaluates an object by assigning each property, so a computed
-            // `['__proto__']` sets the prototype as the plain key does.
-            if key == "__proto__" && !shorthand {
-              null_prototype = evaluate_result_is_nullish(&value);
-              custom_prototype = !null_prototype
-                && matches!(
-                  value,
-                  EvaluateResultValue::Object(_)
-                    | EvaluateResultValue::Expr(Expr::ObjectExpression(_))
-                );
+            // Babel evaluates an object by assigning each property in order, for every
+            // spelling of the key: `__proto__` runs Object.prototype's setter, which sets the
+            // prototype to an object or null and ignores anything else, until the prototype is
+            // null; after that the key is an own property.
+            if key == "__proto__" && !null_prototype {
+              match proto_assignment(&value) {
+                Some(ProtoAssignment::Null) => {
+                  null_prototype = true;
+                  custom_prototype = false;
+                },
+                Some(ProtoAssignment::Object) => custom_prototype = true,
+                Some(ProtoAssignment::Ignored) => {},
+                None => deopt_unsupported!(deopt, refusal_path, state, ILLEGAL_PROP_VALUE),
+              }
               typed = true;
               continue;
+            }
+            if key == "__proto__" {
+              // An own property of a null-prototype object, kept in its typed entries.
+              typed = true;
             }
             typed_entries.push((key.clone(), value.clone()));
             if matches!(
@@ -363,3 +370,50 @@ mod object_shape_tests;
 #[cfg(test)]
 #[path = "tests/object_key_tests.rs"]
 mod object_key_tests;
+
+/// What assigning a value to `__proto__` does through Object.prototype's setter.
+enum ProtoAssignment {
+  /// The prototype becomes null.
+  Null,
+  /// The prototype becomes this object.
+  Object,
+  /// A primitive: nothing changes.
+  Ignored,
+}
+
+/// How a `__proto__` assignment of `value` acts, or `None` for a value whose kind the
+/// evaluator does not know.
+fn proto_assignment(value: &EvaluateResultValue<'_>) -> Option<ProtoAssignment> {
+  use stylex_structures::stylex_env::HostValue;
+  Some(match value {
+    EvaluateResultValue::Null => ProtoAssignment::Null,
+    EvaluateResultValue::Host(host) => match &host.value {
+      HostValue::Null => ProtoAssignment::Null,
+      HostValue::Undefined
+      | HostValue::Bool(_)
+      | HostValue::Number(_)
+      | HostValue::String(_)
+      | HostValue::Utf16(_) => ProtoAssignment::Ignored,
+      _ => ProtoAssignment::Object,
+    },
+    EvaluateResultValue::Expr(expr) => match expr {
+      Expr::NullLiteral(_) => ProtoAssignment::Null,
+      Expr::ObjectExpression(_)
+      | Expr::ArrayExpression(_)
+      | Expr::FunctionExpression(_)
+      | Expr::ArrowFunctionExpression(_)
+      | Expr::ClassExpression(_) => ProtoAssignment::Object,
+      Expr::StringLiteral(_)
+      | Expr::NumericLiteral(_)
+      | Expr::BooleanLiteral(_)
+      | Expr::BigIntLiteral(_) => ProtoAssignment::Ignored,
+      Expr::TemplateLiteral(template) if template.expressions.is_empty() => {
+        ProtoAssignment::Ignored
+      },
+      Expr::Identifier(ident) if ident.name == "undefined" => ProtoAssignment::Ignored,
+      Expr::UnaryExpression(unary) if unary.operator.is_void() => ProtoAssignment::Ignored,
+      _ => return None,
+    },
+    _ => ProtoAssignment::Object,
+  })
+}
