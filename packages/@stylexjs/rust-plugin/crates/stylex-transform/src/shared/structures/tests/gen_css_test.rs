@@ -1,15 +1,17 @@
 #[cfg(test)]
 mod converting_pre_rule_to_css {
+  use std::rc::Rc;
   use stylex_structures::pre_rule_value::PreRuleValue;
-  use stylex_types::structures::style_key::ClassName;
-  use stylex_utils::collections::FxIndexMap as IndexMap;
+  use stylex_types::{
+    enums::data_structures::injectable_style::InjectableStyleKind, structures::style_key::ClassName,
+  };
 
   use crate::{
     shared::structures::pre_rule::CompiledResult, shared::structures::pre_rule::ComputedStyle,
     shared::structures::pre_rule::PreRule, shared::structures::pre_rule::StylesPreRule,
   };
   use stylex_enums::style_resolution::StyleResolution;
-  use stylex_state::{state_manager::StateManager, types::ClassNameToOriginalPaths};
+  use stylex_state::state_manager::StateManager;
   use stylex_types::structures::injectable_style::InjectableStyle;
 
   pub(super) fn get_state() -> StateManager<'static> {
@@ -40,19 +42,16 @@ mod converting_pre_rule_to_css {
     )
     .compiled(&mut get_state());
 
-    let mut classes_to_original_paths: ClassNameToOriginalPaths = IndexMap::default();
-    classes_to_original_paths.insert(ClassName::from("x1e2nbdu"), vec!["color".to_string()]);
-
     assert_eq!(
       result,
       CompiledResult::ComputedStyles(vec![ComputedStyle(
         ClassName::from("x1e2nbdu"),
-        InjectableStyle {
+        Rc::new(InjectableStyleKind::Regular(InjectableStyle {
           ltr: ".x1e2nbdu{color:red}".to_string(),
           rtl: None,
           priority: Some(3000.0)
-        },
-        classes_to_original_paths
+        })),
+        vec!["color".to_string()]
       )])
     );
   }

@@ -27,21 +27,22 @@ use stylex_structures::{order_pair::OrderPair, raw_value::TRawValue};
 use super::flat_map_expanded_shorthands::flat_map_expanded_shorthands;
 
 /// The key path, with the property appended when the path doesn't already name the key.
-fn normalize_key_path(key_path: Vec<String>, key: &str, property: &str) -> Vec<String> {
+fn normalize_key_path(key_path: &[String], key: &str, property: &str) -> Vec<String> {
   if key_path.iter().any(|step| step == key) {
     key_path
-      .into_iter()
+      .iter()
       .map(|step| {
         if step == key {
           property.to_string()
         } else {
-          step
+          step.clone()
         }
       })
       .collect()
   } else {
-    let mut new_key_path = key_path;
+    let mut new_key_path = Vec::with_capacity(key_path.len() + 1);
 
+    new_key_path.extend_from_slice(key_path);
     new_key_path.push(property.to_string());
 
     new_key_path
@@ -140,20 +141,21 @@ fn flatten_entries<'n>(
   host: &mut dyn StyleHost,
   mut first_order: Option<&mut IndexSet<String>>,
 ) -> IndexMap<String, PreRules> {
-  let mut flattened: IndexMap<String, PreRules> = IndexMap::default();
+  let mut flattened: IndexMap<String, PreRules> =
+    IndexMap::with_capacity_and_hasher(style.size_hint().0, Default::default());
 
   for (key, value) in style {
-    let key = key.into_owned();
+    let key: &str = key.as_ref();
 
     // A `var(--name)` key is named by what the brackets wrap; others keep the authored name.
     // `flat_map_expanded_shorthands.rs` asks a second, wider question of the same key.
     let css_property_key: Cow<'_, str> = if CSS_VAR_REFERENCE
-      .is_match(&key)
+      .is_match(key)
       .unwrap_or_else(report_unmatched_key)
     {
-      Cow::Owned(var_reference_name(&key))
+      Cow::Owned(var_reference_name(key))
     } else {
-      Cow::Borrowed(key.as_str())
+      Cow::Borrowed(key)
     };
 
     match &value.value {
@@ -225,8 +227,7 @@ fn flatten_entries<'n>(
             };
 
             // Fallback lists are named after the authored key, as in the reference.
-            let normalized_key_path =
-              normalize_key_path(key_path.clone(), key.as_str(), property.as_str());
+            let normalized_key_path = normalize_key_path(key_path, key, property.as_str());
 
             let pre_rule = PreRules::StylesPreRule(StylesPreRule::new(
               property.as_str(),
@@ -257,26 +258,23 @@ fn flatten_entries<'n>(
             host.state().options(),
           );
 
-          for OrderPair(property, pre_rule) in pairs.iter() {
-            let property = property.to_string();
+          for OrderPair(property, pre_rule) in pairs.into_iter() {
+            let property: &str = property.as_ref();
 
             if let Some(pair_value) = pre_rule {
-              let normalized_key_path = normalize_key_path(
-                key_path.clone(),
-                css_property_key.as_ref(),
-                property.as_str(),
-              );
+              let normalized_key_path =
+                normalize_key_path(key_path, css_property_key.as_ref(), property);
 
               let pre_rule = PreRules::StylesPreRule(StylesPreRule::new(
-                property.as_str(),
-                PreRuleValue::Raw(pair_value.clone()),
+                property,
+                PreRuleValue::Raw(pair_value),
                 Some(normalized_key_path),
               ));
 
               insert_or_update_rule_with_shifting_index(
                 &mut flattened,
                 &mut first_order,
-                &property,
+                property,
                 pre_rule,
               );
             } else {
@@ -284,7 +282,7 @@ fn flatten_entries<'n>(
               insert_or_update_rule_with_shifting_index(
                 &mut flattened,
                 &mut first_order,
-                &property,
+                property,
                 pre_rule,
               );
             }
@@ -296,7 +294,7 @@ fn flatten_entries<'n>(
           let result = host.template_text(value);
 
           let normalized_key_path = normalize_key_path(
-            key_path.clone(),
+            key_path,
             css_property_key.as_ref(),
             css_property_key.as_ref(),
           );
@@ -315,7 +313,7 @@ fn flatten_entries<'n>(
         OpaqueKind::Ident(name) => match host.resolve_ident(value) {
           Some(initializer) => {
             let inner_flattened = flatten_entry(
-              Cow::Borrowed(key.as_str()),
+              Cow::Borrowed(key),
               &initializer,
               key_path,
               host,
@@ -335,7 +333,7 @@ fn flatten_entries<'n>(
           let result = host.binary_number(value);
 
           let inner_flattened = flatten_entry(
-            Cow::Borrowed(key.as_str()),
+            Cow::Borrowed(key),
             &Node::number(result),
             key_path,
             host,
@@ -418,7 +416,7 @@ fn flatten_entries<'n>(
           let inner_key_values = key_values(obj);
 
           let mut key_path = key_path.clone();
-          key_path.push(key.clone());
+          key_path.push(key.to_owned());
 
           let mut first_properties = IndexSet::default();
           let mut pairs = flatten_entries(
@@ -483,11 +481,11 @@ fn insert_or_update_rule_with_shifting_index(
   if let Some(order) = first_order {
     order.insert(property.to_owned());
   }
-  if flattened.get(property).is_some() {
-    flattened.shift_remove_entry(property);
-  };
+  if let Some(index) = flattened.get_index_of(property) {
+    flattened.shift_remove_index(index);
+  }
 
-  flattened.insert(property.to_string(), pre_rule);
+  flattened.insert(property.to_owned(), pre_rule);
 }
 
 #[cfg(test)]

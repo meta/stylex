@@ -2620,6 +2620,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
+ "smallvec",
  "stylex_ast",
  "stylex_atoms",
  "stylex_constants",

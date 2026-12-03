@@ -152,6 +152,28 @@ pub(crate) fn pseudo_comparator(a: &str, b: &str) -> Ordering {
 /// Order at-rules like upstream's bare `.sort()`: by code unit, with `default` first.
 ///
 /// UTF-8 byte order differs from UTF-16 only for supplementary vs. private-use characters.
+/// [`sort_pseudos`] of a list the caller owns, sorted in place where it can be.
+pub fn sorted_pseudos(mut pseudos: Vec<String>) -> Vec<String> {
+  if pseudos.len() < 2 {
+    return pseudos;
+  }
+
+  if !pseudos.iter().any(|pseudo| is_pseudo_element(pseudo)) {
+    pseudos.sort_by(|a, b| pseudo_comparator(a, b));
+
+    return pseudos;
+  }
+
+  sort_pseudos(&pseudos)
+}
+
+/// [`sort_at_rules`] of a list the caller owns, in place.
+pub fn sorted_at_rules(mut at_rules: Vec<String>) -> Vec<String> {
+  at_rules.sort_unstable_by(|a, b| at_rule_comparator(a, b));
+
+  at_rules
+}
+
 pub fn sort_at_rules(at_rules: &[String]) -> Vec<String> {
   let mut unsorted_at_rules = at_rules.to_vec();
 
