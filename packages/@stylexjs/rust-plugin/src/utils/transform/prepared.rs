@@ -288,12 +288,15 @@ mod tests {
         };
         assert!(cached(&with(CACHED_ENTRY_BYTES, 'a')).is_none());
         // Typed options count too.
-        let mut sources = StyleXTransformOptions::default();
-        sources.import_sources = vec![ImportSource::Named("s".repeat(CACHED_ENTRY_BYTES))];
+        let sources = StyleXTransformOptions {
+            import_sources: vec![ImportSource::Named("s".repeat(CACHED_ENTRY_BYTES))],
+            ..Default::default()
+        };
         assert!(cached(&sources).is_none());
-        let mut injection = StyleXTransformOptions::default();
-        injection.runtime_injection =
-            RuntimeInjectionOption::Path("r".repeat(CACHED_ENTRY_BYTES / 2));
+        let injection = StyleXTransformOptions {
+            runtime_injection: RuntimeInjectionOption::Path("r".repeat(CACHED_ENTRY_BYTES / 2)),
+            ..Default::default()
+        };
         assert!(cached(&injection).is_none());
         for tag in ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] {
             assert!(cached(&with(CACHED_ENTRY_BYTES / 4, tag)).is_some());

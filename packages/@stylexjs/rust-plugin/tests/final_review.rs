@@ -211,8 +211,12 @@ export const s = stylex.create({a:{color:'red'}});
         "typeof /*a*/ /*b*/ Foo as Bar",
     ] {
         let commented = source.replace("typeof Foo", spelled);
-        let code = compile(&commented, "/app/review.js", json!({"runtimeInjection": true}))
-            .unwrap();
+        let code = compile(
+            &commented,
+            "/app/review.js",
+            json!({"runtimeInjection": true}),
+        )
+        .unwrap();
         assert!(code.contains("{ typeof "), "{spelled}: {code}");
         assert!(!code.contains("type Foo"), "{spelled}: {code}");
     }
@@ -297,10 +301,16 @@ fn source_maps_count_every_kept_line_terminator() {
 fn flow_syntax_in_reused_methods_is_kept() {
     for (header, body) in [
         ("onClick()", "enum E of symbol {A}\n  return E.A;"),
-        ("async onClick()", "type T=number;\n  const x:T=1;\n  return x;"),
+        (
+            "async onClick()",
+            "type T=number;\n  const x:T=1;\n  return x;",
+        ),
         ("*onClick()", "type T=number;\n  const x:T=1;\n  yield x;"),
         ("get onClick()", "enum E of symbol {A}\n  return E.A;"),
-        ("set onClick(v)", "type T=number;\n  const x:T=v;\n  use(x);"),
+        (
+            "set onClick(v)",
+            "type T=number;\n  const x:T=v;\n  use(x);",
+        ),
         ("onClick()", "match(x){1=>{touch();}_=>{}}"),
     ] {
         let source = format!(

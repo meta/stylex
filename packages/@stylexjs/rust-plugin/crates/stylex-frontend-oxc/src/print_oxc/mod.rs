@@ -84,11 +84,18 @@ pub enum ReuseKind {
 /// copied, the other printed).
 #[derive(Clone, Debug, Default)]
 pub struct Reuse {
-  entries: rustc_hash::FxHashMap<(ReuseKind, Address), (String, Option<std::ops::Range<usize>>)>,
+  entries: rustc_hash::FxHashMap<(ReuseKind, Address), ReuseEntry>,
   /// The source ranges of the entries the printer wrote, in the order it
   /// wrote them: what the output really copied (an entry the printer never
   /// reaches is printed from the AST instead).
   written: std::cell::RefCell<Vec<std::ops::Range<usize>>>,
+}
+
+/// One [`Reuse`] entry: the text, and the source range it copies (if any).
+#[derive(Clone, Debug)]
+struct ReuseEntry {
+  text: String,
+  from: Option<std::ops::Range<usize>>,
 }
 
 /// The address of a node that is not an enum of boxes.
@@ -99,7 +106,7 @@ pub fn address_of<T>(node: &T) -> Address {
 
 impl Reuse {
   pub fn insert(&mut self, kind: ReuseKind, node: Address, text: String) {
-    self.entries.insert((kind, node), (text, None));
+    self.entries.insert((kind, node), ReuseEntry { text, from: None });
   }
 
   /// [`Reuse::insert`] for text copied from the source range `from`.
@@ -110,20 +117,26 @@ impl Reuse {
     text: String,
     from: std::ops::Range<usize>,
   ) {
-    self.entries.insert((kind, node), (text, Some(from)));
+    self.entries.insert(
+      (kind, node),
+      ReuseEntry {
+        text,
+        from: Some(from),
+      },
+    );
   }
 
   pub fn get(&self, kind: ReuseKind, node: Address) -> Option<&str> {
-    self.entries.get(&(kind, node)).map(|(text, _)| text.as_str())
+    self.entries.get(&(kind, node)).map(|entry| entry.text.as_str())
   }
 
   /// The entry's text, recording its source range as written.
   pub(crate) fn write(&self, kind: ReuseKind, node: Address) -> Option<&str> {
-    let (text, from) = self.entries.get(&(kind, node))?;
-    if let Some(from) = from {
+    let entry = self.entries.get(&(kind, node))?;
+    if let Some(from) = &entry.from {
       self.written.borrow_mut().push(from.clone());
     }
-    Some(text.as_str())
+    Some(entry.text.as_str())
   }
 
   /// The source ranges of the entries written so far.
