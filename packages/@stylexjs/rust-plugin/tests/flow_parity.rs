@@ -194,7 +194,11 @@ fn annotated_loop_heads_compile() {
         "{DOCBLOCK}{STYLES}export function f(y: Array<number>, o: {{[string]: number}}): number {{\n  let s = 0;\n  for (const x: number of y) {{ s += x; }}\n  for (const k: string in o) {{ s += o[k]; }}\n  for (const [a, b]: [number, number] of []) {{ s += a + b; }}\n  return s;\n}}\nexport const p = stylex.props(styles.root);\n"
     );
     let code = compile(&source, "/app/f.js", serde_json::json!({}));
-    for kept in ["for (const x: number of y)", "for (const k: string in o)", "for (const [a, b]: [number, number] of [])"] {
+    for kept in [
+        "for (const x: number of y)",
+        "for (const k: string in o)",
+        "for (const [a, b]: [number, number] of [])",
+    ] {
         assert!(code.contains(kept), "{code}");
     }
     assert!(code.contains("className: \"x1e2nbdu\""), "{code}");
@@ -246,4 +250,40 @@ fn dynamic_style_arrows_drop_their_return_types() {
     let typescript = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: (gap: number): Record<string, number> => ({rowGap: gap})});\n";
     let code = compile(typescript, "/app/a.ts", serde_json::json!({}));
     assert!(code.contains("root: (gap: number)=>"), "{code}");
+}
+
+/// More `match` patterns www writes: `as` bindings inside objects and
+/// arrays over patterns that bind nothing, `_ as x`, and parenthesized
+/// patterns inside arrays.
+#[test]
+fn nested_match_bindings_compile() {
+    for (cases, written) in [
+        (
+            "{status: ('a' | 'b') as const status, const v} => status,\n    _ => 1,",
+            "{status: ('a' | 'b') as const status, const v} => status",
+        ),
+        (
+            "{kind: 'text', step: {role: 'x', ...} as const step} => step,\n    _ => 1,",
+            "step: {role: 'x', ...} as const step} => step",
+        ),
+        (
+            "[1, _] as const pair => pair,\n    _ as value => value,",
+            "_ as value => value",
+        ),
+        (
+            "['SMB', ('A' | 'B')] => 1,\n    ['SMB', _] => 2,\n    _ => null,",
+            "['SMB', ('A' | 'B')] => 1",
+        ),
+        (
+            "{a: (1 | 2), b: [(_)]} => 1,\n    _ => 2,",
+            "{a: (1 | 2), b: [(_)]} => 1",
+        ),
+    ] {
+        let source = format!(
+            "{DOCBLOCK}{STYLES}export component C(k: mixed) {{\n  const v = match (k) {{\n    {cases}\n  }};\n  return <div {{...stylex.props(styles.root)}} data-v={{v}} />;\n}}\n"
+        );
+        let code = compile(&source, "/app/C.js", serde_json::json!({}));
+        assert!(code.contains(written), "{code}");
+        assert!(code.contains("className=\"x1e2nbdu\""), "{code}");
+    }
 }

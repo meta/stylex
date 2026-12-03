@@ -2158,6 +2158,8 @@ impl Blanker<'_> {
   ) -> Result<(), ()> {
     use ast::match_pattern::MatchPattern as P;
     let range = self.range(pattern.loc());
+    // A parenthesized pattern: a pattern list cannot hold the parentheses.
+    self.unparen(range.clone());
     match pattern {
       P::WildcardPattern { .. } => {
         if top {
@@ -2201,23 +2203,19 @@ impl Blanker<'_> {
         self.match_value(pattern, false)?;
         self.insertions.push((range.end..range.end, ")".into()));
       },
+      // `P as x` where `P` refers to nothing: only the binding is left
+      // (`_ as x`, `{k: 'a'} as const x`, at the top or nested).
+      P::AsPattern { inner, .. } if refers_to_nothing(&inner.pattern) => {
+        let id = match &inner.target {
+          ast::match_pattern::as_pattern::Target::Binding { pattern, .. } => &pattern.id.loc,
+          ast::match_pattern::as_pattern::Target::Identifier(id) => &id.loc,
+        };
+        let id = self.start(id);
+        self.blank(range.start..id);
+      },
       P::AsPattern { inner, .. } if top => {
         self.match_pattern(&inner.pattern, true)?;
-        let mut from = self.end(inner.pattern.loc());
-        // `(P) as x`: the parentheses go, a pattern list cannot hold them.
-        let mut start = self.start(inner.pattern.loc());
-        while let Some(close) = self.find_token(from, range.end, ")") {
-          let open = self
-            .prev_significant(start)
-            .filter(|&open| open >= range.start && self.source.as_bytes()[open as usize] == b'(');
-          let Some(open) = open else {
-            return Err(());
-          };
-          self.blank(open..open + 1);
-          self.blank(close..close + 1);
-          start = open;
-          from = close + 1;
-        }
+        let from = self.end(inner.pattern.loc());
         let as_kw = self.find_token(from, range.end, "as").ok_or(())?;
         self.write(as_kw, ", ");
         if let ast::match_pattern::as_pattern::Target::Binding { pattern, .. } = &inner.target {
@@ -2243,6 +2241,23 @@ impl Blanker<'_> {
       P::AsPattern { .. } | P::InstancePattern { .. } => return Err(()),
     }
     Ok(())
+  }
+
+  /// Blanks the parentheses around `range`, as many pairs as there are.
+  fn unparen(&mut self, mut range: Range<u32>) {
+    let len = self.bytes.len() as u32;
+    while let (Some(open), Some(close)) = (
+      self.prev_significant(range.start),
+      self.next_significant(range.end, len),
+    ) {
+      let bytes = self.source.as_bytes();
+      if bytes[open as usize] != b'(' || bytes[close as usize] != b')' {
+        break;
+      }
+      self.blank(open..open + 1);
+      self.blank(close..close + 1);
+      range = open..close + 1;
+    }
   }
 
   /// Rewrites a match pattern that binds nothing (an `|` alternative) as
@@ -2473,6 +2488,50 @@ fn object_key_loc(key: &ast::expression::object::Key<Loc, Loc>) -> &Loc {
     Key::BigIntLiteral((loc, _)) => loc,
     Key::PrivateName(name) => &name.loc,
     Key::Computed(computed) => &computed.loc,
+  }
+}
+
+/// Whether a match pattern binds no name and refers to none (wildcards,
+/// literals, and arrays, objects and `|` alternatives of them), so dropping
+/// it loses no binding or reference.
+fn refers_to_nothing(pattern: &ast::match_pattern::MatchPattern<Loc, Loc>) -> bool {
+  use ast::match_pattern::MatchPattern as P;
+  use ast::match_pattern::object_pattern::Property;
+  match pattern {
+    P::WildcardPattern { .. }
+    | P::NumberPattern { .. }
+    | P::BigIntPattern { .. }
+    | P::StringPattern { .. }
+    | P::BooleanPattern { .. }
+    | P::NullPattern { .. }
+    | P::UnaryPattern { .. } => true,
+    P::ArrayPattern { inner, .. } => {
+      inner
+        .elements
+        .iter()
+        .all(|element| refers_to_nothing(&element.pattern))
+        && inner
+          .rest
+          .as_ref()
+          .is_none_or(|rest| rest.argument.is_none())
+    },
+    P::ObjectPattern { inner, .. } => {
+      inner.properties.iter().all(|property| match property {
+        Property::Valid { property, .. } => {
+          !property.shorthand && refers_to_nothing(&property.pattern)
+        },
+        Property::InvalidShorthand { .. } => false,
+      }) && inner
+        .rest
+        .as_ref()
+        .is_none_or(|rest| rest.argument.is_none())
+    },
+    P::OrPattern { inner, .. } => inner.patterns.iter().all(refers_to_nothing),
+    P::IdentifierPattern { .. }
+    | P::MemberPattern { .. }
+    | P::BindingPattern { .. }
+    | P::AsPattern { .. }
+    | P::InstancePattern { .. } => false,
   }
 }
 
