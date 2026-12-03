@@ -1,4 +1,4 @@
-use crate::shared::style_host::StyleState;
+use crate::shared::{style_host::StyleState, utils::memo::MAX_SCRATCH_BYTES};
 use stylex_css::css::common::{get_number_suffix, normalize_css_property_value};
 use stylex_css::values::content::transform_content_value;
 use stylex_structures::raw_value::TRawValue;
@@ -28,16 +28,22 @@ pub(crate) fn transform_value(key: &str, raw_value: &TRawValue, state: &dyn Styl
   normalize_css_property_value(key, value.as_ref(), state.options())
 }
 
+thread_local! {
+  /// The key buffer, reused across lookups.
+  static CACHE_KEY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// The capacity the key buffer holds on to, for tests.
+#[cfg(test)]
+pub(crate) fn cache_key_capacity() -> usize {
+  CACHE_KEY.with_borrow(String::capacity)
+}
+
 pub(crate) fn transform_value_cached(
   key: &str,
   value: &TRawValue,
   state: &mut dyn StyleState,
 ) -> String {
-  thread_local! {
-    /// The key buffer, reused across lookups.
-    static CACHE_KEY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
-  }
-
   // Keyed by JS identity, not CSS text: `width: 1` and `width: '1'` compile differently. A
   // miss takes the buffer: the map keeps it.
   let cache_key = match CACHE_KEY.with_borrow_mut(|cache_key| {
@@ -46,7 +52,13 @@ pub(crate) fn transform_value_cached(
     cache_key.push(':');
     value.write_identity_key(cache_key);
     match state.css_property_seen().get(cache_key.as_str()) {
-      Some(result) => Ok(result.to_string()),
+      Some(result) => {
+        // A buffer grown by a long value is not kept for the thread.
+        if cache_key.capacity() > MAX_SCRATCH_BYTES {
+          *cache_key = String::new();
+        }
+        Ok(result.to_string())
+      },
       None => Err(std::mem::take(cache_key)),
     }
   }) {
@@ -118,3 +130,7 @@ pub(crate) mod value_memo {
     }
   }
 }
+
+#[cfg(test)]
+#[path = "tests/common_tests.rs"]
+mod tests;

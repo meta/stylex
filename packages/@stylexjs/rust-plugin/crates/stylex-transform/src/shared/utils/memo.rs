@@ -11,7 +11,7 @@ pub(crate) const MAX_BYTES: usize = 32 << 20;
 /// An entry larger than this is not kept.
 pub(crate) const MAX_ENTRY_BYTES: usize = 16 << 10;
 /// A key buffer that grew past this is dropped instead of reused.
-const MAX_SCRATCH_BYTES: usize = 64 << 10;
+pub(crate) const MAX_SCRATCH_BYTES: usize = 64 << 10;
 
 /// Answers keyed by byte strings, with a reusable key buffer.
 pub(crate) struct BoundedMemo<V> {
