@@ -27,14 +27,13 @@ use crate::shared::utils::validators::{is_attrs_call, is_props_call};
 use stylex_state::state_manager::{DeclId, StateManager};
 
 /// Collects variable references (by binding identity) in a top-level item, ignoring property
-/// keys. SWC's walk met every `Ident`: references and bindings alike (oxc holds property and
-/// member names as identifier names, which it never collected).
-#[derive(Default)]
-struct CollectIdentsVisitor<'a> {
-  idents: FxHashSet<DeclId<'a>>,
+/// keys, into `idents`. SWC's walk met every `Ident`: references and bindings alike (oxc holds
+/// property and member names as identifier names, which it never collected).
+struct CollectIdentsVisitor<'s, 'a> {
+  idents: &'s mut FxHashSet<DeclId<'a>>,
 }
 
-impl<'a> Visit<'a> for CollectIdentsVisitor<'a> {
+impl<'a> Visit<'a> for CollectIdentsVisitor<'_, 'a> {
   fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
     self.idents.insert(ident.to_id());
   }
@@ -62,15 +61,17 @@ pub(crate) fn build_decl_use_graph<'a>(module: &Program<'a>, state: &mut StateMa
           }
         },
         other_decl => {
-          let mut visitor = CollectIdentsVisitor::default();
-          visitor.visit_declaration(other_decl);
-          state.roots.extend(visitor.idents);
+          CollectIdentsVisitor {
+            idents: &mut state.roots,
+          }
+          .visit_declaration(other_decl);
         },
       },
       _ => {
-        let mut visitor = CollectIdentsVisitor::default();
-        visitor.visit_statement(item);
-        state.roots.extend(visitor.idents);
+        CollectIdentsVisitor {
+          idents: &mut state.roots,
+        }
+        .visit_statement(item);
       },
     }
   }
@@ -97,25 +98,20 @@ pub(crate) fn compute_live_set<'a>(state: &StateManager<'a>) -> FxHashSet<DeclId
 }
 
 fn collect_decl_uses<'a>(state: &mut StateManager<'a>, decl: &VarDeclarator<'a>) {
-  let mut visitor = CollectIdentsVisitor::default();
-  if let Some(init) = &decl.init {
-    visitor.visit_expression(init);
-  }
-
-  if let BindingPattern::BindingIdentifier(bind_ident) = &decl.id {
+  // Each reference in the initializer is collected straight into the set it ends up in.
+  let idents = if let BindingPattern::BindingIdentifier(bind_ident) = &decl.id {
     let decl_id: DeclId<'a> = bind_ident.to_id();
     // Non-StyleX declarations survive, so their initializer stays an observation point.
     if !state.is_style_var_ident(&**bind_ident) {
       state.roots.insert(decl_id);
     }
-    state
-      .decl_uses
-      .entry(decl_id)
-      .or_default()
-      .extend(visitor.idents);
+    state.decl_uses.entry(decl_id).or_default()
   } else {
     // Untracked (e.g. destructuring) declarators are kept, so their references are roots.
-    state.roots.extend(visitor.idents);
+    &mut state.roots
+  };
+  if let Some(init) = &decl.init {
+    CollectIdentsVisitor { idents }.visit_expression(init);
   }
 }
 
