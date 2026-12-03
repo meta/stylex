@@ -393,9 +393,8 @@ export const C=()=>_jsx('div',{{
         let code = compile(&source, "/app/review.ts", json!({"sxPropName": "sx"}))
             .unwrap_or_else(|error| panic!("{member}: {error}"));
         // A copied decorator expression may keep parentheses: `@(dec)`.
-        let has = |name: &str| {
-            code.contains(&format!("@{name}")) || code.contains(&format!("@({name})"))
-        };
+        let has =
+            |name: &str| code.contains(&format!("@{name}")) || code.contains(&format!("@({name})"));
         assert!(has("dec"), "{member}: {code}");
         if member.contains("@other") {
             assert!(has("other"), "{member}: {code}");
