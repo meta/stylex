@@ -170,8 +170,14 @@ fn an_explicit_script_rejects_module_syntax_in_typescript() {
         ("/app/review.tsx", "import x=N.y;\nstylex;"),
         ("/app/review.ts", "namespace N { export const x=stylex; }"),
         ("/app/review.ts", "namespace A.B { export const x=stylex; }"),
-        ("/app/review.ts", "declare module 'm' { export const x: typeof stylex; }"),
-        ("/app/review.ts", "namespace N { import x=require('a'); stylex; }"),
+        (
+            "/app/review.ts",
+            "declare module 'm' { export const x: typeof stylex; }",
+        ),
+        (
+            "/app/review.ts",
+            "namespace N { import x=require('a'); stylex; }",
+        ),
     ] {
         let result = compile(
             source,
@@ -194,7 +200,12 @@ fn an_explicit_script_rejects_module_syntax_in_typescript() {
     assert_eq!(code, "const v: number = stylex;");
     // A namespace without exports or imports is not module syntax.
     let namespace = "namespace N { const y = stylex; }";
-    let code = compile(namespace, "/app/review.ts", json!({"__sourceType": "script"})).unwrap();
+    let code = compile(
+        namespace,
+        "/app/review.ts",
+        json!({"__sourceType": "script"}),
+    )
+    .unwrap();
     assert_eq!(code, namespace);
 }
 
