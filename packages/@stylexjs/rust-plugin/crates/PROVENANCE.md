@@ -181,9 +181,13 @@ Changes:
   the stacks the compiler keeps per thread.
 - The manifests are written for this workspace (`serde` from the workspace,
   `stylex_stack` by path).
-- Speed changes for the oxc front end, each with the same results (the front
-  end's digest of every www, React Native, Babel and Flow parser test file is
-  unchanged):
+- Speed changes for the oxc front end, each with the same results. Checked
+  with the front end's `flow_digest` example (rewrite, parsed program and
+  applied facts per file, compared with the build before the changes) on
+  27,699 sampled files: 22,987 www files, 935 React Native files, 684 Babel
+  test sources and the 3,093 Flow parser test fixtures. `speed_change_tests.rs`
+  (new) compares tokens, errors, comments and nodes on inputs that reach each
+  changed path with digests recorded before the changes.
   - `flow_lexer.rs`: identifier characters are read through a 256-entry
     table (`ASCII_ID_CONTINUE`), and `token` and `type_token` skip the ASCII
     spaces, tabs and line feeds before a token in one loop
