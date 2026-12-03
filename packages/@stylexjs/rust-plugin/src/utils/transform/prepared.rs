@@ -50,7 +50,7 @@ thread_local! {
 
 /// The deepest option data the cache keeps. Comparing, copying and freeing an
 /// entry recurse once per level, on whatever thread the caller runs.
-const CACHED_DEPTH: usize = 64;
+pub(super) const CACHED_DEPTH: usize = 64;
 
 /// The prepared form of `options`, from this thread's cache when an earlier
 /// call had the same options. `None` when the options nest deeper than

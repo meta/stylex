@@ -70,17 +70,20 @@ const DEEP_OPTIONS_CHILD: &str = "STYLEX_DEEP_OPTIONS_CHILD";
 /// aborts the process).
 #[test]
 fn deep_options_child() {
-    if std::env::var_os(DEEP_OPTIONS_CHILD).is_none() {
+    let Ok(spec) = std::env::var(DEEP_OPTIONS_CHILD) else {
         return;
-    }
+    };
+    // `<levels>:<thread stack bytes>`
+    let (levels, stack) = spec.split_once(':').unwrap();
+    let (levels, stack): (usize, usize) = (levels.parse().unwrap(), stack.parse().unwrap());
     let mut deep = serde_json::Value::Null;
-    for _ in 0..3000 {
+    for _ in 0..levels {
         deep = serde_json::Value::Array(vec![deep]);
     }
     let mut options = StyleXTransformOptions::default();
     options.additional_options.insert("unused".into(), deep);
     let (result, options) = std::thread::Builder::new()
-        .stack_size(512 * 1024)
+        .stack_size(stack)
         .spawn(move || {
             let result = transform_source("export const x=1;", "deep-options.js", &options)
                 .map(|output| output.code)
@@ -95,8 +98,7 @@ fn deep_options_child() {
     println!("OUTCOME {result:?}");
 }
 
-#[test]
-fn deep_option_data_does_not_overflow_a_512_kib_thread() {
+fn deep_options_outcome(levels: usize, stack: usize) {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "deep_options_child",
@@ -104,7 +106,7 @@ fn deep_option_data_does_not_overflow_a_512_kib_thread() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(DEEP_OPTIONS_CHILD, "1")
+        .env(DEEP_OPTIONS_CHILD, format!("{levels}:{stack}"))
         .output()
         .unwrap();
     assert!(
@@ -118,6 +120,17 @@ fn deep_option_data_does_not_overflow_a_512_kib_thread() {
         "{}",
         String::from_utf8_lossy(&output.stdout)
     );
+}
+
+#[test]
+fn deep_option_data_does_not_overflow_a_512_kib_thread() {
+    deep_options_outcome(3000, 512 * 1024);
+}
+
+/// Option data the cache keeps (63 levels) on a thread with little stack.
+#[test]
+fn cached_option_data_does_not_overflow_a_64_kib_thread() {
+    deep_options_outcome(63, 64 * 1024);
 }
 
 const DEEP_HOST_CHILD: &str = "STYLEX_DEEP_HOST_CHILD";

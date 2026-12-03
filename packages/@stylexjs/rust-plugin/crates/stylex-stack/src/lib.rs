@@ -77,20 +77,30 @@ fn fresh<R>(stack_size: usize, work: impl FnOnce() -> R) -> R {
   stacker::grow(stack_size, work)
 }
 
+// Kept stacks where psm switches stacks and a plain anonymous mapping can be
+// a stack (OpenBSD requires `MAP_STACK`, which stacker's own mapping handles).
 psm::psm_stack_manipulation! {
   yes {
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "openbsd")))]
     #[path = "kept.rs"]
     mod kept;
-    #[cfg(not(unix))]
+    #[cfg(all(unix, not(target_os = "openbsd")))]
+    #[allow(dead_code)]
+    const KEEPS_STACKS: bool = true;
+    #[cfg(not(all(unix, not(target_os = "openbsd"))))]
     mod kept {
       pub(super) use super::fresh as run;
     }
+    #[cfg(not(all(unix, not(target_os = "openbsd"))))]
+    #[allow(dead_code)]
+    const KEEPS_STACKS: bool = false;
   }
   no {
     mod kept {
       pub(super) use super::fresh as run;
     }
+    #[allow(dead_code)]
+    const KEEPS_STACKS: bool = false;
   }
 }
 
@@ -123,7 +133,6 @@ mod tests {
 
   /// Recurses in frames of about 64 KiB until less than `left` bytes of stack
   /// are left, then runs `work`.
-  #[cfg(all(unix, not(miri)))]
   fn burn<R>(left: usize, work: impl FnOnce() -> R) -> R {
     if remaining_stack().unwrap() < left {
       return work();
@@ -134,9 +143,12 @@ mod tests {
     result
   }
 
-  #[cfg(all(unix, not(miri)))]
   #[test]
   fn a_small_thread_runs_on_a_kept_stack_and_measures_it() {
+    // Where this crate keeps no stacks, stacker's fresh stacks are its own test.
+    if !KEEPS_STACKS {
+      return;
+    }
     small_thread(|| {
       let first = with_large_stack(RED_ZONE, SIZE, || {
         let left = remaining_stack().unwrap();
@@ -151,9 +163,12 @@ mod tests {
     });
   }
 
-  #[cfg(all(unix, not(miri)))]
   #[test]
   fn a_run_nested_past_the_kept_stack_maps_another_and_restores_the_measure() {
+    // Where this crate keeps no stacks, stacker's fresh stacks are its own test.
+    if !KEEPS_STACKS {
+      return;
+    }
     const RED: usize = 8 << 20;
     const STACK: usize = 16 << 20;
     small_thread(|| {
@@ -185,9 +200,12 @@ mod tests {
     });
   }
 
-  #[cfg(all(unix, not(miri)))]
   #[test]
   fn nested_runs_and_panics_restore_the_measure() {
+    // Where this crate keeps no stacks, stacker's fresh stacks are its own test.
+    if !KEEPS_STACKS {
+      return;
+    }
     small_thread(|| {
       let outer = remaining_stack();
       let caught = std::panic::catch_unwind(|| {

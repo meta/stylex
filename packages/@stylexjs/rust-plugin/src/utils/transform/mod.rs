@@ -261,16 +261,28 @@ fn transform_on_large_stack(
     // marshals JavaScript calls to the JS thread, so no JS frame ever runs on
     // this stack.
     crate::utils::parser::check_parser(&options.additional_options)?;
-    match prepared::cached(options) {
-        Some(prepared) => transform_prepared(source, filename, options, host, &prepared),
-        // Option data nested deeper than the cache keeps is prepared, used and
-        // freed on the large stack (its walks recurse), as before the cache.
-        None => large_stack(|| {
-            let prepared = prepared::prepare(options);
-            transform_prepared(source, filename, options, host, &prepared)
-        }),
+    // Looking options up in the cache (and preparing them on a miss) recurses
+    // once per level of option data, at most `prepared::CACHED_DEPTH` deep. With
+    // `PREPARE_STACK` left that runs here, so a file the gate passes over needs
+    // no stack switch; otherwise everything runs on the large stack.
+    let roomy = stylex_stack::remaining_stack().is_some_and(|left| left >= PREPARE_STACK);
+    if roomy {
+        if let Some(prepared) = prepared::cached(options) {
+            return transform_prepared(source, filename, options, host, &prepared);
+        }
     }
+    large_stack(|| {
+        // Option data nested deeper than the cache keeps is prepared, used and
+        // freed here, as before the cache.
+        let prepared =
+            prepared::cached(options).unwrap_or_else(|| Rc::new(prepared::prepare(options)));
+        transform_prepared(source, filename, options, host, &prepared)
+    })
 }
+
+/// The stack the options cache may use on the caller's thread (see
+/// `transform_on_large_stack`).
+const PREPARE_STACK: usize = 1 << 20;
 
 /// Runs `work` with the stack the transform needs (see `transform_on_large_stack`).
 fn large_stack<R>(work: impl FnOnce() -> R) -> R {
