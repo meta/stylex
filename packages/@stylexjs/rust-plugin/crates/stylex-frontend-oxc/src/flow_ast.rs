@@ -85,7 +85,9 @@ pub fn apply<'a>(
     restored: Default::default(),
   };
   types.visit_program(program);
-  let restored = types.restored.into_inner();
+  let mut restored = types.restored.into_inner();
+  // A hook's `function` keyword is how Babel prints it too.
+  restored.extend(flow.facts.hook_keywords.iter().cloned());
   Adjust(&flow.facts).visit_program(program);
   // Comments the rewrite blanked with an arrow signature they would break.
   if !flow.facts.hidden_comments.is_empty() {
@@ -671,10 +673,11 @@ mod unrestorable_tests {
       ranges("enum E { A = '...' /* ... */ }"),
       Vec::<String>::new()
     );
-    // With a length-changing rewrite (`hook`): the keyword is not kept.
+    // A hook is a function declaration, as Babel prints it: its keyword is
+    // restorable.
     assert_eq!(
       ranges("hook useV(x: number): number { return x; }"),
-      vec!["hook".to_owned()]
+      Vec::<String>::new()
     );
     assert_eq!(ranges("enum E { A, B }"), Vec::<String>::new());
     assert!(!ranges("const f = (function () { type T = number; return 1; }: any);").is_empty());

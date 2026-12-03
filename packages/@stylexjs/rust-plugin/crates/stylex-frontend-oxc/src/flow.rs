@@ -56,6 +56,9 @@ pub struct FlowFacts {
   /// `typeof a.b`), decoded. The types are blanked or opaque, so the
   /// declarations these name are otherwise unreferenced.
   pub type_value_names: Vec<String>,
+  /// The `hook` keywords rewritten to `function`. The AST's function
+  /// declaration renders a hook as Babel prints it, so a reprint keeps it.
+  pub hook_keywords: Vec<Range<u32>>,
   /// `this` parameters: the `(` of their function's parameter list, the
   /// blanked text (`this: T` and its comma) and the annotation from its colon.
   pub this_params: Vec<(u32, Range<u32>, Range<u32>)>,
@@ -639,7 +642,7 @@ fn rewrite(source: &str) -> Result<FlowSource, FlowError> {
   blanker.finish()
 }
 
-/// Collects [`FlowFacts::type_value_refs`]: every `typeof` target's leftmost
+/// Collects [`FlowFacts::type_value_names`]: every `typeof` target's leftmost
 /// name, wherever a type stands.
 struct TypeofNames {
   names: Vec<String>,
@@ -1411,11 +1414,20 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       .next_significant(end, len)
       .filter(|at| self.bytes[*at as usize] == b',');
     self.blank_next_if(end, len, b',');
-    // Keyed by the `(` right before it, as oxc's parameter list starts there.
-    let open = self.source.as_bytes()[..start as usize]
-      .iter()
-      .rposition(|byte| !byte.is_ascii_whitespace())
-      .filter(|at| self.source.as_bytes()[*at] == b'(');
+    // Keyed by the `(` before it (past white space and comments), as oxc's
+    // parameter list starts there.
+    let mut at = start as usize;
+    let open = loop {
+      if let Some(&(comment, _)) = self.comments.iter().find(|&&(_, end)| end as usize == at) {
+        at = comment as usize;
+        continue;
+      }
+      match self.source[..at].chars().next_back() {
+        Some(c) if c.is_whitespace() || c == '\u{feff}' => at -= c.len_utf8(),
+        Some('(') => break Some(at - 1),
+        _ => break None,
+      }
+    };
     if let Some(open) = open {
       let blanked_end = comma.map_or(end, |at| at + 1);
       self.facts.this_params.push((open as u32, start..blanked_end, annot));
@@ -1455,6 +1467,7 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
         self
           .insertions
           .push((keyword..keyword + 4, "function".into()));
+        self.facts.hook_keywords.push(keyword..keyword + 4);
       } else {
         self.unsupported("hook declarations in this form", loc);
         return Ok(());
