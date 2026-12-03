@@ -11,7 +11,7 @@
 
 use std::borrow::Cow;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use stylex_oxc_ast::{
   AstBuilder,
   allocator::GetAllocator,
@@ -61,8 +61,21 @@ pub struct PlainShape {
 /// Objects nested deeper than this are left to the evaluator.
 const MAX_DEPTH: usize = 64;
 
-/// Duplicate keys are found by scanning below this many properties.
-const SCAN_LIMIT: usize = 16;
+/// Repeated keys are looked for by scanning up to this many properties.
+const SCAN_LIMIT: usize = 8;
+
+/// Whether two properties share a name.
+fn has_repeats(props: &[PlainProp<'_, '_>]) -> bool {
+  if props.len() <= SCAN_LIMIT {
+    return props
+      .iter()
+      .enumerate()
+      .any(|(at, prop)| props[..at].iter().any(|earlier| earlier.key == prop.key));
+  }
+  let mut seen: FxHashSet<&str> = FxHashSet::default();
+  seen.reserve(props.len());
+  !props.iter().all(|prop| seen.insert(prop.key.as_ref()))
+}
 
 impl<'b, 'a> PlainObject<'b, 'a> {
   /// `expr` read as plain data, or `None` if any part of it is not (a
@@ -86,7 +99,6 @@ impl<'b, 'a> PlainObject<'b, 'a> {
     shape.depth = shape.depth.max(level);
 
     let mut props: Vec<PlainProp<'b, 'a>> = Vec::with_capacity(object.properties.len());
-    let mut positions: Option<FxHashMap<Cow<'b, str>, usize>> = None;
 
     for prop in &object.properties {
       let PropOrSpread::ObjectProperty(prop) = prop else {
@@ -120,30 +132,23 @@ impl<'b, 'a> PlainObject<'b, 'a> {
         },
         _ => return None,
       };
+      props.push(PlainProp { key, value });
+    }
 
-      // The last value under a name, at the position the name first took.
-      let earlier = match &mut positions {
-        Some(positions) => positions.get(&key).copied(),
-        None => props.iter().position(|earlier| earlier.key == key),
-      };
-      match earlier {
-        Some(at) => props[at].value = value,
-        None => {
-          if let Some(positions) = &mut positions {
-            positions.insert(key.clone(), props.len());
-          }
-          props.push(PlainProp { key, value });
-          if positions.is_none() && props.len() >= SCAN_LIMIT {
-            positions = Some(
-              props
-                .iter()
-                .enumerate()
-                .map(|(at, prop)| (prop.key.clone(), at))
-                .collect(),
-            );
-          }
-        },
+    // The last value under a name, at the position the name first took.
+    if has_repeats(&props) {
+      let mut positions: FxHashMap<String, usize> = FxHashMap::default();
+      let mut kept: Vec<PlainProp<'b, 'a>> = Vec::with_capacity(props.len());
+      for prop in props {
+        match positions.get(prop.key.as_ref()) {
+          Some(&at) => kept[at].value = prop.value,
+          None => {
+            positions.insert(prop.key.as_ref().to_owned(), kept.len());
+            kept.push(prop);
+          },
+        }
       }
+      props = kept;
     }
 
     // Array-index names first, by index; the rest in insertion order.
