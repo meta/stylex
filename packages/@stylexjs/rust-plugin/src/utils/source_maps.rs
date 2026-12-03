@@ -471,7 +471,7 @@ fn encode_lines(lines: &[Vec<Segment>]) -> String {
 pub fn validate_source_map(map: &Value, generated_source: Option<&str>) -> Result<()> {
     let map = FlatMap::parse(map)?;
     if let Some(text) = generated_source {
-        validate_generated(&map, text)?;
+        validate_generated_lines(&map, text, true)?;
     }
     Ok(())
 }
@@ -493,8 +493,39 @@ fn lf_lengths(text: &str) -> Result<Vec<usize>> {
     }
     Ok(lengths)
 }
-fn validate_generated(map: &FlatMap<'_>, text: &str) -> Result<()> {
-    let lengths = lf_lengths(text)?;
+/// Line lengths (UTF-16) with every JavaScript line terminator ending a line
+/// (LF, a lone CR, U+2028, U+2029; CRLF once, its CR a column), as the
+/// emitter's maps count generated lines.
+fn js_lengths(text: &str) -> Result<Vec<usize>> {
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(error("supplied text exceeds 64 MiB limit"));
+    }
+    let mut lengths = vec![0usize];
+    let mut chars = text.chars().peekable();
+    while let Some(character) = chars.next() {
+        let ends = match character {
+            '\n' | '\u{2028}' | '\u{2029}' => true,
+            // In CRLF the CR is a column of the line the LF ends.
+            '\r' => chars.peek() != Some(&'\n'),
+            _ => false,
+        };
+        if ends {
+            if lengths.len() >= MAX_LINES {
+                return Err(error("supplied text exceeds line limit"));
+            }
+            lengths.push(0);
+        } else {
+            *lengths.last_mut().unwrap() += character.len_utf16();
+        }
+    }
+    Ok(lengths)
+}
+
+/// Checks a map's generated positions against `text`; `js` counts every
+/// JavaScript line terminator (the emitter's own maps), else LF only (an
+/// upstream map, per the source map format).
+fn validate_generated_lines(map: &FlatMap<'_>, text: &str, js: bool) -> Result<()> {
+    let lengths = if js { js_lengths(text)? } else { lf_lengths(text)? };
     if map.lines.len() > lengths.len() {
         return Err(error("map has more generated lines than the supplied text"));
     }
@@ -507,6 +538,10 @@ fn validate_generated(map: &FlatMap<'_>, text: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn validate_generated(map: &FlatMap<'_>, text: &str) -> Result<()> {
+    validate_generated_lines(map, text, false)
 }
 
 /// Composes a direct map through an optional upstream `inputSourceMap`;
@@ -523,7 +558,7 @@ pub fn compose_source_maps_with_options(
 ) -> Result<Value> {
     let mut direct_map = FlatMap::parse(direct)?;
     if let Some(text) = options.generated_source {
-        validate_generated(&direct_map, text)?;
+        validate_generated_lines(&direct_map, text, true)?;
     }
     let Some(input) = input_source_map else {
         return Ok(direct.clone());

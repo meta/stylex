@@ -1072,3 +1072,21 @@ fn round_ten_shapes() {
     );
     assert!(result.is_err(), "{result:?}");
 }
+
+/// A map composed through an `inputSourceMap` accepts output whose kept
+/// lines end with any JavaScript line terminator.
+#[test]
+fn composed_maps_accept_every_line_terminator() {
+    for separator in ["\n", "\r\n", "\r", "\u{2028}", "\u{2029}"] {
+        let source = format!("export const x=1;{separator}export const y=2;");
+        let output = transform_source(
+            &source,
+            "/app/min.js",
+            &options(json!({
+                "sourceMaps": true,
+                "inputSourceMap": {"version": 3, "sources": ["a.js"], "names": [], "mappings": "AAAA"},
+            })),
+        );
+        assert!(output.is_ok(), "{separator:?}: {:?}", output.err());
+    }
+}
