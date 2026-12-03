@@ -273,7 +273,11 @@ fn dynamic_namespace_fn<'a>(
     fn_value = create_array_expression(b, array_elements);
   }
 
+  // The authored return type typed the style object, not the compiled value: it goes, as in
+  // Babel's new arrow. The type parameters stay so the parameters' types stay bound (Babel
+  // drops them too, leaving those names unbound).
   let mut function = clone_keep(original, b.arena());
+  function.return_type = None;
   function.body = stylex_oxc_ast::ast::ArrowFunctionBody::from(fn_value);
   Expr::ArrowFunctionExpression(b.alloc(function))
 }

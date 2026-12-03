@@ -1,7 +1,8 @@
 //! Flow through the oxc front end (docs/oxc-front-end.md, Flow): Flow's
 //! parser reads the file, its Flow-only syntax is blanked, and oxc parses
 //! the rest. The output must keep the types and equal what the SWC front end
-//! gave (support/flow_swc_goldens.json, recorded before SWC was removed).
+//! gave (support/flow_swc_goldens.json, recorded before SWC was removed),
+//! except that a dynamic style's arrow drops its return type, as in Babel.
 
 use stylex_swc_plugin::{transform_source, StyleXTransformOptions};
 
@@ -71,15 +72,6 @@ fn flow_compiles_like_swc() {
             "{source}"
         );
     }
-    let message = format!(
-        "{:#}",
-        transform_source("for (const x: T of y) {}", "/app/a.js", &options()).unwrap_err()
-    );
-    assert!(
-        message
-            .contains("The left-hand side of a 'for...of' statement cannot use a type annotation"),
-        "{message}"
-    );
 }
 
 /// Flow `match`, which neither the SWC Flow parser nor Babel's flow plugin

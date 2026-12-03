@@ -488,11 +488,42 @@ fn check_flow_replacements(
     for edit in edits {
         match edit {
             Edit::ReplaceExpr { old, .. } => check_flow_reprint(flow_unrestorable, old.span())?,
-            Edit::ReplaceJsxOpening { old, .. } => check_flow_reprint(flow_unrestorable, old.span)?,
+            // The header stays and so do attributes kept as written; an attribute kept in
+            // place with other content may be reprinted in part.
+            Edit::ReplaceJsxOpening { old, new } => {
+                for attribute in &old.attributes {
+                    let span = attribute.span();
+                    let changed = new
+                        .attributes
+                        .iter()
+                        .find(|kept| kept.span() == span)
+                        .is_some_and(|kept| !kept.content_eq(attribute));
+                    if changed {
+                        check_flow_reprint(flow_unrestorable, span)?;
+                    }
+                }
+            }
             _ => {}
         }
     }
     Ok(())
+}
+
+/// Where generated statements go that are inserted before the authored statement at `next`
+/// (or the end of the file), in Flow input read through Flow's parser. Flow declarations
+/// (`type`, `export type`, `declare`, ...) were blanked, so they are not statements in the
+/// AST; when the inserted statements replace authored ones (`origin`: where the last of
+/// those ended, or 0 at the program's start), they go before the first blanked declaration
+/// after them, where Babel's statement list puts them, rather than after the declarations.
+fn flow_insert_at(blanked: &[std::ops::Range<u32>], origin: Option<u32>, next: u32) -> u32 {
+    let Some(origin) = origin else {
+        return next;
+    };
+    let first = blanked.partition_point(|range| range.start < origin);
+    match blanked.get(first) {
+        Some(range) if range.start < next => range.start,
+        _ => next,
+    }
 }
 
 /// Whether a logged or touched span lies inside `span`.
@@ -597,9 +628,35 @@ pub(super) fn build<'p, 'a>(
         }
     }
 
+    // Where a run of generated statements goes when the statements it replaces were followed
+    // by blanked Flow declarations (see `flow_insert_at`).
+    let flow_ranges: &[std::ops::Range<u32>] = match flow_unrestorable {
+        Some(Some(ranges)) => ranges,
+        _ => &[],
+    };
+    let mut removed_top: Vec<Span> = top_level_spans
+        .iter()
+        .filter(|span| !surviving.contains(&key(**span)))
+        .copied()
+        .collect();
+    removed_top.sort_unstable_by_key(|span| (span.start, span.end));
+    // The end of the last authored statement removed or reprinted since the last insertion
+    // (the program's start before the first statement: Babel puts statements inserted
+    // before the first one at the start of the list, ahead of any declaration).
+    let mut origin: Option<u32> = Some(0);
+    let mut previous_end = 0u32;
     let mut pending: Vec<Statement<'a>> = Vec::new();
     for statement in &program.body {
         let span = statement.span();
+        if surviving.contains(&key(span)) && span.start >= previous_end {
+            let gap = removed_top.partition_point(|removed| removed.start < previous_end);
+            for removed in removed_top[gap..]
+                .iter()
+                .take_while(|removed| removed.end <= span.start)
+            {
+                origin = Some(origin.map_or(removed.end, |end| end.max(removed.end)));
+            }
+        }
         if !surviving.contains(&key(span)) {
             // Inserted (a generated statement).
             pending.push(clone_keep(statement, allocator));
@@ -668,10 +725,11 @@ pub(super) fn build<'p, 'a>(
                     check_flow_replacements(flow_unrestorable, &general_edits)?;
                     if !pending.is_empty() {
                         edits.push(Edit::InsertItems {
-                            at: span.start,
+                            at: flow_insert_at(flow_ranges, origin, span.start),
                             items: std::mem::take(&mut pending),
                         });
                     }
+                    origin = None;
                     unguided = true;
                     edits.extend(general_edits);
                 }
@@ -680,8 +738,10 @@ pub(super) fn build<'p, 'a>(
                     unguided = true;
                     edits.push(Edit::RemoveItem { span });
                     pending.push(clone_keep(statement, allocator));
+                    origin = Some(span.end);
                 }
             }
+            previous_end = span.end;
             continue;
         }
         // A node changed in ways the log does not describe (touched, outside every node a
@@ -735,19 +795,27 @@ pub(super) fn build<'p, 'a>(
             unguided = true;
             edits.push(Edit::RemoveItem { span });
             pending.push(clone_keep(statement, allocator));
+            origin = Some(span.end);
+            previous_end = span.end;
             continue;
         }
         if !pending.is_empty() {
             edits.push(Edit::InsertItems {
-                at: span.start,
+                at: flow_insert_at(flow_ranges, origin, span.start),
                 items: std::mem::take(&mut pending),
             });
         }
+        origin = None;
+        previous_end = span.end;
         edits.extend(item_edits);
     }
     if !pending.is_empty() {
+        let gap = removed_top.partition_point(|removed| removed.start < previous_end);
+        if let Some(removed) = removed_top[gap..].last() {
+            origin = Some(origin.map_or(removed.end, |end| end.max(removed.end)));
+        }
         edits.push(Edit::InsertItems {
-            at: source.len() as u32,
+            at: flow_insert_at(flow_ranges, origin, source.len() as u32),
             items: pending,
         });
     }

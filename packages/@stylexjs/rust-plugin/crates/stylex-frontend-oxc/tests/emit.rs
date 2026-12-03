@@ -988,3 +988,26 @@ fn optimizer_hints_are_not_part_of_equality() {
   .unwrap();
   assert_eq!(out.code, "const x = (g(f(a)));");
 }
+
+#[test]
+fn output_check_reads_generated_jsx_strings_as_written() {
+  // A generated JSX attribute string is spelled with JavaScript escapes, as
+  // Babel spells it; JSX reads the backslashes back literally.
+  let alloc = Allocator::default();
+  let mut expected = parse(&alloc, "<div a=\"zz\" />;");
+  let ast = AstBuilder::new(&alloc);
+  let Statement::ExpressionStatement(statement) = &mut expected.body[0] else {
+    unreachable!()
+  };
+  let Expression::JSXElement(element) = &mut statement.expression else {
+    unreachable!()
+  };
+  let JSXAttributeItem::Attribute(attribute) = &mut element.opening_element.attributes[0] else {
+    unreachable!()
+  };
+  attribute.value = Some(JSXAttributeValue::StringLiteral(
+    oxc_allocator::Box::new_in(StringLiteral::new(SPAN, "a\\nb", None, &ast), &&alloc),
+  ));
+  check_output("<div a=\"a\\\\nb\" />;", SourceType::jsx(), &expected).unwrap();
+  assert!(check_output("<div a=\"a\\nb\" />;", SourceType::jsx(), &expected).is_err());
+}

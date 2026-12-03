@@ -79,7 +79,9 @@ pub enum Edit<'p, 'a> {
   },
   /// Insert statements before the authored statement starting at `at`, or
   /// at the end of the statement list ending at `at` (the program's end, a
-  /// block's closing brace).
+  /// block's closing brace). `at` may also lie between two statements of a
+  /// list, or after its last one, where the list holds text the AST does
+  /// not carry (blanked Flow declarations): the statements go there.
   InsertItems { at: u32, items: Vec<Statement<'a>> },
   /// Remove the authored statement with this span (its comments stay).
   RemoveItem { span: Span },
@@ -218,6 +220,22 @@ fn is_string_statement(s: &Statement<'_>) -> bool {
 pub(crate) struct List {
   pub(crate) items: Vec<ItemInfo>,
   pub(crate) end: usize,
+  /// Where the list starts, when insertions may go between its start and
+  /// its first item (the program's: blanked Flow declarations may lie there).
+  pub(crate) start: Option<usize>,
+}
+
+/// Whether `at` lies after one item of `list` and before the next (or the
+/// list's end), outside the items.
+fn between_items(list: &List, at: usize) -> bool {
+  let after = list
+    .items
+    .partition_point(|item| (item.span.end as usize) <= at);
+  (after > 0 || list.start.is_some_and(|start| start <= at))
+    && list
+      .items
+      .get(after)
+      .map_or(at < list.end, |next| at < next.span.start as usize)
 }
 
 pub(crate) fn infos(directives: &[Directive<'_>], body: &[Statement<'_>]) -> Vec<ItemInfo> {
@@ -265,6 +283,7 @@ pub(crate) fn lists(program: &Program<'_>, positions: &[usize]) -> Vec<List> {
       self.lists.push(List {
         items: infos(&[], &it.body),
         end: it.span.end as usize - 1,
+        start: None,
       });
       walk::walk_block_statement(self, it);
     }
@@ -272,6 +291,7 @@ pub(crate) fn lists(program: &Program<'_>, positions: &[usize]) -> Vec<List> {
       self.lists.push(List {
         items: infos(&it.directives, &it.statements),
         end: it.span.end as usize - 1,
+        start: None,
       });
       walk::walk_function_body(self, it);
     }
@@ -279,6 +299,7 @@ pub(crate) fn lists(program: &Program<'_>, positions: &[usize]) -> Vec<List> {
       self.lists.push(List {
         items: infos(&[], &it.body),
         end: it.span.end as usize - 1,
+        start: None,
       });
       walk::walk_static_block(self, it);
     }
@@ -286,6 +307,7 @@ pub(crate) fn lists(program: &Program<'_>, positions: &[usize]) -> Vec<List> {
       self.lists.push(List {
         items: infos(&it.directives, &it.body),
         end: it.span.end as usize - 1,
+        start: None,
       });
       walk::walk_ts_module_block(self, it);
     }
@@ -293,6 +315,7 @@ pub(crate) fn lists(program: &Program<'_>, positions: &[usize]) -> Vec<List> {
       self.lists.push(List {
         items: infos(&[], &it.consequent),
         end: it.span.end as usize,
+        start: None,
       });
       walk::walk_switch_case(self, it);
     }
@@ -301,6 +324,7 @@ pub(crate) fn lists(program: &Program<'_>, positions: &[usize]) -> Vec<List> {
     lists: vec![List {
       items: infos(&program.directives, &program.body),
       end: program.source_text.len(),
+      start: Some(0),
     }],
     positions,
   };
@@ -430,7 +454,9 @@ pub fn emit<'a>(
         .filter(|&i| !used[i])
         .filter(|&i| {
           let at = inserts[i].0 as usize;
-          at == list.end || list.items.iter().any(|item| item.span.start as usize == at)
+          at == list.end
+            || list.items.iter().any(|item| item.span.start as usize == at)
+            || between_items(list, at)
         })
         .collect();
       let list_removes: Vec<usize> = (0..removes.len())
@@ -778,33 +804,56 @@ pub(crate) fn list_edits(
     .map(|item| ops.removes.contains(&item.span))
     .collect();
   // The new sequence: kept original items and inserted items, in order.
+  // An inserted item's position: an item's start, the list's end, or a
+  // point between two items (`Edit::InsertItems`).
   enum Entry<'e, 'a> {
     Kept(usize),
-    New(&'e Statement<'a>),
+    New(&'e Statement<'a>, usize),
   }
   let mut after: Vec<Entry<'_, '_>> = Vec::new();
   let mut unguided = false;
-  let inserted_at = |at: usize| -> Vec<&Statement<'_>> {
-    ops
+  // The insertions at `from..=to`, by position.
+  let inserted_in = |from: usize, to: usize| -> Vec<(&Statement<'_>, usize)> {
+    let mut found: Vec<(&Statement<'_>, usize)> = ops
       .inserts
       .iter()
-      .filter(|(pos, _)| *pos as usize == at)
-      .flat_map(|(_, items)| items.iter())
-      .collect()
+      .filter(|(pos, _)| (from..=to).contains(&(*pos as usize)))
+      .flat_map(|(pos, items)| items.iter().map(move |item| (item, *pos as usize)))
+      .collect();
+    found.sort_by_key(|(_, pos)| *pos);
+    found
   };
   let mut placed = 0usize;
   for (i, item) in list.items.iter().enumerate() {
+    let start = item.span.start as usize;
+    // Between the previous item and this one, then at this one's start.
+    let gap_start = match i.checked_sub(1) {
+      Some(previous) => Some(list.items[previous].span.end as usize),
+      None => list.start,
+    };
+    let gap = match gap_start {
+      Some(gap_start) if start > gap_start => inserted_in(gap_start, start - 1),
+      _ => Vec::new(),
+    };
+    for (stmt, pos) in gap {
+      after.push(Entry::New(stmt, pos));
+      placed += 1;
+    }
     if removed[i] {
       continue;
     }
-    for stmt in inserted_at(item.span.start as usize) {
-      after.push(Entry::New(stmt));
+    for (stmt, pos) in inserted_in(start, start) {
+      after.push(Entry::New(stmt, pos));
       placed += 1;
     }
     after.push(Entry::Kept(i));
   }
-  for stmt in inserted_at(list.end) {
-    after.push(Entry::New(stmt));
+  let tail_from = list
+    .items
+    .last()
+    .map_or(list.end, |last| last.span.end as usize);
+  for (stmt, pos) in inserted_in(tail_from, list.end) {
+    after.push(Entry::New(stmt, pos));
     placed += 1;
   }
   let total: usize = ops.inserts.iter().map(|(_, items)| items.len()).sum();
@@ -822,7 +871,7 @@ pub(crate) fn list_edits(
     .iter()
     .take_while(|entry| match entry {
       Entry::Kept(i) => list.items[*i].directive_like,
-      Entry::New(stmt) => is_string_statement(stmt),
+      Entry::New(stmt, _) => is_string_statement(stmt),
     })
     .count();
   if after_directives != directive_count {
@@ -837,7 +886,7 @@ pub(crate) fn list_edits(
   }
   let mut generated = Vec::new();
   for entry in &after {
-    if let Entry::New(stmt) = entry {
+    if let Entry::New(stmt, _) = entry {
       generated.push(planner.emit_statement(stmt)?);
     }
   }
@@ -847,7 +896,7 @@ pub(crate) fn list_edits(
   let mut generated_at = Vec::new();
   for entry in &after {
     generated_at.push(match entry {
-      Entry::New(_) => {
+      Entry::New(..) => {
         new_index += 1;
         Some(new_index - 1)
       },
@@ -863,7 +912,7 @@ pub(crate) fn list_edits(
     }
     let next = match after[i + 1] {
       Entry::Kept(next) => source[ranges[next].clone()].to_owned(),
-      Entry::New(_) => generated[generated_at[i + 1].expect("a new entry")].clone(),
+      Entry::New(..) => generated[generated_at[i + 1].expect("a new entry")].clone(),
     };
     if needs_asi_terminator(source, list.items[old], &ranges[old], &next)
       && terminators.insert(ranges[old].end)
@@ -884,8 +933,10 @@ pub(crate) fn list_edits(
       });
     }
   }
-  // Pending inserted items flush before the next kept item, or at the end.
+  // Pending inserted items flush at their position: before the next kept
+  // item, between two items, or at the end.
   let mut pending: Vec<(usize, &Statement<'_>)> = Vec::new();
+  let mut pending_at: Option<usize> = None;
   let flush = |pending: &mut Vec<(usize, &Statement<'_>)>, position: usize, unguided: &mut bool| {
     let mut code = String::from("\n");
     for (index, stmt) in pending.drain(..) {
@@ -907,18 +958,36 @@ pub(crate) fn list_edits(
       new_text: code,
     }
   };
+  // A point between items (not an item's start or the list's end).
+  let between = |pos: usize| {
+    pos != list.end
+      && !list
+        .items
+        .iter()
+        .any(|item| item.span.start as usize == pos)
+  };
   for (entry, index) in after.iter().zip(&generated_at) {
     match entry {
       Entry::Kept(i) => {
         if !pending.is_empty() {
-          edits.push(flush(&mut pending, ranges[*i].start, &mut unguided));
+          let at = pending_at.take().unwrap_or(ranges[*i].start);
+          edits.push(flush(&mut pending, at, &mut unguided));
         }
       },
-      Entry::New(stmt) => pending.push((index.expect("a new entry"), stmt)),
+      Entry::New(stmt, pos) => {
+        let at = between(*pos).then_some(*pos);
+        if !pending.is_empty() && at != pending_at {
+          let position = pending_at.unwrap_or(*pos);
+          edits.push(flush(&mut pending, position, &mut unguided));
+        }
+        pending_at = at;
+        pending.push((index.expect("a new entry"), stmt));
+      },
     }
   }
   if !pending.is_empty() {
-    edits.push(flush(&mut pending, list.end, &mut unguided));
+    let at = pending_at.unwrap_or(list.end);
+    edits.push(flush(&mut pending, at, &mut unguided));
   }
   Ok((edits, unguided))
 }
@@ -1016,6 +1085,12 @@ pub fn check_output_program<'a>(
   let mut expected = oxc_allocator::CloneIn::clone_in(expected, &scratch);
   strip_parens(&scratch, &mut expected);
   oxc_ast_visit::VisitMut::visit_program(&mut ClearHints, &mut expected);
+  oxc_ast_visit::VisitMut::visit_program(
+    &mut JsxStringsAsWritten {
+      allocator: &scratch,
+    },
+    &mut expected,
+  );
   if emitted.directives.len() != expected.directives.len()
     || !emitted
       .directives
@@ -1025,14 +1100,27 @@ pub fn check_output_program<'a>(
   {
     bail!("emitted code changes the directive prologue");
   }
-  if emitted.body.len() != expected.body.len() {
+  // Top-level empty statements mean nothing once the prologue is compared:
+  // a `;` that kept a string after a blanked Flow declaration from reading
+  // as a directive is not read back when statements go ahead of it.
+  let emitted_body: Vec<&Statement<'_>> = emitted
+    .body
+    .iter()
+    .filter(|statement| !matches!(statement, Statement::EmptyStatement(_)))
+    .collect();
+  let expected_body: Vec<&Statement<'_>> = expected
+    .body
+    .iter()
+    .filter(|statement| !matches!(statement, Statement::EmptyStatement(_)))
+    .collect();
+  if emitted_body.len() != expected_body.len() {
     bail!(
       "emitted code has {} statements, the rewritten program {}",
-      emitted.body.len(),
-      expected.body.len()
+      emitted_body.len(),
+      expected_body.len()
     );
   }
-  for (index, (a, b)) in emitted.body.iter().zip(&expected.body).enumerate() {
+  for (index, (a, b)) in emitted_body.iter().zip(&expected_body).enumerate() {
     if !a.content_eq(b) {
       if std::env::var_os("STYLEX_DEBUG_OUTPUT_CHECK").is_some() {
         eprintln!("emitted:\n{a:#?}\nexpected:\n{b:#?}");
@@ -1041,6 +1129,40 @@ pub fn check_output_program<'a>(
     }
   }
   Ok(())
+}
+
+/// Generated JSX attribute strings of the rewritten program, as the emitted
+/// code reads them back. JSX strings have no escapes, and a generated
+/// attribute string is spelled as Babel spells it (escaped, as in JavaScript),
+/// so `"a\\b"` reads back as two backslashes where the rewritten program holds
+/// one. Authored attribute strings already hold their written text.
+struct JsxStringsAsWritten<'a> {
+  allocator: &'a Allocator,
+}
+
+impl<'a> oxc_ast_visit::VisitMut<'a> for JsxStringsAsWritten<'a> {
+  fn visit_jsx_attribute(&mut self, it: &mut JSXAttribute<'a>) {
+    if let Some(JSXAttributeValue::StringLiteral(value)) = &mut it.value
+      && crate::print_oxc::is_dummy(value.span)
+    {
+      let written = match &value.raw {
+        Some(raw) if raw.len() >= 2 => Some(raw.as_str()[1..raw.len() - 1].to_string()),
+        Some(_) => None,
+        None => value
+          .value
+          .as_str()
+          .filter(|text| !text.contains('"'))
+          .map(|text| {
+            let quoted = crate::print_oxc::js_string_literal(text);
+            quoted[1..quoted.len() - 1].to_string()
+          }),
+      };
+      if let Some(written) = written {
+        value.value = oxc_str::JSStr::from_str_in(&written, &self.allocator);
+      }
+    }
+    oxc_ast_visit::walk_mut::walk_jsx_attribute(self, it);
+  }
 }
 
 fn strip_parens<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
@@ -1097,6 +1219,13 @@ fn strip_parens<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
         *it = inner;
       }
       walk_mut::walk_expression(self, it);
+    }
+    fn visit_ts_type(&mut self, it: &mut TSType<'a>) {
+      while let TSType::TSParenthesizedType(p) = it {
+        let inner = p.type_annotation.take_in(&self.0);
+        *it = inner;
+      }
+      walk_mut::walk_ts_type(self, it);
     }
   }
   Strip(allocator).visit_program(program);
