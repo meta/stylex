@@ -472,7 +472,11 @@ fn the_object_prototype_methods_answer_for_a_blocked_name() {
 #[test]
 fn the_object_prototype_methods_refuse_what_the_model_cannot_answer() {
   assert_deopts("({ __proto__: null, a: 1 }).hasOwnProperty(\"a\")");
-  assert_deopts("({ __proto__: { a: 1 } }).hasOwnProperty(\"a\")");
+  // A known custom prototype: the own-key question reads the own entries.
+  assert_folds_to_boolean("({ __proto__: { a: 1 } }).hasOwnProperty(\"a\")", false);
+  assert_folds_to_boolean("({ __proto__: { a: 1 }, b: 2 }).hasOwnProperty(\"b\")", true);
+  // A prototype that redefines the method is not modeled.
+  assert_deopts("({ __proto__: { hasOwnProperty: 1 }, b: 2 }).hasOwnProperty(\"b\")");
 }
 
 #[test]
