@@ -409,16 +409,18 @@ impl OffsetMap {
   /// The original offset of `offset` in the rewritten text. An offset inside
   /// a rewritten keyword maps into the original keyword, clamped to its end.
   pub fn original(&self, offset: u32) -> u32 {
-    let mut shift: i64 = 0;
-    for &(new_start, new_len, old_start, old_len) in &self.edits {
-      if offset < new_start {
-        break;
-      }
-      if offset < new_start + new_len {
-        return old_start + (offset - new_start).min(old_len);
-      }
-      shift = i64::from(new_start + new_len) - i64::from(old_start + old_len);
+    // The edits are in order and apart in the rewritten text (`finish`), so
+    // only the last one starting at or before `offset` can hold it, and it
+    // gives the shift after it.
+    let after = self.edits.partition_point(|edit| edit.0 <= offset);
+    let Some(&(new_start, new_len, old_start, old_len)) = after.checked_sub(1).map(|i| &self.edits[i])
+    else {
+      return offset;
+    };
+    if offset < new_start + new_len {
+      return old_start + (offset - new_start).min(old_len);
     }
+    let shift = i64::from(new_start + new_len) - i64::from(old_start + old_len);
     (i64::from(offset) - shift) as u32
   }
 }
@@ -506,8 +508,10 @@ impl Lines {
     let bytes = source.as_bytes();
     let mut starts = Vec::with_capacity(bytes.len() / 32 + 1);
     starts.push(0);
+    // Jumps from one byte that may start a line break to the next.
     let mut i = 0;
-    while i < bytes.len() {
+    while let Some(found) = memchr::memchr3(b'\n', b'\r', 0xE2, &bytes[i..]) {
+      i += found;
       match bytes[i] {
         b'\n' => starts.push(i as u32 + 1),
         b'\r' => {
@@ -2863,6 +2867,36 @@ fn is_type_declaration(stmt: &ast::statement::Statement<Loc, Loc>) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// `OffsetMap::original` against a walk over every edit, at every offset.
+  #[test]
+  fn offset_map_matches_a_walk_over_the_edits() {
+    fn walk(map: &OffsetMap, offset: u32) -> u32 {
+      let mut shift: i64 = 0;
+      for &(new_start, new_len, old_start, old_len) in &map.edits {
+        if offset < new_start {
+          break;
+        }
+        if offset < new_start + new_len {
+          return old_start + (offset - new_start).min(old_len);
+        }
+        shift = i64::from(new_start + new_len) - i64::from(old_start + old_len);
+      }
+      (i64::from(offset) - shift) as u32
+    }
+    for source in [
+      "hook useA(x: number): number { return x; }\nhook useB() {}\n",
+      "const m = match (k) { 1 | 2 => 'a', [const a, ...] => a, {b: 1, ...const c} => c, _ => 'z' };",
+      "match (x) { 1 => { f(); }, _ => {} }\nconst n = match (y) { _ => match (z) { _ => 0 } };",
+      "hook useC(){}hook useD(){}const q = match(a){_=>1};",
+    ] {
+      let flow = to_javascript(source).unwrap();
+      let map = flow.map.as_ref().expect("a length-changing rewrite");
+      for offset in 0..=flow.text.len() as u32 + 1 {
+        assert_eq!(map.original(offset), walk(map, offset), "{source} at {offset}");
+      }
+    }
+  }
 
   #[test]
   fn the_cached_read_is_the_read() {

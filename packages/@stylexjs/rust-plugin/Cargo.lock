@@ -2380,6 +2380,7 @@ dependencies = [
  "dragonbox_ecma",
  "flow_parser",
  "indexmap",
+ "memchr",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
