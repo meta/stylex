@@ -66,11 +66,18 @@ jobs:
           cargo clippy --locked --manifest-path packages/@stylexjs/rust-plugin/Cargo.toml --features node --lib -- -D warnings
       - run: corepack prepare yarn@1.22.22 --activate
       - run: yarn install --frozen-lockfile --ignore-scripts
+      # @stylexjs/stylex's build runs rollup through cross-env. On Windows
+      # cross-spawn 7.1 quotes the bare command name for cmd.exe, and a quoted
+      # batch file found on PATH reads %~dp0 as the working directory, so
+      # yarn's workspace-local rollup.cmd looks two directories above the
+      # checkout. Here npm runs rollup itself, as it does for babel-plugin.
       - name: Build the JavaScript packages the suites import
-        run:
-          npm run build --workspace=style-value-parser
-          --workspace=@stylexjs/shared --workspace=@stylexjs/stylex
-          --workspace=@stylexjs/babel-plugin
+        run: |
+          npm run build --workspace=style-value-parser --workspace=@stylexjs/shared
+          npm run prebuild --workspace=@stylexjs/stylex
+          BABEL_ENV=cjs npm exec --workspace=@stylexjs/stylex -- rollup -c ./rollup.config.mjs
+          BABEL_ENV=esm npm exec --workspace=@stylexjs/stylex -- rollup -c ./rollup.config.mjs
+          npm run build --workspace=@stylexjs/babel-plugin
       - name: Build native compiler
         env:
           STYLEX_NATIVE_TEST_HOOKS: '1'
