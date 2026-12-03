@@ -52,7 +52,7 @@ fb7cf2d616969dd5d1f4f49fc89af090c4ffffb5 crates/stylex-styleq
 - `rustfmt.toml` carries upstream's stable formatting options;
   `stylex-state/package.json` keeps the package name upstream's tests read.
 - `scripts/test.cjs` runs the unit tests under `cargo test` with a 16 MiB
-  `RUST_MIN_STACK` (upstream uses nextest); CI runs them at the default stack.
+  `RUST_MIN_STACK` (upstream uses nextest); CI runs them through that script.
 - Comments in the vendored crates were condensed; code is unchanged (verified
   token-for-token).
 
