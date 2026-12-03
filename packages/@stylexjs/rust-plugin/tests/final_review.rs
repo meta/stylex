@@ -1014,3 +1014,33 @@ fn default_exported_flow_enums_compile() {
         assert!(!code.contains("z.create"), "{enum_}: {code}");
     }
 }
+
+/// `component` before a line break is an identifier for Hermes and Babel, so
+/// such input refuses instead of compiling as a declaration.
+#[test]
+fn component_and_hook_keywords_before_a_line_break_read_as_hermes_does() {
+    let source = |body: &str| {
+        format!(
+            "// @flow\nimport * as z from '@stylexjs/stylex';\nconst s=z.create({{a:{{color:'red'}}}});\n{body}\nexport const done=1;\n"
+        )
+    };
+    let result = compile(
+        &source("component\nC(s)\n{z.props(s.a);}"),
+        "/app/review.js",
+        json!({"sxPropName": false}),
+    );
+    assert!(result.is_err(), "{result:?}");
+    // Flow's parser reads a `hook` before a line break as Hermes does: three
+    // statements, with `s` kept for the call that reads it.
+    let code = compile(
+        &source("hook\nuseX(s)\n{z.props(s.a);}"),
+        "/app/review.js",
+        json!({"sxPropName": false}),
+    )
+    .unwrap();
+    assert!(code.contains("const s="), "{code}");
+    // A line break after the name is fine.
+    let source = "// @flow\nimport * as z from '@stylexjs/stylex';\nconst s=z.create({a:{color:'red'}});\ncomponent C\n() {return z.props(s.a);}\nexport {C};\n";
+    let code = compile(source, "/app/review.js", json!({"sxPropName": false})).unwrap();
+    assert!(!code.contains("z.props"), "{code}");
+}

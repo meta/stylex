@@ -1080,6 +1080,15 @@ impl Blanker<'_> {
 
   /// The last offset before `before` outside comments and not whitespace in
   /// the original text.
+  /// Whether the original text in `from..to` holds a line terminator (one in
+  /// a comment counts too, as for automatic semicolons).
+  fn line_break_between(&self, from: u32, to: u32) -> bool {
+    self
+      .source
+      .get(from as usize..to as usize)
+      .is_some_and(|text| text.contains(['\n', '\r', '\u{2028}', '\u{2029}']))
+  }
+
   /// The start of `export default` right before `at`, if it is there.
   fn default_export_before(&self, at: u32) -> Option<u32> {
     let bytes = self.source.as_bytes();
@@ -1475,11 +1484,14 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       } else {
         start
       };
+      let name = function.id.as_ref().map_or(keyword + 4, |id| self.start(&id.loc));
       if self
         .source
         .as_bytes()
         .get(keyword as usize..keyword as usize + 4)
         == Some(b"hook")
+        // As for components: `hook` before a line break is an identifier.
+        && !self.line_break_between(keyword + 4, name)
       {
         self
           .insertions
@@ -1905,6 +1917,9 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
         .as_bytes()
         .get(start as usize..start as usize + 9)
         != Some(b"component")
+      // Hermes and Babel read `component` before a line break as an
+      // identifier, not a declaration; Flow's parser does not.
+      || self.line_break_between(start + 9, self.start(&component.id.loc))
     {
       self.unsupported("component declarations in this form", loc);
       return Ok(());
