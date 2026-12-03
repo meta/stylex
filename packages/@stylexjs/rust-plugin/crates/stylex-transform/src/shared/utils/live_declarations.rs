@@ -77,11 +77,19 @@ pub(crate) fn build_decl_use_graph<'a>(module: &Program<'a>, state: &mut StateMa
   }
 }
 
-/// The transitive closure of `state.roots` over `state.decl_uses`.
-/// The sweep also keeps declarators absent from the graph.
+/// The declarations in the graph (keys of `state.decl_uses`) that the transitive closure of
+/// `state.roots` over `state.decl_uses` reaches. The sweep asks only about declarations in the
+/// graph (it keeps the others), and a path to one passes only through declarations in the
+/// graph (only they have uses), so the rest of the closure is not built.
 pub(crate) fn compute_live_set<'a>(state: &StateManager<'a>) -> FxHashSet<DeclId<'a>> {
+  let in_graph = |node: &DeclId<'a>| state.decl_uses.contains_key(node);
   let mut live: FxHashSet<DeclId<'a>> = FxHashSet::default();
-  let mut worklist: Vec<DeclId<'a>> = state.roots.iter().copied().collect();
+  let mut worklist: Vec<DeclId<'a>> = state
+    .roots
+    .iter()
+    .filter(|node| in_graph(node))
+    .copied()
+    .collect();
 
   while let Some(node) = worklist.pop() {
     if !live.insert(node) {
@@ -89,7 +97,9 @@ pub(crate) fn compute_live_set<'a>(state: &StateManager<'a>) -> FxHashSet<DeclId
     }
     if let Some(targets) = state.decl_uses.get(&node) {
       for target in targets {
-        worklist.push(*target);
+        if in_graph(target) {
+          worklist.push(*target);
+        }
       }
     }
   }

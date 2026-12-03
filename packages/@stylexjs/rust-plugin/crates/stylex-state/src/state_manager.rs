@@ -971,7 +971,7 @@ pub struct StateManager<'a> {
   pub roots: FxHashSet<DeclId<'a>>,
 
   /// Transient live-set computed by [`compute_live_set`] at the start of `finalize_module`.
-  /// Each `DeclId` in the set must survive the sweep; declarators absent from `decl_uses` entirely also survive via the "not-in-graph ⇒ keep by default" fallback.
+  /// Each `DeclId` in the set must survive the sweep; it holds only declarators in `decl_uses`, as those absent from it entirely survive via the "not-in-graph ⇒ keep by default" fallback.
   pub live_set: FxHashSet<DeclId<'a>>,
 
   pub in_stylex_create: bool,
