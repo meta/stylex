@@ -212,9 +212,17 @@ impl FlowSource {
         .chain(std::iter::once(&(u32::MAX, 0, original.len() as u32, 0)))
     {
       let until = (old_start as usize).min(original.len());
-      for at in from..until {
-        let t = at as i64 + shift;
-        changed[at] = t < 0 || t as usize >= text.len() || text[t as usize] != orig[at];
+      if from < until {
+        // Bytes whose aligned rewritten byte exists compare; the others
+        // (before or past the rewritten text) count as changed.
+        let lo = (-shift).clamp(from as i64, until as i64) as usize;
+        let hi = (text.len() as i64 - shift).clamp(lo as i64, until as i64) as usize;
+        changed[from..lo].fill(true);
+        let aligned = &text[(lo as i64 + shift) as usize..(hi as i64 + shift) as usize];
+        for ((flag, a), b) in changed[lo..hi].iter_mut().zip(&orig[lo..hi]).zip(aligned) {
+          *flag = a != b;
+        }
+        changed[hi..until].fill(true);
       }
       if new_start == u32::MAX {
         break;
@@ -236,23 +244,29 @@ impl FlowSource {
         _ => restorable.push(range),
       }
     }
-    let blanked = |at: usize| changed[at];
+    // `restorable` is sorted and its ranges are apart, so the only one that
+    // can cover a run is the first that ends at or after it; runs come in
+    // order, so that index only moves forward.
+    let mut next = 0;
     let mut out: Vec<Range<u32>> = Vec::new();
     let mut at = 0;
     let len = original.len();
     while at < len {
-      if !blanked(at) {
-        at += 1;
-        continue;
-      }
-      let start = at;
-      while at < len && blanked(at) {
-        at += 1;
-      }
-      let run = start as u32..at as u32;
-      let covered = restorable
+      let Some(offset) = changed[at..].iter().position(|&flag| flag) else {
+        break;
+      };
+      let start = at + offset;
+      at = changed[start..]
         .iter()
-        .any(|range| range.start <= run.start && run.end <= range.end);
+        .position(|&flag| !flag)
+        .map_or(len, |offset| start + offset);
+      let run = start as u32..at as u32;
+      while restorable.get(next).is_some_and(|range| range.end < run.end) {
+        next += 1;
+      }
+      let covered = restorable
+        .get(next)
+        .is_some_and(|range| range.start <= run.start);
       if !covered {
         out.push(run);
       }
@@ -388,7 +402,7 @@ pub struct EnumMemberFact {
 pub struct OffsetMap {
   /// Each rewrite that changed the length: its start in the rewritten text,
   /// its length there, its start in the original and its length there.
-  edits: Vec<(u32, u32, u32, u32)>,
+  pub(crate) edits: Vec<(u32, u32, u32, u32)>,
 }
 
 impl OffsetMap {
