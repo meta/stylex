@@ -295,17 +295,24 @@ fn raw_jsx_text_char(error: &oxc_diagnostics::OxcDiagnostic, text: &str) -> Opti
 /// Parses `source` with oxc. A raw `>` or `}` in JSX text, which Babel 7 reads as text and oxc
 /// refuses, is parsed as a plain text character of the same width; the JSX texts then take
 /// their values back from `source`, so spans and values are the authored ones.
+/// `tokens`: also return the token list (only the Flow guards read it; the
+/// parser records no tokens otherwise).
 pub(crate) fn parse_source<'a>(
   allocator: &'a Allocator,
   source: &'a str,
   source_type: oxc_span::SourceType,
   options: oxc_parser::ParseOptions,
+  tokens: bool,
 ) -> oxc_parser::ParserReturn<'a> {
   let parse = |allocator: &'a Allocator, text: &'a str| {
-    oxc_parser::Parser::new(allocator, text, source_type)
-      .with_options(options)
-      .with_config(oxc_parser::config::TokensParserConfig)
-      .parse()
+    let parser = oxc_parser::Parser::new(allocator, text, source_type).with_options(options);
+    if tokens {
+      parser
+        .with_config(oxc_parser::config::TokensParserConfig)
+        .parse()
+    } else {
+      parser.parse()
+    }
   };
   let ret = parse(allocator, source);
   if !source_type.is_jsx() {
@@ -443,11 +450,14 @@ fn parse_checked<'a>(
       true
     },
   };
+  // The Flow guards below read the token list; nothing else does.
+  let guarded = dialect == Dialect::Flow && flow.is_none();
   let ret = parse_source(
     allocator,
     source,
     oxc_source_type(dialect, source_type),
     parse_options(true),
+    guarded,
   );
   if let Some(error) = ret.diagnostics.iter().find(|error| !tolerated(error)) {
     return Err(parse_error(error, source.len()));
@@ -461,7 +471,7 @@ fn parse_checked<'a>(
       flow,
     });
   }
-  if dialect == Dialect::Flow && flow.is_none() {
+  if guarded {
     if let Some(span) = flow_keyword_before_line_break(&ret.tokens, source) {
       return Err(ParseError {
         message: GUARD_KEYWORD.into(),
@@ -528,6 +538,7 @@ pub fn parse_printed_program<'a>(
     source,
     oxc_source_type(dialect, source_type),
     parse_options(true),
+    false,
   );
   if let Some(error) = ret.diagnostics.iter().find(|error| !tolerated(error)) {
     return Err(parse_error(error, source.len()));
@@ -567,7 +578,7 @@ pub(crate) fn emitted_comments(
       .collect::<Vec<_>>()
   };
   let allocator = Allocator::default();
-  let ret = parse_source(&allocator, code, source_type, parse_options(false));
+  let ret = parse_source(&allocator, code, source_type, parse_options(false), false);
   let first_error = match ret.diagnostics.iter().find(|error| !tolerated(error)) {
     None => return Ok(comments(&ret.program, None)),
     Some(error) => error.message.to_string(),
@@ -584,6 +595,7 @@ pub(crate) fn emitted_comments(
     &rewritten.text,
     source_type,
     parse_options(false),
+    false,
   );
   match ret.diagnostics.iter().find(|error| !tolerated(error)) {
     None => {

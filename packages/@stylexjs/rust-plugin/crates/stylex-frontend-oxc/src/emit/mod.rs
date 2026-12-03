@@ -934,6 +934,7 @@ pub fn check_output(
       enable_ident_hashes: true,
       ..oxc_parser::ParseOptions::default()
     },
+    false,
   );
   // The input's parse tolerates these (see `tolerated`); the output keeps that
   // syntax as authored.
