@@ -21,7 +21,7 @@ use stylex_oxc_ast::{
   syntax::scope::ScopeFlags,
   visit::{Visit, walk},
 };
-use stylex_state::state_writers::{fill_call_positions, fill_top_level_expressions};
+use stylex_state::state_writers::{fill_call_positions_skipping, fill_top_level_expressions};
 
 use stylex_state_index::key_span_index::ModuleBase;
 
@@ -1309,13 +1309,13 @@ impl<'a> StyleXTransform<'a> {
     self.discover_module(module);
 
     if !self.state.has_import_paths() && self.state.atom_imports.is_empty() {
+      self.sites = None;
       return;
     }
 
     // Discovery collects lexical binding writes before CommonJS loaders or sx bindings are
     // classified.
 
-    self.sites = self.find_sites();
     self.transform_producers(module);
     self.add_logged_sites();
     self.transform_atoms(module);
@@ -1374,7 +1374,19 @@ impl<'a> StyleXTransform<'a> {
       self
         .state
         .set_discovery_changes(None::<std::iter::Empty<stylex_oxc_ast::span::Span>>);
-      fill_call_positions(module, &mut self.state);
+      // Positions are asked only of StyleX calls, which the sites cover.
+      self.sites = self.find_sites();
+      let sites = self.sites.as_ref();
+      fill_call_positions_skipping(
+        module,
+        &mut self.state,
+        |statement| {
+          sites.is_some_and(|sites| {
+            sites.skips_statement(statement, stylex_oxc_ast::span::GetSpan::span(statement))
+          })
+        },
+        |expr| sites.is_some_and(|sites| sites.skips_expression(expr)),
+      );
     }
     let roots: Vec<String> = self
       .state

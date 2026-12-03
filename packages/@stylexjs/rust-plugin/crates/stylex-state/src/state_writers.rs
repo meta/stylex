@@ -161,7 +161,26 @@ pub fn fill_unvisited_state_declarations<'a>(
 /// Records where every call in the module is written, so a later phase can ask the position of a call without walking the module again.
 /// A pass that transforms `stylex.create` must call this.
 pub fn fill_call_positions<'a>(module: &Program<'a>, state: &mut StateManager<'a>) {
-  let mut walk = CallPositionWalk::default();
+  fill_call_positions_skipping(module, state, |_| false, |_| false);
+}
+
+/// [`fill_call_positions`] for a module whose calls are asked about only where
+/// `skips_statement` and `skips_expression` do not skip: the calls the skipped
+/// statements and expressions hold are not recorded.
+pub fn fill_call_positions_skipping<'a>(
+  module: &Program<'a>,
+  state: &mut StateManager<'a>,
+  skips_statement: impl Fn(&Statement<'a>) -> bool,
+  skips_expression: impl Fn(&Expr<'a>) -> bool,
+) {
+  let mut walk = CallPositionWalk {
+    positions: CallPositions::default(),
+    statement_depth: 0,
+    below_program_level: false,
+    under_type_assertion: false,
+    skips_statement,
+    skips_expression,
+  };
 
   walk.visit_program(module);
 
@@ -169,8 +188,7 @@ pub fn fill_call_positions<'a>(module: &Program<'a>, state: &mut StateManager<'a
 }
 
 /// The walk behind [`fill_call_positions`].
-#[derive(Default)]
-struct CallPositionWalk {
+struct CallPositionWalk<S, E> {
   positions: CallPositions,
   /// How many statements enclose the node the walk is at.
   statement_depth: u32,
@@ -178,9 +196,12 @@ struct CallPositionWalk {
   below_program_level: bool,
   /// Whether a type assertion encloses the node, which only the call directly under one is read for.
   under_type_assertion: bool,
+  /// The statements and expressions whose calls nobody asks about.
+  skips_statement: S,
+  skips_expression: E,
 }
 
-impl CallPositionWalk {
+impl<S, E> CallPositionWalk<S, E> {
   /// The deepest a call can be and still stand at program level.
   const PROGRAM_LEVEL_DEPTH: u32 = 1;
 
@@ -216,8 +237,20 @@ impl CallPositionWalk {
   }
 }
 
-impl<'a> Visit<'a> for CallPositionWalk {
+impl<'a, S: Fn(&Statement<'a>) -> bool, E: Fn(&Expr<'a>) -> bool> Visit<'a>
+  for CallPositionWalk<S, E>
+{
+  fn visit_expression(&mut self, expr: &Expr<'a>) {
+    if (self.skips_expression)(expr) {
+      return;
+    }
+    walk::walk_expression(self, expr);
+  }
+
   fn visit_statement(&mut self, stmt: &Statement<'a>) {
+    if (self.skips_statement)(stmt) {
+      return;
+    }
     if let Statement::ExpressionStatement(statement) = stmt
       && let Expr::CallExpression(call) = normalize_expr(&statement.expression)
     {
@@ -299,9 +332,9 @@ impl<'a> Visit<'a> for CallPositionWalk {
   }
 }
 
-impl CallPositionWalk {
+impl<'a, S: Fn(&Statement<'a>) -> bool, E: Fn(&Expr<'a>) -> bool> CallPositionWalk<S, E> {
   /// SWC's `visit_for_head`: a declaration head is one statement deeper, a pattern is not.
-  fn for_head<'a>(&mut self, head: &ForStatementLeft<'a>) {
+  fn for_head(&mut self, head: &ForStatementLeft<'a>) {
     match head {
       ForStatementLeft::VariableDeclaration(_) => {
         self.deeper(|walk| walk::walk_for_statement_left(walk, head));
