@@ -2244,9 +2244,10 @@ impl<'a> StateManager<'a> {
     filepath: &str,
     package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
   ) -> Option<(Option<String>, String)> {
-    // A host callback (a resolver, a host environment, a debug file namer or an `env`
-    // function) may change the filesystem between two lookups: each lookup then reads it
-    // afresh, as `get_package_name_and_path` does.
+    // A callback the transform runs (a resolver, a host environment, a debug file namer, the
+    // legacy `debugFilePath`, or any `env` entry, whose values are built by callbacks too) may
+    // change the filesystem between two lookups: each lookup then reads it afresh, as
+    // `get_package_name_and_path` does.
     if !self.keeps_package_lookups() {
       return StateManager::<'static>::get_package_name_and_path(filepath, package_json_seen);
     }
@@ -2262,17 +2263,16 @@ impl<'a> StateManager<'a> {
     found
   }
 
-  /// Whether no host callback can run during this transform, so its package lookups may be
-  /// kept for it.
+  /// Whether no callback can run during this transform, so its package lookups may be kept
+  /// for it: no host resolver, host environment, debug file namer or `debugFilePath`, and no
+  /// `env` entry (every kind runs a callback when read).
   fn keeps_package_lookups(&self) -> bool {
     let core = &self.options.core;
     core.import_resolver.is_none()
       && core.host_environment.is_none()
       && core.debug_file_namer.is_none()
-      && core
-        .env
-        .values()
-        .all(|entry| matches!(entry, stylex_structures::stylex_env::EnvEntry::Expr(_)))
+      && core.debug_file_path.is_none()
+      && core.env.is_empty()
   }
 
   /// [`StateManager::get_package_name_and_path`], with the walks and the

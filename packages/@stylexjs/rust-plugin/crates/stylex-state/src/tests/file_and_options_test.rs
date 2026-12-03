@@ -740,3 +740,60 @@ fn canonical_names_follow_package_json_changes_between_transforms() {
   assert_eq!(name(), "two:src/lib/tokens.stylex.js");
   let _ = std::fs::remove_dir_all(&dir);
 }
+
+// A callback a transform runs (an `env` value's factory, the legacy `debugFilePath`) may write files, so a transform with one keeps no package lookup: the next lookup sees a package.json the callback wrote.
+#[test]
+fn package_lookups_are_not_kept_when_a_callback_can_run() {
+  use std::rc::Rc;
+  use stylex_ast::ast::convertors::create_string_expr;
+  use stylex_structures::stylex_env::{EnvEntry, EnvExpr, JSFunction};
+
+  let dir = std::env::temp_dir().join(format!("stylex-callback-lookups-{}", std::process::id()));
+  for callback in ["env", "debug_file_path"] {
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src/lib")).unwrap();
+    std::fs::write(dir.join("package.json"), r#"{"name":"outer"}"#).unwrap();
+    let mut options =
+      StyleXStateOptions::default().with_unstable_module_resolution(common_js(None, None));
+    match callback {
+      "env" => {
+        let mut env = indexmap::IndexMap::default();
+        env.insert(
+          "value".to_string(),
+          EnvEntry::Expr(EnvExpr::new(|b| create_string_expr(b, "x"))),
+        );
+        options.core.env = Rc::new(env);
+      },
+      _ => {
+        options.core.debug_file_path = Some(JSFunction::new(|b, _| create_string_expr(b, "name")));
+      },
+    }
+    let mut state = StateManager::for_test(test_allocator(), None, options);
+    let app = dir.join("src/app.js");
+    state.set_plugin_pass(PluginPass {
+      cwd: None,
+      filename: real(&app.to_string_lossy()),
+    });
+    let a = dir
+      .join("src/lib/a.stylex.js")
+      .to_string_lossy()
+      .into_owned();
+    let b = dir
+      .join("src/lib/b.stylex.js")
+      .to_string_lossy()
+      .into_owned();
+    assert_eq!(
+      state.get_canonical_file_path(&a, &mut FxHashMap::default()),
+      "outer:src/lib/a.stylex.js",
+      "{callback}"
+    );
+    // What a callback could do between two lookups of one transform.
+    std::fs::write(dir.join("src/lib/package.json"), r#"{"name":"inner"}"#).unwrap();
+    assert_eq!(
+      state.get_canonical_file_path(&b, &mut FxHashMap::default()),
+      "inner:b.stylex.js",
+      "{callback}"
+    );
+  }
+  let _ = std::fs::remove_dir_all(&dir);
+}
