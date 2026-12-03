@@ -83,7 +83,10 @@ mod name_cache {
   use std::sync::Mutex;
 
   const NAME_CACHE_CAP: usize = 512;
-  static CACHE: Mutex<Option<FxHashMap<PathBuf, (String, Option<String>)>>> = Mutex::new(None);
+  /// Package file contents and the `name` read from them, by path.
+  type NameCache = FxHashMap<PathBuf, (String, Option<String>)>;
+
+  static CACHE: Mutex<Option<NameCache>> = Mutex::new(None);
 
   /// The name kept for `file` if its contents are still `bytes`.
   pub(super) fn get(file: &Path, bytes: &[u8]) -> Option<Option<String>> {

@@ -5,6 +5,10 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+// Vendored code keeps upstream's style; the workspace lint gate does not
+// apply to it (see ../PROVENANCE.md).
+#![allow(clippy::all)]
+
 pub mod ast;
 pub mod ast_utils;
 pub mod ast_visitor;
