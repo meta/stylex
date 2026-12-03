@@ -50,11 +50,67 @@ pub(crate) fn transform_value_cached(
     return result.to_string();
   }
 
-  let result = transform_value(key, value, state);
+  let result = value_memo::transformed(key, value, state.options(), || {
+    transform_value(key, value, state)
+  });
 
   state
     .css_property_seen_mut()
     .insert(cache_key, result.clone());
 
   result
+}
+
+/// [`transform_value`] kept per thread across files. Its answer is a pure function of the
+/// property, the value by JS identity and `enableFontSizePxToRem`; a refusal keeps nothing. The
+/// file's own cache above it keeps its own keys, reads and writes.
+pub(crate) mod value_memo {
+  use stylex_structures::{raw_value::TRawValue, stylex_state_options::StyleXStateOptions};
+
+  use crate::shared::utils::memo::BoundedMemo;
+
+  thread_local! {
+    static MEMO: BoundedMemo<String> = BoundedMemo::default();
+  }
+
+  fn write_key(out: &mut Vec<u8>, key: &str, value: &TRawValue, options: &StyleXStateOptions) {
+    out.clear();
+    out.push(u8::from(options.enable_font_size_px_to_rem));
+    out.extend_from_slice(&(key.len() as u64).to_le_bytes());
+    out.extend_from_slice(key.as_bytes());
+    match value {
+      TRawValue::String(text) => {
+        out.push(b's');
+        out.extend_from_slice(text.as_bytes());
+      },
+      TRawValue::Number(number) => {
+        out.push(b'n');
+        out.extend_from_slice(&number.to_bits().to_le_bytes());
+      },
+    }
+  }
+
+  /// Entries and bytes the memo holds on this thread, for tests.
+  #[cfg(test)]
+  pub(crate) fn size() -> (usize, usize) {
+    MEMO.with(|memo| (memo.len(), memo.bytes()))
+  }
+
+  /// The kept transform of `value` under `key`, else `transform`'s, which is kept.
+  pub(crate) fn transformed(
+    key: &str,
+    value: &TRawValue,
+    options: &StyleXStateOptions,
+    transform: impl FnOnce() -> String,
+  ) -> String {
+    match MEMO.with(|memo| memo.lookup(|out| write_key(out, key, value, options))) {
+      Ok(result) => result,
+      Err(memo_key) => {
+        let result = transform();
+        let bytes = result.len();
+        MEMO.with(|memo| memo.keep(memo_key, result.clone(), bytes));
+        result
+      },
+    }
+  }
 }

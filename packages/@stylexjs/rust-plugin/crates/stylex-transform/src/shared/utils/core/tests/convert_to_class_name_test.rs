@@ -137,3 +137,87 @@ mod rule_memo {
     }
   }
 }
+
+#[cfg(test)]
+mod rule_memo_and_file_cache {
+  use crate::shared::utils::core::convert_style_to_class_name::{
+    compile_style_class_name, convert_style_to_class_name,
+  };
+
+  use stylex_state::state_manager::StateManager;
+  use stylex_structures::pre_rule_value::PreRuleValue;
+
+  type Answer = Option<(String, String)>;
+
+  fn memo(state: &mut StateManager<'static>, property: &str, value: &str) -> Answer {
+    convert_style_to_class_name(
+      (property, &PreRuleValue::string(value)),
+      &mut [],
+      &mut [],
+      &mut [],
+      state,
+    )
+    .map(|(_, class_name, rule)| (class_name.into_string(), rule.ltr))
+  }
+
+  fn plain(state: &mut StateManager<'static>, property: &str, value: &str) -> Answer {
+    compile_style_class_name(
+      (property, &PreRuleValue::string(value)),
+      &mut [],
+      &mut [],
+      &mut [],
+      state,
+    )
+    .map(|(_, class_name, rule)| (class_name.into_string(), rule.ltr))
+  }
+
+  /// Runs `pairs` through one file's state, memoized and plain, and compares them pair by pair.
+  fn same_file(pairs: &[(&str, &str)]) {
+    let mut memoized = StateManager::leaked_default();
+    let mut fresh = StateManager::leaked_default();
+    for (property, value) in pairs {
+      assert_eq!(
+        memo(&mut memoized, property, value),
+        plain(&mut fresh, property, value),
+        "{pairs:?} at {property}: {value}"
+      );
+    }
+  }
+
+  /// The per-file value cache keys `content:sfoo` + `red` and `content` + `foo:sred` alike, so
+  /// in one file the second pair reads the first one's value. That answer belongs to that file:
+  /// the next file compiles the second pair afresh.
+  #[test]
+  fn a_file_cache_collision_stays_in_its_file() {
+    same_file(&[("content:sfoo", "red"), ("content", "foo:sred")]);
+    same_file(&[("content", "foo:sred")]);
+  }
+
+  /// Memo hits still read and write the per-file cache, so a later colliding pair in the same
+  /// file reads what the file wrote, as it does without the memo.
+  #[test]
+  fn memo_hits_still_fill_the_file_cache() {
+    same_file(&[("content", "foo:sred")]);
+    same_file(&[("content", "foo:sred"), ("content:sfoo", "red")]);
+    same_file(&[("content:sfoo", "red"), ("content", "foo:sred")]);
+  }
+
+  /// An entry past the per-entry byte limit is compiled but not kept, in either memo.
+  #[test]
+  fn large_entries_are_not_kept() {
+    use crate::shared::utils::core::convert_style_to_class_name::rule_cache;
+    use crate::shared::utils::css::common::value_memo;
+
+    let mut state = StateManager::leaked_default();
+    memo(&mut state, "content", "small");
+    let before = (rule_cache::len(), rule_cache::bytes(), value_memo::size());
+    let big = "a".repeat(64 << 10);
+    let mut fresh = StateManager::leaked_default();
+    assert_eq!(memo(&mut state, "content", &big), plain(&mut fresh, "content", &big));
+    assert_eq!(
+      (rule_cache::len(), rule_cache::bytes(), value_memo::size()),
+      before
+    );
+    assert!(rule_cache::bytes() < crate::shared::utils::memo::MAX_ENTRY_BYTES);
+  }
+}
