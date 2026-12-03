@@ -534,3 +534,35 @@ export const C=()=>_jsx('div',{{sx:s.a,c:class {{ {body} }}}});
         assert!(code.contains("({"), "{body} dev={dev}: {code}");
     }
 }
+
+/// A computed `__proto__` key sets the prototype, as Babel's evaluation
+/// assigns it, rather than adding a style.
+#[test]
+fn computed_proto_keys_evaluate_like_babel() {
+    for key in [
+        "['__proto__']",
+        "[\"__proto__\"]",
+        "[`__proto__`]",
+        "__proto__",
+        "'__proto__'",
+    ] {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{{key}:'red'}}}});
+export const out=z.props(s.a);
+"
+        );
+        let output = transform_source(&source, "/app/proto.js", &options(json!({})))
+            .unwrap_or_else(|error| panic!("{key}: {error:#}"));
+        assert!(
+            output.metadata_stylex.is_empty(),
+            "{key}: {:?}",
+            output.code
+        );
+        assert!(
+            output.code.contains("out=({})") || output.code.contains("out = {}"),
+            "{key}: {}",
+            output.code
+        );
+    }
+}

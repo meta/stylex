@@ -256,7 +256,9 @@ pub(in super::super) fn evaluate<'a>(
             };
 
             // A value this evaluator cannot write down is a refusal, never an omission.
-            if key == "__proto__" && !path_key_value.computed && !shorthand {
+            // Babel evaluates an object by assigning each property, so a computed
+            // `['__proto__']` sets the prototype as the plain key does.
+            if key == "__proto__" && !shorthand {
               null_prototype = evaluate_result_is_nullish(&value);
               custom_prototype = !null_prototype
                 && matches!(
