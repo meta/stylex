@@ -1,0 +1,17 @@
+// type_space_alias.ts
+10 ident N top
+31 ident I s0
+60 ident I s0
+79 ident M top
+90 ident J s1
+94 ident N top
+103 ident t s1
+106 ident J s1
+115 ident v s1
+119 ident J s1
+131 ident K top
+135 ident N top
+144 ident kt top
+148 ident K top
+157 ident kv top
+162 ident K top

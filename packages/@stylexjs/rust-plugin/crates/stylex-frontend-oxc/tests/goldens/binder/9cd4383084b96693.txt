@@ -1,0 +1,39 @@
+// case.mjs
+11 ident A top
+21 ident Base unresolved
+39 function  s0
+40 ident a s0
+43 ident b s0
+47 ident a s0
+70 ident a s0
+76 function  s1
+77 ident x s1
+89 ident A top
+93 ident x s1
+115 ident A top
+131 function  s2
+159 function  s3
+160 ident v s3
+166 static static s4
+179 ident sv s4
+184 ident A top
+191 ident sl s4
+196 ident sv s4
+209 ident key unresolved
+216 ident value unresolved
+226 function  s5
+238 ident A top
+255 ident B top
+265 ident C s6
+275 ident C2 unresolved
+281 function  s7
+293 ident C s6
+311 ident D top
+329 ident B top
+346 ident E top
+350 static static s8
+365 ident E s8
+403 static static s9
+416 ident hoisted top
+437 ident use unresolved
+441 ident hoisted top

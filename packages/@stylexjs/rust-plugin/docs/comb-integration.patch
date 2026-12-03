@@ -1,0 +1,861 @@
+diff --git a/packages/comb/crates/comb_cli/Cargo.toml b/packages/comb/crates/comb_cli/Cargo.toml
+index a296907..7d76966 100644
+--- a/packages/comb/crates/comb_cli/Cargo.toml
++++ b/packages/comb/crates/comb_cli/Cargo.toml
+@@ -27,6 +27,10 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
+ [features]
+ # jemalloc as the global allocator (Linux only; a no-op elsewhere).
+ jemalloc = ["dep:tikv-jemallocator"]
++# StyleX compiled by the StyleX Rust compiler (comb_distribution `stylex-rust`).
++stylex-rust = ["comb_distribution/stylex-rust"]
++# The same with the compiler's oxc-only build (comb_distribution `stylex-rust-oxc`).
++stylex-rust-oxc = ["comb_distribution/stylex-rust-oxc"]
+ 
+ [target.'cfg(unix)'.dependencies]
+ libc = "0.2"
+diff --git a/packages/comb/crates/comb_distribution/Cargo.toml b/packages/comb/crates/comb_distribution/Cargo.toml
+index 2e1f75b..6954e06 100644
+--- a/packages/comb/crates/comb_distribution/Cargo.toml
++++ b/packages/comb/crates/comb_distribution/Cargo.toml
+@@ -31,6 +31,10 @@ rsc-esm = ["dep:comb_rsc_esm"]
+ rsc-vite = ["dep:comb_plugin_rsc_vite"]
+ # StyleX: `@stylexjs/babel-plugin`'s compiler and stylesheet.
+ stylex = ["dep:comb_plugin_stylex"]
++# StyleX compiled by the StyleX Rust compiler instead of oj_stylex (comb_plugin_stylex `stylex-rust`).
++stylex-rust = ["stylex", "comb_plugin_stylex/stylex-rust"]
++# The same with the compiler's oxc-only build (comb_plugin_stylex `stylex-rust-oxc`).
++stylex-rust-oxc = ["stylex", "comb_plugin_stylex/stylex-rust-oxc"]
+ 
+ [dev-dependencies]
+ comb_plan = { path = "../comb_plan" }
+diff --git a/packages/comb/crates/comb_plugin_stylex/Cargo.toml b/packages/comb/crates/comb_plugin_stylex/Cargo.toml
+index 958cfd3..924cef2 100644
+--- a/packages/comb/crates/comb_plugin_stylex/Cargo.toml
++++ b/packages/comb/crates/comb_plugin_stylex/Cargo.toml
+@@ -25,6 +25,18 @@ regex = "1"
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
+ tokio = { version = "1", features = ["fs"] }
++# The StyleX Rust compiler (facebook/stylex `packages/@stylexjs/rust-plugin`), for the
++# `stylex-rust` feature. LOCAL ONLY: a path on this machine until it is published.
++stylex_rust_compiler = { path = "../../../../stylex/packages/@stylexjs/rust-plugin", optional = true, default-features = false }
++
++[features]
++# Compile modules with the StyleX Rust compiler on its oxc front end instead of `oj_stylex`
++# (`src/rust.rs`). The stylesheet is still `oj_stylex`'s. The compiler parses with oxc only
++# (its SWC front end was removed); Flow syntax oxc cannot read fails.
++stylex-rust = ["stylex-rust-oxc"]
++# The same feature under its earlier name: the compiler links no SWC parser, resolver,
++# codegen or transforms.
++stylex-rust-oxc = ["dep:stylex_rust_compiler"]
+ 
+ # `../clippy.toml` lists ambient access; it is denied only in cached code (`comb_plan/tests/purity.rs`).
+ [lints.clippy]
+@@ -35,5 +47,9 @@ disallowed_methods = "allow"
+ comb_dev = { path = "../comb_dev" }
+ comb_substrate = { path = "../comb_substrate" }
+ http-body-util = "0.1"
+-oxc = { version = "0.158", features = ["codegen"] }
++oxc = { version = "0.158", features = ["ast_visit", "codegen"] }
+ tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt"] }
++
++[[example]]
++name = "stylex_parity"
++required-features = ["stylex-rust-oxc"]
+diff --git a/packages/comb/crates/comb_plugin_stylex/examples/stylex_parity.rs b/packages/comb/crates/comb_plugin_stylex/examples/stylex_parity.rs
+new file mode 100644
+index 0000000..e65152f
+--- /dev/null
++++ b/packages/comb/crates/comb_plugin_stylex/examples/stylex_parity.rs
+@@ -0,0 +1,439 @@
++//! Compares the plugin's compilers (the `stylex-rust` feature): compiles every listed module of
++//! an app with `oj_stylex`, with the StyleX Rust compiler on its SWC front end and on its oxc
++//! front end, through [`Compiler::compile`] as the module transform calls it, and compares the
++//! code, the rules and the stylesheet `oj_stylex`'s `assemble` writes from each compiler's rules.
++//!
++//! ```sh
++//! cargo run --release -p comb_plugin_stylex --features stylex-rust --example stylex_parity -- \
++//!   --root <app dir> --list <files, one per line, relative to the root> \
++//!   --options <babel-plugin options as JSON, paths relative to the root> \
++//!   [--layers <useCSSLayers as JSON>] [--out <dir>] [--time <passes>] [--time-only oj|swc|oxc] \
++//!   [--fs memo|std]
++//! ```
++//!
++//! Writes, per pair compared (`oj-swc`, `oj-oxc`, `swc-oxc`), `<out>/<pair>.jsonl` (the files
++//! whose outputs still differ once both are reprinted by `oxc_codegen` without comments or
++//! redundant parentheses), `<out>/errors.jsonl`, `<out>/oxc-outputs.jsonl` (the oxc front
++//! end's code, map, rules or error per file, to compare builds), and a sheet per compiler
++//! (`<out>/<compiler>.css`). With `--time`, it then compiles every module single-threaded,
++//! `passes` times per compiler after one warm-up pass, and breaks the Rust compiler's time down
++//! by `stylex_swc_plugin::phase_timing`.
++
++use std::path::Path;
++use std::path::PathBuf;
++use std::sync::Mutex;
++use std::sync::atomic::AtomicUsize;
++use std::sync::atomic::Ordering;
++use std::time::Instant;
++
++use comb_plugin_stylex::Compiled;
++use comb_plugin_stylex::Compiler;
++use oj_stylex::assemble::AssembleConfig;
++use oj_stylex::assemble::assemble;
++use oj_stylex::module_resolution::FsProvider;
++use oj_stylex::module_resolution::MemoFs;
++use oj_stylex::module_resolution::StdFs;
++use oj_stylex::rules::StylexRule;
++use serde_json::json;
++
++const NAMES: [&str; 3] = ["oj", "swc", "oxc"];
++
++fn arg(args: &[String], name: &str) -> Option<String> {
++    args.iter()
++        .position(|a| a == name)
++        .and_then(|i| args.get(i + 1))
++        .cloned()
++}
++
++type Outcome = Result<Option<Compiled>, String>;
++
++/// The file system the compilers read: `--fs std` reads the disk every time; the default,
++/// `memo`, is `oj_stylex`'s memoizing snapshot (each path statted and read once), closer to
++/// comb's own reads, which are cached aggregates.
++static FS: std::sync::OnceLock<Box<dyn FsProvider + Send + Sync>> = std::sync::OnceLock::new();
++
++fn fs() -> &'static dyn FsProvider {
++    FS.get_or_init(|| Box::new(StdFs)).as_ref()
++}
++
++/// Whether the compiler's SWC front end is built (`stylex-rust`, not only `stylex-rust-oxc`).
++const HAS_SWC: bool = cfg!(feature = "stylex-rust");
++
++fn run(compiler: &Compiler, file: &Path, root: &str, code: &str) -> Outcome {
++    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++        compiler.compile(file, root, false, code, true, fs())
++    }))
++    .map_err(|panic| {
++        panic
++            .downcast_ref::<String>()
++            .cloned()
++            .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
++            .unwrap_or_else(|| "panicked".to_owned())
++    })?
++    .map_err(|error| format!("{error:#}"))
++}
++
++/// `code` reprinted by `oxc_codegen` without comments or redundant parentheses, so two
++/// outputs that differ only in layout, quotes, parentheses or comments compare equal; with
++/// `strip_pife`, also without the parentheses around a function the input had; `None` if
++/// it does not parse.
++fn normalize(code: &str, path: &Path, strip_pife: bool) -> Option<String> {
++    use oxc::codegen::{Codegen, CodegenOptions, CommentOptions};
++    let allocator = oxc::allocator::Allocator::default();
++    let source_type = oxc::span::SourceType::from_path(path).ok()?;
++    let ret = oxc::parser::Parser::new(&allocator, code, source_type)
++        .with_options(oxc::parser::ParseOptions {
++            preserve_parens: false,
++            ..oxc::parser::ParseOptions::default()
++        })
++        .parse();
++    if !ret.diagnostics.is_empty() {
++        return None;
++    }
++    let mut program = ret.program;
++    if strip_pife {
++        oxc::ast_visit::VisitMut::visit_program(&mut NoPife, &mut program);
++    }
++    Some(
++        Codegen::new()
++            .with_options(CodegenOptions {
++                comments: CommentOptions::disabled(),
++                ..CodegenOptions::default()
++            })
++            .build(&program)
++            .code,
++    )
++}
++
++/// Clears the "parenthesized function" mark (V8's PIFE hint), which `oxc_codegen` prints as
++/// parentheses around a function: the one layout difference the reprint keeps.
++struct NoPife;
++
++impl<'a> oxc::ast_visit::VisitMut<'a> for NoPife {
++    fn visit_arrow_function_expression(
++        &mut self,
++        it: &mut oxc::ast::ast::ArrowFunctionExpression<'a>,
++    ) {
++        it.pife = false;
++        oxc::ast_visit::walk_mut::walk_arrow_function_expression(self, it);
++    }
++
++    fn visit_function(
++        &mut self,
++        it: &mut oxc::ast::ast::Function<'a>,
++        flags: oxc::syntax::scope::ScopeFlags,
++    ) {
++        it.pife = false;
++        oxc::ast_visit::walk_mut::walk_function(self, it, flags);
++    }
++}
++
++#[derive(Default)]
++struct Pair {
++    both: usize,
++    same_code: usize,
++    same_rules: usize,
++    same_map: usize,
++    same_normalized: usize,
++    same_but_pife: usize,
++    diffs: String,
++}
++
++fn compare(pair: &mut Pair, file: &str, a: &Outcome, b: &Outcome) {
++    let (Ok(a), Ok(b)) = (a, b) else { return };
++    pair.both += 1;
++    let code = |c: &Option<Compiled>| c.as_ref().map(|c| c.code.clone());
++    let rules = |c: &Option<Compiled>| c.as_ref().map(|c| c.rules.clone()).unwrap_or_default();
++    pair.same_rules += usize::from(rules(a) == rules(b));
++    let map = |c: &Option<Compiled>| c.as_ref().and_then(|c| c.map.clone());
++    pair.same_map += usize::from(map(a) == map(b));
++    if code(a) == code(b) {
++        pair.same_code += 1;
++        pair.same_normalized += 1;
++        return;
++    }
++    let path = Path::new(file);
++    let norm = |c: &Option<Compiled>, strip| match c {
++        Some(c) => normalize(&c.code, path, strip),
++        None => Some(String::new()),
++    };
++    let (na, nb) = (norm(a, false), norm(b, false));
++    if na.is_some() && na == nb {
++        pair.same_normalized += 1;
++        return;
++    }
++    let (pa, pb) = (norm(a, true), norm(b, true));
++    if pa.is_some() && pa == pb {
++        pair.same_but_pife += 1;
++        return;
++    }
++    pair.diffs
++        .push_str(&json!({"file": file, "a": pa, "b": pb}).to_string());
++    pair.diffs.push('\n');
++}
++
++fn main() -> anyhow::Result<()> {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    let root = arg(&args, "--root").expect("--root");
++    let root = std::fs::canonicalize(&root)?.to_string_lossy().into_owned();
++    let list = std::fs::read_to_string(arg(&args, "--list").expect("--list"))?;
++    let options: serde_json::Value =
++        serde_json::from_str(&arg(&args, "--options").expect("--options"))?;
++    let layers: serde_json::Value = arg(&args, "--layers")
++        .map(|l| serde_json::from_str(&l))
++        .transpose()?
++        .unwrap_or(json!(false));
++    let out = PathBuf::from(arg(&args, "--out").unwrap_or_else(|| ".".to_owned()));
++    let passes: Option<usize> = arg(&args, "--time").map(|p| p.parse()).transpose()?;
++    std::fs::create_dir_all(&out)?;
++    let memo = arg(&args, "--fs").is_none_or(|fs| fs == "memo");
++    let _ = FS.set(match memo {
++        true => Box::new(MemoFs::snapshot()),
++        false => Box::new(StdFs),
++    });
++
++    let mut oj = Compiler::new(&options)?;
++    oj.use_rust_compiler(false);
++    let with_front_end = |front_end: &str| -> anyhow::Result<Compiler> {
++        let mut options = options.clone();
++        // Without the SWC front end, the swc slot runs oxc too, and its results are ignored.
++        options["__frontEnd"] = if HAS_SWC { front_end } else { "oxc" }.into();
++        let mut compiler = Compiler::new(&options)?;
++        compiler.use_rust_compiler(true);
++        Ok(compiler)
++    };
++    let compilers = [oj, with_front_end("swc")?, with_front_end("oxc")?];
++    let files: Vec<String> = list
++        .lines()
++        .filter(|l| !l.is_empty())
++        .map(str::to_owned)
++        .collect();
++    let sources: Vec<String> = files
++        .iter()
++        .map(|rel| std::fs::read_to_string(Path::new(&root).join(rel)).unwrap_or_default())
++        .collect();
++
++    // `--time-only <compiler>`: no comparison, only that compiler's timing (for profiling).
++    let timed: Vec<usize> = if HAS_SWC { vec![0, 1, 2] } else { vec![0, 2] };
++    if let Some(name) = arg(&args, "--time-only") {
++        let i = NAMES
++            .iter()
++            .position(|n| *n == name)
++            .expect("oj, swc or oxc");
++        time(
++            &[&compilers[i]],
++            &[NAMES[i]],
++            &files,
++            &sources,
++            &root,
++            passes.unwrap_or(1),
++        );
++        return Ok(());
++    }
++
++    let next = AtomicUsize::new(0);
++    let outcomes = Mutex::new(Vec::new());
++    let threads = std::thread::available_parallelism()
++        .map_or(8, |n| n.get())
++        .min(64);
++    std::thread::scope(|scope| {
++        for _ in 0..threads {
++            std::thread::Builder::new()
++                .stack_size(256 * 1024 * 1024)
++                .spawn_scoped(scope, || {
++                    loop {
++                        let i = next.fetch_add(1, Ordering::Relaxed);
++                        let Some(rel) = files.get(i) else { break };
++                        let path = Path::new(&root).join(rel);
++                        let results: Vec<Outcome> = compilers
++                            .iter()
++                            .enumerate()
++                            .map(|(k, c)| match k == 1 && !HAS_SWC {
++                                true => Err("the SWC front end is not built".to_owned()),
++                                false => run(c, &path, &root, &sources[i]),
++                            })
++                            .collect();
++                        outcomes.lock().unwrap().push((rel.clone(), results));
++                    }
++                })
++                .unwrap();
++        }
++    });
++    let mut outcomes = outcomes.into_inner().unwrap();
++    outcomes.sort_by(|a, b| a.0.cmp(&b.0));
++
++    let pairs = [(0, 1, "oj-swc"), (0, 2, "oj-oxc"), (1, 2, "swc-oxc")];
++    let mut stats: Vec<Pair> = pairs.iter().map(|_| Pair::default()).collect();
++    let mut errors = [0usize; 3];
++    let mut only = [0usize; 3];
++    let mut all_failed = 0;
++    let mut error_lines = String::new();
++    let mut rules: [Vec<StylexRule>; 3] = Default::default();
++    // Rules from the modules every compiler compiled, for a like-for-like sheet.
++    let mut common: [Vec<StylexRule>; 3] = Default::default();
++    for (file, results) in &outcomes {
++        for (i, result) in results.iter().enumerate() {
++            match result {
++                Err(e) => {
++                    errors[i] += 1;
++                    error_lines.push_str(
++                        &json!({"file": file, "compiler": NAMES[i], "error": e}).to_string(),
++                    );
++                    error_lines.push('\n');
++                }
++                Ok(Some(c)) => rules[i].extend(c.rules.iter().cloned()),
++                Ok(None) => {}
++            }
++        }
++        let failed: Vec<bool> = results.iter().map(Result::is_err).collect();
++        match failed.iter().filter(|f| **f).count() {
++            1 => only[failed.iter().position(|f| *f).unwrap()] += 1,
++            3 => all_failed += 1,
++            _ => {}
++        }
++        if failed.iter().all(|f| !f) {
++            for (i, result) in results.iter().enumerate() {
++                if let Ok(Some(c)) = result {
++                    common[i].extend(c.rules.iter().cloned());
++                }
++            }
++        }
++        for (k, (a, b, _)) in pairs.iter().enumerate() {
++            compare(&mut stats[k], file, &results[*a], &results[*b]);
++        }
++    }
++    std::fs::write(out.join("errors.jsonl"), error_lines)?;
++    // The oxc front end's outputs, to compare builds (the default and the oxc-only build).
++    let mut oxc_lines = String::new();
++    for (file, results) in &outcomes {
++        let line = match &results[2] {
++            Ok(Some(c)) => json!({
++                "file": file,
++                "code": c.code,
++                "map": c.map,
++                "rules": c.rules.iter().map(StylexRule::to_metadata_tuple).collect::<Vec<_>>(),
++            }),
++            Ok(None) => json!({"file": file, "unchanged": true}),
++            Err(e) => json!({"file": file, "error": e}),
++        };
++        oxc_lines.push_str(&line.to_string());
++        oxc_lines.push('\n');
++    }
++    std::fs::write(out.join("oxc-outputs.jsonl"), oxc_lines)?;
++    let config = AssembleConfig::from_json(&json!({ "useLayers": layers }))
++        .map_err(|e| anyhow::anyhow!("useCSSLayers: {e}"))?;
++    let mut sheets = Vec::new();
++    let mut common_sheets = Vec::new();
++    for i in 0..3 {
++        let css = assemble(&rules[i], &config).map_err(|e| anyhow::anyhow!("{e}"))?;
++        std::fs::write(out.join(format!("{}.css", NAMES[i])), &css)?;
++        sheets.push(css);
++        common_sheets.push(assemble(&common[i], &config).map_err(|e| anyhow::anyhow!("{e}"))?);
++    }
++
++    println!("files {}", outcomes.len());
++    if !HAS_SWC {
++        println!("oxc-only build: the swc rows are empty");
++    }
++    for i in 0..3 {
++        println!(
++            "{}: errors {}, failed in it alone {}, rules {}, sheet {} bytes",
++            NAMES[i],
++            errors[i],
++            only[i],
++            rules[i].len(),
++            sheets[i].len()
++        );
++    }
++    println!("failed in all three: {all_failed}");
++    for (k, (a, b, name)) in pairs.iter().enumerate() {
++        let p = &stats[k];
++        std::fs::write(out.join(format!("{name}.jsonl")), &p.diffs)?;
++        println!(
++            "{name}: both compiled {}, identical code {}, identical once reprinted {}, \
++             but for parenthesized functions {}, different {}, identical rules {}, identical source maps {}; \
++             sheet identical {}, over modules all compiled {}",
++            p.both,
++            p.same_code,
++            p.same_normalized,
++            p.same_but_pife,
++            p.both - p.same_normalized - p.same_but_pife,
++            p.same_rules,
++            p.same_map,
++            sheets[*a] == sheets[*b],
++            common_sheets[*a] == common_sheets[*b],
++        );
++    }
++
++    if let Some(passes) = passes {
++        let chosen: Vec<&Compiler> = timed.iter().map(|i| &compilers[*i]).collect();
++        let names: Vec<&str> = timed.iter().map(|i| NAMES[*i]).collect();
++        time(&chosen, &names, &files, &sources, &root, passes);
++    }
++    Ok(())
++}
++
++/// Single-threaded compile time per compiler: one warm-up pass, then `passes` timed passes.
++fn time(
++    compilers: &[&Compiler],
++    names: &[&str],
++    files: &[String],
++    sources: &[String],
++    root: &str,
++    passes: usize,
++) {
++    std::thread::Builder::new()
++        .stack_size(256 * 1024 * 1024)
++        .spawn_scoped_free(|| {
++            for (i, compiler) in compilers.iter().enumerate() {
++                let pass = || {
++                    for (rel, code) in files.iter().zip(sources) {
++                        let path = Path::new(root).join(rel);
++                        let _ = run(compiler, &path, root, code);
++                    }
++                };
++                pass();
++                let _ = stylex_swc_plugin::phase_timing::take();
++                let start = Instant::now();
++                for _ in 0..passes {
++                    pass();
++                }
++                let wall = start.elapsed().as_secs_f64() / passes as f64;
++                let phases = stylex_swc_plugin::phase_timing::take();
++                let ms = |ns: u64| ns as f64 / 1e6 / passes as f64;
++                let name = names[i];
++                if total_is_zero(&phases) {
++                    println!("time {name}: {:.0} ms per pass", wall * 1000.0);
++                } else {
++                    let total: u64 = phases.iter().sum();
++                    println!(
++                        "time {}: {:.0} ms per pass; parse+lower {:.0}, bind {:.0}, core {:.0}, \
++                         emit {:.0}, outside the phases {:.0}",
++                        name,
++                        wall * 1000.0,
++                        ms(phases[0]),
++                        ms(phases[1]),
++                        ms(phases[2]),
++                        ms(phases[3]),
++                        wall * 1000.0 - ms(total),
++                    );
++                }
++            }
++        });
++}
++
++fn total_is_zero(phases: &[u64; 4]) -> bool {
++    phases.iter().all(|p| *p == 0)
++}
++
++trait SpawnFree {
++    fn spawn_scoped_free<F: FnOnce() + Send>(self, work: F);
++}
++
++impl SpawnFree for std::thread::Builder {
++    fn spawn_scoped_free<F: FnOnce() + Send>(self, work: F) {
++        std::thread::scope(|scope| {
++            self.spawn_scoped(scope, work).unwrap().join().unwrap();
++        });
++    }
++}
+diff --git a/packages/comb/crates/comb_plugin_stylex/src/compile.rs b/packages/comb/crates/comb_plugin_stylex/src/compile.rs
+index 563c100..31cd0ca 100644
+--- a/packages/comb/crates/comb_plugin_stylex/src/compile.rs
++++ b/packages/comb/crates/comb_plugin_stylex/src/compile.rs
+@@ -37,10 +37,32 @@ pub struct Compiler {
+     /// `unstable_moduleResolution.themeFileExtension`, `.stylex` by default.
+     theme_extension: String,
+     gates: Vec<Regex>,
+-    /// Resolved options by app root and `dev`.
+-    resolved: Mutex<BTreeMap<(String, bool), Arc<ResolvedOptions>>>,
++    /// Resolved options by app root and `dev`, with the JSON they were read from.
++    resolved: Mutex<BTreeMap<(String, bool), Resolved>>,
++    /// Compile with the StyleX Rust compiler (the `stylex-rust` or `stylex-rust-oxc` feature) rather than
++    /// `oj_stylex`: on whenever the feature is built.
++    #[cfg_attr(not(feature = "stylex-rust-oxc"), allow(dead_code))]
++    rust: bool,
++    /// The Rust compiler's front end: the options' `__frontEnd`, else `oxc`. Taken out of the
++    /// options, which `oj_stylex` refuses with it.
++    #[cfg_attr(not(feature = "stylex-rust-oxc"), allow(dead_code))]
++    front_end: String,
+ }
+ 
++/// Built with the StyleX Rust compiler's oxc-only build (`stylex-rust-oxc` without
++/// `stylex-rust`): only the oxc front end exists.
++const ONLY_OXC: bool = cfg!(all(
++    feature = "stylex-rust-oxc",
++    not(feature = "stylex-rust")
++));
++
++/// An app's options: as `oj_stylex` reads them, and as the JSON they came from (paths
++/// joined to the app root, `dev` set), which the `stylex-rust` compiler reads.
++type Resolved = (
++    Arc<ResolvedOptions>,
++    Arc<serde_json::Map<String, serde_json::Value>>,
++);
++
+ /// The option keys that hold paths: relative to the app root, as a portable config writes
+ /// them.
+ const PATH_OPTIONS: &str = "`unstable_moduleResolution.rootDir` and `aliases`";
+@@ -66,6 +88,20 @@ impl Compiler {
+         for key in IGNORED_OPTIONS {
+             options.remove(key);
+         }
++        let front_end = match options.remove("__frontEnd") {
++            None => "oxc".to_owned(),
++            Some(serde_json::Value::String(name))
++                if name == "oxc" || (name == "swc" && !ONLY_OXC) =>
++            {
++                name
++            }
++            Some(other) if ONLY_OXC => {
++                anyhow::bail!(
++                    "__frontEnd must be \"oxc\" in this build (stylex-rust-oxc), not {other}"
++                )
++            }
++            Some(other) => anyhow::bail!("__frontEnd must be \"oxc\" or \"swc\", not {other}"),
++        };
+         let defaults = [
+             ("importSources", serde_json::json!(BUILT_IN_IMPORT_SOURCES)),
+             ("treeshakeCompensation", serde_json::json!(true)),
+@@ -111,12 +147,21 @@ impl Compiler {
+             theme_extension,
+             gates,
+             resolved: Mutex::default(),
++            rust: cfg!(feature = "stylex-rust-oxc"),
++            front_end,
+         };
+         // Bad options fail when the plugin is built, not at the first module.
+         compiler.resolve("/", false)?;
+         Ok(compiler)
+     }
+ 
++    /// With the `stylex-rust` or `stylex-rust-oxc` feature, choose the compiler: the StyleX Rust compiler (the
++    /// feature's default) or `oj_stylex`, for comparing the two.
++    #[cfg(feature = "stylex-rust-oxc")]
++    pub fn use_rust_compiler(&mut self, rust: bool) {
++        self.rust = rust;
++    }
++
+     /// The import sources a module must import to be compiled: the built-in ones, then the
+     /// configured ones.
+     pub fn import_sources(&self) -> &[String] {
+@@ -139,15 +184,15 @@ impl Compiler {
+ 
+     /// The options for an app at `root` (a directory in the compiler's namespace): paths
+     /// resolved against it.
+-    fn resolve(&self, root: &str, dev: bool) -> anyhow::Result<Arc<ResolvedOptions>> {
++    fn resolve(&self, root: &str, dev: bool) -> anyhow::Result<Resolved> {
+         let key = (root.to_owned(), dev);
+-        if let Some(resolved) = self
++        if let Some((resolved, json)) = self
+             .resolved
+             .lock()
+             .expect("should not be poisoned")
+             .get(&key)
+         {
+-            return Ok(Arc::clone(resolved));
++            return Ok((Arc::clone(resolved), Arc::clone(json)));
+         }
+         let mut options = self.options.clone();
+         options.entry("dev".to_owned()).or_insert(dev.into());
+@@ -183,14 +228,18 @@ impl Compiler {
+                 }
+             }
+         }
+-        let resolved = CompilerOptions::from_json(&serde_json::Value::Object(options))
++        let json = serde_json::Value::Object(options);
++        let resolved = CompilerOptions::from_json(&json)
+             .and_then(|options| options.resolve())
+             .map_err(|e| anyhow::anyhow!("stylex compiler options: {e}"))?;
+-        let resolved = Arc::new(resolved);
++        let serde_json::Value::Object(json) = json else {
++            unreachable!("built as an object")
++        };
++        let resolved = (Arc::new(resolved), Arc::new(json));
+         self.resolved
+             .lock()
+             .expect("should not be poisoned")
+-            .insert(key, Arc::clone(&resolved));
++            .insert(key, (Arc::clone(&resolved.0), Arc::clone(&resolved.1)));
+         Ok(resolved)
+     }
+ 
+@@ -206,7 +255,12 @@ impl Compiler {
+         map: bool,
+         fs: &dyn FsProvider,
+     ) -> anyhow::Result<Option<Compiled>> {
+-        let options = self.resolve(root, dev)?;
++        let (options, json) = self.resolve(root, dev)?;
++        #[cfg(feature = "stylex-rust-oxc")]
++        if self.rust {
++            return crate::rust::compile(file, &json, &options, code, map, fs, &self.front_end);
++        }
++        let _ = json;
+         let ctx = FileContext {
+             filename: file,
+             source_text: code,
+diff --git a/packages/comb/crates/comb_plugin_stylex/src/lib.rs b/packages/comb/crates/comb_plugin_stylex/src/lib.rs
+index 2d95937..e41e202 100644
+--- a/packages/comb/crates/comb_plugin_stylex/src/lib.rs
++++ b/packages/comb/crates/comb_plugin_stylex/src/lib.rs
+@@ -22,6 +22,10 @@
+ //! - `keepClasses`: classes whose rules that prune always keeps, such as a name the code
+ //!   assembles at runtime, which no output spells.
+ //!
++//! With the `stylex-rust` cargo feature, modules compile with the StyleX Rust compiler
++//! (facebook/stylex `packages/@stylexjs/rust-plugin`) on its oxc front end instead; see `rust`.
++//! `stylex-rust-oxc` does the same with the compiler's oxc-only build.
++//!
+ //! See `packages/comb/docs/stylex.md`.
+ 
+ #![deny(clippy::disallowed_methods)]
+@@ -43,6 +47,8 @@ mod elide;
+ mod fs;
+ pub mod markers;
+ mod prune;
++#[cfg(feature = "stylex-rust-oxc")]
++mod rust;
+ mod sheet;
+ mod transform;
+ 
+diff --git a/packages/comb/crates/comb_plugin_stylex/src/rust.rs b/packages/comb/crates/comb_plugin_stylex/src/rust.rs
+new file mode 100644
+index 0000000..34ff790
+--- /dev/null
++++ b/packages/comb/crates/comb_plugin_stylex/src/rust.rs
+@@ -0,0 +1,185 @@
++//! The `stylex-rust` and `stylex-rust-oxc` features: modules compile with the StyleX Rust compiler (facebook/stylex
++//! `packages/@stylexjs/rust-plugin`, `stylex_swc_plugin`) on its oxc front end, instead of
++//! `oj_stylex`. Everything around the compile stays the same: the gate, the options and their
++//! defaults, the virtual file system, the rules' shape and the stylesheet (`oj_stylex`'s
++//! `assemble`).
++//!
++//! - Builds: `stylex-rust` links the compiler's default build (both front ends);
++//!   `stylex-rust-oxc` its oxc-only build, where files the oxc front end hands to SWC (Flow,
++//!   raw brackets in JSX text) fail and `__frontEnd: "swc"` is refused.
++//! - Options: the babel-plugin options the plugin built for `oj_stylex` (defaults added, paths
++//!   joined to the app root, `dev` from the build), plus `sourceMaps` and `__frontEnd`: `"oxc"`
++//!   unless the compiler options set it (`"swc"` while the oxc lowering is incomplete). Both
++//!   compilers read babel-plugin's option names.
++//! - Module resolution: the compiler asks an [`ImportResolver`] for theme imports, canonical
++//!   file names and `rewriteAliases`; this one answers with `oj_stylex`'s resolution over the
++//!   plugin's [`FsProvider`], so both compilers name a theme file the same way and read the
++//!   same declared inputs. The Rust compiler first tries relative and absolute candidates on
++//!   the real disk; in comb's namespace no such path exists, so every import reaches the
++//!   provider.
++//! - Rules: `RuleEntry` is babel-plugin's `[className, {ltr, rtl, constKey, constVal},
++//!   priority]`, the same tuple as `StylexRule`.
++
++use std::cell::Cell;
++use std::path::Path;
++use std::rc::Rc;
++
++use oj_stylex::module_resolution::FsProvider;
++use oj_stylex::module_resolution::canonical_file_path;
++use oj_stylex::module_resolution::import_path_resolver;
++use oj_stylex::module_resolution::rewritten_import_source;
++use oj_stylex::options::ModuleResolutionType;
++use oj_stylex::options::ResolvedOptions;
++use oj_stylex::rules::StylexRule;
++use stylex_swc_plugin::ImportResolver;
++use stylex_swc_plugin::RuleEntry;
++use stylex_swc_plugin::StyleXTransformOptions;
++
++use crate::compile::Compiled;
++
++type Scope = (*const (dyn FsProvider + 'static), *const ResolvedOptions);
++
++thread_local! {
++    /// The file system and options of the compile running on this thread. The compiler runs
++    /// on the calling thread (it grows the stack in place), so the resolver it calls back
++    /// reads them here.
++    static SCOPE: Cell<Option<Scope>> = const { Cell::new(None) };
++}
++
++/// Sets [`SCOPE`] for one compile, restoring the caller's (a compile inside a compile) after.
++struct Entered(Option<Scope>);
++
++impl Entered {
++    fn new(fs: &dyn FsProvider, options: &ResolvedOptions) -> Self {
++        // SAFETY: erases the borrow's lifetime; `Entered` restores the previous scope before
++        // `fs` and `options` can go away, and only `with_scope` reads it, during the compile.
++        let fs: *const (dyn FsProvider + 'static) = unsafe { std::mem::transmute(fs) };
++        Entered(SCOPE.with(|scope| scope.replace(Some((fs, options as *const _)))))
++    }
++}
++
++impl Drop for Entered {
++    fn drop(&mut self) {
++        SCOPE.with(|scope| scope.set(self.0));
++    }
++}
++
++fn with_scope<T>(work: impl FnOnce(&dyn FsProvider, &ResolvedOptions) -> T) -> Option<T> {
++    let (fs, options) = SCOPE.with(Cell::get)?;
++    // SAFETY: set by a live `Entered` on this thread (see `Entered::new`).
++    Some(unsafe { work(&*fs, &*options) })
++}
++
++/// Answers the Rust compiler's resolution questions with `oj_stylex`'s resolution over the
++/// plugin's file system.
++#[derive(Debug)]
++struct Resolver;
++
++impl ImportResolver for Resolver {
++    fn resolve_theme_import(
++        &self,
++        import_path: &str,
++        source_file_path: &str,
++    ) -> Result<Option<String>, String> {
++        Ok(with_scope(|fs, options| {
++            import_path_resolver(fs, import_path, Some(Path::new(source_file_path)), options)
++        })
++        .flatten())
++    }
++
++    fn canonical_file_path(&self, file_path: &str) -> Result<Option<String>, String> {
++        Ok(with_scope(|fs, options| {
++            let resolution = options.unstable_module_resolution.as_ref()?;
++            match resolution.kind {
++                ModuleResolutionType::CommonJs => Some(canonical_file_path(
++                    fs,
++                    Path::new(file_path),
++                    resolution.root_dir.as_deref(),
++                )),
++                _ => None,
++            }
++        })
++        .flatten())
++    }
++
++    fn rewrite_alias_import(
++        &self,
++        import_path: &str,
++        source_file_path: &str,
++    ) -> Result<Option<String>, String> {
++        Ok(with_scope(|fs, options| {
++            rewritten_import_source(fs, import_path, Path::new(source_file_path), options)
++        })
++        .flatten())
++    }
++}
++
++fn rule(entry: RuleEntry) -> StylexRule {
++    let RuleEntry(class_name, fields, priority) = entry;
++    StylexRule {
++        class_name: class_name.into(),
++        ltr: fields.ltr.into(),
++        rtl: fields.rtl.map(Into::into),
++        const_key: fields.const_key.map(Into::into),
++        const_val: fields.const_val.map(Box::new),
++        priority,
++    }
++}
++
++/// Compiles `code` at `file` with `options` (the plugin's resolved babel-plugin options as
++/// JSON) and `resolved` (the same, as `oj_stylex` reads them, for resolution).
++pub(crate) fn compile(
++    file: &Path,
++    options: &serde_json::Map<String, serde_json::Value>,
++    resolved: &ResolvedOptions,
++    code: &str,
++    map: bool,
++    fs: &dyn FsProvider,
++    front_end: &str,
++) -> anyhow::Result<Option<Compiled>> {
++    let mut options = options.clone();
++    options.insert("__frontEnd".to_owned(), front_end.into());
++    options.insert("sourceMaps".to_owned(), map.into());
++    let options: StyleXTransformOptions =
++        serde_json::from_value(serde_json::Value::Object(options))
++            .map_err(|e| anyhow::anyhow!("stylex compiler options: {e}"))?;
++    let filename = file.to_string_lossy();
++    let output = {
++        let _scope = Entered::new(fs, resolved);
++        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++            stylex_swc_plugin::transform_source_with_resolver(
++                code,
++                &filename,
++                &options,
++                Rc::new(Resolver),
++            )
++        }))
++        .map_err(|panic| {
++            let message = panic
++                .downcast_ref::<String>()
++                .map(String::as_str)
++                .or_else(|| panic.downcast_ref::<&str>().copied())
++                .unwrap_or("the compiler panicked");
++            anyhow::anyhow!("{}: {message}", file.display())
++        })?
++        .map_err(|error| anyhow::anyhow!("{}: {error:#}", file.display()))?
++    };
++    if let Some(error) = output.errors.first() {
++        anyhow::bail!("{}: {error}", file.display());
++    }
++    let rules: Vec<StylexRule> = output.metadata_stylex.into_iter().map(rule).collect();
++    if output.code == code && rules.is_empty() {
++        return Ok(None);
++    }
++    Ok(Some(Compiled {
++        code: output.code,
++        // As `oj_stylex`'s `MapMode::Mappings`: the mappings without the sources' text.
++        map: output.source_map.map(|mut map| {
++            if let Some(map) = map.as_object_mut() {
++                map.remove("sourcesContent");
++            }
++            map.to_string()
++        }),
++        rules,
++    }))
++}

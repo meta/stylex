@@ -1,0 +1,14 @@
+// export_import.ts
+10 ident N top
+27 ident v s0
+51 ident I s0
+79 ident P top
+97 ident Q s1
+101 ident N top
+116 ident P top
+126 ident r s2
+130 ident Q s1
+139 ident i s2
+142 ident Q s1
+155 ident s top
+159 ident P top

@@ -1,0 +1,52 @@
+// case.mjs
+5 ident use unresolved
+9 ident a top
+12 ident b top
+15 ident c top
+18 ident f top
+21 ident g unresolved
+33 ident a top
+44 block  s0
+50 ident b top
+61 ident a s0
+68 block  s1
+74 ident c top
+78 ident a s0
+82 ident b top
+97 ident x unresolved
+100 block  s2
+102 function function s3
+111 ident g s2
+124 ident g s2
+129 ident g s2
+140 function function s4
+149 ident f top
+151 ident p s4
+160 ident q s4
+164 ident p s4
+167 block  s5
+173 ident r s4
+177 ident q s4
+184 ident q2 s5
+189 ident r s4
+201 ident r s4
+205 ident q2 unresolved
+219 ident z top
+226 block  s6
+228 ident z s6
+235 ident z s6
+242 ident z s6
+260 ident i top
+267 ident i top
+274 ident i top
+279 block  s7
+285 ident j top
+289 ident i top
+298 ident use unresolved
+302 ident i top
+305 ident j top
+329 block  s8
+357 ident a top
+364 ident w top
+382 ident dw top
+397 ident dw top

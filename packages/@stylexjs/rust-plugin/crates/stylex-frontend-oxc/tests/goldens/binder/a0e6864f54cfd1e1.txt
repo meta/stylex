@@ -1,0 +1,5 @@
+// case.ts
+5 ident E top
+16 ident A unresolved
+20 ident use unresolved
+24 ident A unresolved

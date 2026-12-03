@@ -1,0 +1,11 @@
+// module_keyword.ts
+7 ident M top
+24 ident a s0
+40 ident M top
+50 ident b s1
+54 ident a s0
+74 ident Amb top
+93 ident c s2
+121 ident Amb top
+133 ident d s3
+143 ident c s2

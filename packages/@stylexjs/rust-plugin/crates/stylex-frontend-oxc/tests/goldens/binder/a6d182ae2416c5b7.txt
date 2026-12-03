@@ -1,0 +1,13 @@
+// enum_in_namespace.ts
+10 ident N top
+26 ident E s0
+37 ident A unresolved
+59 ident CE s0
+84 ident N top
+94 ident x s1
+98 ident E s0
+108 ident F s1
+116 ident E s0
+125 ident B unresolved
+135 ident y s1
+139 ident CE s0

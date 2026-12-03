@@ -1,0 +1,11 @@
+// export_assign.ts
+10 ident N top
+27 ident a s0
+46 ident N top
+63 ident b s1
+67 ident a s0
+79 ident a top
+83 ident N top
+94 ident c top
+98 ident a top
+110 ident N top

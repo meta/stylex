@@ -1,0 +1,2 @@
+// case.mjs
+20 function function s0

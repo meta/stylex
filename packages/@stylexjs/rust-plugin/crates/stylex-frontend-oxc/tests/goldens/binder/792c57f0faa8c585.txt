@@ -1,0 +1,25 @@
+// erased_generic_exprs.ts
+10 ident N top
+26 ident T s0
+51 ident k s0
+72 ident N top
+83 ident L s1
+91 arrow  s2
+92 ident T s2
+96 ident t s2
+99 ident T s2
+103 ident T s2
+108 ident t s2
+111 ident k s0
+116 ident T s0
+133 ident J s1
+139 function function s3
+149 ident T s3
+152 ident t s3
+155 ident T s3
+164 ident u s3
+167 ident T s3
+171 ident t s3
+181 ident u s3
+187 ident k s0
+192 ident T s0

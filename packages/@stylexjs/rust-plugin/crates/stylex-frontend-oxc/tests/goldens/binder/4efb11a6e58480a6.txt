@@ -1,0 +1,3 @@
+// case.ts
+12 ident x top
+43 ident Foo top

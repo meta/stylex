@@ -1,0 +1,15 @@
+// nested_merge.ts
+10 ident A top
+31 ident B s0
+48 ident x s1
+69 ident A top
+90 ident B s2
+107 ident y s3
+111 ident x s1
+122 ident z s2
+126 ident B s2
+143 ident A top
+145 ident B s4
+155 ident w s5
+159 ident x s1
+163 ident y s3

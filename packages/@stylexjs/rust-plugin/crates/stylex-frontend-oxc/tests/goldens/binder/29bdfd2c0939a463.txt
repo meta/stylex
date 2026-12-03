@@ -1,0 +1,18 @@
+// class_merge.ts
+6 ident K top
+25 function  s0
+37 ident K top
+56 ident K top
+73 ident t s1
+92 ident T s1
+121 ident Opts s1
+131 ident T s1
+147 ident K top
+157 ident u s2
+161 ident t s1
+168 ident o s2
+171 ident Opts s1
+183 ident k top
+186 ident K top
+197 ident kk top
+206 ident K top

@@ -1,0 +1,12 @@
+// erased_local_types.ts
+10 ident N top
+27 ident k s0
+48 ident T s0
+67 ident N top
+77 ident x s1
+84 arrow  s2
+97 ident T s2
+108 ident y s2
+111 ident T s2
+125 ident y s2
+135 ident T s0

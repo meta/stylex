@@ -1,0 +1,6 @@
+# oxc_ast_visit 0.158's `Visit::alloc` returns a reference with a lifetime
+# its input does not bound (it transmutes), so safe code could keep a
+# dangling reference. The compiler never calls it; this keeps it that way.
+disallowed-methods = [
+  { path = "oxc_ast_visit::Visit::alloc", reason = "returns a reference its input does not outlive" },
+]

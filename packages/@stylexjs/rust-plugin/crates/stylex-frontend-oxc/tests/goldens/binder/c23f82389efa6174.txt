@@ -1,0 +1,4 @@
+// case.ts
+12 ident y top
+16 ident Q unresolved
+43 ident Lib unresolved

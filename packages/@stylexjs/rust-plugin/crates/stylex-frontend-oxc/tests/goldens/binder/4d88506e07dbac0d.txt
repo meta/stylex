@@ -1,0 +1,72 @@
+// scope_owners.ts
+10 ident N top
+27 ident a s0
+46 ident T s0
+70 ident N top
+76 function function s1
+85 ident f s2
+87 ident p s1
+90 ident T s0
+102 ident a s0
+106 ident p s1
+113 function function s3
+122 ident g s2
+128 block  s4
+134 ident q s4
+148 ident a s0
+152 ident q s4
+167 ident h s2
+171 arrow  s5
+172 ident x s5
+194 ident y s5
+198 ident a s0
+208 ident x s5
+212 ident y s5
+226 ident C s2
+231 function  s6
+232 ident z s6
+235 ident T s0
+247 ident a s0
+251 ident z s6
+256 static static s7
+271 ident s s7
+275 ident a s0
+290 ident o s2
+299 ident a s0
+307 function  s8
+319 ident a s0
+330 function  s9
+331 ident v s9
+344 ident a s0
+351 function  s10
+363 ident a s0
+377 block  s11
+379 ident a s0
+391 ident e s12
+394 block  s12
+402 ident c s12
+406 ident a s0
+410 ident e s12
+426 ident i s13
+433 ident i s13
+437 ident a s0
+440 ident i s13
+445 block  s14
+453 ident j s14
+457 ident a s0
+464 switch switch s15
+472 ident a s0
+485 block  s16
+493 ident w s16
+497 ident a s0
+524 ident t s17
+530 ident a s0
+534 block  s18
+563 ident N top
+565 ident Inner s19
+573 function function s20
+582 ident d s21
+584 ident r s20
+587 ident T s0
+599 ident a s0
+603 ident r s20

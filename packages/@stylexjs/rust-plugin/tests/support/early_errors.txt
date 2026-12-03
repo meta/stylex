@@ -1,0 +1,637 @@
+# Early-error cases for tests/front_end_early_errors.rs: <dialect>|<source>,
+# where the dialect is js, ts or tsx (modules) or sjs, sts (scripts). Lines
+# that do not start with a dialect continue the case above. # starts a comment.
+# Early errors from the review: labels, strict mode, super, await and yield,
+# redeclarations (SWC accepts those), assignment targets, classes, modules.
+js|break;
+js|continue;
+js|outer: { continue outer; }
+js|outer: { break outer; }
+js|while (a) { break; }
+js|while (a) { continue; }
+js|switch (a) { case 1: break; }
+js|switch (a) { case 1: continue; }
+js|while (a) { switch (b) { case 1: continue; } }
+js|a: b: while (x) { continue a; }
+js|a: { a: ; }
+js|a: a: ;
+js|a: { b: ; } a: ;
+js|while (a) { break b; }
+js|b: while (a) { (function(){ break b; }); }
+js|while (a) { (function(){ break; }); }
+js|while (a) { (() => { continue; }); }
+js|a: if (x) continue a;
+js|a: for (;;) { b: { continue a; } }
+js|a: for (;;) { b: { continue b; } }
+js|a: function f() {}
+js|while (a) { class C { m() { break; } } }
+js|while (a) { class C { static { break; } } }
+js|lbl: for (;;) { class C { static { continue lbl; } } }
+js|with (a) {}
+js|function f(a, a) {}
+js|(a, a) => 1
+js|function f(a, [a]) {}
+js|new.target
+js|function f() { new.target }
+js|() => new.target
+js|function f() { () => new.target }
+js|class C { x = new.target }
+js|super.x
+js|super()
+js|function f() { super.x }
+js|class C { m() { super.x } }
+js|class C { constructor() { super() } }
+js|class C extends B { constructor() { super() } }
+js|class C extends B { m() { super() } }
+js|({ m() { super.x } })
+js|({ m: function() { super.x } })
+js|class C extends B { x = super.y }
+js|class C extends B { static { super.y } }
+js|delete x;
+js|delete (x);
+js|delete ((x));
+js|delete x.y;
+js|010
+js|08
+js|'\07'
+js|'\8'
+js|'\0'
+js|`\07`
+js|tag`\07`
+js|var arguments;
+js|var eval;
+js|let eval = 1;
+js|function eval() {}
+js|function f(eval) {}
+js|function arguments() {}
+js|eval = 1;
+js|arguments = 1;
+js|eval++;
+js|[eval] = a;
+js|({eval} = a);
+js|try {} catch (eval) {}
+js|class eval {}
+js|(eval) => 1
+js|await
+js|var await;
+js|function f() { var await; }
+js|async function f() { var await; }
+js|async function f() { await: ; }
+js|function* g() { var yield; }
+js|var yield;
+js|function* g() { yield: ; }
+js|async function f(await) {}
+js|function* g(yield) {}
+js|async (await) => 1
+js|function* g() { function f(a = yield) {} }
+js|function* g(a = yield) {}
+js|async function f(a = await 1) {}
+js|async () => { (a = await 1) => 1 }
+js|import.meta
+js|x = { __proto__: 1, __proto__: 2 }
+js|x = { __proto__: 1, "__proto__": 2 }
+js|x = { __proto__: 1, ["__proto__"]: 2 }
+js|x = { __proto__: 1, __proto__ }
+js|x = { __proto__: 1, __proto__() {} }
+js|({ __proto__: 1, __proto__: 2 } = a)
+js|let a; let a;
+js|let a; var a;
+js|var a; let a;
+js|const a = 1; let a;
+js|let a; function a() {}
+js|function a() {} function a() {}
+js|{ function a() {} function a() {} }
+js|class a {} class a {}
+js|let a; class a {}
+js|import a from 'x'; let a;
+js|import a from 'x'; import a from 'y';
+js|function f(a) { let a; }
+js|function f(a) { var a; }
+js|try {} catch (e) { let e; }
+js|try {} catch (e) { var e; }
+js|try {} catch ([e]) { var e; }
+js|for (let a;;) { let a; }
+js|for (let a;;) { var a; }
+js|switch (x) { case 1: let a; case 2: let a; }
+js|let let = 1;
+js|let [let] = a;
+js|'use strict'; with (a) {}
+js|export default 1; export default 2;
+js|export { a }; export { a };
+js|export { a as b, c as b };
+js|export { x };
+js|var x; export { x as default }; export default 1;
+js|label: label2: label: ;
+js|if (a) function f() {}
+js|while (a) function f() {}
+js|if (a) let x = 1;
+js|while (a) const x = 1;
+js|label: let x;
+js|label: class C {}
+js|for (let x of a, b) {}
+js|for (var x = 1 of a) {}
+js|for (let x = 1 in a) {}
+js|for (var x = 1 in a) {}
+js|for (async of a) {}
+js|for (let.x of a) {}
+js|for ((x) of a) {}
+js|for (x = 1 of a) {}
+js|a?.b = 1
+js|a?.b++
+js|new a?.b
+js|a?.`x`
+js|1 = 2
+js|a + 1 = 2
+js|(a, b) = 1
+js|++a++
+js|-a ** 2
+js|async function f() { await => 1 }
+js|function f() { return; } return;
+js|return;
+js|yield 1
+js|function f() { yield 1 }
+js|({ a: 1 } = b)
+js|({ a } = 1) => 1
+js|({ get a(x) {} })
+js|({ set a() {} })
+js|({ set a(...x) {} })
+js|class C { constructor() {} constructor() {} }
+js|class C { get constructor() {} }
+js|class C { async constructor() {} }
+js|class C { *constructor() {} }
+js|class C { static prototype() {} }
+js|class C { static prototype = 1 }
+js|class C { #a; #a; }
+js|class C { m() { this.#b } }
+js|class C { #constructor() {} }
+js|class C { constructor = 1 }
+js|class C { static constructor() {} }
+js|x = class { m() { delete this.#a } #a }
+js|function f() { 'use strict'; with (a) {} }
+js|function f(a = 1) { 'use strict'; }
+js|(a = 1) => { 'use strict'; }
+js|function f({a}) { 'use strict'; }
+js|function f() { 'use strict'; 010 }
+js|"\u{110000}"
+js|/(?<a>x)(?<a>y)/
+js|/a/gg
+js|/[/
+js|/(/
+js|/\p{Foo}/u
+js|x = 1 ++ y
+js|async () => await
+js|function* g() { yield
+* 1 }
+js|class C extends D { constructor() { (() => super())() } }
+js|function f() { super() }
+js|let [a, a] = b;
+js|const a;
+js|for (const a in b) {}
+js|import { a as b, c as b } from 'x';
+js|import { default } from 'x';
+js|export { default } from 'x';
+js|export * as default from 'x';
+js|import x, * as y from 'z';
+js|"use strict"; implements = 1
+js|var package;
+js|var static;
+js|var enum;
+js|var implements;
+js|let interface;
+js|interface = 1
+js|({ a = 1 })
+js|({ a = 1 } = b)
+js|[...a, b] = c
+js|[...a = 1] = c
+js|({...a, b} = c)
+js|({...{a}} = c)
+js|([a]) = 1
+js|({a}) = 1
+js|(a) = 1
+js|((a)) = 1
+js|((a.b)) = 1
+js|[(a)] = 1
+js|[(a = 1)] = 1
+js|[((a))] = 1
+js|async function f() { for await (x of y) {} }
+js|function f() { for await (x of y) {} }
+js|for await (x of y) {}
+js|label: { label: ; }
+js|x = <div></span>;
+js|x = <div>;
+js|x = <a.b:c />;
+ts|let x: number = 1; let x = 2;
+ts|enum E {} enum E {}
+ts|namespace N {} namespace N {}
+ts|interface I {} interface I {}
+ts|type T = 1; type T = 2;
+ts|class C { constructor(private a, a) {} }
+ts|function f(this) {}
+ts|abstract class C { abstract m() {} }
+ts|class C { abstract m(); }
+ts|declare let x = 1;
+ts|let x!: number = 1;
+ts|function f(a?, b) {}
+ts|class C { m?(): void {} }
+ts|x = <T>(y);
+ts|const enum E { A = 1 }
+ts|let x: typeof import('a');
+ts|export = a; export = b;
+ts|import a = require('x'); let a;
+ts|delete x;
+ts|break;
+ts|continue;
+tsx|outer: { continue outer; }
+js|"use strict"; function f(a, a) {}
+js|function f(a, a) { "use strict" }
+js|function f(...a, b) {}
+js|function f(...a = 1) {}
+js|(...a, b) => 1
+js|(a, ...b,) => 1
+js|async (...a, b) => 1
+js|function f(a, ...b,) {}
+js|new.target = 1
+js|function f() { new.target = 1 }
+js|x = { async *[a]() { await yield } }
+js|async function* g() { yield await 1 }
+js|function f() { let await; }
+js|x = function await() {}
+js|x = async function await() {}
+js|x = function* yield() {}
+js|function* yield() {}
+js|async function await() {}
+js|class await {}
+js|import await from 'x';
+js|export const await = 1;
+# Each rule in scripts and modules, and the cases next to each rule.
+sjs|break;
+sjs|a: a: ;
+sjs|with (a) {}
+sjs|'use strict'; with (a) {}
+sjs|function f() { 'use strict'; with (a) {} }
+sjs|a: function f() {}
+sjs|'use strict'; a: function f() {}
+sjs|010
+sjs|'use strict'; 010
+sjs|'\07'
+sjs|'use strict'; '\07'
+sjs|var eval;
+sjs|'use strict'; var eval;
+sjs|eval = 1
+sjs|'use strict'; eval = 1
+sjs|var yield;
+sjs|var await;
+sjs|function f() { var await; }
+sjs|var let;
+sjs|let let = 1;
+sjs|var implements;
+sjs|'use strict'; var implements;
+sjs|if (a) function f() {}
+sjs|while (a) function f() {}
+sjs|'use strict'; if (a) function f() {}
+sjs|for (var x = 1 in a) {}
+sjs|for (var x = 1 of a) {}
+sjs|for (var [x] = 1 in a) {}
+sjs|function f(a = 1) { 'use strict' }
+sjs|super.x
+sjs|function f(a, a) {}
+sjs|class C { m() { var eval; } }
+sjs|class C { m() { with (a) {} } }
+sjs|x = class { m() { 010 } }
+sjs|class C extends (function(){ with(a){} }) {}
+sjs|function f() { "use strict"; } with (a) {}
+sjs|function f() { "a"; "use strict"; var eval; }
+sjs|function f() { "use\x20strict"; var eval; }
+sjs|function f() { ("use strict"); var eval; }
+sjs|function f() { 'use strict'; function g(eval) {} }
+sjs|function eval() { 'use strict' }
+sjs|function f(eval) { 'use strict' }
+sjs|(eval) => { 'use strict' }
+js|class C { constructor() { function f() { super() } } }
+js|class C { constructor() { (function() { super.x }) } }
+js|class C { x = super() }
+js|class C { static { super() } }
+js|class C extends B { constructor() { class D { m() { super() } } } }
+js|x = { m() { super() } }
+js|x = { m() { super.x } }
+js|x = { get m() { return super.x } }
+js|x = { set m(v) { super.x = v } }
+js|x = { m: () => super.x }
+js|x = { [super.x]: 1 }
+js|class C { [super.x]() {} }
+js|class C extends B { m() { () => super.x } }
+js|class C extends B { m() { function f() { super.x } } }
+js|class C extends B { m(a = super.x) {} }
+js|class C { static m() { super.x } }
+js|class C { static x = super.y }
+js|class C { constructor(a = super()) {} }
+js|super[x]
+js|new super.x
+js|x = class extends super.y {}
+ts|super.x
+ts|super()
+ts|function f() { super() }
+ts|class C { m() { super() } }
+ts|class C extends B { m() { super.x } }
+tsx|super.x
+js|while (a) { a: { continue a; } }
+js|while (a) { continue b; }
+js|a: { break; }
+js|a: { b: { break a; } }
+js|a: while (1) { function f() { break a; } }
+js|a: while (1) { x = () => { break a; } }
+js|a: while (1) { class C { static { break a; } } }
+js|a: { class C { static { a: ; } } }
+js|a: { function f() { a: ; } }
+js|a: { () => { a: ; } }
+js|switch (x) { case 1: a: { break; } }
+js|do { break; } while (a)
+js|for (x of y) continue;
+js|for (x in y) { continue; }
+js|for (;;) { continue; }
+js|x = function () { a: { break a; } }
+js|function f() { await; }
+js|function f() { await = 1; }
+js|function f() { x.await; }
+js|function f() { ({ await: 1 }); }
+js|function f() { ({ await }); }
+js|function f() { class await {} }
+js|function f() { await: ; }
+js|function f(await) {}
+js|function f() { function await() {} }
+js|x = { await() {} }
+js|import { await as a } from 'x';
+js|export { a as await };
+ts|function f() { var await; }
+ts|var await;
+js|yield = 1
+js|function f() { yield; }
+js|x = { yield: 1 }
+js|x.yield
+js|x = { yield }
+js|function* g() { function f() { var yield; } }
+js|function* g() { function* yield() {} }
+js|function f() { var let; }
+js|const let = 1;
+js|class let {}
+js|var let;
+js|let = 1;
+js|x.let = 1
+js|for (let of a) {}
+js|static = 1
+js|x = { static: 1 }
+js|x.static
+js|class C { static() {} }
+js|var public, private, protected, package, interface, implements;
+js|function f(private) {}
+js|try {} catch (public) {}
+js|x = { implements: 1 }
+js|label: implements: ;
+js|implements: ;
+ts|var implements;
+ts|interface = 1
+ts|var static;
+js|00
+js|0
+js|0.5
+js|0n
+js|0e1
+js|09.5
+js|07.5
+js|010n
+js|'\00'
+js|'\01'
+js|'\1'
+js|'\7'
+js|'\9'
+js|'\08'
+js|'a\0b'
+js|"\012"
+js|x = <a b="\07" />
+js|x = <a>\07</a>
+js|'\07'; 'use strict';
+js|eval
+js|arguments
+js|eval.x = 1
+js|x = { eval: 1 }
+js|x = { eval }
+js|({ eval: a } = b)
+js|({ a: eval } = b)
+js|({ eval = 1 } = b)
+js|[...eval] = a
+js|for (eval of a) {}
+js|for (eval in a) {}
+js|eval += 1
+js|--arguments
+js|import eval from 'x';
+js|import { eval } from 'x';
+js|import * as arguments from 'x';
+js|function f(...eval) {}
+js|function f({ eval }) {}
+js|function f([eval]) {}
+js|let { a: eval } = b;
+js|class C { eval() {} }
+js|class C { #eval; }
+js|x = function eval() {}
+js|x = class eval {}
+js|(...eval) => 1
+js|async (eval) => 1
+js|eval => 1
+js|if (a) {} else function f() {}
+js|for (;;) function f() {}
+js|do function f() {} while (a)
+js|label: function f() {}
+js|if (a) label: function f() {}
+js|if (a) class C {}
+js|for (let x = 1 of a) {}
+js|for (var [a] = 1 in b) {}
+js|for (var x in a) {}
+js|class C { constructor() {} static constructor() {} }
+js|class C { constructor() {} ['constructor']() {} }
+js|class C { constructor() {} 'constructor'() {} }
+ts|class C { constructor(); constructor() {} }
+ts|class C { constructor() {} constructor() {} }
+js|class C { get #a() {} set #a(v) {} }
+js|class C { get #a() {} get #a() {} }
+js|class C { #a; get #a() {} }
+js|class C { static get #a() {} set #a(v) {} }
+js|class C { #a() {} #a() {} }
+js|class C { #a; m() { delete this.#a } }
+js|class C { #a; m() { delete this?.#a } }
+js|class C { #a; m() { delete (this.#a) } }
+js|function f(a = 1) { 'use strict' }
+js|function f(...a) { 'use strict' }
+js|function f([a]) { 'use strict' }
+js|x = { m(a = 1) { 'use strict' } }
+js|class C { m(a = 1) { 'use strict' } }
+js|(a = 1) => { 'use strict' }
+js|async function f(a = 1) { 'use strict' }
+js|function f(a = 1) { 'a'; 'use strict' }
+js|function f(a = 1) { 'use strict'; 'a' }
+js|function f(a = 1) { "use strict" }
+js|function f(a = 1) { 'use\x20strict' }
+js|function* g(a = (yield)) {}
+js|function* g() { function* h(a = yield) {} }
+js|function* g() { (a = yield) => 1 }
+js|x = function*(a = yield) {}
+js|x = { *g(a = yield) {} }
+js|async function f(a = (await 1)) {}
+js|x = async function(a = await 1) {}
+js|x = { async m(a = await 1) {} }
+js|async (a = await 1) => 1
+js|async function f() { (a = await 1) => 1 }
+js|async function f() { async (a = await 1) => 1 }
+ts|abstract class C { abstract m(); }
+ts|class C { abstract x: number; }
+ts|abstract class C { abstract x: number; }
+ts|x = class { abstract m(); }
+ts|class C { abstract get x(); }
+ts|declare const x = 1;
+ts|function f(a?: number, b: number) {}
+ts|declare function f(): void;
+ts|declare class C { m() {} }
+ts|declare namespace N { let x = 1; }
+# Code both front ends accept.
+js|class C { static async *m() { yield await 1 } get x() { return super.x } set x(v) { super.x = v } }
+js|x = { get a() { return super.a }, set a(v) {}, async *b() {}, static: 1, let: 2, yield: 3, await: 4, eval: 5 }
+js|x.let; x.static; x.yield; x.await; x.eval; x.arguments
+js|function f() { return arguments[0] + eval('1') }
+js|outer: for (;;) { inner: for (;;) { continue outer; } }
+js|a: for (;;) { break a; } a: for (;;) { break a; }
+js|for (;;) { switch (x) { case 1: continue; default: break; } }
+js|for (const x of y) {} for (let i = 0; i < 1; i++) {} for (const k in o) {}
+js|function f(a) { 'use strict'; return a }
+js|x = '\0'; y = 0.1 + 0x10 + 0o10 + 0b1 + 1e3 + 0n + 1_000;
+js|x = <a b="\1\07" c='\8'>\1</a>
+js|class A extends B { f = () => super.x; static g = super.y; constructor() { super(); (() => super.z)() } }
+js|class A { #x; static #y; get #z() {} set #z(v) {} m() { return #x in this && this.#x } }
+js|function* g(a = 1) { yield; (function* () { yield })() }
+js|async (a = async function () { await 1 }) => 1
+js|async function f(a = () => 1) { await a }
+js|function* g(a = function* () { yield 1 }) {}
+js|const { a, b: [c = 1], ...rest } = obj; [x, y = 2] = z; ({ a: b.c } = d);
+js|try {} catch { } try {} catch ({ message }) {}
+js|label: { if (a) break label; }
+js|x = function f() { a: while (1) { continue a } }
+js|export default class { m() { super.x } }
+js|export default function () {}
+js|export const a = 1, b = function () {};
+js|import def, { a as b, c } from 'x'; import * as ns from 'y';
+js|x = async () => { for await (const y of z) {} }
+js|class C { static { var await2 = 1; a: { break a; } } }
+js|x = { m() { return () => super.m() } }
+js|x = class extends (class {}) { constructor() { super() } }
+js|if (a) { function f() {} } else { function g() {} }
+js|while (a) { function f() {} }
+js|x = a ? b : c; x ??= 1; x ||= 2; x &&= 3;
+js|'use strict'; var x = 1;
+js|x = `\0`; y = tag`\07\1`;
+js|new.target; 
+js|function f() { return new.target }
+sjs|with (a) {} var yield = 1; var let = 2; let = 3; var static, implements; var await; eval = 1; function f(eval, arguments) {} 010; '\07';
+sjs|function f() { var yield; yield = 1 } a: function g() {} for (var x = 1 in a) {}
+sjs|var await; await = 1; function await() {}
+ts|class C { constructor(); constructor(a?: number) {} m(): void; m() {} }
+ts|abstract class C { abstract m(): void; abstract x: number; abstract accessor y: number; abstract get z(): number; }
+ts|declare class D { constructor(); m(): void; }
+ts|declare module 'x' { export const a: number; }
+ts|namespace N { export const a = 1; }
+ts|enum E { A = 1, B = '\0' }
+ts|function f(this: Window, a?: number) {}
+ts|let x: Array<number> = [], y!: number;
+ts|class C { private a = 1; constructor(private b: number, public readonly c = 2) {} }
+ts|type T = { static: 1; let: 2 }; interface I { yield(): void }
+ts|x = <T,>(a: T) => a;
+ts|function f<T extends keyof U, U>(a: T) {}
+ts|class C<T> extends B<T> implements I { m() { super.m() } }
+ts|declare const x: number; declare function f(): void; declare let y: string;
+ts|export abstract class A { protected abstract m(): void }
+tsx|const x = <div a="\1">{super_}</div>;
+tsx|const f = <T,>(a: T) => a;
+# TypeScript checks oxc's parser makes, most of which SWC does not.
+ts|namespace N { export = a; }
+ts|namespace N { import a = require('x'); }
+ts|namespace N { export * from 'x'; }
+ts|namespace N { export default 1; }
+ts|declare module 'x' { export default 1; }
+ts|declare namespace N { function f() {} }
+ts|declare namespace N { declare const x: number; }
+ts|module 'x' {}
+ts|declare module N { let x = 1; }
+ts|class C extends A extends B {}
+ts|class C implements I extends B {}
+ts|class C extends A, B {}
+ts|class C implements I implements J {}
+ts|class C { const x = 1; }
+ts|type T = [a?: number, b: number];
+ts|type T = [number?, number];
+ts|function f(...a?) {}
+ts|class C { accessor x?: number; }
+ts|class C { x?!: number; }
+ts|let x!: number;
+ts|class C { declare constructor() {} }
+ts|class C { constructor(): void {} }
+ts|class C { constructor(this: C) {} }
+ts|class C { constructor<T>() {} }
+ts|x = (this: any) => 1;
+ts|type T = A<>;
+ts|function f<>() {}
+ts|x = f<T>.y;
+ts|class C { set x(v): void {} }
+ts|class C { get x<T>() {} }
+ts|class C { static { return; } }
+ts|declare using x = 1;
+ts|import a = require('x'); declare import b = require('y');
+ts|class C { x: readonly number; }
+ts|let x: readonly number;
+ts|class C { private #x; }
+ts|import type { type A } from 'x';
+ts|export type { type A };
+ts|enum E { ['a'] = 1 }
+ts|enum E { 1 = 1 }
+ts|interface I { [a]: number }
+ts|interface I { [a?: string]: number }
+ts|interface I { [a: string] }
+ts|class C { abstract #x: number; }
+ts|function f(a?: number = 1) {}
+ts|class C { constructor(private { a }) {} }
+ts|class C { constructor(private constructor) {} }
+ts|import type a = require('x');
+ts|export default 1; export default 2;
+ts|declare function* f(): any;
+ts|class C { *m(): any; }
+ts|declare function f() {}
+ts|interface I implements J {}
+ts|interface I extends {}
+ts|class C { set x(a, b) {} }
+ts|class C { set x(...a) {} }
+ts|class C { set x(a = 1) {} }
+ts|class C { get x(a) {} }
+ts|class C { set x(a?) {} }
+ts|class C { get x(this: C) {} }
+ts|x = { set x(a?) {} }
+ts|class C { m?() {} }
+ts|let x?: number;
+ts|type T = [...a?: number[]];
+ts|type T = [a: number, b?: number, ...c: number[]];
+ts|class C { @dec m(); m() {} }
+ts|function f(a, b,) {}
+ts|class C { readonly m() {} }
+ts|class C { public public x; }
+ts|x = a ?? b || c;
+ts|class C<T,> {}
+ts|let x: typeof import('a', { with: { a: 1 } });
+ts|abstract class C { abstract constructor(); }
+ts|class C { declare m(): void; }
+ts|export declare const x = 1;
+ts|declare global { const x: number }
+ts|switch (a) { default: default: }
+js|switch (a) { default: default: }
+js|x = a ?? b || c;
+js|for (async of []) ;
+js|function f(a,) {}
+js|x = { set x(a = 1) {} }
+js|<!-- comment
+js|x = a?.b`c`;
+js|x = new import('a');
+js|new super.x();

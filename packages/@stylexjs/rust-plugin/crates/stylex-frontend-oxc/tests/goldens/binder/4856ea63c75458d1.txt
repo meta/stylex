@@ -1,0 +1,17 @@
+// erased_accessor_namespace.ts
+158 ident N top
+173 ident N top
+184 ident T s0
+205 function  s1
+226 ident Inner s1
+247 ident v s2
+275 ident Inner s1
+319 ident U s0
+340 function  s3
+341 ident value s3
+374 ident Other s3
+426 ident t s0
+429 ident T s0
+433 ident U s0
+465 ident read top
+472 ident N top

@@ -1,0 +1,152 @@
+[package]
+name = "stylex_rust_compiler"
+edition = "2021"
+license = "MIT"
+version = "0.19.1"
+rust-version.workspace = true
+
+[lib]
+name = "stylex_swc_plugin"
+crate-type = ["cdylib", "rlib"]
+
+
+[features]
+default = []
+node = ["dep:napi", "dep:napi-derive", "dep:napi-build", "dep:swc_malloc", "dep:mimalloc"]
+# Benchmarks only: the addon's allocator without the N-API bindings.
+bench-mimalloc = ["dep:swc_malloc"]
+# Test-only N-API diagnostics (compilerFunctionCount), for the Node suites.
+# Never enabled by npm builds; CI builds with STYLEX_NATIVE_TEST_HOOKS=1.
+test-hooks = ["node"]
+
+[dependencies]
+anyhow = "1.0.98"
+indexmap = { version = "2.10.0", features = ["serde"] }
+regex = "1.11.1"
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = { version = "1.0.140", features = ["preserve_order"] }
+ryu-js = "1.0.2"
+stacker = "0.1.23"
+memchr = "2.8.3"
+stylex_stack = { path = "crates/stylex-stack" }
+stylex_structures = { path = "crates/stylex-structures" }
+stylex_state = { path = "crates/stylex-state" }
+stylex_transform = { path = "crates/stylex-transform" }
+stylex_types = { path = "crates/stylex-types" }
+stylex_values = { path = "crates/stylex-values" }
+stylex_enums = { path = "crates/stylex-enums" }
+stylex_macros = { path = "crates/stylex-macros" }
+stylex_constants = { path = "crates/stylex-constants" }
+stylex_css = { path = "crates/stylex-css" }
+stylex_css_parser = { path = "crates/stylex-css-parser" }
+stylex_evaluator = { path = "crates/stylex-evaluator" }
+stylex_diagnostics = { path = "crates/stylex-diagnostics" }
+# The core's front-end hooks (`front_end`): printing in the emitter's layout.
+stylex_utils = { path = "crates/stylex-utils" }
+# The oxc front end (docs/oxc-front-end.md): the compiler's parser, binder,
+# printer and emitter.
+stylex_frontend_oxc = { path = "crates/stylex-frontend-oxc" }
+stylex_oxc_ast = { path = "crates/stylex-oxc-ast" }
+rustc-hash = { workspace = true }
+log = { workspace = true }
+napi = { version = "3.9.0", default-features = false, features = ["napi8", "serde-json"], optional = true }
+napi-derive = { version = "3.5.0", optional = true }
+# The Node addon's global allocator, as SWC's own Node bindings choose it per
+# target (mimalloc on Linux glibc x86_64/aarch64, macOS and Windows; the system
+# allocator elsewhere). Only the addon links it: Rust API users keep theirs.
+# The addon tunes it at load (src/node.rs, `allocator_tuning`).
+swc_malloc = { workspace = true, optional = true }
+
+# mimalloc v2, not swc_malloc's default v3: v3 crashes a later Node worker
+# once the thread that loaded the addon has exited (its main thread data is
+# freed with that thread). Same targets as swc_malloc's mimalloc.
+[target.'cfg(all(target_os = "linux", target_env = "gnu", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false, features = ["v2"], optional = true }
+
+[target.'cfg(all(not(target_os = "linux"), not(target_family = "wasm")))'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false, features = ["v2"], optional = true }
+
+[build-dependencies]
+napi-build = { version = "2.3.0", optional = true }
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+
+# The Node addon is built as a cdylib-only final artifact (scripts/build.cjs:
+# `cargo rustc --crate-type cdylib`), which is what lets fat LTO run: rustc
+# performs LTO only for a final artifact, and the package's `rlib` crate type
+# (kept for the Rust API and tests) would otherwise make it skip LTO entirely.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+strip = "symbols"
+
+[workspace]
+resolver = "2"
+members = [".", "crates/*"]
+
+# The vendored StyleX core crates (crates/*) are the public stylex-swc-plugin
+# workspace at tag 0.19.2 (6e7d3983); see crates/PROVENANCE.md. Their
+# manifests inherit these settings. rust-version is upstream's 1.97;
+# rust-toolchain.toml pins the toolchain CI builds with.
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/facebook/stylex"
+rust-version = "1.97"
+version = "0.19.2"
+
+[workspace.dependencies]
+anyhow = "1.0.102"
+colored = { version = "3.1.1" }
+criterion = { version = "0.8", features = ["html_reports"] }
+cssparser = { version = "0.38.0" }
+ctor = "1.0.7"
+derive_more = { version = "2.1.1", features = ["display"] }
+fancy-regex = "0.19.0"
+# For `String.prototype.normalize`.
+icu_normalizer = { version = "2.3.0", default-features = false, features = ["compiled_data", "utf16_iter"] }
+indexmap = { version = "2.14.0", features = ["serde"] }
+insta = { version = "1.47.2" }
+log = "0.4.32"
+murmur2 = { version = "0.1.0" }
+once_cell = { version = "1.21.4" }
+path-clean = { version = "1.0.1" }
+phf = { version = "0.14.0" }
+pretty_env_logger = "0.5.0"
+radix_fmt = { version = "1.0.0" }
+rustc-hash = "2.1.2"
+serde = "1.0.228"
+serde_json = "1.0.150"
+serial_test = { version = "4.0.1" }
+# A list that is a handful of items in every real case does not need the
+# heap: the span cache key sorts its names on the stack.
+smallvec = { version = "1.15.1" }
+# A recursive walk over a nested expression must not be bounded by the
+# thread's stack: the evaluator and the root grow it on demand.
+stacker = "0.1.24"
+url = "2.5.8"
+# The Node addon's global allocator (root `node` feature): mimalloc where SWC's
+# own Node bindings use it, the system allocator elsewhere.
+swc_malloc = { version = "1.2.5" }
+thiserror = "2.0.18"
+# The structural key's hasher. 128-bit output in one pass, where two salted
+# `DefaultHasher` states cost two -- see `stylex-utils/src/hash.rs`.
+xxhash-rust = { version = "0.8.15", features = ["xxh3"] }
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)'] }
+
+# Workspace-wide clippy gates. Rules enforced here:
+# - performance: avoid hidden allocations / clones in hot paths
+# - correctness: prefer explicit conversion paths and idiomatic iterators
+# Test code can opt out via `#[cfg_attr(test, allow(<lint>))]` on the offender.
+
+[workspace.lints.clippy]
+cloned_instead_of_copied = "warn"
+format_in_format_args = "warn"
+inefficient_to_string = "warn"
+manual_string_new = "warn"
+needless_collect = "warn"
+redundant_clone = "warn"

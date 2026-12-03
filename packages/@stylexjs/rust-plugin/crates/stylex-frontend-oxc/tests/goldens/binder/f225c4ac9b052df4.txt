@@ -1,0 +1,5 @@
+// case.ts
+0 ident use unresolved
+4 ident alias unresolved
+19 ident alias top
+27 ident N unresolved

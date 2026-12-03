@@ -1,0 +1,59 @@
+[package]
+description = "The oxc visitor that finds every StyleX call and rewrites the program it is given"
+edition.workspace = true
+license.workspace = true
+name = "stylex_transform"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+smallvec.workspace = true
+indexmap.workspace = true
+log.workspace = true
+memchr = "2.8.3"
+path-clean.workspace = true
+phf = { workspace = true, features = ["macros"] }
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+stylex_ast = { path = "../stylex-ast" }
+stylex_atoms = { path = "../stylex-atoms" }
+stylex_constants = { path = "../stylex-constants" }
+stylex_css = { path = "../stylex-css" }
+stylex_css_parser = { path = "../stylex-css-parser" }
+stylex_diagnostics = { path = "../stylex-diagnostics" }
+stylex_enums = { path = "../stylex-enums" }
+stylex_evaluator = { path = "../stylex-evaluator" }
+stylex_macros = { path = "../stylex-macros" }
+stylex_nested_config = { path = "../stylex-nested-config" }
+stylex_path_resolver = { path = "../stylex-path-resolver" }
+stylex_regex = { path = "../stylex-regex" }
+stylex_state = { path = "../stylex-state" }
+stylex_state_index = { path = "../stylex-state-index" }
+stylex_structures = { path = "../stylex-structures" }
+stylex_styleq = { path = "../stylex-styleq" }
+stylex_types = { path = "../stylex-types" }
+stylex_utils = { path = "../stylex-utils" }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
+stylex_values = { path = "../stylex-values" }
+
+[dev-dependencies]
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
+criterion.workspace = true
+# The test binary prepares itself before any case runs, and prints what it logs.
+# Both belong to the suite, as they do in every other crate here.
+ctor.workspace = true
+insta = { workspace = true, features = ["yaml"] }
+pretty_env_logger.workspace = true
+# One test helper reads the language's truthiness table, which the coercion
+# crate owns.
+stylex_js = { path = "../stylex-js" }
+
+[lints]
+workspace = true

@@ -1,0 +1,41 @@
+// case.ts
+9 ident a top
+12 ident Inner top
+27 block  s0
+34 ident Inner top
+60 ident Local s0
+73 ident l s0
+76 ident Local s0
+88 ident BE s0
+103 ident BC s0
+113 ident c s0
+116 ident BC s0
+125 ident BC s0
+131 ident BE s0
+143 function function s1
+152 ident f top
+158 block  s2
+165 ident Deep s1
+186 ident d s1
+189 ident Deep s1
+205 ident u top
+208 ident U unresolved
+220 ident C top
+222 ident U s3
+227 ident U s3
+243 ident U s3
+247 ident U s3
+274 ident dv top
+290 function declare s4
+307 ident df top
+337 ident DC top
+343 function  s5
+347 ident DC top
+361 ident definite top
+384 function function s6
+393 ident opt top
+397 ident a s6
+409 ident b s6
+419 ident a s6
+458 ident DI top
+466 ident DI top

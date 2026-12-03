@@ -1,0 +1,9 @@
+// case.mjs
+8 block  s0
+16 ident a s0
+56 ident x s1
+61 ident xs unresolved
+65 block  s2
+83 block  s3
+109 function function s4
+118 ident F top

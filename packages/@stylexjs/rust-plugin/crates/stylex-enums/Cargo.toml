@@ -1,0 +1,25 @@
+[package]
+description = "Enum definitions for the StyleX compiler plugin"
+edition.workspace = true
+license.workspace = true
+name = "stylex_enums"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+indexmap.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+stylex_macros = { path = "../stylex-macros" }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
+
+[dev-dependencies]
+
+[lints]
+workspace = true

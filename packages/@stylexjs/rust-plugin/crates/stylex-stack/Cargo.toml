@@ -1,0 +1,22 @@
+[package]
+description = "Large stacks for the StyleX compiler's recursive passes, kept per thread"
+edition.workspace = true
+license.workspace = true
+name = "stylex_stack"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+psm = "0.1.32"
+stacker.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[lints]
+workspace = true

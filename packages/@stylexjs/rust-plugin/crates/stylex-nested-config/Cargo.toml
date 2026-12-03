@@ -1,0 +1,31 @@
+[package]
+description = "Nested config flattening for the StyleX SWC plugin"
+edition.workspace = true
+license.workspace = true
+name = "stylex_nested_config"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+indexmap.workspace = true
+rustc-hash.workspace = true
+
+stylex_enums = { path = "../stylex-enums" }
+stylex_macros = { path = "../stylex-macros" }
+stylex_structures = { path = "../stylex-structures" }
+stylex_values = { path = "../stylex-values" }
+
+[dev-dependencies]
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
+stylex_ast = { path = "../stylex-ast" }
+ctor.workspace = true
+pretty_env_logger.workspace = true
+
+[lints]
+workspace = true

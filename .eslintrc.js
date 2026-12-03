@@ -46,6 +46,12 @@ module.exports = {
     '**/*.d.ts',
     '**/pages.gen.ts',
     '**/devtools-extension/extension/**',
+    // Test fixtures of the vendored StyleX SWC crates
+    'packages/@stylexjs/rust-plugin/crates/**/fixtures/**',
+    // Binder test inputs for the Rust compiler: their goldens are keyed by a hash
+    // of each file's bytes and list identifier offsets, and they redeclare and
+    // leave names unused on purpose.
+    'packages/@stylexjs/rust-plugin/crates/stylex-frontend-oxc/tests/namespaces/**',
   ],
   overrides: [
     {

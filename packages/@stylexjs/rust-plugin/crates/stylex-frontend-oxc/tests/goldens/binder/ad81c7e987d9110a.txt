@@ -1,0 +1,30 @@
+// case.mjs
+14 ident i s0
+21 ident i s0
+28 ident i s0
+33 block  s1
+39 ident i s1
+46 ident i s1
+66 ident x s2
+71 ident x s2
+74 block  s3
+76 ident x s2
+96 ident k s4
+101 ident obj unresolved
+106 block  s5
+114 ident k2 s5
+119 ident k s4
+137 ident v top
+142 ident obj unresolved
+147 ident v top
+159 ident x2 unresolved
+165 ident y unresolved
+168 block  s6
+186 ident a s7
+189 ident b s7
+195 ident pairs unresolved
+202 ident a s7
+206 ident b s7
+230 ident t s8
+235 ident items unresolved
+242 ident t s8

@@ -1,0 +1,16 @@
+// erased_fn_shadowing.ts
+10 ident N top
+27 ident k s0
+49 ident p s0
+68 ident N top
+84 ident I s1
+90 arrow  s2
+91 ident p s2
+105 ident p s2
+109 ident k s0
+134 ident L s1
+142 function function s3
+152 ident k s3
+172 ident k s3
+203 ident v s1
+207 ident p s0

@@ -1,0 +1,11 @@
+// class_heritage_order.ts
+144 ident Gate top
+162 ident Gate top
+176 ident C top
+187 function function s0
+213 ident A s0
+230 ident x s1
+248 ident Object unresolved
+266 function  s2
+281 ident B s2
+285 ident x unresolved

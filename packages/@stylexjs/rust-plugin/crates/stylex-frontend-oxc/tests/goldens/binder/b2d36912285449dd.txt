@@ -1,0 +1,15 @@
+// erased_functions.ts
+10 ident N top
+27 ident k s0
+48 ident N top
+64 ident I s1
+70 arrow  s2
+76 ident k s0
+100 ident L s1
+108 function function s3
+129 ident k s0
+156 ident M s1
+172 function  s4
+184 ident k s0
+216 ident v s1
+220 ident k s0

@@ -1,0 +1,51 @@
+[package]
+description = "The per-file StyleX compilation state and the value vocabulary it composes"
+edition.workspace = true
+license.workspace = true
+name = "stylex_state"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+path-clean.workspace = true
+anyhow.workspace = true
+indexmap.workspace = true
+log.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
+unicode-id-start = "1.5.0"
+
+stylex_ast = { path = "../stylex-ast" }
+stylex_constants = { path = "../stylex-constants" }
+stylex_diagnostics = { path = "../stylex-diagnostics" }
+stylex_enums = { path = "../stylex-enums" }
+stylex_js = { path = "../stylex-js" }
+stylex_macros = { path = "../stylex-macros" }
+stylex_values = { path = "../stylex-values" }
+stylex_path_resolver = { path = "../stylex-path-resolver" }
+stylex_state_index = { path = "../stylex-state-index" }
+stylex_structures = { path = "../stylex-structures" }
+stylex_styleq = { path = "../stylex-styleq" }
+stylex_types = { path = "../stylex-types" }
+stylex_utils = { path = "../stylex-utils" }
+
+[dev-dependencies]
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
+criterion.workspace = true
+ctor.workspace = true
+path-clean.workspace = true
+pretty_env_logger.workspace = true
+stacker.workspace = true
+
+
+
+[lints]
+workspace = true

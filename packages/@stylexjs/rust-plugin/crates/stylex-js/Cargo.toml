@@ -1,0 +1,31 @@
+[package]
+description = "JavaScript runtime helpers for the StyleX compiler plugin"
+edition.workspace = true
+license.workspace = true
+name = "stylex_js"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+icu_normalizer.workspace = true
+indexmap.workspace = true
+num-bigint = "0.5.1"
+ryu-js = "1.0.2"
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
+stylex_ast = { path = "../stylex-ast" }
+
+stylex_constants = { path = "../stylex-constants" }
+stylex_macros = { path = "../stylex-macros" }
+stylex_utils = { path = "../stylex-utils" }
+
+[dev-dependencies]
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
+
+[lints]
+workspace = true

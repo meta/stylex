@@ -1,0 +1,44 @@
+[package]
+name = "stylex_frontend_oxc"
+description = "oxc front end for the StyleX compiler: parser checks, binder, printer, splice emitter and code frames"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+oxc_allocator = "=0.158.0"
+oxc_parser = "=0.158.0"
+oxc_ast = "=0.158.0"
+oxc_ast_visit = "=0.158.0"
+oxc_span = "=0.158.0"
+oxc_syntax = "=0.158.0"
+oxc_str = "=0.158.0"
+oxc_semantic = "=0.158.0"
+oxc_codegen = "=0.158.0"
+oxc_diagnostics = "=0.158.0"
+dragonbox_ecma = "0.1.12"
+# Flow's parser (crates/flow-parser): Flow input is read with it and its
+# Flow-only syntax blanked before oxc parses it (src/flow.rs).
+flow_parser = { path = "../flow-parser" }
+rustc-hash = { workspace = true }
+indexmap = "2.10.0"
+memchr = "2.8.3"
+unicode-width = "0.2.1"
+# Already in the graph through the root crate: the depth limits shrink when
+# less stack is left than the root crate provides.
+stylex_stack = { path = "../stylex-stack" }
+swc_malloc = { workspace = true, optional = true }
+
+[features]
+# Run the examples with the addon's allocator (mimalloc), for benchmarks.
+bench-mimalloc = ["dep:swc_malloc"]
+
+[dev-dependencies]
+serde_json = { workspace = true }
+pretty_assertions = "1.4.1"
+
+[lints]
+workspace = true

@@ -1,0 +1,46 @@
+[package]
+description = "The JavaScript evaluator the StyleX compiler folds authored expressions with"
+edition.workspace = true
+license.workspace = true
+name = "stylex_evaluator"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[features]
+default = []
+
+[dependencies]
+anyhow.workspace = true
+indexmap.workspace = true
+log.workspace = true
+rustc-hash.workspace = true
+stacker.workspace = true
+stylex_stack = { path = "../stylex-stack" }
+stylex_oxc_ast = { path = "../stylex-oxc-ast" }
+
+stylex_ast = { path = "../stylex-ast" }
+stylex_constants = { path = "../stylex-constants" }
+stylex_diagnostics = { path = "../stylex-diagnostics" }
+stylex_enums = { path = "../stylex-enums" }
+stylex_js = { path = "../stylex-js" }
+stylex_macros = { path = "../stylex-macros" }
+stylex_regex = { path = "../stylex-regex" }
+stylex_state = { path = "../stylex-state" }
+stylex_structures = { path = "../stylex-structures" }
+stylex_utils = { path = "../stylex-utils" }
+
+[dev-dependencies]
+stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
+criterion.workspace = true
+ctor.workspace = true
+pretty_env_logger.workspace = true
+stylex_values = { path = "../stylex-values" }
+
+[lints]
+workspace = true
