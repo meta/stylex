@@ -5,6 +5,9 @@ license.workspace = true
 name = "stylex_oxc_ast"
 repository.workspace = true
 rust-version.workspace = true
+# Internal to the addon: it re-exports oxc_ast_visit, whose `Visit::alloc` is
+# unsound (see clippy.toml).
+publish = false
 version.workspace = true
 
 [lib]

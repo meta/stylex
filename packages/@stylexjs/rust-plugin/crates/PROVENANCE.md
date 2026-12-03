@@ -119,8 +119,10 @@ Diagnostics (`stylex-diagnostics`, `stylex-macros`)
   renders the frame.
 
 Manifests
-- SWC core 81 / parser 45; `boa_engine` removed; added `icu_collator`,
-  `smallvec`, `stacker`, `xxhash-rust`.
+- At vendoring: SWC core 81 / parser 45; `boa_engine` removed; added
+  `icu_collator`, `smallvec`, `stacker`, `xxhash-rust`. The crates have since
+  moved from SWC to oxc (through `stylex-oxc-ast`); the only SWC crate left in
+  the graph is `swc_malloc`.
 
 ## Performance-only changes
 
