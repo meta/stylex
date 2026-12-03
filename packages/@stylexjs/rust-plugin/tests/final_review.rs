@@ -82,6 +82,12 @@ fn compact_flow_enums_keep_statement_boundaries() {
         "enum E{}\n[1].forEach(touch);\n",
         "enum E of number {A=1}touch();\n",
         "export enum E of number {A=1} touch();\n",
+        // Erased declarations between the enum and a continuing statement.
+        "enum E of number {A=1}\ntype T=number;\n/x/.test(x);\n",
+        "enum E of number {A=1}\nexport type T=number;\n/x/.test(x);\n",
+        "enum E of number {A=1}\ndeclare var v: number;\n[1].forEach(touch);\n",
+        "enum E of number {A=1}\ntype T=number;\ntype U=string;\n(touch)();\n",
+        "enum E{}\ntype T=number;\n`t`;\n",
     ] {
         let source = format!("{header}{body}");
         let code = compile(&source, "/app/review.js", json!({}))

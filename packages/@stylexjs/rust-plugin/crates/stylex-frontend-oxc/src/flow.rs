@@ -612,6 +612,7 @@ fn rewrite(source: &str) -> Result<FlowSource, FlowError> {
     insertions: Vec::new(),
     error: None,
     prev_continues: false,
+    open_enums: Vec::new(),
     in_list: false,
     in_param: false,
     class_start: None,
@@ -638,6 +639,10 @@ struct Blanker<'a> {
   /// Whether the statement before the one being visited could continue
   /// into the next line (it ends with an expression and no `;`).
   prev_continues: bool,
+  /// Ends of enums rewritten with no `;` (a line break follows them): a
+  /// later statement that could continue them needs a guard, as after any
+  /// statement that can continue.
+  open_enums: Vec<u32>,
   /// Whether the statement being visited is an item of a statement list.
   in_list: bool,
   /// Whether the pattern being visited is a function parameter.
@@ -1009,6 +1014,8 @@ impl Blanker<'_> {
       S::While { inner, .. } => self.can_continue(&inner.body),
       S::With { inner, .. } => self.can_continue(&inner.body),
       S::Labeled { inner, .. } => self.can_continue(&inner.body),
+      // A compact enum rewritten without its own `;` ends in `]`.
+      S::EnumDeclaration { .. } => self.open_enums.contains(&end),
       S::Return { inner, .. } => inner.argument.is_some(),
       S::ExportDefaultDeclaration { inner, .. } => matches!(
         inner.declaration,
@@ -1021,7 +1028,6 @@ impl Blanker<'_> {
       | S::ComponentDeclaration { .. }
       | S::Debugger { .. }
       | S::Empty { .. }
-      | S::EnumDeclaration { .. }
       | S::FunctionDeclaration { .. }
       | S::Switch { .. }
       | S::Match { .. }
@@ -1089,6 +1095,8 @@ impl Blanker<'_> {
         .windows(3)
         .any(|w| w[0] == 0xE2 && w[1] == 0x80 && matches!(w[2], 0xA8 | 0xA9));
     if line_break && !matches!(byte, b'(' | b'[' | b'`' | b'+' | b'-' | b'/' | b'<' | b'.') {
+      // A statement blanked later may leave a continuing one after it.
+      self.open_enums.push(end);
       return;
     }
     self.insertions.push((end..end, std::borrow::Cow::Borrowed(";")));
