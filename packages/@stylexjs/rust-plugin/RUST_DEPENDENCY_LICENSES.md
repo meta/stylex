@@ -193,31 +193,31 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 | stacker 0.1.25 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | static_assertions 1.1.0 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | strsim 0.11.1 | MIT | fe2a9817 |
-| stylex_ast 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_atoms 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_constants 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_css 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_css_parser 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_diagnostics 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_enums 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_evaluator 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_js 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_macros 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_nested_config 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_oxc_ast 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_path_resolver 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_regex 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_ast 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_atoms 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_constants 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_css 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_css_parser 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_diagnostics 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_enums 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_evaluator 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_js 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_macros 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_nested_config 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_oxc_ast 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_path_resolver 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_regex 0.19.2 | MIT | fe2a9817, 8faadd52 |
 | stylex_rust_compiler 0.19.1 | MIT | fe2a9817 |
-| stylex_stack 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_state 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_state_index 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_structures 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_stack 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_state 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_state_index 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_structures 0.19.2 | MIT | fe2a9817, 8faadd52 |
 | stylex_styleq 0.19.2 | MIT | fe2a9817 |
-| stylex_transform 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_types 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_utils 0.19.2 | MIT | fe2a9817, f48988cf |
-| stylex_values 0.19.2 | MIT | fe2a9817, f48988cf |
+| stylex_transform 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_types 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_utils 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_values 0.19.2 | MIT | fe2a9817, 8faadd52 |
 | swc_malloc 1.2.5 | Apache-2.0 | 59d8f0ba |
 | syn 2.0.119 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | syn 3.0.9 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
@@ -692,7 +692,7 @@ windows 0.62.2, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, win
      Copyright (c) Microsoft Corporation.
 ```
 
-## Text f48988cf
+## Text 8faadd52
 
 Packages: stylex_ast 0.19.2, stylex_atoms 0.19.2, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_diagnostics 0.19.2, stylex_enums 0.19.2, stylex_evaluator 0.19.2, stylex_frontend_oxc 0.19.2, stylex_js 0.19.2, stylex_macros 0.19.2, stylex_nested_config 0.19.2, stylex_oxc_ast 0.19.2, stylex_path_resolver 0.19.2, stylex_regex 0.19.2, stylex_stack 0.19.2, stylex_state 0.19.2, stylex_state_index 0.19.2, stylex_structures 0.19.2, stylex_transform 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, stylex_values 0.19.2
 
@@ -749,9 +749,10 @@ oj_stylex's `gate.rs`.
 - **Licence:** Apache-2.0
 
 The oxc front end's printer
-([`crates/stylex-frontend-oxc/src/print/emit`](./stylex-frontend-oxc/src/print/emit))
+([`crates/stylex-frontend-oxc/src/print_oxc`](./stylex-frontend-oxc/src/print_oxc))
 reproduces `swc_ecma_codegen` 33.0.0's output byte for byte, so its layout rules
-follow that crate's emitter.
+follow that crate's emitter (and 34.0's `()` after a `new` callee or member
+object).
 
 The oxc binder's TypeScript namespace pass
 ([`crates/stylex-frontend-oxc/src/bind/namespace.rs`](./stylex-frontend-oxc/src/bind/namespace.rs))
