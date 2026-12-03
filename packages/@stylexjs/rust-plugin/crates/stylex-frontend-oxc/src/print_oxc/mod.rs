@@ -402,6 +402,22 @@ impl P<'_> {
   }
 
   /// Writes the reused text for a subtree, if there is one.
+  /// Whether the authored text just before `span` ends with Flow's `typeof`
+  /// keyword, as in an import specifier written `typeof x`: the AST marks it
+  /// type-only, like `type x`.
+  pub(crate) fn flow_typeof_before(&self, span: oxc_span::Span) -> bool {
+    let Some(src) = self.src else {
+      return false;
+    };
+    if is_dummy(span) {
+      return false;
+    }
+    src
+      .get(..span.start as usize)
+      .and_then(|before| before.trim_end().strip_suffix("typeof"))
+      .is_some_and(|rest| !rest.ends_with(|c: char| c == '_' || c == '$' || c.is_alphanumeric()))
+  }
+
   pub(crate) fn reused(&mut self, kind: ReuseKind, node: Address) -> bool {
     if let Some(reuse) = self.reuse
       && let Some(text) = reuse.get(kind, node)

@@ -548,7 +548,12 @@ impl P<'_> {
       self.p("{");
       self.list(&named, ListFormat::NamedImportsOrExportsElements, |p, s| {
         if s.import_kind.is_type() {
-          p.p("type");
+          // Flow's `typeof` specifier is type-only in the AST too.
+          p.p(if p.flow_typeof_before(s.span) {
+            "typeof"
+          } else {
+            "type"
+          });
           p.sp();
         }
         if !import_is_shorthand(s) {

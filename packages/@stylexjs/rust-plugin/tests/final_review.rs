@@ -179,3 +179,18 @@ fn an_explicit_script_rejects_module_syntax_in_typescript() {
     .unwrap();
     assert_eq!(code, "const v: number = stylex;");
 }
+
+/// An authored Flow `typeof` specifier keeps its keyword when the compiler
+/// adds a specifier to its import, as Babel keeps it.
+#[test]
+fn flow_typeof_specifiers_survive_an_augmented_import() {
+    let source = "import inject, {typeof Foo} from '@stylexjs/stylex/lib/stylex-inject';
+import * as stylex from '@stylexjs/stylex';
+export const s = stylex.create({a:{color:'red'}});
+";
+    let code = compile(source, "/app/review.js", json!({"runtimeInjection": true})).unwrap();
+    assert!(code.contains("{ typeof Foo, default as _inject }"), "{code}");
+    let typed = source.replace("typeof Foo", "type Foo");
+    let code = compile(&typed, "/app/review.js", json!({"runtimeInjection": true})).unwrap();
+    assert!(code.contains("{ type Foo, default as _inject }"), "{code}");
+}
