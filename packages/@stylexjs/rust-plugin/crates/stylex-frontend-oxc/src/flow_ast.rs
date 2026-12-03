@@ -654,12 +654,14 @@ mod unrestorable_tests {
       ranges("import type {A} from 'a'; import {type B} from 'b';"),
       Vec::<String>::new()
     );
+    // A `this` parameter is the function's `this_param`, with its comma.
+    assert_eq!(ranges("function g(this: Window) {}"), Vec::<String>::new());
+    assert_eq!(ranges("function g(this: Window, a) {}"), Vec::<String>::new());
   }
 
   #[test]
   fn types_the_ast_drops_are_not() {
     assert!(!ranges("type T = number; const x = 1;").is_empty());
-    assert!(!ranges("function g(this: Window) {}").is_empty());
     assert!(!ranges("class K extends B<T> implements I {}").is_empty());
     assert!(!ranges("class K extends B<T> {}").is_empty());
     assert!(!ranges("enum E of symbol { A, B }").is_empty());
