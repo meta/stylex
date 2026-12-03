@@ -194,6 +194,31 @@ pub(super) fn emit_program<'a>(
         },
     )?;
     super::edits::check_flow_regenerated(authored.flow_unrestorable(), &output.regenerated)?;
+    // A Flow `match` is a surrogate in the AST: printing any of it outside a
+    // case body would write that surrogate over the authored syntax.
+    if let Some((flow, _)) = &authored.flow {
+        let facts = &flow.facts;
+        let in_body = |range: &std::ops::Range<usize>| {
+            facts
+                .match_bodies
+                .iter()
+                .any(|&(start, end)| start as usize <= range.start && range.end <= end as usize)
+        };
+        let printed = facts
+            .match_expressions
+            .iter()
+            .chain(&facts.match_statements)
+            .find(|&&(start, end)| {
+                output.regenerated.iter().any(|range| {
+                    (range.start as u32) < end && start < range.end as u32 && !in_body(range)
+                })
+            });
+        if let Some(&(start, end)) = printed {
+            return Err(anyhow!(
+                "the compiler would have to reprint a Flow match expression ({start}..{end})"
+            ));
+        }
+    }
     let verify = match options.verify {
         Verify::Always => true,
         Verify::Never => false,
@@ -263,17 +288,21 @@ fn check_specifier_kinds(
     emitted: &str,
     emitted_facts: &stylex_frontend_oxc::flow::FlowFacts,
 ) -> Result<()> {
-    fn kinds<'t>(
-        text: &'t str,
+    // Keyed by the local name a specifier binds (unique in a module), decoded.
+    fn kinds(
+        text: &str,
         facts: &stylex_frontend_oxc::flow::FlowFacts,
-    ) -> rustc_hash::FxHashMap<&'t str, (bool, bool)> {
+    ) -> rustc_hash::FxHashMap<String, (bool, bool)> {
         let mut kinds = rustc_hash::FxHashMap::default();
         for specifier in &facts.type_only_specifiers {
             let rest = text.get(specifier.start as usize..).unwrap_or("");
-            let end = rest
-                .find(|c: char| !(c == '_' || c == '$' || c.is_alphanumeric()))
-                .unwrap_or(rest.len());
-            let entry = kinds.entry(&rest[..end]).or_insert((false, false));
+            let end = rest.find([',', '}']).unwrap_or(rest.len());
+            let Some(local) = rest[..end].split_whitespace().last() else {
+                continue;
+            };
+            let entry = kinds
+                .entry(decode_identifier(local))
+                .or_insert((false, false));
             if specifier.typeof_ {
                 entry.1 = true;
             } else {
@@ -284,7 +313,7 @@ fn check_specifier_kinds(
     }
     let before = kinds(authored, authored_facts);
     for (name, after) in kinds(emitted, emitted_facts) {
-        if let Some(before) = before.get(name) {
+        if let Some(before) = before.get(&name) {
             if *before != after {
                 return Err(anyhow!(
                     "emitted import specifier `{name}` changed between `type` and `typeof`"
@@ -293,6 +322,32 @@ fn check_specifier_kinds(
         }
     }
     Ok(())
+}
+
+/// An identifier's name with its `\\uXXXX` and `\\u{...}` escapes decoded.
+fn decode_identifier(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(at) = rest.find("\\u") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        let (digits, len) = if let Some(braced) = after.strip_prefix('{') {
+            let close = braced.find('}').unwrap_or(braced.len());
+            (&braced[..close], close + 2)
+        } else {
+            (after.get(..4).unwrap_or(after), 4)
+        };
+        match u32::from_str_radix(digits, 16)
+            .ok()
+            .and_then(char::from_u32)
+        {
+            Some(c) => out.push(c),
+            None => out.push_str(&rest[at..(at + 2 + len).min(rest.len())]),
+        }
+        rest = after.get(len..).unwrap_or("");
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Whether `program` holds a Flow `match` call (`%match`, unbound) more than once:

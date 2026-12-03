@@ -294,7 +294,7 @@ impl<'s, 'a> Planner<'s, 'a> {
           (ArrowFunctionBody::FunctionBody(ob), ArrowFunctionBody::FunctionBody(nb))
             if ob.span == nb.span =>
           {
-            self.body(ob, nb)
+            self.body_or_whole(ob, nb, before, after)
           },
           (ArrowFunctionBody::FunctionBody(_), _) | (_, ArrowFunctionBody::FunctionBody(_)) => {
             self.legacy_expr(before, after)
@@ -314,7 +314,7 @@ impl<'s, 'a> Planner<'s, 'a> {
           bail!("source preserving emission cannot rewrite an unsupported function header");
         }
         match (&old.body, &new.body) {
-          (Some(ob), Some(nb)) if ob.span == nb.span => self.body(ob, nb),
+          (Some(ob), Some(nb)) if ob.span == nb.span => self.body_or_whole(ob, nb, before, after),
           (None, None) => Ok(Vec::new()),
           _ => bail!(
             "source preserving emission cannot replace a function body without a retained source container"
@@ -757,6 +757,27 @@ impl<'s, 'a> Planner<'s, 'a> {
 }
 
 impl<'s, 'a> Planner<'s, 'a> {
+  /// [`Planner::body`], or the whole function reprinted (comments retained,
+  /// as `legacy_expr` does) when the statement planner has no plan for a
+  /// change in it.
+  fn body_or_whole(
+    &mut self,
+    old: &FunctionBody<'a>,
+    new: &FunctionBody<'a>,
+    before: &Expression<'a>,
+    after: &Expression<'a>,
+  ) -> Result<Vec<TextEdit>> {
+    let regenerated = self.regenerated.borrow().len();
+    match self.body(old, new) {
+      Ok(edits) => Ok(edits),
+      Err(error) if error.to_string().starts_with("the emitter does not plan") => {
+        self.regenerated.borrow_mut().truncate(regenerated);
+        self.legacy_expr(before, after)
+      },
+      Err(error) => Err(error),
+    }
+  }
+
   /// A retained function body: its directives stay, its statements are
   /// planned as a list (`list` over the body).
   fn body(&mut self, old: &FunctionBody<'a>, new: &FunctionBody<'a>) -> Result<Vec<TextEdit>> {

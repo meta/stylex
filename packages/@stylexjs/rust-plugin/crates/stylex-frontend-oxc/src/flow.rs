@@ -113,6 +113,9 @@ pub struct FlowFacts {
   /// Original ranges of `match` expressions (rewritten as arrays of arrows).
   /// The lowering makes them calls the core cannot evaluate.
   pub match_expressions: Vec<(u32, u32)>,
+  /// Original ranges of the case bodies of `match` expressions and
+  /// statements: the authored code a reprint may write inside a match.
+  pub match_bodies: Vec<(u32, u32)>,
   /// Original ranges of `match` statements (rewritten as blocks). The
   /// lowering makes the argument's statement a `%match` call, so a printed
   /// copy fails to parse instead of running the blocks.
@@ -2163,6 +2166,7 @@ impl Blanker<'_> {
         return;
       }
       let body = self.range(case.body.body_loc());
+      self.facts.match_bodies.push((body.start, body.end));
       let after_pattern = match &case.guard {
         Some(guard) => self.end(guard.loc()),
         None => pattern.end,

@@ -368,18 +368,62 @@ impl P<'_> {
   }
 
   /// The members in the authored text between two elements: blanked Flow
-  /// members to copy back when the printer may (see `PrintOptions::gaps`),
-  /// else the empty members its semicolons write.
+  /// members to copy back when the printer may (see `PrintOptions::gaps`), and
+  /// the empty members its own semicolons write.
   fn gap_members<'b, 'a>(&self, members: &mut Vec<Member<'b, 'a>>, src: &str, from: u32, to: u32) {
     if from > to {
       return;
     }
-    match self.significant_gap(from, to) {
-      Some(range) if self.reuse.is_some() && src[range.clone()] != *";" && !only_semicolons(&src[range.clone()]) => {
-        members.push(Member::Gap(range));
-      },
+    match self.gap_runs(src, from as usize, to as usize) {
+      Some(runs) if runs.iter().any(|run| matches!(run, Member::Gap(_))) => members.extend(runs),
       _ => push_empty(members, src, from, to, self.comments),
     }
+  }
+
+  /// The gap `from..to` as copied runs of blanked text and empty members, when
+  /// every significant character is either blanked (inside the allowed gaps) or
+  /// an authored `;`.
+  fn gap_runs<'b, 'a>(&self, src: &str, from: usize, to: usize) -> Option<Vec<Member<'b, 'a>>> {
+    let allowed = self.gaps?;
+    self.reuse?;
+    let comments = self.comments.unwrap_or(&[]);
+    let inside = |at: usize| {
+      let at = at as u32;
+      allowed.iter().any(|range| range.start <= at && at < range.end)
+    };
+    let mut out = Vec::new();
+    let mut run: Option<std::ops::Range<usize>> = None;
+    let mut at = from;
+    while at < to.min(src.len()) {
+      if let Some(comment) = comments.iter().find(|c| c.start == at) {
+        at = comment.end.max(at + 1);
+        continue;
+      }
+      let c = src[at..].chars().next()?;
+      let width = c.len_utf8();
+      if c.is_whitespace() || c == '\u{feff}' {
+        at += width;
+        continue;
+      }
+      if inside(at) {
+        match &mut run {
+          Some(range) => range.end = at + width,
+          None => run = Some(at..at + width),
+        }
+      } else if c == ';' {
+        if let Some(range) = run.take() {
+          out.push(Member::Gap(range));
+        }
+        out.push(Member::Empty);
+      } else {
+        return None;
+      }
+      at += width;
+    }
+    if let Some(range) = run {
+      out.push(Member::Gap(range));
+    }
+    Some(out)
   }
 
   fn accessibility(&mut self, a: Option<TSAccessibility>) {
@@ -724,9 +768,4 @@ fn decorator_needs_parens(e: &Expression<'_>) -> bool {
     },
     e => !chain(e),
   }
-}
-
-/// Whether `text` holds only semicolons and white space (empty members).
-fn only_semicolons(text: &str) -> bool {
-  text.chars().all(|c| c == ';' || c.is_whitespace())
 }

@@ -907,3 +907,71 @@ fn round_seven_shapes_compile_as_babel_reads_them() {
         assert!(!css.contains("color:blue"), "{css}");
     }
 }
+
+/// Shapes the eighth review found.
+#[test]
+fn round_eight_shapes() {
+    // A Flow match the rewrite would have to print over refuses, never
+    // returning the surrogate arrow.
+    let result = compile(
+        "import * as z from '@stylexjs/stylex';\nexport const p=<div sx={[]} c={match(x){[const y]=>z.props()}}/>;\n",
+        "/app/review.js",
+        json!({"sxPropName": "sx"}),
+    );
+    assert!(result.is_err(), "{result:?}");
+    // Own methods win over the intrinsic own-property answer.
+    let color = |expr: &str| {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';\nconst s=z.create({{a:{{color:{expr}?'red':'blue'}}}});\nexport const out=z.props(s.a);\n"
+        );
+        let output = transform_source(&source, "/app/review.js", &options(json!({})))
+            .unwrap_or_else(|error| panic!("{expr}: {error:#}"));
+        serde_json::to_string(&output.metadata_stylex).unwrap()
+    };
+    assert!(
+        color("({['__proto__']:{x:1},y:2,hasOwnProperty:()=>false}).hasOwnProperty('y')")
+            .contains("color:blue")
+    );
+    assert!(color("4 ** 1.5 === 8").contains("color:red"));
+    assert!(color("Math.pow(4, 1.5) === 8").contains("color:red"));
+    assert!(color("({['__proto__']:[],y:2}).hasOwnProperty('y')").contains("color:red"));
+    assert!(
+        color("({['__proto__']:{['__proto__']:{x:1}},y:2}).hasOwnProperty('y')")
+            .contains("color:red")
+    );
+    // Flow class members and heritage beside a regenerated field.
+    for class in [
+        "class {;declare x:number;p=z.props();}",
+        "class {declare x:number;;p=z.props();}",
+        "class extends B<T>{p=z.props();}",
+    ] {
+        let code = compile(
+            &format!("import * as z from '@stylexjs/stylex';\nexport const p=<div sx={{[]}} c={{{class}}}/>;\n"),
+            "/app/review.js",
+            json!({"sxPropName": "sx"}),
+        )
+        .unwrap_or_else(|error| panic!("{class}: {error}"));
+        assert!(!code.contains("z.props"), "{class}: {code}");
+    }
+    // A commented callback whose changed statement the body planner lacks.
+    compile(
+        "import * as z from '@stylexjs/stylex';\nexport const p=<div sx={[]} c={function(){/*c*/if(x)return z.props();}}/>;\n",
+        "/app/review.js",
+        json!({"sxPropName": "sx"}),
+    )
+    .unwrap();
+    // An escaped type import beside an unrelated typeof import.
+    compile(
+        "import {type \\u0066oo as a} from '@stylexjs/stylex/lib/stylex-inject';\nimport {typeof foo as b} from 'other';\nimport * as z from '@stylexjs/stylex';\nconst s=z.create({a:{color:'red'}});\nexport {s};\n",
+        "/app/review.js",
+        json!({"sxPropName": false, "runtimeInjection": true}),
+    )
+    .unwrap();
+    // A sequence in a TSX attribute, as Babel's grammar reads it.
+    compile(
+        "import * as z from '@stylexjs/stylex';\nexport const p=<div sx={[]} c={0,z.props()}/>;\n",
+        "/app/review.tsx",
+        json!({"sxPropName": "sx"}),
+    )
+    .unwrap();
+}

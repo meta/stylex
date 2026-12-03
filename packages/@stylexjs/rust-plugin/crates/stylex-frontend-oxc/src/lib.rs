@@ -85,6 +85,8 @@ pub(crate) fn tolerated(error: &oxc_diagnostics::OxcDiagnostic) -> bool {
   matches!(
     &*error.message,
     "Initializers are not allowed in ambient contexts."
+      // Babel's JSX grammar takes a sequence in an attribute's expression.
+      | "JSX expressions may not use the comma operator"
       | "Declarations with initializers cannot also have definite assignment assertions."
       | "A required parameter cannot follow an optional parameter."
       | "An export assignment cannot be used in a namespace."

@@ -522,6 +522,12 @@ impl<'a> VisitMut<'a> for Types<'a, '_> {
       it.type_parameters = FlowFacts::keyed(&self.facts.type_params, it.span.start)
         .map(|range| self.type_params(&range));
     }
+    // `extends B<T>`: the superclass's type arguments.
+    if let Some(heritage) = it.heritage.as_mut()
+      && heritage.type_arguments.is_none()
+    {
+      heritage.type_arguments = self.type_args_after(heritage.expression.span().end);
+    }
     walk_mut::walk_class(self, it);
   }
 
