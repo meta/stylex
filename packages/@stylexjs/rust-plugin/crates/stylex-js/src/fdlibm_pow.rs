@@ -61,7 +61,12 @@ fn scalbn(x: f64, mut n: i32) -> f64 {
 }
 
 /// fdlibm's `pow(x, y)`.
-#[allow(clippy::excessive_precision, clippy::many_single_char_names)]
+#[allow(
+  clippy::approx_constant,
+  clippy::excessive_precision,
+  clippy::many_single_char_names,
+  clippy::needless_late_init
+)]
 pub(crate) fn pow(x: f64, y: f64) -> f64 {
   const BP: [f64; 2] = [1.0, 1.5];
   const DP_H: [f64; 2] = [0.0, 5.84962487220764160156e-01];
@@ -139,7 +144,7 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
     if iy == 0x7ff0_0000 {
       // y is +-inf
       if ((ix - 0x3ff0_0000) as u32 | lx) == 0 {
-        return y - y; // inf**+-1 is NaN
+        return f64::NAN; // inf**+-1 is NaN (fdlibm's y - y)
       } else if ix >= 0x3ff0_0000 {
         return if hy >= 0 { y } else { ZERO };
       } else {
@@ -279,16 +284,12 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
   let i = low(z) as i32;
   if j >= 0x4090_0000 {
     // z >= 1024
-    if ((j - 0x4090_0000) | i) != 0 {
-      return s * HUGE * HUGE; // overflow
-    } else if p_l + OVT > z - p_h {
+    if ((j - 0x4090_0000) | i) != 0 || p_l + OVT > z - p_h {
       return s * HUGE * HUGE; // overflow
     }
   } else if (j & 0x7fff_ffff) >= 0x4090_cc00 {
     // z <= -1075
-    if (j.wrapping_sub(0xc090_cc00_u32 as i32) | i) != 0 {
-      return s * TINY * TINY; // underflow
-    } else if p_l <= z - p_h {
+    if (j.wrapping_sub(0xc090_cc00_u32 as i32) | i) != 0 || p_l <= z - p_h {
       return s * TINY * TINY; // underflow
     }
   }
