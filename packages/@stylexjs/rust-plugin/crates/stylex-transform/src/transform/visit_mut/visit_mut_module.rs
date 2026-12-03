@@ -336,11 +336,15 @@ impl<'a> ModuleBindingsCollector<'a> {
     if scope == MODULE_SCOPE_SPAN {
       return;
     }
-    self
-      .local_rebinding_scopes
-      .entry(name.as_str().to_owned())
-      .or_default()
-      .push(scope);
+    // The name is copied only the first time it is bound in a scope of its own.
+    match self.local_rebinding_scopes.get_mut(name.as_str()) {
+      Some(scopes) => scopes.push(scope),
+      None => {
+        self
+          .local_rebinding_scopes
+          .insert(name.as_str().to_owned(), vec![scope]);
+      },
+    }
   }
 
   /// Adds `name` to [`Self::bound_names`], allocating only for a new name.
@@ -1331,6 +1335,10 @@ impl<'a> StyleXTransform<'a> {
     } else {
       ModuleBindingsCollector::writes_only()
     };
+    // About one binding per 64 bytes of source (both sets are only asked about).
+    let expected = module.source_text.len() / 64;
+    collector.bound_names.reserve(expected);
+    collector.declared_bindings.reserve(expected);
     collector.visit_program(module);
     self
       .state
