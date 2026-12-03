@@ -43,6 +43,8 @@ export const ILLEGAL_PROP_VALUE =
   'A style value can only contain an array, string or number.';
 export const ILLEGAL_PROP_ARRAY_VALUE =
   'A style array value can only contain strings or numbers.';
+export const ILLEGAL_PROP_NUMBER_VALUE =
+  'A style value cannot be NaN or Infinity. Check for arithmetic that cannot be evaluated at compile time, such as on imported defineConsts values.';
 export const ILLEGAL_NAMESPACE_VALUE = 'A StyleX namespace must be an object.';
 export const INVALID_PSEUDO = 'Invalid pseudo selector, not on the whitelist.';
 export const INVALID_PSEUDO_OR_AT_RULE = 'Invalid pseudo or at-rule.';
