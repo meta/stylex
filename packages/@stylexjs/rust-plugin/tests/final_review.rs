@@ -205,6 +205,17 @@ export const s = stylex.create({a:{color:'red'}});
         code.contains("{ typeof Foo, default as _inject }"),
         "{code}"
     );
+    for spelled in [
+        "typeof /*c*/ Foo",
+        "typeof // c\n Foo",
+        "typeof /*a*/ /*b*/ Foo as Bar",
+    ] {
+        let commented = source.replace("typeof Foo", spelled);
+        let code = compile(&commented, "/app/review.js", json!({"runtimeInjection": true}))
+            .unwrap();
+        assert!(code.contains("{ typeof "), "{spelled}: {code}");
+        assert!(!code.contains("type Foo"), "{spelled}: {code}");
+    }
     let typed = source.replace("typeof Foo", "type Foo");
     let code = compile(&typed, "/app/review.js", json!({"runtimeInjection": true})).unwrap();
     assert!(code.contains("{ type Foo, default as _inject }"), "{code}");

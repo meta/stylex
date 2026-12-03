@@ -430,10 +430,9 @@ impl P<'_> {
     Ok(())
   }
 
-  /// Writes the reused text for a subtree, if there is one.
-  /// Whether the authored text just before `span` ends with Flow's `typeof`
-  /// keyword, as in an import specifier written `typeof x`: the AST marks it
-  /// type-only, like `type x`.
+  /// Whether the authored token just before `span`, past white space and
+  /// comments, is Flow's `typeof` keyword, as in an import specifier written
+  /// `typeof x`: the AST marks it type-only, like `type x`.
   pub(crate) fn flow_typeof_before(&self, span: oxc_span::Span) -> bool {
     let Some(src) = self.src else {
       return false;
@@ -441,12 +440,34 @@ impl P<'_> {
     if is_dummy(span) {
       return false;
     }
-    src
-      .get(..span.start as usize)
-      .and_then(|before| before.trim_end().strip_suffix("typeof"))
+    let Some(mut before) = src.get(..span.start as usize) else {
+      return false;
+    };
+    loop {
+      before = before.trim_end();
+      let end = before.len();
+      let comment_start = match self.comments {
+        Some(comments) => comments
+          .iter()
+          .find(|comment| comment.end == end)
+          .map(|comment| comment.start),
+        // Without the comment list, block comments by their delimiters.
+        None => before
+          .ends_with("*/")
+          .then(|| before.rfind("/*"))
+          .flatten(),
+      };
+      match comment_start {
+        Some(start) if start < end => before = &before[..start],
+        _ => break,
+      }
+    }
+    before
+      .strip_suffix("typeof")
       .is_some_and(|rest| !rest.ends_with(|c: char| c == '_' || c == '$' || c.is_alphanumeric()))
   }
 
+  /// Writes the reused text for a subtree, if there is one.
   pub(crate) fn reused(&mut self, kind: ReuseKind, node: Address) -> bool {
     if let Some(reuse) = self.reuse
       && let Some(text) = reuse.write(kind, node)
