@@ -678,7 +678,10 @@ const stylexValidStyles = {
                   ? key.name
                   : resolveKey(key, variables)
                 : null;
-          if (isStylexResolvedVarsToken(key, stylexResolvedVarsTokenImports)) {
+          if (
+            style.computed &&
+            isStylexResolvedVarsToken(key, stylexResolvedVarsTokenImports)
+          ) {
             return undefined;
           }
           if (isStylexEnvMember(key, styleXDefaultImports, styleXEnvImports)) {
@@ -760,6 +763,7 @@ const stylexValidStyles = {
           } as Rule.ReportDescriptor);
         }
         if (
+          style.computed &&
           isStylexResolvedVarsToken(styleKey, stylexResolvedVarsTokenImports)
         ) {
           return undefined;
