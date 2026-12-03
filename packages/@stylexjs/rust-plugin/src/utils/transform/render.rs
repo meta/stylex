@@ -231,6 +231,17 @@ pub(super) fn emit_program<'a>(
                 stylex_frontend_oxc::flow_ast::apply(&mut emitted, &scratch, &output.code, flow);
             }
             stylex_frontend_oxc::emit::check_output_program(&scratch, emitted, program)?;
+            // The AST has one type-only kind for `type x` and `typeof x`.
+            if let Some((authored_flow, _)) = &authored.flow {
+                let none = stylex_frontend_oxc::flow::FlowFacts::default();
+                let emitted_facts = parsed.flow.as_ref().map_or(&none, |flow| &flow.facts);
+                check_specifier_kinds(
+                    authored.text,
+                    &authored_flow.facts,
+                    &output.code,
+                    emitted_facts,
+                )?;
+            }
         } else {
             stylex_frontend_oxc::emit::check_output(&output.code, source_type, program)?;
         }
@@ -239,6 +250,47 @@ pub(super) fn emit_program<'a>(
         code: output.code,
         map: map_value(output.map)?,
     })
+}
+
+/// The output check for Flow import specifiers, which the AST marks type-only
+/// alike whether written `type x` or `typeof x`: a name imported both before
+/// and after the transform keeps its keyword.
+fn check_specifier_kinds(
+    authored: &str,
+    authored_facts: &stylex_frontend_oxc::flow::FlowFacts,
+    emitted: &str,
+    emitted_facts: &stylex_frontend_oxc::flow::FlowFacts,
+) -> Result<()> {
+    fn kinds<'t>(
+        text: &'t str,
+        facts: &stylex_frontend_oxc::flow::FlowFacts,
+    ) -> rustc_hash::FxHashMap<&'t str, (bool, bool)> {
+        let mut kinds = rustc_hash::FxHashMap::default();
+        for specifier in &facts.type_only_specifiers {
+            let rest = text.get(specifier.start as usize..).unwrap_or("");
+            let end = rest
+                .find(|c: char| !(c == '_' || c == '$' || c.is_alphanumeric()))
+                .unwrap_or(rest.len());
+            let entry = kinds.entry(&rest[..end]).or_insert((false, false));
+            if specifier.typeof_ {
+                entry.1 = true;
+            } else {
+                entry.0 = true;
+            }
+        }
+        kinds
+    }
+    let before = kinds(authored, authored_facts);
+    for (name, after) in kinds(emitted, emitted_facts) {
+        if let Some(before) = before.get(name) {
+            if *before != after {
+                return Err(anyhow!(
+                    "emitted import specifier `{name}` changed between `type` and `typeof`"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether `program` holds a Flow `match` call (`%match`, unbound) more than once:
@@ -328,4 +380,23 @@ pub(super) fn install_core_hooks() {
             Some(program)
         }),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_specifier_kinds;
+    use stylex_frontend_oxc::flow::to_javascript;
+
+    #[test]
+    fn the_output_check_tells_typeof_from_type_specifiers() {
+        let authored = "import x, {typeof Foo, type Bar} from 'm';";
+        let facts = |text: &str| to_javascript(text).unwrap().facts;
+        let check = |emitted: &str| {
+            check_specifier_kinds(authored, &facts(authored), emitted, &facts(emitted))
+        };
+        assert!(check("import x, {typeof Foo, type Bar, y} from 'm';").is_ok());
+        assert!(check("import x, {type Foo, type Bar} from 'm';").is_err());
+        assert!(check("import x, {typeof Foo, typeof Bar} from 'm';").is_err());
+        assert!(check("import x from 'm';").is_ok());
+    }
 }

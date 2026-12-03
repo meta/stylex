@@ -456,13 +456,17 @@ impl P<'_> {
     let Some(mut before) = src.get(..span.start as usize) else {
       return false;
     };
+    // JavaScript white space includes U+FEFF, which Rust's does not.
+    let space = |c: char| c.is_whitespace() || c == '\u{feff}';
     loop {
-      before = before.trim_end();
+      before = before.trim_end_matches(space);
       let end = before.len();
+      // A comment ending here, or a line comment whose trailing white space
+      // was just trimmed (its range still covers that white space).
       let comment_start = match self.comments {
         Some(comments) => comments
           .iter()
-          .find(|comment| comment.end == end)
+          .find(|comment| comment.start < end && end <= comment.end)
           .map(|comment| comment.start),
         // Without the comment list, block comments by their delimiters.
         None => before

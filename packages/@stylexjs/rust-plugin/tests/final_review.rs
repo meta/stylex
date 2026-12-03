@@ -209,6 +209,11 @@ export const s = stylex.create({a:{color:'red'}});
         "typeof /*c*/ Foo",
         "typeof // c\n Foo",
         "typeof /*a*/ /*b*/ Foo as Bar",
+        "typeof //c \n Foo",
+        "typeof //c\t\r\n Foo",
+        "typeof // a \n // b \n Foo",
+        "typeof\u{feff}Foo",
+        "typeof /*a*/\u{feff}Foo as Bar",
     ] {
         let commented = source.replace("typeof Foo", spelled);
         let code = compile(
