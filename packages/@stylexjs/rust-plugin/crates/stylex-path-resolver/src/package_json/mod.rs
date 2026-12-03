@@ -1,7 +1,7 @@
 use indexmap::IndexSet;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, default::Default, env, fs::read_to_string};
+use std::{collections::HashMap, default::Default, env, fs, fs::read_to_string};
 use stylex_macros::stylex_panic;
 
 use package_json::{PackageDependencies, PackageJsonManager};
@@ -85,10 +85,11 @@ mod name_cache {
   const NAME_CACHE_CAP: usize = 512;
   static CACHE: Mutex<Option<FxHashMap<PathBuf, (String, Option<String>)>>> = Mutex::new(None);
 
-  pub(super) fn get(file: &Path, text: &str) -> Option<Option<String>> {
+  /// The name kept for `file` if its contents are still `bytes`.
+  pub(super) fn get(file: &Path, bytes: &[u8]) -> Option<Option<String>> {
     let cache = CACHE.lock().ok()?;
     let (cached, name) = cache.as_ref()?.get(file)?;
-    (cached == text).then(|| name.clone())
+    (cached.as_bytes() == bytes).then(|| name.clone())
   }
 
   pub(super) fn put(file: &Path, text: String, name: Option<String>) {
@@ -115,20 +116,46 @@ pub fn get_package_json_name(
   let Some(file) = package_json_path else {
     return get_package_json(path, package_json_seen).0.name;
   };
+  package_json_name_of(&file, path, package_json_seen)
+}
+
+/// The name in the `package.json` at `file`, which a walk from `path` found
+/// (`path` is where a failed read reports from): what `get_package_json_name`
+/// on the file's folder answers, without the second lookup of the file.
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub fn package_json_name_at(
+  file: &Path,
+  path: &Path,
+  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
+) -> Option<String> {
+  package_json_name_of(file, path, package_json_seen)
+}
+
+/// The name in the `package.json` at `file` (found from `path`), read each
+/// time and parsed only when its bytes differ from the last parse.
+fn package_json_name_of(
+  file: &Path,
+  path: &Path,
+  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
+) -> Option<String> {
   let file_path = file.display().to_string();
   if let Some(json) = package_json_seen.get(file_path.as_str()) {
     return json.name.clone();
   }
-  let Ok(text) = read_to_string(&file) else {
+  // Bytes, so a hit is one comparison (the text was valid UTF-8 when kept).
+  let Ok(bytes) = fs::read(file) else {
     return get_package_json(path, package_json_seen).0.name;
   };
-  if let Some(name) = name_cache::get(&file, &text) {
+  if let Some(name) = name_cache::get(file, &bytes) {
     return name;
   }
+  let Ok(text) = String::from_utf8(bytes) else {
+    return get_package_json(path, package_json_seen).0.name;
+  };
   match serde_json::from_str::<PackageJsonExtended>(&text) {
     Ok(json) => {
       let name = json.name.clone();
-      name_cache::put(&file, text, name.clone());
+      name_cache::put(file, text, name.clone());
       package_json_seen.insert(file_path, json);
       name
     },

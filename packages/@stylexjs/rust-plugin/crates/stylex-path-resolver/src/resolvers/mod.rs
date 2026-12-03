@@ -557,10 +557,10 @@ fn try_resolve_with_extensions(base_path: &Path) -> Option<PathBuf> {
         return None;
       } else {
         // A partial extension such as `.stylex` gets the new extension appended.
-        PathBuf::from(format!("{}{}", base_path.display(), ext))
+        PathBuf::from([path_str.as_ref(), ext].concat())
       }
     } else {
-      PathBuf::from(format!("{}{}", base_path.display(), ext))
+      PathBuf::from([path_str.as_ref(), ext].concat())
     };
 
     if fs::metadata(&path_to_check).is_ok() {

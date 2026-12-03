@@ -26,7 +26,10 @@ use stylex_oxc_ast::{
   visit::{Visit, walk},
 };
 use stylex_path_resolver::{
-  package_json::{PackageJsonExtended, find_closest_package_json_folder, get_package_json_name},
+  package_json::{
+    PackageJsonExtended, find_closest_package_json_folder, get_package_json_name,
+    package_json_name_at,
+  },
   resolvers::{EXTENSIONS, resolve_file_path},
   utils::relative_path,
 };
@@ -808,6 +811,19 @@ struct DeclarationInitializer<'a> {
   value: Option<&'a Expr<'a>>,
 }
 
+/// What theme-import resolution learned about package.json files in one
+/// transform. Keyed by path bytes: a path spelled differently is looked up
+/// again.
+#[derive(Clone, Debug, Default)]
+struct PackageLookups {
+  /// `get_package_name_and_path` answers, by file path.
+  roots: FxHashMap<String, Option<(Option<String>, String)>>,
+  /// For each path a walk to the closest `package.json` passed, the folder it found.
+  dirs: FxHashMap<Vec<u8>, Option<std::path::PathBuf>>,
+  /// The `name` of each `package.json` read.
+  names: FxHashMap<Vec<u8>, Option<String>>,
+}
+
 #[derive(Clone, Debug)]
 pub struct StateManager<'a> {
   /// The builder of the file being compiled: every node the state holds lives in its arena.
@@ -819,6 +835,8 @@ pub struct StateManager<'a> {
   evaluation_heap: Rc<std::cell::RefCell<EvaluationHeap<'a>>>,
   /// `import_path_resolver` answers, by importing file and import path.
   import_resolutions: Rc<std::cell::RefCell<FxHashMap<String, ImportPathResolution>>>,
+  /// Theme-import resolution's package lookups, kept for this transform.
+  package_lookups: std::cell::RefCell<PackageLookups>,
   pub(crate) plugin_pass: PluginPass,
 
   /// The source file the compiler parsed, when the host makes it available.
@@ -956,6 +974,7 @@ impl<'a> StateManager<'a> {
       plugin_pass: PluginPass::default(),
       evaluation_heap: Rc::default(),
       import_resolutions: Rc::default(),
+      package_lookups: Default::default(),
       kept_function_maps: Vec::new(),
       kept_function_map_addresses: FxHashSet::default(),
       input_source_file: None,
@@ -2031,14 +2050,100 @@ impl<'a> StateManager<'a> {
       }
     }
   }
+  /// [`StateManager::get_package_name_and_path`], answered once per file path
+  /// in a transform (as `import_path_resolver` answers once per import).
+  fn package_name_and_path(
+    &self,
+    filepath: &str,
+    package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
+  ) -> Option<(Option<String>, String)> {
+    if let Some(found) = self.package_lookups.borrow().roots.get(filepath) {
+      return found.clone();
+    }
+    let found = self.package_name_and_path_walk(filepath, package_json_seen);
+    self
+      .package_lookups
+      .borrow_mut()
+      .roots
+      .insert(filepath.to_owned(), found.clone());
+    found
+  }
+
+  /// [`StateManager::get_package_name_and_path`], with the walks and the
+  /// `package.json` reads this transform already made kept.
+  fn package_name_and_path_walk(
+    &self,
+    filepath: &str,
+    package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
+  ) -> Option<(Option<String>, String)> {
+    let folder = Path::new(filepath).parent()?;
+
+    if let Some(package_json_path) = self.closest_package_json_folder(Path::new(filepath)) {
+      let file = package_json_path.join("package.json");
+      let known = self
+        .package_lookups
+        .borrow()
+        .names
+        .get(file.as_os_str().as_encoded_bytes())
+        .cloned();
+      let name = match known {
+        Some(name) => name,
+        None => {
+          let name = package_json_name_at(&file, &package_json_path, package_json_seen);
+          self
+            .package_lookups
+            .borrow_mut()
+            .names
+            .insert(file.into_os_string().into_encoded_bytes(), name.clone());
+          name
+        },
+      };
+      Some((name, package_json_path.to_string_lossy().into_owned()))
+    } else {
+      if folder.parent().is_some() && !folder.as_os_str().is_empty() {
+        self.package_name_and_path_walk(folder.to_string_lossy().as_ref(), package_json_seen)
+      } else {
+        None
+      }
+    }
+  }
+
+  /// `find_closest_package_json_folder(path)`: the first of `path` and its
+  /// ancestors holding a `package.json`, probed once per transform.
+  fn closest_package_json_folder(&self, path: &Path) -> Option<std::path::PathBuf> {
+    let mut passed: Vec<&Path> = Vec::new();
+    let mut current = Some(path);
+    let mut found = None;
+    while let Some(dir) = current {
+      if let Some(known) = self
+        .package_lookups
+        .borrow()
+        .dirs
+        .get(dir.as_os_str().as_encoded_bytes())
+      {
+        found = known.clone();
+        break;
+      }
+      passed.push(dir);
+      if std::fs::metadata(dir.join("package.json")).is_ok() {
+        found = Some(dir.to_path_buf());
+        break;
+      }
+      current = dir.parent();
+    }
+    let dirs = &mut self.package_lookups.borrow_mut().dirs;
+    for dir in passed {
+      dirs.insert(dir.as_os_str().as_encoded_bytes().to_vec(), found.clone());
+    }
+    found
+  }
+
   pub(crate) fn get_canonical_file_path(
     &self,
     file_path: &str,
     package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
   ) -> String {
-    if let Some(pkg_info) =
-      StateManager::<'static>::get_package_name_and_path(file_path, package_json_seen)
-    {
+    if let Some(pkg_info) = self.package_name_and_path(file_path, package_json_seen) {
       let (package_name, package_dir) = pkg_info;
 
       let package_dir_path = Path::new(&package_dir);
@@ -2077,7 +2182,7 @@ impl<'a> StateManager<'a> {
     // Without a host resolver, the answer depends only on the import path
     // and the filesystem, so it is computed once per transform.
     let memoize = self.options.core.import_resolver.is_none();
-    let key = memoize.then(|| format!("{} {import_path}", self.get_filename()));
+    let key = memoize.then(|| [self.get_filename(), "\0", import_path].concat());
     if let Some(key) = &key
       && let Some(resolution) = self.import_resolutions.borrow().get(key)
     {
@@ -2157,15 +2262,15 @@ impl<'a> StateManager<'a> {
         let filename = self.get_filename();
 
         // A file outside any package resolves against its own directory, as the Babel plugin's resolver does.
-        let root_dir =
-          StateManager::<'static>::get_package_name_and_path(filename, package_json_seen)
-            .map(|(_, root_dir)| root_dir)
-            .or_else(|| {
-              Path::new(filename)
-                .parent()
-                .map(|dir| dir.to_string_lossy().into_owned())
-            })
-            .unwrap_or_default();
+        let root_dir = self
+          .package_name_and_path(filename, package_json_seen)
+          .map(|(_, root_dir)| root_dir)
+          .or_else(|| {
+            Path::new(filename)
+              .parent()
+              .map(|dir| dir.to_string_lossy().into_owned())
+          })
+          .unwrap_or_default();
 
         let aliases = self.options.aliases.as_ref().cloned().unwrap_or_default();
 

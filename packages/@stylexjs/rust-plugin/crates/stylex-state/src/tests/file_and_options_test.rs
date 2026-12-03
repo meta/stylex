@@ -704,3 +704,39 @@ mod file_suffix {
     assert!(matches_file_suffix("", ""));
   }
 }
+
+// The walks and package.json reads behind canonical names are kept for one transform only: the next transform sees the files as they are then.
+#[test]
+fn canonical_names_follow_package_json_changes_between_transforms() {
+  let dir = std::env::temp_dir().join(format!(
+    "stylex-canonical-name-changes-{}",
+    std::process::id()
+  ));
+  let _ = std::fs::remove_dir_all(&dir);
+  std::fs::create_dir_all(dir.join("src/lib")).unwrap();
+  let file = dir.join("src/lib/tokens.stylex.js");
+  std::fs::write(&file, "").unwrap();
+  let file = file.to_string_lossy().into_owned();
+  let name = || {
+    let state = state_for(real(&file), common_js(None, None));
+    let first = state.get_canonical_file_path(&file, &mut FxHashMap::default());
+    // Asked again in the same transform: the same answer.
+    assert_eq!(
+      state.get_canonical_file_path(&file, &mut FxHashMap::default()),
+      first
+    );
+    first
+  };
+
+  std::fs::write(dir.join("package.json"), r#"{"name":"one"}"#).unwrap();
+  assert_eq!(name(), "one:src/lib/tokens.stylex.js");
+  // Same length, written right away.
+  std::fs::write(dir.join("package.json"), r#"{"name":"two"}"#).unwrap();
+  assert_eq!(name(), "two:src/lib/tokens.stylex.js");
+  // A closer package.json appears.
+  std::fs::write(dir.join("src/package.json"), r#"{"name":"inner"}"#).unwrap();
+  assert_eq!(name(), "inner:lib/tokens.stylex.js");
+  std::fs::remove_file(dir.join("src/package.json")).unwrap();
+  assert_eq!(name(), "two:src/lib/tokens.stylex.js");
+  let _ = std::fs::remove_dir_all(&dir);
+}
