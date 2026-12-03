@@ -120,3 +120,38 @@ test('profiled forty-rule env calls preserve execution and ordered CSS', () => {
     Array.from({ length: 40 }, (_, i) => 'c' + i),
   );
 });
+test('a custom resolver is asked again after a host call changes its answer', () => {
+  // Review: the host cached the first answer for the whole transform.
+  const source =
+    "import * as stylex from '@stylexjs/stylex';import {tokens as a} from './a.stylex';export const s=stylex.create({root:{color:a.color,padding:stylex.env.trigger(),backgroundColor:a.other}});";
+  const trace = compare(source, () => {
+    const trace = [];
+    let phase = 'outer';
+    return {
+      trace,
+      options: {
+        unstable_moduleResolution: {
+          type: 'custom',
+          filePathResolver() {
+            trace.push(`resolve ${phase}`);
+            return `/app/${phase}/a.stylex.js`;
+          },
+          getCanonicalFilePath(file) {
+            return file;
+          },
+        },
+        env: {
+          trigger() {
+            trace.push('trigger');
+            phase = 'inner';
+            return 4;
+          },
+        },
+      },
+    };
+  });
+  assert.deepEqual(
+    trace.filter((call) => call.startsWith('resolve')).at(-1),
+    'resolve inner',
+  );
+});

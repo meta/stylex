@@ -601,13 +601,15 @@ function createHost(options, filename, binding) {
   }
 
   function resolve(source, from = filename) {
+    const mode = options.unstable_moduleResolution || {};
+    // A custom resolver is asked every time, as Babel asks it: a host call
+    // between two lookups may change its answer.
+    if (mode.type === 'custom') {
+      return mode.filePathResolver(source, from, options.aliases);
+    }
     const key = `${from}\0${source}`;
     if (resolutionCache.has(key)) return resolutionCache.get(key);
-    const mode = options.unstable_moduleResolution || {};
-    const resolved =
-      mode.type === 'custom'
-        ? mode.filePathResolver(source, from, options.aliases)
-        : resolveFile(source, from, options.aliases, mode.rootDir);
+    const resolved = resolveFile(source, from, options.aliases, mode.rootDir);
     resolutionCache.set(key, resolved);
     return resolved;
   }
