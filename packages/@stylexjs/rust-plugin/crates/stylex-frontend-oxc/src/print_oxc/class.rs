@@ -436,8 +436,12 @@ impl P<'_> {
       };
     }
     if let PropertyKey::PrivateIdentifier(id) = &m.key {
-      // The IR's `PrivateMethod` prints no decorators or modifiers but
-      // `static`.
+      // The IR's `PrivateMethod` printed no decorators or modifiers but
+      // `static`, which loses the decorators Babel keeps: they are printed
+      // as on other methods.
+      for d in &m.decorators {
+        self.decorator(d)?;
+      }
       if m.r#static {
         self.p("static");
         self.sp();

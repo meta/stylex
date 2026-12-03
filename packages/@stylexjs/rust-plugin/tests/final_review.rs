@@ -364,3 +364,42 @@ export const C=()=>_jsx('div',{{sx:s.a,{header}{{
         }
     }
 }
+
+/// A decorator on a private method of a class the emitter reprints stays,
+/// as Babel keeps it.
+#[test]
+fn private_method_decorators_survive_a_reprint() {
+    for member in [
+        "@dec #m(){}",
+        "@dec static #m(){}",
+        "@dec @other #m(){}",
+        "@dec async #m(){}",
+        "@dec get #g(){ return 1; }",
+        "@dec #m(){ return z.props(s.a); }",
+    ] {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+import {{jsx as _jsx}} from 'react/jsx-runtime';
+export const C=()=>_jsx('div',{{
+  sx:s.a,
+  c:class {{
+    {member}
+    x=z.props(s.a);
+  }}
+}});
+"
+        );
+        let code = compile(&source, "/app/review.ts", json!({"sxPropName": "sx"}))
+            .unwrap_or_else(|error| panic!("{member}: {error}"));
+        // A copied decorator expression may keep parentheses: `@(dec)`.
+        let has = |name: &str| {
+            code.contains(&format!("@{name}")) || code.contains(&format!("@({name})"))
+        };
+        assert!(has("dec"), "{member}: {code}");
+        if member.contains("@other") {
+            assert!(has("other"), "{member}: {code}");
+        }
+        assert!(!code.contains("z.props"), "{member}: {code}");
+    }
+}
