@@ -68,7 +68,7 @@ use stylex_state::{
   evaluate_result_value::EvaluateResultValue,
   functions::{FunctionConfig, FunctionConfigType, FunctionMap, FunctionType, StylexWhenFn},
   state_manager::{ImportKind, StateManager},
-  types::{FlatCompiledStyles, InjectableStylesMap},
+  types::InjectableStylesMap,
 };
 use stylex_structures::{
   dynamic_style::DynamicStyle, order_pair::OrderPair, stylex_state_options::StyleXStateOptions,
@@ -166,7 +166,6 @@ impl<'a> StyleXTransform<'a> {
       // Read in place: evaluation keeps its own arena copies of whatever it holds on to.
       let first_arg = argument_at(call, 0, STYLEX_CREATE);
 
-      let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::default();
       let function_map = build_runtime_function_map(self);
 
       let mut plain_namespaces = PlainNamespaces::default();
@@ -221,13 +220,6 @@ impl<'a> StyleXTransform<'a> {
         let namespaces = create_namespaces(&value, &plain_namespaces, &mut host);
         stylex_create_set(namespaces, &mut host)
       };
-
-      for (namespace, properties) in compiled_styles.iter() {
-        resolved_namespaces
-          .entry(namespace.clone())
-          .or_default()
-          .extend(properties.iter().map(|(k, v)| (k.clone(), v.clone())));
-      }
 
       let mut injected_styles = self
         .state
