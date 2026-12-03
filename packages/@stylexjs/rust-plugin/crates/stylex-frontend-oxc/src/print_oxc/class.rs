@@ -335,6 +335,13 @@ impl P<'_> {
         Ok(())
       },
       Member::Element(e) => p.class_element(e),
+      Member::Gap(range) => {
+        if let (Some(src), Some(reuse)) = (p.src, p.reuse) {
+          p.w.write(&src[range.clone()]);
+          reuse.record(range.clone());
+        }
+        Ok(())
+      },
     })?;
     self.p("}");
     Ok(())
@@ -349,21 +356,30 @@ impl P<'_> {
     for element in &body.body {
       let span = element.span();
       if let Some(src) = src {
-        push_empty(&mut members, src, cursor, span.start, self.comments);
+        self.gap_members(&mut members, src, cursor, span.start);
       }
       members.push(Member::Element(element));
       cursor = span.end;
     }
     if let Some(src) = src {
-      push_empty(
-        &mut members,
-        src,
-        cursor,
-        body.span.end.saturating_sub(1),
-        self.comments,
-      );
+      self.gap_members(&mut members, src, cursor, body.span.end.saturating_sub(1));
     }
     members
+  }
+
+  /// The members in the authored text between two elements: blanked Flow
+  /// members to copy back when the printer may (see `PrintOptions::gaps`),
+  /// else the empty members its semicolons write.
+  fn gap_members<'b, 'a>(&self, members: &mut Vec<Member<'b, 'a>>, src: &str, from: u32, to: u32) {
+    if from > to {
+      return;
+    }
+    match self.significant_gap(from, to) {
+      Some(range) if self.reuse.is_some() && src[range.clone()] != *";" && !only_semicolons(&src[range.clone()]) => {
+        members.push(Member::Gap(range));
+      },
+      _ => push_empty(members, src, from, to, self.comments),
+    }
   }
 
   fn accessibility(&mut self, a: Option<TSAccessibility>) {
@@ -663,6 +679,9 @@ impl P<'_> {
 enum Member<'b, 'a> {
   Empty,
   Element(&'b ClassElement<'a>),
+  /// Authored text between members the AST lacks (a blanked Flow member),
+  /// copied as written.
+  Gap(std::ops::Range<usize>),
 }
 
 /// Adds an empty member for each `;` in `src[from..to]` (only trivia and
@@ -705,4 +724,9 @@ fn decorator_needs_parens(e: &Expression<'_>) -> bool {
     },
     e => !chain(e),
   }
+}
+
+/// Whether `text` holds only semicolons and white space (empty members).
+fn only_semicolons(text: &str) -> bool {
+  text.chars().all(|c| c == ';' || c.is_whitespace())
 }

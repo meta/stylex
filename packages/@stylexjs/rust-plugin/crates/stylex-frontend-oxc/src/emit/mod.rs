@@ -1265,6 +1265,42 @@ fn strip_parens<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
       }
       walk_mut::walk_ts_type(self, it);
     }
+    // `(f<T>)(x)` and `f<T>(x)` call the same thing; the first keeps its
+    // instantiation as the callee once parentheses are gone. Both read as
+    // the second.
+    fn visit_call_expression(&mut self, it: &mut CallExpression<'a>) {
+      walk_mut::walk_call_expression(self, it);
+      if it.type_arguments.is_none()
+        && let Expression::TSInstantiationExpression(inst) = &mut it.callee
+      {
+        let arguments = inst.type_arguments.take_in(&self.0);
+        let callee = inst.expression.take_in(&self.0);
+        it.callee = callee;
+        it.type_arguments = Some(oxc_allocator::Box::new_in(arguments, &self.0));
+      }
+    }
+    fn visit_new_expression(&mut self, it: &mut NewExpression<'a>) {
+      walk_mut::walk_new_expression(self, it);
+      if it.type_arguments.is_none()
+        && let Expression::TSInstantiationExpression(inst) = &mut it.callee
+      {
+        let arguments = inst.type_arguments.take_in(&self.0);
+        let callee = inst.expression.take_in(&self.0);
+        it.callee = callee;
+        it.type_arguments = Some(oxc_allocator::Box::new_in(arguments, &self.0));
+      }
+    }
+    fn visit_tagged_template_expression(&mut self, it: &mut TaggedTemplateExpression<'a>) {
+      walk_mut::walk_tagged_template_expression(self, it);
+      if it.type_arguments.is_none()
+        && let Expression::TSInstantiationExpression(inst) = &mut it.tag
+      {
+        let arguments = inst.type_arguments.take_in(&self.0);
+        let tag = inst.expression.take_in(&self.0);
+        it.tag = tag;
+        it.type_arguments = Some(oxc_allocator::Box::new_in(arguments, &self.0));
+      }
+    }
   }
   Strip(allocator).visit_program(program);
 }

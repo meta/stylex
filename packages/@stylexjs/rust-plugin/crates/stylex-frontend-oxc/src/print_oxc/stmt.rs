@@ -418,7 +418,7 @@ impl P<'_> {
 
   /// The significant authored text in `from..to` (outside white space and
   /// comments) when all of it lies in the allowed gaps.
-  fn significant_gap(&self, from: u32, to: u32) -> Option<std::ops::Range<usize>> {
+  pub(crate) fn significant_gap(&self, from: u32, to: u32) -> Option<std::ops::Range<usize>> {
     let (Some(src), Some(_), Some(allowed)) = (self.src, self.reuse, self.gaps) else {
       return None;
     };

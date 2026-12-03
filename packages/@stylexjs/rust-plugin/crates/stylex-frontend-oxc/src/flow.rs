@@ -1168,6 +1168,7 @@ impl Blanker<'_> {
     facts.annotations.dedup_by_key(|a| (a.start, a.end));
     facts.returns.sort_unstable_by_key(|r| r.0);
     facts.type_params.sort_unstable_by_key(|t| t.0);
+    facts.this_params.sort_unstable_by_key(|t| t.0);
     facts.type_args.sort_unstable_by_key(|t| t.start);
     facts
       .casts

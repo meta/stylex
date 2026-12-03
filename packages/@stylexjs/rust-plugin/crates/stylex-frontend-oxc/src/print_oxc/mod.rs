@@ -861,6 +861,9 @@ impl P<'_> {
   fn bin_chain(&mut self, e: &Expression<'_>) -> R {
     let mut nodes = Vec::new();
     let mut current = bin(e).expect("a binary expression");
+    // `a < b > c` could read as `a<b>` type arguments (a call when `c` starts
+    // with `(`) in TypeScript: the `<` comparison is grouped there.
+    let mut group_left = false;
     loop {
       match &current.left {
         // A copied operand is text, not part of the chain.
@@ -870,6 +873,10 @@ impl P<'_> {
             .is_some_and(|r| r.contains(ReuseKind::Expr, left.address()))
             && let Some(inner) = bin(left) =>
         {
+          if matches!(current.op.text, ">" | ">=") && inner.op.text == "<" {
+            group_left = true;
+            break;
+          }
           nodes.push(current);
           current = inner;
         },
@@ -879,6 +886,11 @@ impl P<'_> {
     nodes.push(current);
     let first = nodes.last().expect("one node");
     match &first.left {
+      Left::Expr(left) if group_left => {
+        self.p("(");
+        self.expr(left)?;
+        self.p(")");
+      },
       Left::Expr(left) => self.expr_prec(left, Prec::binary_left(first.op))?,
       Left::Private(name) => self.private_name(name),
     }
