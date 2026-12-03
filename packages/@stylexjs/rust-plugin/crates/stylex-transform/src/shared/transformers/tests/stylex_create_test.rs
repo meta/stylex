@@ -23,6 +23,7 @@ mod stylex_create {
     state_manager::StateManager,
     types::{ClassPathsMap, InjectableStylesMap, StylesObjectMap},
   };
+  use stylex_enums::style_resolution::StyleResolution;
   use stylex_structures::stylex_state_options::StyleXStateOptions;
   use stylex_types::structures::injectable_style::InjectableStyle;
 
@@ -272,13 +273,29 @@ mod stylex_create {
   fn stylex_create(
     style_object: StyleObject,
   ) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
+    stylex_create_with(style_object, StyleXStateOptions::default().with_debug(true))
+  }
+
+  /// These shorthand cases predate the `application-order` default (upstream #2056) and pin the
+  /// resolution they were written for; the default is covered by the Babel suite.
+  fn stylex_create_property_specificity(
+    style_object: StyleObject,
+  ) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
+    stylex_create_with(
+      style_object,
+      StyleXStateOptions::default()
+        .with_debug(true)
+        .with_style_resolution(StyleResolution::PropertySpecificity),
+    )
+  }
+
+  fn stylex_create_with(
+    style_object: StyleObject,
+    options: StyleXStateOptions,
+  ) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
     create_set(
       &EvaluateResultValue::Map(style_object),
-      &mut StateManager::for_test(
-        crate::tests::support::allocator(),
-        None,
-        StyleXStateOptions::default().with_debug(true),
-      ),
+      &mut StateManager::for_test(crate::tests::support::allocator(), None, options),
       &FunctionMap::default(),
     )
   }
@@ -505,7 +522,7 @@ mod stylex_create {
       ],
     )]);
 
-    let (resolved_namespaces, injected_styles, class_paths_in_namespace) = stylex_create(object);
+    let (resolved_namespaces, injected_styles, class_paths_in_namespace) = stylex_create_property_specificity(object);
 
     let (expected_resolved_namespaces, expected_injected_styles, expected_class_paths_in_namespace) =
       exprected_result_factory(
@@ -963,7 +980,7 @@ mod stylex_create {
       ],
     )]);
 
-    let (resolved_namespaces, injected_styles, class_paths_in_namespace) = stylex_create(object);
+    let (resolved_namespaces, injected_styles, class_paths_in_namespace) = stylex_create_property_specificity(object);
 
     let (expected_resolved_namespaces, expected_injected_styles, expected_class_paths_in_namespace) =
       exprected_result_factory(

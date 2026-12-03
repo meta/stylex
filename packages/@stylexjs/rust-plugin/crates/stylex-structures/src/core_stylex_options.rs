@@ -86,7 +86,7 @@ impl Default for CoreStyleXOptions {
       enable_font_size_px_to_rem: false,
       use_real_file_for_source: true,
       class_name_prefix: "x".to_string(),
-      style_resolution: StyleResolution::PropertySpecificity,
+      style_resolution: StyleResolution::ApplicationOrder,
       import_sources: IndexSet::new(),
       treeshake_compensation: false,
       inject_stylex_side_effects: false,

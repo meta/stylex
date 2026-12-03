@@ -72,7 +72,7 @@ pub struct StyleXOptionsParams {
 impl Default for StyleXOptionsParams {
   fn default() -> Self {
     StyleXOptionsParams {
-      style_resolution: Some(StyleResolution::PropertySpecificity),
+      style_resolution: Some(StyleResolution::ApplicationOrder),
       property_validation_mode: Some(PropertyValidationMode::Silent),
       enable_font_size_px_to_rem: Some(false),
       runtime_injection: Some(RuntimeInjection::Boolean(false)),

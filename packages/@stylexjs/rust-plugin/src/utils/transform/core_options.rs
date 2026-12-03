@@ -66,9 +66,9 @@ pub(super) fn core_params(
     };
 
     let style_resolution = match get("styleResolution").and_then(Value::as_str) {
-        Some("application-order") => StyleResolution::ApplicationOrder,
+        Some("property-specificity") => StyleResolution::PropertySpecificity,
         Some("legacy-expand-shorthands") => StyleResolution::LegacyExpandShorthands,
-        _ => StyleResolution::PropertySpecificity,
+        _ => StyleResolution::ApplicationOrder,
     };
     let property_validation_mode = match get("propertyValidationMode").and_then(Value::as_str) {
         Some("throw") => PropertyValidationMode::Throw,

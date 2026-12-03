@@ -322,8 +322,8 @@ pub(super) fn normalize_options(
             "property-specificity",
             "legacy-expand-shorthands",
         ]),
-        json!("property-specificity"),
-        json!("property-specificity"),
+        json!("application-order"),
+        json!("application-order"),
     );
     normalize(
         &mut result,
