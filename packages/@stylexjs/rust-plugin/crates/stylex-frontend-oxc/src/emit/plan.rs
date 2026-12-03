@@ -285,6 +285,13 @@ impl<'s, 'a> Planner<'s, 'a> {
       return self.expr(old, new);
     }
     match (before, after) {
+      // A Flow `match`: its case arrows stand for the authored patterns, so
+      // only the argument and the case bodies are planned, never an arrow.
+      (E::CallExpression(old), E::CallExpression(new))
+        if is_match_call(old) && is_match_call(new) && old.span == new.span =>
+      {
+        self.match_call(old, new)
+      },
       (E::ArrowFunctionExpression(old), E::ArrowFunctionExpression(new))
         if !is_dummy(old.span)
           && self.has_comments(old.span)
@@ -757,6 +764,61 @@ impl<'s, 'a> Planner<'s, 'a> {
 }
 
 impl<'s, 'a> Planner<'s, 'a> {
+  /// The edits inside a Flow `match` (see `expr`): the matched argument, and
+  /// each case's guard and result.
+  fn match_call(&mut self, old: &CallExpression<'a>, new: &CallExpression<'a>) -> Result<Vec<TextEdit>> {
+    const REPRINT: &str = "the compiler would have to reprint a Flow match case";
+    if old.arguments.len() != new.arguments.len() {
+      bail!(REPRINT);
+    }
+    let mut edits = Vec::new();
+    for (index, (o, n)) in old.arguments.iter().zip(&new.arguments).enumerate() {
+      let (Some(o), Some(n)) = (o.as_expression(), n.as_expression()) else {
+        bail!(REPRINT);
+      };
+      if same_expr(o, n) {
+        continue;
+      }
+      match (o, n) {
+        (Expression::ArrowFunctionExpression(oa), Expression::ArrowFunctionExpression(na))
+          if index > 0 && same::same_arrow_header(oa, na) =>
+        {
+          match (&oa.body, &na.body) {
+            (ArrowFunctionBody::FunctionBody(ob), ArrowFunctionBody::FunctionBody(nb))
+              if ob.span == nb.span =>
+            {
+              edits.extend(self.body(ob, nb)?);
+            },
+            (ArrowFunctionBody::FunctionBody(_), _) | (_, ArrowFunctionBody::FunctionBody(_)) => {
+              bail!(REPRINT)
+            },
+            (ob, nb) => edits.extend(self.case_result(ob.to_expression(), nb.to_expression())?),
+          }
+        },
+        _ if index == 0 => edits.extend(self.expr(o, n)?),
+        _ => bail!(REPRINT),
+      }
+    }
+    Ok(edits)
+  }
+
+  /// A match case's concise body: `e`, or `(g, e)` for a guarded case, whose
+  /// guard and result are planned apart (the text between them is the
+  /// authored `=>`).
+  fn case_result(&mut self, old: &Expression<'a>, new: &Expression<'a>) -> Result<Vec<TextEdit>> {
+    match (guarded_sequence(old), guarded_sequence(new)) {
+      (Some(o), Some(n)) if o.expressions.len() == n.expressions.len() => {
+        let mut edits = Vec::new();
+        for (a, b) in o.expressions.iter().zip(&n.expressions) {
+          edits.extend(self.expr(a, b)?);
+        }
+        Ok(edits)
+      },
+      (None, None) => self.expr(old, new),
+      _ => bail!("the compiler would have to reprint a Flow match case"),
+    }
+  }
+
   /// [`Planner::body`], or the whole function reprinted (comments retained,
   /// as `legacy_expr` does) when the statement planner has no plan for a
   /// change in it.
@@ -897,4 +959,21 @@ impl<'s, 'a> Planner<'s, 'a> {
 
 fn is_key_value(p: &ObjectProperty<'_>) -> bool {
   p.kind == PropertyKind::Init && !p.method && !p.shorthand
+}
+
+/// Whether `call` is the front end's surrogate for a Flow `match` expression.
+fn is_match_call(call: &CallExpression<'_>) -> bool {
+  matches!(&call.callee, Expression::Identifier(id) if id.name == "%match")
+}
+
+/// The sequence a guarded match case's body is (through parentheses).
+fn guarded_sequence<'b, 'a>(e: &'b Expression<'a>) -> Option<&'b SequenceExpression<'a>> {
+  let mut e = e;
+  while let Expression::ParenthesizedExpression(p) = e {
+    e = &p.expression;
+  }
+  match e {
+    Expression::SequenceExpression(s) => Some(s),
+    _ => None,
+  }
 }

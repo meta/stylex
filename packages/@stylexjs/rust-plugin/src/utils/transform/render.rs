@@ -198,11 +198,20 @@ pub(super) fn emit_program<'a>(
     // case body would write that surrogate over the authored syntax.
     if let Some((flow, _)) = &authored.flow {
         let facts = &flow.facts;
+        // A printed part's own text, without the white space around it.
+        let trimmed = |range: &std::ops::Range<usize>| {
+            let text = authored.text.get(range.clone()).unwrap_or("");
+            let start = range.start + (text.len() - text.trim_start().len());
+            let end = range.end - (text.len() - text.trim_end().len());
+            start..end.max(start)
+        };
         let in_body = |range: &std::ops::Range<usize>| {
-            facts
-                .match_bodies
-                .iter()
-                .any(|&(start, end)| start as usize <= range.start && range.end <= end as usize)
+            let range = trimmed(range);
+            range.is_empty()
+                || facts
+                    .match_bodies
+                    .iter()
+                    .any(|&(start, end)| start as usize <= range.start && range.end <= end as usize)
         };
         let printed = facts
             .match_expressions

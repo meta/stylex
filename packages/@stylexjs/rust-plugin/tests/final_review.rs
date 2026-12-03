@@ -911,14 +911,15 @@ fn round_seven_shapes_compile_as_babel_reads_them() {
 /// Shapes the eighth review found.
 #[test]
 fn round_eight_shapes() {
-    // A Flow match the rewrite would have to print over refuses, never
-    // returning the surrogate arrow.
-    let result = compile(
+    // A Flow match keeps its authored patterns: only the matched argument and
+    // the case bodies are planned, never the surrogate case arrows.
+    let code = compile(
         "import * as z from '@stylexjs/stylex';\nexport const p=<div sx={[]} c={match(x){[const y]=>z.props()}}/>;\n",
         "/app/review.js",
         json!({"sxPropName": "sx"}),
-    );
-    assert!(result.is_err(), "{result:?}");
+    )
+    .unwrap();
+    assert!(code.contains("match(x){[const y]=>"), "{code}");
     // Own methods win over the intrinsic own-property answer.
     let color = |expr: &str| {
         let source = format!(

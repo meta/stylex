@@ -662,6 +662,8 @@ mod unrestorable_tests {
       ranges("import type {A} from 'a'; import {type B} from 'b';"),
       Vec::<String>::new()
     );
+    // A superclass's type arguments are the heritage's.
+    assert_eq!(ranges("class K extends B<T> {}"), Vec::<String>::new());
     // A `this` parameter is the function's `this_param`, with its comma.
     assert_eq!(ranges("function g(this: Window) {}"), Vec::<String>::new());
     assert_eq!(ranges("function g(this: Window, a) {}"), Vec::<String>::new());
@@ -671,7 +673,6 @@ mod unrestorable_tests {
   fn types_the_ast_drops_are_not() {
     assert!(!ranges("type T = number; const x = 1;").is_empty());
     assert!(!ranges("class K extends B<T> implements I {}").is_empty());
-    assert!(!ranges("class K extends B<T> {}").is_empty());
     assert!(!ranges("enum E of symbol { A, B }").is_empty());
     assert!(!ranges("enum E { A, ... }").is_empty());
     assert!(!ranges("enum E { ... }").is_empty());
