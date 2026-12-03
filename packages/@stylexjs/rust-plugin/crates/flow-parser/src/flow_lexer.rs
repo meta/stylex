@@ -148,6 +148,138 @@ fn loop_id_continues(lexer: &mut logos::Lexer<MainToken>, identifier_mode: Ident
     }
 }
 
+/// An identifier's bytes as one little-endian integer, for the keyword
+/// tables; `None` past 16 bytes, longer than any keyword. Identifiers hold no
+/// NUL byte, so equal integers are equal identifiers. (Added when vendoring;
+/// see PROVENANCE.md.)
+#[inline]
+fn packed_identifier(id: &str) -> Option<u128> {
+    let bytes = id.as_bytes();
+    if bytes.len() > 16 {
+        return None;
+    }
+    let mut word = [0u8; 16];
+    word[..bytes.len()].copy_from_slice(bytes);
+    Some(u128::from_le_bytes(word))
+}
+
+const fn pack_keyword(word: &[u8]) -> u128 {
+    let mut packed = 0u128;
+    let mut i = 0;
+    while i < word.len() {
+        packed |= (word[i] as u128) << (8 * i);
+        i += 1;
+    }
+    packed
+}
+
+/// A keyword table: one match on the packed identifier rather than a string
+/// comparison per keyword.
+macro_rules! keyword_table {
+    ($name:ident { $($konst:ident = $word:literal => $kind:expr,)* }) => {
+        fn $name(id: &str) -> Option<TokenKind> {
+            $(const $konst: u128 = pack_keyword($word);)*
+            match packed_identifier(id)? {
+                $($konst => Some($kind),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+// Type keyword table
+// keep this list in sync with Parser_env.is_reserved_type
+// and token_is_reserved_type
+keyword_table!(type_keyword {
+        K_ANY = b"any" => TokenKind::TAnyType,
+        K_BIGINT = b"bigint" => TokenKind::TBigintType,
+        K_BOOL = b"bool" => TokenKind::TBooleanType(crate::token::BoolOrBoolean::Bool),
+        K_BOOLEAN = b"boolean" => TokenKind::TBooleanType(crate::token::BoolOrBoolean::Boolean),
+        K_CONST = b"const" => TokenKind::TConst,
+        K_EMPTY = b"empty" => TokenKind::TEmptyType,
+        K_EXTENDS = b"extends" => TokenKind::TExtends,
+        K_FALSE = b"false" => TokenKind::TFalse,
+        K_IMPORT = b"import" => TokenKind::TImport,
+        K_INTERFACE = b"interface" => TokenKind::TInterface,
+        K_KEYOF = b"keyof" => TokenKind::TKeyof,
+        K_MIXED = b"mixed" => TokenKind::TMixedType,
+        K_NEVER = b"never" => TokenKind::TNeverType,
+        K_NEW = b"new" => TokenKind::TNew,
+        K_NULL = b"null" => TokenKind::TNull,
+        K_NUMBER = b"number" => TokenKind::TNumberType,
+        K_READONLY = b"readonly" => TokenKind::TReadonly,
+        K_WRITEONLY = b"writeonly" => TokenKind::TWriteonly,
+        K_INFER = b"infer" => TokenKind::TInfer,
+        K_IS = b"is" => TokenKind::TIs,
+        K_ASSERTS = b"asserts" => TokenKind::TAsserts,
+        K_IMPLIES = b"implies" => TokenKind::TImplies,
+        K_STATIC = b"static" => TokenKind::TStatic,
+        K_STRING = b"string" => TokenKind::TStringType,
+        K_SYMBOL = b"symbol" => TokenKind::TSymbolType,
+        K_TRUE = b"true" => TokenKind::TTrue,
+        K_TYPEOF = b"typeof" => TokenKind::TTypeof,
+        K_UNDEFINED = b"undefined" => TokenKind::TUndefinedType,
+        K_UNKNOWN = b"unknown" => TokenKind::TUnknownType,
+        K_VOID = b"void" => TokenKind::TVoidType,
+});
+
+// Normal keyword table
+keyword_table!(normal_keyword {
+        K_ASYNC = b"async" => TokenKind::TAsync,
+        K_AWAIT = b"await" => TokenKind::TAwait,
+        K_BREAK = b"break" => TokenKind::TBreak,
+        K_CASE = b"case" => TokenKind::TCase,
+        K_CATCH = b"catch" => TokenKind::TCatch,
+        K_CLASS = b"class" => TokenKind::TClass,
+        K_CONST = b"const" => TokenKind::TConst,
+        K_CONTINUE = b"continue" => TokenKind::TContinue,
+        K_DEBUGGER = b"debugger" => TokenKind::TDebugger,
+        K_DECLARE = b"declare" => TokenKind::TDeclare,
+        K_DEFAULT = b"default" => TokenKind::TDefault,
+        K_DELETE = b"delete" => TokenKind::TDelete,
+        K_DO = b"do" => TokenKind::TDo,
+        K_ELSE = b"else" => TokenKind::TElse,
+        K_ENUM = b"enum" => TokenKind::TEnum,
+        K_EXPORT = b"export" => TokenKind::TExport,
+        K_EXTENDS = b"extends" => TokenKind::TExtends,
+        K_FALSE = b"false" => TokenKind::TFalse,
+        K_FINALLY = b"finally" => TokenKind::TFinally,
+        K_FOR = b"for" => TokenKind::TFor,
+        K_FUNCTION = b"function" => TokenKind::TFunction,
+        K_IF = b"if" => TokenKind::TIf,
+        K_IMPLEMENTS = b"implements" => TokenKind::TImplements,
+        K_IMPORT = b"import" => TokenKind::TImport,
+        K_IN = b"in" => TokenKind::TIn,
+        K_INSTANCEOF = b"instanceof" => TokenKind::TInstanceof,
+        K_INTERFACE = b"interface" => TokenKind::TInterface,
+        K_LET = b"let" => TokenKind::TLet,
+        K_MATCH = b"match" => TokenKind::TMatch,
+        K_RECORD = b"record" => TokenKind::TRecord,
+        K_NEW = b"new" => TokenKind::TNew,
+        K_NULL = b"null" => TokenKind::TNull,
+        K_OF = b"of" => TokenKind::TOf,
+        K_OPAQUE = b"opaque" => TokenKind::TOpaque,
+        K_PACKAGE = b"package" => TokenKind::TPackage,
+        K_PRIVATE = b"private" => TokenKind::TPrivate,
+        K_PROTECTED = b"protected" => TokenKind::TProtected,
+        K_PUBLIC = b"public" => TokenKind::TPublic,
+        K_RETURN = b"return" => TokenKind::TReturn,
+        K_STATIC = b"static" => TokenKind::TStatic,
+        K_SUPER = b"super" => TokenKind::TSuper,
+        K_SWITCH = b"switch" => TokenKind::TSwitch,
+        K_THIS = b"this" => TokenKind::TThis,
+        K_THROW = b"throw" => TokenKind::TThrow,
+        K_TRUE = b"true" => TokenKind::TTrue,
+        K_TRY = b"try" => TokenKind::TTry,
+        K_TYPE = b"type" => TokenKind::TType,
+        K_TYPEOF = b"typeof" => TokenKind::TTypeof,
+        K_VAR = b"var" => TokenKind::TVar,
+        K_VOID = b"void" => TokenKind::TVoid,
+        K_WHILE = b"while" => TokenKind::TWhile,
+        K_WITH = b"with" => TokenKind::TWith,
+        K_YIELD = b"yield" => TokenKind::TYield,
+});
+
 fn mk_identifier_token(
     errors: &mut LexErrors,
     env: &LexEnv,
@@ -1733,100 +1865,11 @@ fn token_base_inner<'a>(
                         return TokenResult::Token(extended_loc, TokenKind::TRendersStar);
                     }
                 }
-                // Type keyword table
-                // keep this list in sync with Parser_env.is_reserved_type
-                // and token_is_reserved_type
-                match id_str {
-                    "any" => TokenKind::TAnyType,
-                    "bigint" => TokenKind::TBigintType,
-                    "bool" => TokenKind::TBooleanType(crate::token::BoolOrBoolean::Bool),
-                    "boolean" => TokenKind::TBooleanType(crate::token::BoolOrBoolean::Boolean),
-                    "const" => TokenKind::TConst,
-                    "empty" => TokenKind::TEmptyType,
-                    "extends" => TokenKind::TExtends,
-                    "false" => TokenKind::TFalse,
-                    "import" => TokenKind::TImport,
-                    "interface" => TokenKind::TInterface,
-                    "keyof" => TokenKind::TKeyof,
-                    "mixed" => TokenKind::TMixedType,
-                    "never" => TokenKind::TNeverType,
-                    "new" => TokenKind::TNew,
-                    "null" => TokenKind::TNull,
-                    "number" => TokenKind::TNumberType,
-                    "readonly" => TokenKind::TReadonly,
-                    "writeonly" => TokenKind::TWriteonly,
-                    "infer" => TokenKind::TInfer,
-                    "is" => TokenKind::TIs,
-                    "asserts" => TokenKind::TAsserts,
-                    "implies" => TokenKind::TImplies,
-                    "static" => TokenKind::TStatic,
-                    "string" => TokenKind::TStringType,
-                    "symbol" => TokenKind::TSymbolType,
-                    "true" => TokenKind::TTrue,
-                    "typeof" => TokenKind::TTypeof,
-                    "undefined" => TokenKind::TUndefinedType,
-                    "unknown" => TokenKind::TUnknownType,
-                    "void" => TokenKind::TVoidType,
-                    _ => mk_identifier_token(errors, env, start_offset, loc.dupe(), id_str),
-                }
+                type_keyword(id_str)
+                    .unwrap_or_else(|| mk_identifier_token(errors, env, start_offset, loc.dupe(), id_str))
             } else {
-                // Normal keyword table
-                match id_str {
-                    "async" => TokenKind::TAsync,
-                    "await" => TokenKind::TAwait,
-                    "break" => TokenKind::TBreak,
-                    "case" => TokenKind::TCase,
-                    "catch" => TokenKind::TCatch,
-                    "class" => TokenKind::TClass,
-                    "const" => TokenKind::TConst,
-                    "continue" => TokenKind::TContinue,
-                    "debugger" => TokenKind::TDebugger,
-                    "declare" => TokenKind::TDeclare,
-                    "default" => TokenKind::TDefault,
-                    "delete" => TokenKind::TDelete,
-                    "do" => TokenKind::TDo,
-                    "else" => TokenKind::TElse,
-                    "enum" => TokenKind::TEnum,
-                    "export" => TokenKind::TExport,
-                    "extends" => TokenKind::TExtends,
-                    "false" => TokenKind::TFalse,
-                    "finally" => TokenKind::TFinally,
-                    "for" => TokenKind::TFor,
-                    "function" => TokenKind::TFunction,
-                    "if" => TokenKind::TIf,
-                    "implements" => TokenKind::TImplements,
-                    "import" => TokenKind::TImport,
-                    "in" => TokenKind::TIn,
-                    "instanceof" => TokenKind::TInstanceof,
-                    "interface" => TokenKind::TInterface,
-                    "let" => TokenKind::TLet,
-                    "match" => TokenKind::TMatch,
-                    "record" => TokenKind::TRecord,
-                    "new" => TokenKind::TNew,
-                    "null" => TokenKind::TNull,
-                    "of" => TokenKind::TOf,
-                    "opaque" => TokenKind::TOpaque,
-                    "package" => TokenKind::TPackage,
-                    "private" => TokenKind::TPrivate,
-                    "protected" => TokenKind::TProtected,
-                    "public" => TokenKind::TPublic,
-                    "return" => TokenKind::TReturn,
-                    "static" => TokenKind::TStatic,
-                    "super" => TokenKind::TSuper,
-                    "switch" => TokenKind::TSwitch,
-                    "this" => TokenKind::TThis,
-                    "throw" => TokenKind::TThrow,
-                    "true" => TokenKind::TTrue,
-                    "try" => TokenKind::TTry,
-                    "type" => TokenKind::TType,
-                    "typeof" => TokenKind::TTypeof,
-                    "var" => TokenKind::TVar,
-                    "void" => TokenKind::TVoid,
-                    "while" => TokenKind::TWhile,
-                    "with" => TokenKind::TWith,
-                    "yield" => TokenKind::TYield,
-                    _ => mk_identifier_token(errors, env, start_offset, loc.dupe(), id_str),
-                }
+                normal_keyword(id_str)
+                    .unwrap_or_else(|| mk_identifier_token(errors, env, start_offset, loc.dupe(), id_str))
             };
             TokenResult::Token(loc, token_kind)
         }

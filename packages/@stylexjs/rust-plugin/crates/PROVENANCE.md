@@ -188,7 +188,9 @@ Changes:
     table (`ASCII_ID_CONTINUE`), and `token` and `type_token` skip the ASCII
     spaces, tabs and line feeds before a token in one loop
     (`skip_ascii_blanks`) instead of one `Whitespace` or
-    `LineTerminatorSequence` token at a time.
+    `LineTerminatorSequence` token at a time. The keyword tables are one
+    `match` on the identifier packed into a `u128` (`keyword_table!`)
+    instead of a string comparison per keyword.
   - `ParseOptions::attach_comments` (new, on by default as upstream): off,
     `peek::comments`, `has_eaten_comments`, `eat::trailing_comments`,
     `comments_until_next_line`, `program_comments` and the comma lookahead
@@ -199,5 +201,8 @@ Changes:
     there are no comments to add, rather than rebuilding an equal node, and
     `ast_utils::mk_comments_with_internal_opt` allocates nothing when all
     three lists are empty.
+  - `declaration_parser.rs` and `parser_env.rs` use `hashbrown::HashSet`
+    (its default hasher) for parameter names, labels and private names,
+    which are only inserted and looked up, never iterated.
 
   Code is otherwise unchanged.

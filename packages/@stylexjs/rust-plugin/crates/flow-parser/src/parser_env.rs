@@ -5,7 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::collections::HashSet;
+use hashbrown::HashSet;
 use std::collections::VecDeque;
 use std::sync::Arc;
 

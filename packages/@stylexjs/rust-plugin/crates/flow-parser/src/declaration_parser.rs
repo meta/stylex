@@ -6,7 +6,7 @@
  */
 
 // Stub functions based on DECLARATION module type from parser_common.ml
-use std::collections::HashSet;
+use hashbrown::HashSet;
 use std::sync::Arc;
 
 use dupe::Dupe;
