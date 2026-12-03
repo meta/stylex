@@ -52,7 +52,7 @@ impl P<'_> {
       return Ok(());
     }
     match stmt {
-      S::BlockStatement(b) => return self.braced(&items(&[], &b.body)),
+      S::BlockStatement(b) => return self.braced_in(Some(b.span), &items(&[], &b.body)),
       S::ExpressionStatement(e) => {
         // A statement cannot start with `{`, `function` or `class`: such an
         // expression is grouped (SWC 33 printed it bare).
@@ -68,7 +68,6 @@ impl P<'_> {
         }
         self.p(";");
       },
-
       S::EmptyStatement(_) => self.p(";"),
       S::DebuggerStatement(_) => self.p("debugger;"),
       S::WithStatement(n) => {
@@ -286,18 +285,89 @@ impl P<'_> {
 
   /// `emit_braced_stmts`.
   pub(crate) fn braced(&mut self, stmts: &[Item<'_, '_>]) -> R {
+    self.braced_in(None, stmts)
+  }
+
+  /// [`P::braced`] for the authored block at `span`: authored text between its
+  /// statements that the AST does not carry (a Flow declaration the front end
+  /// blanked) is copied in place when the block is printed with reuse.
+  pub(crate) fn braced_in(&mut self, span: Option<oxc_span::Span>, stmts: &[Item<'_, '_>]) -> R {
     self.p("{");
     let mut format = ListFormat::MultiLineBlockStatements;
     if stmts.is_empty() {
       format -= ListFormat::MultiLine | ListFormat::Indented;
     }
-    self.list(stmts, format, |p, s| p.item(s))?;
+    let gaps = self.reuse.is_some() && self.src.is_some();
+    // Where the authored text before the next statement starts, while the
+    // statements keep their authored order.
+    let mut previous = span
+      .filter(|span| gaps && !super::is_dummy(*span))
+      .map(|span| span.start + 1);
+    let last = stmts.len().saturating_sub(1);
+    let mut index = 0;
+    self.list(stmts, format, |p, s| {
+      let item = match s {
+        Item::Directive(d) => d.span,
+        Item::Stmt(s) => oxc_span::GetSpan::span(*s),
+      };
+      if super::is_dummy(item) {
+        previous = None;
+      } else {
+        if let Some(from) = previous.filter(|from| *from <= item.start) {
+          p.authored_gap(from, item.start);
+        }
+        previous = Some(item.end);
+      }
+      p.item(s)?;
+      if index == last
+        && let (Some(from), Some(span)) = (previous, span)
+        && !super::is_dummy(span)
+        && from < span.end
+      {
+        p.authored_gap(from, span.end - 1);
+      }
+      index += 1;
+      Ok(())
+    })?;
     self.p("}");
     Ok(())
   }
 
+  /// Copies the significant authored text in `from..to` (outside white space
+  /// and comments), as its own line, and records it as written.
+  fn authored_gap(&mut self, from: u32, to: u32) {
+    let (Some(src), Some(reuse)) = (self.src, self.reuse) else {
+      return;
+    };
+    if src.get(from as usize..to as usize).is_none() {
+      return;
+    }
+    let comments = self.comments.unwrap_or(&[]);
+    let mut first = None;
+    let mut last = None;
+    let mut at = from as usize;
+    let end = to as usize;
+    while at < end {
+      if let Some(comment) = comments.iter().find(|c| c.start == at) {
+        at = comment.end.max(at + 1);
+        continue;
+      }
+      let c = src[at..].chars().next().unwrap_or(' ');
+      if !(c.is_whitespace() || c == '\u{feff}') {
+        first.get_or_insert(at);
+        last = Some(at + c.len_utf8());
+      }
+      at += c.len_utf8();
+    }
+    if let (Some(first), Some(last)) = (first, last) {
+      self.w.write(&src[first..last]);
+      reuse.record(first..last);
+      self.w.line();
+    }
+  }
+
   pub(crate) fn function_body(&mut self, body: &FunctionBody<'_>) -> R {
-    self.braced(&items(&body.directives, &body.statements))
+    self.braced_in(Some(body.span), &items(&body.directives, &body.statements))
   }
 
   /// `var_decl` / `using_decl`, without the semicolon.

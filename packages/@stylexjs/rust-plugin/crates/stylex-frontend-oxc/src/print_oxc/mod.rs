@@ -139,6 +139,11 @@ impl Reuse {
     Some(entry.text.as_str())
   }
 
+  /// Records authored text the printer copied outside any entry.
+  pub(crate) fn record(&self, from: std::ops::Range<usize>) {
+    self.written.borrow_mut().push(from);
+  }
+
   /// The source ranges of the entries written so far.
   pub fn written(&self) -> Vec<std::ops::Range<usize>> {
     self.written.borrow().clone()

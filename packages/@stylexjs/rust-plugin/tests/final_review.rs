@@ -566,3 +566,48 @@ export const out=z.props(s.a);
         );
     }
 }
+
+/// A changed Flow callback keeps the unchanged local declarations the front
+/// end blanked: the printer copies them back between the statements.
+#[test]
+fn changed_flow_callbacks_keep_local_declarations() {
+    for member in [
+        "m(){type T=number; return z.props(s.a)}",
+        "get g(){ type T=number; const x:T=1; return z.props(s.a) }",
+        "set g(v){ type T=number; use(z.props(s.a)); }",
+        "f: function(){ type T=number; return z.props(s.a) }",
+        "k: () => { type T=number; return z.props(s.a) }",
+        "c: class { m(){ type T=number; return z.props(s.a) } }",
+        "m(){ if (c) { type T=number; return z.props(s.a) } return null; }",
+        "m(){ return z.props(s.a); type T=number; }",
+        "m(){ type A=1; /* c */ type B=2; return z.props(s.a) }",
+        "m(){ a()\n type T = number\n (b)(); return z.props(s.a) }",
+    ] {
+        let source = format!(
+            "// @flow
+import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+import {{jsx as _jsx}} from 'react/jsx-runtime';
+export const C=()=>_jsx('div',{{sx:s.a,{member}}});
+"
+        );
+        let code = compile(&source, "/app/review.js", json!({"sxPropName": "sx"}))
+            .unwrap_or_else(|error| panic!("{member}: {error}"));
+        for declaration in [
+            "type T=number;",
+            "type T = number",
+            "type A=1;",
+            "type B=2;",
+        ] {
+            if member.contains(declaration) {
+                assert!(code.contains(declaration), "{member}: {code}");
+            }
+        }
+        assert!(!code.contains("z.props"), "{member}: {code}");
+        assert_eq!(
+            code.matches("/* c */").count(),
+            member.matches("/* c */").count(),
+            "{member}: {code}"
+        );
+    }
+}
