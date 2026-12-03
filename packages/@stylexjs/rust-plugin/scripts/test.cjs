@@ -29,6 +29,7 @@ const nodeSuites = [
   'hole_spread_diagnostics_current',
   'benchmark_current',
   'flow_syntax_current',
+  'worker_threads_current',
 ];
 const cargoTest = [
   'cargo',

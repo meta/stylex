@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-node = ["dep:napi", "dep:napi-derive", "dep:napi-build", "dep:swc_malloc"]
+node = ["dep:napi", "dep:napi-derive", "dep:napi-build", "dep:swc_malloc", "dep:mimalloc"]
 # Benchmarks only: the addon's allocator without the N-API bindings.
 bench-mimalloc = ["dep:swc_malloc"]
 # Test-only N-API diagnostics (compilerFunctionCount), for the Node suites.
@@ -58,6 +58,15 @@ napi-derive = { version = "3.5.0", optional = true }
 # allocator elsewhere). Only the addon links it: Rust API users keep theirs.
 # The addon tunes it at load (src/node.rs, `allocator_tuning`).
 swc_malloc = { workspace = true, optional = true }
+
+# mimalloc v2, not swc_malloc's default v3: v3 crashes a later Node worker
+# once the thread that loaded the addon has exited (its main thread data is
+# freed with that thread). Same targets as swc_malloc's mimalloc.
+[target.'cfg(all(target_os = "linux", target_env = "gnu", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false, features = ["v2"], optional = true }
+
+[target.'cfg(all(not(target_os = "linux"), not(target_family = "wasm")))'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false, features = ["v2"], optional = true }
 
 [build-dependencies]
 napi-build = { version = "2.3.0", optional = true }

@@ -2493,6 +2493,7 @@ dependencies = [
  "indexmap",
  "log",
  "memchr",
+ "mimalloc",
  "napi",
  "napi-build",
  "napi-derive",

@@ -25,7 +25,7 @@ mod allocator_tuning {
     extern "C" {
         fn mi_option_set(option: i32, value: std::os::raw::c_long);
     }
-    // `mi_option_e` values of mimalloc v3 (libmimalloc-sys 0.1.49, pinned in Cargo.lock).
+    // `mi_option_e` values of mimalloc v2 (libmimalloc-sys 0.1.49 with `v2`, see Cargo.toml); v3 has the same.
     const MI_OPTION_ARENA_EAGER_COMMIT: i32 = 4;
     const MI_OPTION_PURGE_DELAY: i32 = 15;
 

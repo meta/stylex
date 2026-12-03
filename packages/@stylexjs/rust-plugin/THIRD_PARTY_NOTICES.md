@@ -21,7 +21,7 @@ text came from.
   BSD-style license): see `crates/NOTICE.md`.
 - On Windows, macOS and 64-bit Linux (GNU) the addon uses mimalloc as its memory
   allocator through `swc_malloc`; `libmimalloc-sys` compiles Microsoft's mimalloc
-  C sources (MIT). On 32-bit ARM Linux (GNU), `swc_malloc` selects jemalloc
+  v2 C sources (MIT). On 32-bit ARM Linux (GNU), `swc_malloc` selects jemalloc
   through `tikv-jemallocator` (jemalloc's BSD-2-Clause license).
 
 Every crate's license is its own. The table lists the crates of the
