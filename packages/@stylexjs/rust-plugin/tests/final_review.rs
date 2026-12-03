@@ -507,3 +507,30 @@ export const C=()=>_jsx('div',{{sx:s.a,c:{class}}});
         }
     }
 }
+
+/// A reprinted expression statement that starts with `{`, `function` or
+/// `class` is grouped, so it stays an expression.
+#[test]
+fn reprinted_object_statements_stay_expressions() {
+    for (body, dev) in [
+        ("static { if(ok){z.props(s.a)} }", true),
+        ("static { if(ok){z.props(s.a)} }", false),
+        ("static { try { z.props(s.a) } finally {} }", true),
+        ("static { if(ok){z.props(s.a).className} }", false),
+    ] {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+import {{jsx as _jsx}} from 'react/jsx-runtime';
+export const C=()=>_jsx('div',{{sx:s.a,c:class {{ {body} }}}});
+"
+        );
+        let code = compile(
+            &source,
+            "/app/review.ts",
+            json!({"sxPropName": "sx", "dev": dev}),
+        )
+        .unwrap_or_else(|error| panic!("{body} dev={dev}: {error}"));
+        assert!(code.contains("({"), "{body} dev={dev}: {code}");
+    }
+}

@@ -1,6 +1,7 @@
 //! Statements, declarations and module declarations.
 
 use anyhow::bail;
+use oxc_allocator::GetAddress;
 use oxc_ast::ast::*;
 
 use super::list::ListFormat;
@@ -53,9 +54,21 @@ impl P<'_> {
     match stmt {
       S::BlockStatement(b) => return self.braced(&items(&[], &b.body)),
       S::ExpressionStatement(e) => {
-        self.expr(&e.expression)?;
+        // A statement cannot start with `{`, `function` or `class`: such an
+        // expression is grouped (SWC 33 printed it bare).
+        let copied = self
+          .reuse
+          .is_some_and(|reuse| reuse.contains(super::ReuseKind::Expr, e.expression.address()));
+        if !copied && starts_like_a_declaration(&e.expression) {
+          self.p("(");
+          self.expr(&e.expression)?;
+          self.p(")");
+        } else {
+          self.expr(&e.expression)?;
+        }
         self.p(";");
       },
+
       S::EmptyStatement(_) => self.p(";"),
       S::DebuggerStatement(_) => self.p("debugger;"),
       S::WithStatement(n) => {
@@ -658,4 +671,48 @@ fn export_is_shorthand(s: &ExportSpecifier<'_>) -> bool {
     );
   }
   local == exported
+}
+
+/// Whether an expression statement written as `e` would read as a block,
+/// function or class declaration: its leftmost token is `{`, `function` or
+/// `class` (as in `{}.x`, `function(){}()`, `class{}.y`).
+fn starts_like_a_declaration(e: &Expression<'_>) -> bool {
+  match e {
+    Expression::ObjectExpression(_)
+    | Expression::FunctionExpression(_)
+    | Expression::ClassExpression(_) => true,
+    Expression::StaticMemberExpression(m) => starts_like_a_declaration(&m.object),
+    Expression::ComputedMemberExpression(m) => starts_like_a_declaration(&m.object),
+    Expression::PrivateFieldExpression(m) => starts_like_a_declaration(&m.object),
+    Expression::CallExpression(c) => starts_like_a_declaration(&c.callee),
+    Expression::TaggedTemplateExpression(t) => starts_like_a_declaration(&t.tag),
+    Expression::BinaryExpression(b) => starts_like_a_declaration(&b.left),
+    Expression::LogicalExpression(l) => starts_like_a_declaration(&l.left),
+    Expression::ConditionalExpression(c) => starts_like_a_declaration(&c.test),
+    Expression::SequenceExpression(s) => {
+      s.expressions.first().is_some_and(starts_like_a_declaration)
+    },
+    Expression::AssignmentExpression(a) => matches!(
+      a.left,
+      AssignmentTarget::ObjectAssignmentTarget(_)
+    ) || a
+      .left
+      .as_member_expression()
+      .is_some_and(|m| starts_like_a_declaration(m.object())),
+    Expression::UpdateExpression(u) if !u.prefix => u
+      .argument
+      .as_member_expression()
+      .is_some_and(|m| starts_like_a_declaration(m.object())),
+    Expression::TSAsExpression(t) => starts_like_a_declaration(&t.expression),
+    Expression::TSSatisfiesExpression(t) => starts_like_a_declaration(&t.expression),
+    Expression::TSNonNullExpression(t) => starts_like_a_declaration(&t.expression),
+    Expression::ChainExpression(c) => match &c.expression {
+      ChainElement::CallExpression(call) => starts_like_a_declaration(&call.callee),
+      ChainElement::TSNonNullExpression(t) => starts_like_a_declaration(&t.expression),
+      member => member
+        .as_member_expression()
+        .is_some_and(|m| starts_like_a_declaration(m.object())),
+    },
+    _ => false,
+  }
 }
