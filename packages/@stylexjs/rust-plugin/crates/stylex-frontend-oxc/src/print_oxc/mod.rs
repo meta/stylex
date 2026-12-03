@@ -93,6 +93,9 @@ pub struct Reuse {
   /// wrote them: what the output really copied (an entry the printer never
   /// reaches is printed from the AST instead).
   written: std::cell::RefCell<Vec<std::ops::Range<usize>>>,
+  /// The authored gaps (blanked Flow text between statements and members)
+  /// the printer copied, also in `written`.
+  gaps: std::cell::RefCell<Vec<std::ops::Range<usize>>>,
 }
 
 /// One [`Reuse`] entry: the text, and the source range it copies (if any).
@@ -145,7 +148,13 @@ impl Reuse {
 
   /// Records authored text the printer copied outside any entry.
   pub(crate) fn record(&self, from: std::ops::Range<usize>) {
+    self.gaps.borrow_mut().push(from.clone());
     self.written.borrow_mut().push(from);
+  }
+
+  /// The authored gaps copied so far (see [`Reuse::record`]).
+  pub fn gaps_written(&self) -> Vec<std::ops::Range<usize>> {
+    self.gaps.borrow().clone()
   }
 
   /// The source ranges of the entries written so far.

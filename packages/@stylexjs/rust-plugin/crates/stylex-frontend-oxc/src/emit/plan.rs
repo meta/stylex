@@ -247,7 +247,10 @@ impl<'s, 'a> Planner<'s, 'a> {
       out: Vec::new(),
     };
     walk(&mut parts);
-    self.regenerated.borrow_mut().extend(parts.out);
+    // The gaps the printer copied are copied in every print of their block.
+    let gaps = reuse.gaps_written();
+    let out = parts.out.iter().flat_map(|part| printed_parts(part, &gaps));
+    self.regenerated.borrow_mut().extend(out);
   }
 
   /// Records as regenerated the authored subtrees a generated node prints from
