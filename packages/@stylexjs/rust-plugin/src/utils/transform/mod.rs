@@ -261,7 +261,29 @@ fn transform_on_large_stack(
     // marshals JavaScript calls to the JS thread, so no JS frame ever runs on
     // this stack.
     crate::utils::parser::check_parser(&options.additional_options)?;
-    let prepared = prepared::prepared(options);
+    match prepared::cached(options) {
+        Some(prepared) => transform_prepared(source, filename, options, host, &prepared),
+        // Option data nested deeper than the cache keeps is prepared, used and
+        // freed on the large stack (its walks recurse), as before the cache.
+        None => large_stack(|| {
+            let prepared = prepared::prepare(options);
+            transform_prepared(source, filename, options, host, &prepared)
+        }),
+    }
+}
+
+/// Runs `work` with the stack the transform needs (see `transform_on_large_stack`).
+fn large_stack<R>(work: impl FnOnce() -> R) -> R {
+    stylex_stack::with_large_stack(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, work)
+}
+
+fn transform_prepared(
+    source: &str,
+    filename: &str,
+    options: &StyleXTransformOptions,
+    host: Host,
+    prepared: &Prepared,
+) -> Result<TransformOutput> {
     let (dialect, source_type) = parse_options(options, filename)?;
     let params = prepared.params.clone().map_err(|error| anyhow!(error))?;
     // A file the compiler cannot act on is returned as it is, unparsed.
@@ -271,18 +293,22 @@ fn transform_on_large_stack(
             .as_ref()
             .is_some_and(|gate| !gate.may_match(source))
     {
-        return unchanged(source, filename, options, &prepared);
+        // Composing an input map walks it recursively.
+        return match maps_asked(options).1 {
+            Some(_) => large_stack(|| unchanged(source, filename, options, prepared)),
+            None => unchanged(source, filename, options, prepared),
+        };
     }
     render::install_core_hooks();
     let file = File {
         source,
         filename,
         options,
-        prepared: &prepared,
+        prepared,
         dialect,
         source_type,
     };
-    stylex_stack::with_large_stack(TRANSFORM_STACK_SIZE / 2, TRANSFORM_STACK_SIZE, || {
+    large_stack(|| {
         isolated(|| {
             with_arena(|arena| {
                 stylex_state::callback_scope::with_callback_scope(arena, |allocator, scope| {

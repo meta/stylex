@@ -50,13 +50,14 @@ impl Gate {
             texts.push(path.clone());
         }
         // A needle a value can hold only through text the scan cannot see
-        // as such (an empty one, line breaks, escapes, references) leaves
-        // every file to the parser.
+        // as such (an empty one; control characters, which `\t`, `\b`, `\f`,
+        // `\v` and line continuations spell; line separators; escapes;
+        // references) leaves every file to the parser.
         let disabled = texts.iter().any(|text| {
             text.is_empty()
                 || text
                     .chars()
-                    .any(|c| matches!(c, '\\' | '&' | '\r' | '\n' | '\u{2028}' | '\u{2029}'))
+                    .any(|c| c.is_control() || matches!(c, '\\' | '&' | '\u{2028}' | '\u{2029}'))
         });
         let mut after_backslash = [false; 256];
         for byte in b"xu0123456789\r\n".iter().copied().chain([0xE2]) {
@@ -169,5 +170,12 @@ mod tests {
         assert!(gate.may_match("const s = '\\a';"));
         let gate = Gate::new(&options(serde_json::json!({ "sxPropName": "" })));
         assert!(gate.may_match("const a = 1;"));
+        // `\t` in the text spells the tab the needle holds.
+        for control in ["\t", "\u{8}", "\u{b}", "\u{c}", "\u{0}"] {
+            let gate = Gate::new(&options(
+                serde_json::json!({ "importSources": [format!("@acme/{control}css")] }),
+            ));
+            assert!(gate.may_match("const a = 1;"), "{control:?}");
+        }
     }
 }

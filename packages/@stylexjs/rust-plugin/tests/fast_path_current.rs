@@ -156,3 +156,24 @@ fn the_pre_parse_gate_returns_files_without_needles_unparsed() {
         }
     }
 }
+
+#[test]
+fn needles_with_control_characters_reach_the_compiler() {
+    // `\b`, `\f`, `\t` and `\v` stand for control characters an import
+    // source may hold.
+    for (escape, control) in [
+        ("\\b", '\u{8}'),
+        ("\\f", '\u{c}'),
+        ("\\t", '\t'),
+        ("\\v", '\u{b}'),
+    ] {
+        let source = format!(
+            "import * as css from '@acme/{escape}css';\nexport const rules = css.create({{root: {{color: 'red'}}}});\n"
+        );
+        let raw = json!({"importSources": [format!("@acme/{control}css")]});
+        equal(&source, "control.js", raw.clone());
+        let options: StyleXTransformOptions = serde_json::from_value(raw).unwrap();
+        let output = transform_source(&source, "control.js", &options).unwrap();
+        assert_eq!(output.metadata_stylex.len(), 1, "{escape}");
+    }
+}

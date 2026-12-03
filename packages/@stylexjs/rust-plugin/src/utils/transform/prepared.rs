@@ -48,9 +48,15 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
+/// The deepest option data the cache keeps. Comparing, copying and freeing an
+/// entry recurse once per level, on whatever thread the caller runs.
+const CACHED_DEPTH: usize = 64;
+
 /// The prepared form of `options`, from this thread's cache when an earlier
-/// call had the same options.
-pub(super) fn prepared(options: &StyleXTransformOptions) -> Rc<Prepared> {
+/// call had the same options. `None` when the options nest deeper than
+/// [`CACHED_DEPTH`]: the caller prepares them on the large stack ([`prepare`]).
+pub(super) fn cached(options: &StyleXTransformOptions) -> Option<Rc<Prepared>> {
+    // Comparing with a key recurses no deeper than the key.
     let hit = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let at = cache
@@ -61,8 +67,11 @@ pub(super) fn prepared(options: &StyleXTransformOptions) -> Rc<Prepared> {
         cache.insert(0, entry);
         Some(prepared)
     });
-    if let Some(prepared) = hit {
-        return prepared;
+    if hit.is_some() {
+        return hit;
+    }
+    if !within_depth(options, CACHED_DEPTH) {
+        return None;
     }
     let mut key = options.clone();
     for name in PER_FILE {
@@ -74,10 +83,33 @@ pub(super) fn prepared(options: &StyleXTransformOptions) -> Rc<Prepared> {
         cache.insert(0, (key, Rc::clone(&prepared)));
         cache.truncate(CACHED);
     });
-    prepared
+    Some(prepared)
 }
 
-fn prepare(options: &StyleXTransformOptions) -> Prepared {
+/// Whether no value of `options` nests deeper than `limit` (without recursing).
+fn within_depth(options: &StyleXTransformOptions, limit: usize) -> bool {
+    let mut pending: Vec<(&Value, usize)> = options
+        .additional_options
+        .values()
+        .map(|value| (value, 1))
+        .collect();
+    while let Some((value, depth)) = pending.pop() {
+        if depth > limit {
+            return false;
+        }
+        match value {
+            Value::Array(items) => pending.extend(items.iter().map(|item| (item, depth + 1))),
+            Value::Object(entries) => {
+                pending.extend(entries.values().map(|item| (item, depth + 1)))
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Prepares `options` (the [`PER_FILE`] keys, if present, are not read).
+pub(super) fn prepare(options: &StyleXTransformOptions) -> Prepared {
     let mut state = TransformState { errors: Vec::new() };
     let options = normalize_options(options, &mut state);
     let params = super::core_options::core_params(&options, None, Default::default())
@@ -150,6 +182,28 @@ mod tests {
         serde_json::from_value(json).unwrap()
     }
 
+    fn get(options: &StyleXTransformOptions) -> Rc<Prepared> {
+        cached(options).expect("shallow options are cached")
+    }
+
+    #[test]
+    fn deep_option_data_is_not_cached() {
+        let mut deep = Value::Null;
+        // The value inside the outermost array is one level deeper.
+        for _ in 1..CACHED_DEPTH {
+            deep = Value::Array(vec![deep]);
+        }
+        let mut options = StyleXTransformOptions::default();
+        options
+            .additional_options
+            .insert("unused".into(), deep.clone());
+        assert!(cached(&options).is_some());
+        options
+            .additional_options
+            .insert("unused".into(), Value::Array(vec![deep]));
+        assert!(cached(&options).is_none());
+    }
+
     #[test]
     fn per_file_keys_share_an_entry_and_other_keys_do_not() {
         let a = options(
@@ -159,31 +213,31 @@ mod tests {
         let c = options(serde_json::json!({"dev": false, "__sourceFileName": "a.js"}));
         let d = options(serde_json::json!({"aliases": {"a": "x", "b": "y"}}));
         let e = options(serde_json::json!({"aliases": {"b": "y", "a": "x"}}));
-        assert!(Rc::ptr_eq(&prepared(&a), &prepared(&b)));
-        assert!(!Rc::ptr_eq(&prepared(&a), &prepared(&c)));
-        assert!(!prepared(&a)
+        assert!(Rc::ptr_eq(&get(&a), &get(&b)));
+        assert!(!Rc::ptr_eq(&get(&a), &get(&c)));
+        assert!(!get(&a)
             .options
             .additional_options
             .contains_key("__sourceFileName"));
         // Reordered entries prepare again; the result is the same.
-        let (pd, pe) = (prepared(&d), prepared(&e));
+        let (pd, pe) = (get(&d), get(&e));
         assert!(!Rc::ptr_eq(&pd, &pe));
         assert_eq!(pd.errors, pe.errors);
         // `env` objects share an entry whatever they hold; other `env` values do not.
         let f = options(serde_json::json!({"env": {"__stylexHandle": 1}}));
         let g = options(serde_json::json!({"env": {"__stylexHandle": 2}}));
         let h = options(serde_json::json!({"env": 3}));
-        assert!(Rc::ptr_eq(&prepared(&f), &prepared(&g)));
-        assert!(!Rc::ptr_eq(&prepared(&f), &prepared(&h)));
-        assert_eq!(prepared(&h).errors.len(), 1);
+        assert!(Rc::ptr_eq(&get(&f), &get(&g)));
+        assert!(!Rc::ptr_eq(&get(&f), &get(&h)));
+        assert_eq!(get(&h).errors.len(), 1);
     }
 
     #[test]
     fn option_errors_are_kept_with_the_entry() {
         let bad = options(serde_json::json!({"dev": 3, "__sourceFileName": "a.js"}));
-        let first = prepared(&bad).errors.clone();
+        let first = get(&bad).errors.clone();
         assert_eq!(first.len(), 1, "{first:?}");
         let again = options(serde_json::json!({"dev": 3, "__sourceFileName": "b.js"}));
-        assert_eq!(prepared(&again).errors, first);
+        assert_eq!(get(&again).errors, first);
     }
 }

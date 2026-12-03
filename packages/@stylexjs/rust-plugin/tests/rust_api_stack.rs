@@ -62,3 +62,60 @@ fn over_limit_input_fails_catchably_on_a_small_thread() {
     let result = run_on_small_thread(prefix, 512 * 1024);
     assert!(result.is_err(), "{result:?}");
 }
+
+const DEEP_OPTIONS_CHILD: &str = "STYLEX_DEEP_OPTIONS_CHILD";
+
+/// Compiles with deeply nested option data on a 512 KiB thread and prints the
+/// outcome. Runs only in the child process the next test starts (an overflow
+/// aborts the process).
+#[test]
+fn deep_options_child() {
+    if std::env::var_os(DEEP_OPTIONS_CHILD).is_none() {
+        return;
+    }
+    let mut deep = serde_json::Value::Null;
+    for _ in 0..3000 {
+        deep = serde_json::Value::Array(vec![deep]);
+    }
+    let mut options = StyleXTransformOptions::default();
+    options.additional_options.insert("unused".into(), deep);
+    let (result, options) = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let result = transform_source("export const x=1;", "deep-options.js", &options)
+                .map(|output| output.code)
+                .map_err(|error| format!("{error:#}"));
+            (result, options)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    // The nested value is freed recursively: leave it to the process exit.
+    std::mem::forget(options);
+    println!("OUTCOME {result:?}");
+}
+
+#[test]
+fn deep_option_data_does_not_overflow_a_512_kib_thread() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "deep_options_child",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(DEEP_OPTIONS_CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "the transform overflowed: {:?}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("OUTCOME Ok(\"export const x=1;\")"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}

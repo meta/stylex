@@ -44,8 +44,9 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
    TypeScript, anything else JavaScript with JSX (`Dialect::Flow`).
    Validation, Babel's defaults and the core's parameters are prepared once
    per options object (`prepared.rs`, a per-thread cache keyed by the options
-   without the per-file keys the integrations set), and environment variables
-   are read once per process.
+   without the per-file keys the integrations set; option data nested deeper
+   than 64 levels is prepared on the large stack for every file instead), and
+   environment variables are read once per process.
 2. The pre-parse gate (`gate.rs`) returns a file as it is, unparsed, when its
    text holds no import source, `sx` name or runtime path the options name
    (`stylex` covers every built-in one) and no escape or character reference
