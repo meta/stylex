@@ -1675,6 +1675,16 @@ impl<'a> StateManager<'a> {
   }
 
   /// Looks up the replacement JSX attributes recorded for a spread expression, confirming structural equality so a hash collision can never return a different expression's attributes.
+  /// The spans of the JSX spread arguments with a recorded, non-empty replacement.
+  pub fn replaced_jsx_spread_spans(&self) -> impl Iterator<Item = Span> + '_ {
+    self
+      .jsx_spread_attr_exprs_map
+      .values()
+      .flatten()
+      .filter(|(_, replacement)| !replacement.is_empty())
+      .map(|(seen, _)| seen.span())
+  }
+
   pub fn jsx_spread_replacement(&self, expr: &Expr<'_>) -> Option<&[&'a JSXAttributeItem<'a>]> {
     let key = stable_hash_unspanned(expr);
     self
@@ -1721,6 +1731,11 @@ impl<'a> StateManager<'a> {
       .and_then(|decl| binding_of(decl))
       .is_some_and(|bind_ident| bind_ident.to_id() == ident.to_id())
       .then_some(namespaces)
+  }
+
+  /// The names style variables are recorded under.
+  pub fn style_var_names(&self) -> impl Iterator<Item = &str> + '_ {
+    self.style_vars.keys().map(|name| name.as_str())
   }
 
   pub fn is_style_var_ident(&self, ident: &impl IdentLike<'a>) -> bool {

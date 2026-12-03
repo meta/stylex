@@ -1,8 +1,4 @@
-use stylex_oxc_ast::{
-  ast::{Declaration, ExportDefaultDeclarationKind, Statement},
-  span::GetSpan,
-  visit::walk_mut,
-};
+use stylex_oxc_ast::{ast::Statement, span::GetSpan, visit::walk_mut};
 
 use crate::StyleXTransform;
 use stylex_enums::core::TransformationCycle;
@@ -20,26 +16,10 @@ impl<'a> StyleXTransform<'a> {
         *stmt = Statement::new_empty_statement(stylex_oxc_ast::DUMMY_SP, self.state.builder());
       }
     } else {
-      if self.unsited(stmt.span()) && !decorators_before(stmt) {
+      if self.unsited_statement(stmt, stmt.span()) {
         return;
       }
       walk_mut::walk_statement(self, stmt);
     }
-  }
-}
-
-/// Whether `stmt` is an export of a decorated class: its decorators may come
-/// before `export`, outside the statement's span.
-fn decorators_before(stmt: &Statement<'_>) -> bool {
-  match stmt {
-    Statement::ExportDeclaration(export) => matches!(
-      &export.declaration,
-      Declaration::ClassDeclaration(class) if !class.decorators.is_empty()
-    ),
-    Statement::ExportDefaultDeclaration(export) => matches!(
-      &export.declaration,
-      ExportDefaultDeclarationKind::ClassDeclaration(class) if !class.decorators.is_empty()
-    ),
-    _ => false,
   }
 }

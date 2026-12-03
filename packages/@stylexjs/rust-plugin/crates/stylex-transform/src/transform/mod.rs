@@ -29,7 +29,7 @@ use stylex_structures::{
   stylex_options::{ModuleResolution, StyleXOptionsParams},
 };
 
-mod sites;
+pub(crate) mod sites;
 pub(crate) mod stylex;
 #[cfg(test)]
 mod tests;
