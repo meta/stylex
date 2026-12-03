@@ -1071,6 +1071,18 @@ pub fn ident_of_source<M: Dupe, T: Dupe>(
     })
 }
 
+/// `Some` of `comments` as a shared list, or `None` when it is empty; the
+/// `mk_comments*` functions read both the same, and an empty list then costs
+/// no allocation. (Added when vendoring; see PROVENANCE.md.)
+#[inline]
+pub fn arc_opt<M: Dupe>(comments: Vec<Comment<M>>) -> Option<Arc<[Comment<M>]>> {
+    if comments.is_empty() {
+        None
+    } else {
+        Some(comments.into())
+    }
+}
+
 pub fn mk_comments<M: Dupe>(
     leading: Option<Arc<[Comment<M>]>>,
     trailing: Option<Arc<[Comment<M>]>>,
@@ -1109,7 +1121,7 @@ pub fn mk_comments_opt_from_vecs<M: Dupe>(
     if leading.is_empty() && trailing.is_empty() {
         None
     } else {
-        mk_comments_opt(Some(leading.into()), Some(trailing.into()))
+        mk_comments_opt(arc_opt(leading), arc_opt(trailing))
     }
 }
 
@@ -1118,6 +1130,11 @@ pub fn mk_comments_with_internal_opt<M: Dupe>(
     trailing: Option<Arc<[Comment<M>]>>,
     internal: Option<Arc<[Comment<M>]>>,
 ) -> Option<Syntax<M, Arc<[Comment<M>]>>> {
+    // All empty: no `Arc`s to allocate (added when vendoring; see PROVENANCE.md).
+    let empty = |comments: &Option<Arc<[Comment<M>]>>| comments.as_ref().is_none_or(|c| c.is_empty());
+    if empty(&leading) && empty(&trailing) && empty(&internal) {
+        return None;
+    }
     let leading = leading.unwrap_or_else(|| Arc::from([]));
     let trailing = trailing.unwrap_or_else(|| Arc::from([]));
     let internal = internal.unwrap_or_else(|| Arc::from([]));
@@ -1169,7 +1186,7 @@ pub fn merge_comments_with_internal<M: Dupe>(
             Some(Syntax {
                 leading, trailing, ..
             }),
-        ) => mk_comments_with_internal_opt(Some(leading), Some(trailing), Some(Arc::from([]))),
+        ) => mk_comments_with_internal_opt(Some(leading), Some(trailing), None),
         (
             Some(Syntax {
                 leading: inner_leading,

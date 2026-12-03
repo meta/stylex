@@ -195,4 +195,39 @@ Changes:
   `stylex_stack::remaining_stack` (`crates/stylex-stack`), which also knows
   the stacks the compiler keeps per thread.
 - The manifests are written for this workspace (`serde` from the workspace,
-  `stylex_stack` by path). Code is otherwise unchanged.
+  `stylex_stack` by path).
+- Speed changes for the oxc front end, each with the same results. Checked
+  with the front end's `flow_digest` example (rewrite, parsed program and
+  applied facts per file, compared with the build before the changes) on
+  27,699 sampled files: 22,987 www files, 935 React Native files, 684 Babel
+  test sources and the 3,093 Flow parser test fixtures. `speed_change_tests.rs`
+  (new) compares tokens, errors, comments and nodes on inputs that reach each
+  changed path with digests recorded before the changes.
+  - `flow_lexer.rs`: identifier characters are read through a 256-entry
+    table (`ASCII_ID_CONTINUE`), and `token` and `type_token` skip the ASCII
+    spaces, tabs and line feeds before a token in one loop
+    (`skip_ascii_blanks`) instead of one `Whitespace` or
+    `LineTerminatorSequence` token at a time. The keyword tables are one
+    `match` on the identifier packed into a `u128` (`keyword_table!`)
+    instead of a string comparison per keyword. JSX text, JSX attribute
+    strings and template parts take each run of plain characters at once
+    instead of one character per loop, and line and block comments skip to
+    the next byte that matters (`memchr`, a new dependency).
+  - `ParseOptions::attach_comments` (new, on by default as upstream): off,
+    `peek::comments`, `has_eaten_comments`, `eat::trailing_comments`,
+    `comments_until_next_line`, `program_comments` and the comma lookahead
+    for trailing comments return nothing, so nodes carry no comments and no
+    trailing-comment removal rewrites them. `Program::all_comments` still
+    lists every comment. The front end reads only `all_comments`.
+  - `expression_parser::add_comments` returns the expression as it is when
+    there are no comments to add, rather than rebuilding an equal node, and
+    `ast_utils::mk_comments_with_internal_opt` allocates nothing when all
+    three lists are empty. The `mk_comments*` call sites pass
+    `ast_utils::arc_opt(list)` (`None` for an empty list) instead of
+    `Some(list.into())`, which allocated an empty `Arc` the functions read as
+    no comments.
+  - `declaration_parser.rs` and `parser_env.rs` use `hashbrown::HashSet`
+    (its default hasher) for parameter names, labels and private names,
+    which are only inserted and looked up, never iterated.
+
+  Code is otherwise unchanged.

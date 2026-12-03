@@ -41,6 +41,9 @@ mod parser_env;
 mod pattern_cover;
 mod pattern_parser;
 pub mod source_location;
+// Added when vendoring (see ../../PROVENANCE.md).
+#[cfg(test)]
+mod speed_change_tests;
 mod statement_parser;
 pub mod token;
 mod type_parser;

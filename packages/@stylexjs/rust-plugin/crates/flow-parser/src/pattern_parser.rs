@@ -337,7 +337,7 @@ fn parse_object(
             pattern::RestElement {
                 loc,
                 argument,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             },
         ))
     }
@@ -526,9 +526,9 @@ fn parse_object(
             annot,
             optional,
             comments: ast_utils::mk_comments_with_internal_opt(
-                Some(leading.into()),
-                Some(trailing.into()),
-                Some(internal.into()),
+                ast_utils::arc_opt(leading),
+                ast_utils::arc_opt(trailing),
+                ast_utils::arc_opt(internal),
             ),
         })
     })?;
@@ -591,7 +591,7 @@ fn parse_array(
                     let element = pattern::array::Element::RestElement(pattern::RestElement {
                         loc: loc.dupe(),
                         argument,
-                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                     });
 
                     // rest elements are always last, the closing ] should be next. but if not,
@@ -653,9 +653,9 @@ fn parse_array(
 
         let trailing = eat::trailing_comments(env);
         let comments = ast_utils::mk_comments_with_internal_opt(
-            Some(leading.into()),
-            Some(trailing.into()),
-            Some(internal.into()),
+            ast_utils::arc_opt(leading),
+            ast_utils::arc_opt(trailing),
+            ast_utils::arc_opt(internal),
         );
 
         Ok(pattern::Array {

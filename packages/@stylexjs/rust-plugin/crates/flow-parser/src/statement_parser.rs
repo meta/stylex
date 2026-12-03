@@ -115,7 +115,7 @@ fn string_literal(
         StringLiteral {
             value,
             raw,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         },
     ))
 }
@@ -216,7 +216,7 @@ fn empty_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>
     Ok(statement::Statement::new(StatementInner::Empty {
         loc,
         inner: Arc::new(statement::Empty {
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         }),
     }))
 }
@@ -267,7 +267,7 @@ fn break_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>
             },
         )?;
     }
-    let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+    let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
     Ok(statement::Statement::new(StatementInner::Break {
         loc,
         inner: Arc::new(statement::Break { label, comments }),
@@ -315,7 +315,7 @@ fn continue_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, L
     if !env.in_loop() {
         env.error_at(loc.dupe(), ParseError::IllegalContinue)?;
     }
-    let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+    let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
     Ok(statement::Statement::new(StatementInner::Continue {
         loc,
         inner: Arc::new(statement::Continue { label, comments }),
@@ -343,7 +343,7 @@ fn debugger(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, Rollb
             }
         };
         Ok(statement::Debugger {
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(statement::Statement::new(StatementInner::Debugger {
@@ -395,7 +395,7 @@ fn do_while(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, Rollb
         Ok(statement::DoWhile {
             body,
             test,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(statement::Statement::new(StatementInner::DoWhile {
@@ -447,7 +447,7 @@ fn for_loop(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, Rollb
             l
         };
         expect::token(env, TokenKind::TLparen)?;
-        let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+        let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
         let init_starts_with_async = matches!(peek::token(env), TokenKind::TAsync);
 
         let (init, errs) = env.with_no_in(true, |env| match peek::token(env).clone() {
@@ -461,7 +461,7 @@ fn for_loop(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, Rollb
                         statement::VariableDeclaration {
                             kind: VariableKind::Let,
                             declarations: declarations.into(),
-                            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                         },
                     ))),
                     errs,
@@ -480,7 +480,7 @@ fn for_loop(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, Rollb
                         statement::VariableDeclaration {
                             kind: VariableKind::Const,
                             declarations: declarations.into(),
-                            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                         },
                     ))),
                     errs,
@@ -495,7 +495,7 @@ fn for_loop(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, Rollb
                         statement::VariableDeclaration {
                             kind: VariableKind::Var,
                             declarations: declarations.into(),
-                            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                         },
                     ))),
                     errs,
@@ -680,7 +680,7 @@ fn if_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, R
             Ok(statement::if_::Alternate {
                 loc: LOC_NONE,
                 body,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         })?;
         s.loc = loc;
@@ -709,7 +709,7 @@ fn if_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, R
             test,
             consequent,
             alternate,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
         })
     })?;
     Ok(statement::Statement::new(StatementInner::If {
@@ -761,7 +761,7 @@ fn return_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc
         Ok(statement::Return {
             argument,
             return_out,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(statement::Statement::new(StatementInner::Return {
@@ -811,7 +811,7 @@ fn switch(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, Rollbac
             };
             let consequent =
                 env.with_in_switch(true, |env| parse_statement_list(env, is_terminal_token))?;
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             let case_test_loc = match (case_loc_opt, &test) {
                 (_, None) | (None, _) => None,
                 (Some(case_loc), Some(expr)) => Some(Loc::between(&case_loc, expr.loc())),
@@ -861,7 +861,7 @@ fn switch(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, Rollbac
         Ok(statement::Switch {
             discriminant: discriminant.clone(),
             cases: cases.into(),
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             exhaustive_out: discriminant.loc().dupe(),
         })
     })?;
@@ -905,7 +905,7 @@ fn match_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>
             let body = env.with_in_match_statement(true, |env| parse_statement(env, false))?;
             let _ = eat::maybe(env, TokenKind::TComma)?;
             let trailing = eat::trailing_comments(env);
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             let invalid_syntax = match_::InvalidSyntax {
                 invalid_prefix_case,
                 invalid_infix_colon,
@@ -960,7 +960,7 @@ fn match_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>
             arg,
             cases: cases.into(),
             match_keyword_loc,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(statement::Statement::new(StatementInner::Match {
@@ -990,7 +990,7 @@ fn throw(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, Rollback
         };
         Ok(statement::Throw {
             argument,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(statement::Statement::new(StatementInner::Throw {
@@ -1036,8 +1036,8 @@ fn try_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, 
                         param,
                         body,
                         comments: ast_utils::mk_comments_opt(
-                            Some(leading.into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(leading),
+                            ast_utils::arc_opt(trailing),
                         ),
                     })
                 })?;
@@ -1065,7 +1065,7 @@ fn try_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, 
             block,
             handler,
             finalizer,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
         })
     })?;
     Ok(statement::Statement::new(StatementInner::Try {
@@ -1085,7 +1085,7 @@ fn var_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, 
         Ok(statement::VariableDeclaration {
             kind,
             declarations: declarations.into(),
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(statement::Statement::new(
@@ -1112,7 +1112,7 @@ fn const_statement_after_const(
         Ok(statement::VariableDeclaration {
             kind,
             declarations: declarations.into(),
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(statement::Statement::new(
@@ -1134,7 +1134,7 @@ fn let_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, 
         Ok(statement::VariableDeclaration {
             kind,
             declarations: declarations.into(),
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(statement::Statement::new(
@@ -1167,7 +1167,7 @@ fn while_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>
         Ok(statement::While {
             test,
             body,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
         })
     })?;
     Ok(statement::Statement::new(StatementInner::While {
@@ -1198,7 +1198,7 @@ fn with_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>,
         Ok(statement::With {
             object,
             body,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
         })
     })?;
     env.strict_error_at((loc.dupe(), ParseError::StrictModeWith))?;
@@ -1249,7 +1249,7 @@ fn maybe_labeled(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, 
                     inner: Arc::new(statement::Labeled {
                         label: label.dupe(),
                         body,
-                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                     }),
                 })
             }
@@ -1270,7 +1270,7 @@ fn maybe_labeled(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, 
                     inner: Arc::new(statement::Expression {
                         expression,
                         directive: None,
-                        comments: ast_utils::mk_comments_opt(None, Some(trailing.into())),
+                        comments: ast_utils::mk_comments_opt(None, ast_utils::arc_opt(trailing)),
                     }),
                 })
             }
@@ -1321,7 +1321,7 @@ fn expression(
         Ok(statement::Expression {
             expression,
             directive,
-            comments: ast_utils::mk_comments_opt(None, Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(None, ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(statement::Statement::new(StatementInner::Expression {
@@ -1377,7 +1377,7 @@ fn type_alias_helper_after_type(
         id,
         tparams,
         right,
-        comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
     })
 }
 
@@ -1573,7 +1573,7 @@ fn opaque_type_helper(
         lower_bound,
         upper_bound,
         legacy_upper_bound,
-        comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
     })
 }
 
@@ -1646,7 +1646,7 @@ fn interface_helper(
         tparams,
         body,
         extends: extends.into(),
-        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
     })
 }
 
@@ -1776,7 +1776,7 @@ fn declare_class_helper(
         if let Some(mut remover) = result.remover {
             body.1 = remover.map_object_type(&body.0, &body.1);
         }
-        let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+        let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
         Ok(statement::DeclareClass {
             id,
             tparams,
@@ -1850,7 +1850,7 @@ fn declare_component(
         params,
         renders,
         tparams,
-        comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
     })
 }
 
@@ -2062,7 +2062,7 @@ fn declare_function(
             annotation: annot,
         },
         predicate,
-        comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         implicit_declare: false,
     })
 }
@@ -2112,7 +2112,7 @@ fn declare_var(
     Ok(statement::DeclareVariable {
         declarations: declarations.into(),
         kind,
-        comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
     })
 }
 
@@ -2148,12 +2148,12 @@ fn declare_module_or_namespace_body(
             let result = statement_end_trailing_comments(env);
             let trailing = result.trailing;
             let comments = ast_utils::mk_comments_with_internal_opt(
-                Some(leading.into()),
-                Some(trailing.into()),
+                ast_utils::arc_opt(leading),
+                ast_utils::arc_opt(trailing),
                 if internal.is_empty() {
                     None
                 } else {
-                    Some(internal.into())
+                    ast_utils::arc_opt(internal)
                 },
             );
             Ok(statement::Block {
@@ -2193,7 +2193,7 @@ fn declare_module(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>,
                 SemicolonType::Explicit(trailing) => trailing,
                 SemicolonType::Implicit(result) => result.trailing,
             };
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             let body_loc = match env.last_loc() {
                 Some(loc) => loc.end_loc(),
                 None => peek::loc(env).start_loc(),
@@ -2208,7 +2208,7 @@ fn declare_module(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>,
             Ok(statement::DeclareModule { id, body, comments })
         } else {
             let body = declare_module_or_namespace_body(env)?;
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(statement::DeclareModule { id, body, comments })
         }
     }
@@ -2243,7 +2243,7 @@ fn declare_module(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>,
                     comment_attachment::id_remove_trailing(env, &mut id);
                     let id = statement::declare_namespace::Id::Local(id);
                     let body = declare_module_or_namespace_body(env)?;
-                    let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+                    let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
                     Ok(statement::DeclareNamespace {
                         id,
                         body,
@@ -2295,7 +2295,7 @@ fn declare_namespace(
             statement::declare_namespace::Id::Local(id)
         };
         let body = declare_module_or_namespace_body(env)?;
-        let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+        let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
         Ok(statement::DeclareNamespace {
             id,
             body,
@@ -2432,7 +2432,7 @@ fn declare_module_exports(
                 Vec::new()
             }
         };
-        let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+        let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
         Ok(StatementInner::DeclareModuleExports {
             loc: LOC_NONE,
             inner: Arc::new(statement::DeclareModuleExports { annot, comments }),
@@ -2769,7 +2769,7 @@ fn import_equals_declaration_with_id(
         module_reference,
         import_kind,
         is_export,
-        comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
     }))
 }
 
@@ -2878,7 +2878,7 @@ fn export_declaration(
                                         decl_func.as_ref().clone(),
                                     ),
                                     comments: ast_utils::mk_comments_opt(
-                                        Some(leading.into()),
+                                        ast_utils::arc_opt(leading),
                                         None,
                                     ),
                                 }),
@@ -2901,8 +2901,8 @@ fn export_declaration(
                                         ),
                                     ),
                                     comments: ast_utils::mk_comments_opt(
-                                        Some(leading.into()),
-                                        Some(trailing.into()),
+                                        ast_utils::arc_opt(leading),
+                                        ast_utils::arc_opt(trailing),
                                     ),
                                 }),
                             })
@@ -2920,8 +2920,8 @@ fn export_declaration(
                         inner: Arc::new(statement::ExportAssignment {
                             rhs: statement::ExportAssignmentRhs::Expression(expression),
                             comments: ast_utils::mk_comments_opt(
-                                Some(leading.into()),
-                                Some(trailing.into()),
+                                ast_utils::arc_opt(leading),
+                                ast_utils::arc_opt(trailing),
                             ),
                         }),
                     })
@@ -2949,8 +2949,8 @@ fn export_declaration(
                         inner: Arc::new(statement::NamespaceExportDeclaration {
                             id,
                             comments: ast_utils::mk_comments_opt(
-                                Some(leading.into()),
-                                Some(trailing.into()),
+                                ast_utils::arc_opt(leading),
+                                ast_utils::arc_opt(trailing),
                             ),
                         }),
                     })
@@ -3041,7 +3041,7 @@ fn export_declaration(
                                         ),
                                         specifiers: None,
                                         source: None,
-                                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                                     }),
                                 })
                             }
@@ -3053,7 +3053,7 @@ fn export_declaration(
                                         declaration: statement::export_default_declaration::Declaration::Declaration(
                                             func,
                                         ),
-                                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                                     }),
                                 })
                             }
@@ -3097,7 +3097,7 @@ fn export_declaration(
                                         ),
                                         specifiers: None,
                                         source: None,
-                                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                                     }),
                                 })
                             }
@@ -3109,7 +3109,7 @@ fn export_declaration(
                                         declaration: statement::export_default_declaration::Declaration::Declaration(
                                             component,
                                         ),
-                                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                                     }),
                                 })
                             }
@@ -3185,7 +3185,7 @@ fn export_declaration(
                             inner: Arc::new(statement::ExportDefaultDeclaration {
                                 default,
                                 declaration,
-                                comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                             }),
                         })
                     }
@@ -3212,7 +3212,7 @@ fn export_declaration(
                             source: None,
                             attributes: None,
                             export_kind: statement::ExportKind::ExportType,
-                            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                         }),
                     })
                 })
@@ -3242,7 +3242,7 @@ fn export_declaration(
                             source: None,
                             attributes: None,
                             export_kind: statement::ExportKind::ExportType,
-                            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                         }),
                     })
                 })
@@ -3256,7 +3256,7 @@ fn export_declaration(
                     let stmt = parse_statement_list_item(env, decorators.clone())?;
                     Ok(export_declaration_statement(
                         stmt,
-                        ast_utils::mk_comments_opt(Some(leading.into()), None),
+                        ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                         in_ambient_context,
                     ))
                 })
@@ -3275,7 +3275,7 @@ fn export_declaration(
                         source: None,
                         attributes: None,
                         export_kind: statement::ExportKind::ExportValue,
-                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                     }),
                 })
             })
@@ -3337,7 +3337,7 @@ fn export_declaration(
                             keyword,
                         })
                     })?;
-                    let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+                    let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
                     Ok(StatementInner::DeclareExportDeclaration {
                         loc: LOC_NONE,
                         inner: Arc::new(statement::DeclareExportDeclaration {
@@ -3387,8 +3387,8 @@ fn export_declaration(
                         attributes,
                         export_kind: statement::ExportKind::ExportValue,
                         comments: ast_utils::mk_comments_opt(
-                            Some(leading.into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(leading),
+                            ast_utils::arc_opt(trailing),
                         ),
                     }),
                 })
@@ -3439,7 +3439,7 @@ fn export_declaration(
                                         source,
                                         attributes,
                                         export_kind: statement::ExportKind::ExportType,
-                                        comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                                     }),
                                 })
                             }
@@ -3458,7 +3458,7 @@ fn export_declaration(
                                         source: Some(source),
                                         attributes,
                                         export_kind: statement::ExportKind::ExportType,
-                                        comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                                     }),
                                 })
                             }
@@ -3472,7 +3472,7 @@ fn export_declaration(
                                         source: None,
                                         attributes: None,
                                         export_kind: statement::ExportKind::ExportType,
-                                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                                     }),
                                 })
                             }
@@ -3492,7 +3492,7 @@ fn export_declaration(
                                         source: None,
                                         attributes: None,
                                         export_kind: statement::ExportKind::ExportType,
-                                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                                     }),
                                 })
                             }
@@ -3506,7 +3506,7 @@ fn export_declaration(
                         let stmt = parse_statement_list_item(env, decorators)?;
                         Ok(export_declaration_statement(
                             stmt,
-                            ast_utils::mk_comments_opt(Some(leading.into()), None),
+                            ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                             in_ambient_context,
                         ))
                     })
@@ -3525,7 +3525,7 @@ fn export_declaration(
                                 source: None,
                                 attributes: None,
                                 export_kind: statement::ExportKind::ExportValue,
-                                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                             }),
                         })
                     })
@@ -3571,7 +3571,7 @@ fn export_declaration(
                                     source,
                                     attributes,
                                     export_kind,
-                                    comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                                    comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                                 }),
                             })
                         }).map(|(loc, mut inner)| {
@@ -3794,7 +3794,7 @@ fn declare_export_declaration_body(
                 }
             })?;
 
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -3882,7 +3882,7 @@ fn declare_export_declaration_body(
                 }
                 _ => None,
             };
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -3906,7 +3906,7 @@ fn declare_export_declaration_body(
                     },
                 )
             };
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -3930,7 +3930,7 @@ fn declare_export_declaration_body(
                     },
                 )
             };
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -3960,7 +3960,7 @@ fn declare_export_declaration_body(
                         },
                     )
                 };
-                let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+                let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
                 Ok(StatementInner::DeclareExportDeclaration {
                     loc: LOC_NONE,
                     inner: Arc::new(statement::DeclareExportDeclaration {
@@ -3985,7 +3985,7 @@ fn declare_export_declaration_body(
                         },
                     )
                 };
-                let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+                let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
                 Ok(StatementInner::DeclareExportDeclaration {
                     loc: LOC_NONE,
                     inner: Arc::new(statement::DeclareExportDeclaration {
@@ -4008,7 +4008,7 @@ fn declare_export_declaration_body(
                         },
                     )
                 };
-                let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+                let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
                 Ok(StatementInner::DeclareExportDeclaration {
                     loc: LOC_NONE,
                     inner: Arc::new(statement::DeclareExportDeclaration {
@@ -4032,7 +4032,7 @@ fn declare_export_declaration_body(
                     declaration: Arc::new(declaration),
                 })
             };
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -4064,7 +4064,7 @@ fn declare_export_declaration_body(
                 ),
             );
             let (source, trailing) = export_source_and_semicolon(env)?;
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -4079,7 +4079,7 @@ fn declare_export_declaration_body(
         TokenKind::TType => {
             // declare export type = ...
             let (loc, declaration) = with_loc(None, env, |env| type_alias_helper(env, Vec::new()))?;
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -4100,7 +4100,7 @@ fn declare_export_declaration_body(
             // declare export opaque type = ...
             let (loc, declaration) =
                 with_loc(None, env, |env| opaque_type_helper(env, true, Vec::new()))?;
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -4120,7 +4120,7 @@ fn declare_export_declaration_body(
         TokenKind::TInterface => {
             // declare export interface ...
             let (loc, declaration) = with_loc(None, env, |env| interface_helper(env, Vec::new()))?;
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -4142,7 +4142,7 @@ fn declare_export_declaration_body(
             let (loc, declaration) = with_loc(None, env, |env| {
                 enum_parser::declaration(Vec::new(), false, env)
             })?;
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -4185,7 +4185,7 @@ fn declare_export_declaration_body(
                     keyword,
                 })
             })?;
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -4221,7 +4221,7 @@ fn declare_export_declaration_body(
                     (None, trailing)
                 }
             };
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(StatementInner::DeclareExportDeclaration {
                 loc: LOC_NONE,
                 inner: Arc::new(statement::DeclareExportDeclaration {
@@ -4246,7 +4246,7 @@ fn declare_export_declaration_body(
                     declaration: None,
                     specifiers: None,
                     source: None,
-                    comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                    comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                 }),
             })
         }
@@ -4773,7 +4773,7 @@ fn import_declaration(env: &mut ParserEnv) -> Result<statement::Statement<Loc, L
                 specifiers,
                 default: None,
                 attributes,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }),
         })
     }
@@ -4834,7 +4834,7 @@ fn import_declaration(env: &mut ParserEnv) -> Result<statement::Statement<Loc, L
                 specifiers: additional_specifiers,
                 default: Some(default_specifier),
                 attributes,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }),
         })
     }
@@ -4871,8 +4871,8 @@ fn import_declaration(env: &mut ParserEnv) -> Result<statement::Statement<Loc, L
                             default: None,
                             attributes,
                             comments: ast_utils::mk_comments_opt(
-                                Some(leading.into()),
-                                Some(trailing.into()),
+                                ast_utils::arc_opt(leading),
+                                ast_utils::arc_opt(trailing),
                             ),
                         }),
                     })
