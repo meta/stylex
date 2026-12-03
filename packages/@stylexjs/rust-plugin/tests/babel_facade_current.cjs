@@ -872,6 +872,14 @@ const styles = {
   },
   pad: {
     kmVPX3: "xfawy5m",
+    kg3NbH: null,
+    kuDDbn: null,
+    kE3dHu: null,
+    kP0aTx: null,
+    kpe85a: null,
+    k8WAf4: null,
+    kLKAdn: null,
+    kGO01o: null,
     $$css: true
   }
 };
@@ -1425,6 +1433,14 @@ test('an unused definition another plugin removes registers no rules', () => {
 export const keep = {
   k: {
     kmVPX3: "x1i3ajwb",
+    kg3NbH: null,
+    kuDDbn: null,
+    kE3dHu: null,
+    kP0aTx: null,
+    kpe85a: null,
+    k8WAf4: null,
+    kLKAdn: null,
+    kGO01o: null,
     $$css: true
   }
 };`,

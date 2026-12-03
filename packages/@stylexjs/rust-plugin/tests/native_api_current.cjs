@@ -61,7 +61,7 @@ test('unframed validation errors use Babel error constructors', () => {
   const cases = [
     ['duplicate container', `${header}export const s=stylex.create({a:{boxShadow:{'@container':{'@container':'red'}}}});`, {}],
     ['invalid nested pseudo', `${header}export const s=stylex.create({a:{b:{c:{color:'red'}}}});`, {}],
-    ['property validation throw', `${header}export const s=stylex.create({a:{background:'red'}});`, { propertyValidationMode: 'throw' }],
+    ['property validation throw', `${header}export const s=stylex.create({a:{background:'red'}});`, { propertyValidationMode: 'throw', styleResolution: 'property-specificity' }],
     ['defineVars without resolution', `${header}export const v=stylex.defineVars({color:'red'});`, {}],
   ];
   for (const [label, source, options] of cases) {

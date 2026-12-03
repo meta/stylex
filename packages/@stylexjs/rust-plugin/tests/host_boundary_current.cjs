@@ -227,6 +227,8 @@ test('transforms nested in a callback behave exactly as when run alone', () => {
     runtimeInjection: true,
     unstable_moduleResolution: { type: 'haste' },
     propertyValidationMode: 'warn',
+    // Shorthand validation warnings need the pre-#2056 default.
+    styleResolution: 'property-specificity',
   };
   const settle = (run) => {
     try {
