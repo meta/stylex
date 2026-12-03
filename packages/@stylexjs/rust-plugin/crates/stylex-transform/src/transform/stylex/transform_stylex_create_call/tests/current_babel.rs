@@ -412,9 +412,9 @@ fn current_babel_first_that_works_nullish_fallbacks() {
 }
 
 #[test]
-fn current_native_generic_computed_prototype_key_is_an_own_property() {
-  // JavaScript `Object.keys` includes a computed own `__proto__` key; separate from StyleX's
-  // namespace-assignment compatibility.
+fn current_babel_computed_prototype_key_sets_the_prototype() {
+  // Babel evaluates an object by assigning its properties, so a computed `__proto__` key sets
+  // the prototype and `Object.keys` leaves it out, as for a written `__proto__:`.
   let source = "import * as stylex from '@stylexjs/stylex';export const styles=stylex.create({root:{content:Object.keys({['__proto__']:1,regular:2}).join(',')}});";
   let output = native(
     source,
@@ -427,8 +427,8 @@ fn current_native_generic_computed_prototype_key_is_an_own_property() {
     rules[0][1]["ltr"]
       .as_str()
       .unwrap()
-      .contains("content:\"__proto__,regular\""),
-    "a computed own key disappeared: {}",
+      .contains("content:\"regular\""),
+    "a computed __proto__ key became an own key: {}",
     rules[0]
   );
 }

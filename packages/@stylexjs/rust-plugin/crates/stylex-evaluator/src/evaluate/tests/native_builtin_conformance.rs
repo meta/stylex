@@ -460,12 +460,13 @@ fn the_object_prototype_methods_answer_for_a_blocked_name() {
   assert_folds_to_boolean("({ a: 1 }).propertyIsEnumerable(\"__proto__\")", false);
   assert_folds_to_boolean("Object.hasOwn({ a: 1 }, \"prototype\")", false);
 
-  // Computed __proto__ creates an own property; a written __proto__: instead sets the prototype.
+  // Babel evaluates an object by assigning its properties, so a computed
+  // `["__proto__"]` sets the prototype as a written `__proto__:` does.
   assert_folds_to_boolean(
     "({ [\"__proto__\"]: 1 }).hasOwnProperty(\"__proto__\")",
-    true,
+    false,
   );
-  assert_folds_to_boolean("Object.hasOwn({ [\"__proto__\"]: 1 }, \"__proto__\")", true);
+  assert_folds_to_boolean("Object.hasOwn({ [\"__proto__\"]: 1 }, \"__proto__\")", false);
 }
 
 #[test]
