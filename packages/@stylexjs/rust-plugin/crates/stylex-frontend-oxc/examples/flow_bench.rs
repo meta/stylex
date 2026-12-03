@@ -30,6 +30,7 @@ fn flow_options() -> flow_parser::ParseOptions {
     ambient: false,
     allow_return_outside_function: false,
     oxc_type_feature_parser_rules: false,
+    attach_comments: false,
   }
 }
 

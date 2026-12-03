@@ -2804,6 +2804,11 @@ fn add_comments(
         ast_utils::merge_comments_with_internal(inner, mk_comments_opt(leading, trailing))
     }
 
+    // No comments to add: the node stays as it is (the merges below would
+    // rebuild an equal one). Added when vendoring; see PROVENANCE.md.
+    if leading.as_ref().is_none_or(Vec::is_empty) && trailing.as_ref().is_none_or(Vec::is_empty) {
+        return expression;
+    }
     let leading: Option<Arc<[Comment<Loc>]>> = leading.map(Arc::from);
     let trailing: Option<Arc<[Comment<Loc>]>> = trailing.map(Arc::from);
 

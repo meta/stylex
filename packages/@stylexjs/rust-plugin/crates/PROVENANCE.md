@@ -189,5 +189,15 @@ Changes:
     spaces, tabs and line feeds before a token in one loop
     (`skip_ascii_blanks`) instead of one `Whitespace` or
     `LineTerminatorSequence` token at a time.
+  - `ParseOptions::attach_comments` (new, on by default as upstream): off,
+    `peek::comments`, `has_eaten_comments`, `eat::trailing_comments`,
+    `comments_until_next_line`, `program_comments` and the comma lookahead
+    for trailing comments return nothing, so nodes carry no comments and no
+    trailing-comment removal rewrites them. `Program::all_comments` still
+    lists every comment. The front end reads only `all_comments`.
+  - `expression_parser::add_comments` returns the expression as it is when
+    there are no comments to add, rather than rebuilding an equal node, and
+    `ast_utils::mk_comments_with_internal_opt` allocates nothing when all
+    three lists are empty.
 
   Code is otherwise unchanged.

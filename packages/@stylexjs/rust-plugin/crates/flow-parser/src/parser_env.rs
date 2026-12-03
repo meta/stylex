@@ -298,6 +298,10 @@ pub struct ParseOptions {
     /// parse type syntax shared by Flow and TypeScript by the rules of the oxc
     /// TypeScript parser, reporting Flow-only spellings of that syntax
     pub oxc_type_feature_parser_rules: bool,
+    /// attach comments to the nodes around them (`comments` fields). Off,
+    /// nodes carry no comments and `Program::all_comments` still lists every
+    /// comment (added when vendoring; see PROVENANCE.md)
+    pub attach_comments: bool,
 }
 
 impl Default for ParseOptions {
@@ -316,6 +320,7 @@ impl Default for ParseOptions {
             ambient: false,
             allow_return_outside_function: false,
             oxc_type_feature_parser_rules: false,
+            attach_comments: true,
         }
     }
 }
@@ -334,6 +339,7 @@ pub const PERMISSIVE_PARSE_OPTIONS: ParseOptions = ParseOptions {
     ambient: false,
     allow_return_outside_function: false,
     oxc_type_feature_parser_rules: false,
+    attach_comments: true,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -630,6 +636,11 @@ impl<'a> ParserEnv<'a> {
 
     pub(crate) fn should_parse_ambiguous_types(&self) -> bool {
         self.parse_options.types && self.parse_options.ambiguous_types
+    }
+
+    #[inline]
+    pub(crate) fn attach_comments(&self) -> bool {
+        self.parse_options.attach_comments
     }
 
     pub(crate) fn oxc_type_feature_parser_rules(&self) -> bool {
@@ -1336,7 +1347,15 @@ pub(crate) mod peek {
         }
     }
 
+    #[inline]
     pub(crate) fn comments(env: &mut ParserEnv) -> Vec<Comment<Loc>> {
+        if !env.attach_comments() {
+            return Vec::new();
+        }
+        attached_comments(env)
+    }
+
+    fn attached_comments(env: &mut ParserEnv) -> Vec<Comment<Loc>> {
         let consumed_comments_pos = env.consumed_comments_pos;
         let comments = &env.lookahead_0().comments;
         if comments.is_empty() {
@@ -1355,6 +1374,9 @@ pub(crate) mod peek {
     }
 
     pub(crate) fn has_eaten_comments(env: &mut ParserEnv) -> bool {
+        if !env.attach_comments() {
+            return false;
+        }
         let consumed_comments_pos = env.consumed_comments_pos;
         let comments = &env.lookahead_0().comments;
         comments
@@ -1909,6 +1931,9 @@ pub(crate) mod peek {
     pub(crate) fn comma_trailing_comments_after_current_if_line_terminator(
         env: &mut ParserEnv,
     ) -> Option<Vec<Comment<Loc>>> {
+        if !env.attach_comments() {
+            return None;
+        }
         let current_loc = loc(env).dupe();
         let consumed_comments_pos = env.consumed_comments_pos;
         let mut offset = env.lookahead.current_end_offset();
@@ -2682,7 +2707,15 @@ pub mod eat {
         env.lookahead.rescan_template_part_from(prev_cursor);
     }
 
+    #[inline]
     pub(crate) fn trailing_comments(env: &mut ParserEnv) -> Vec<Comment<Loc>> {
+        if !env.attach_comments() {
+            return Vec::new();
+        }
+        attached_trailing_comments(env)
+    }
+
+    fn attached_trailing_comments(env: &mut ParserEnv) -> Vec<Comment<Loc>> {
         let (loc_end, is_comma) = {
             let lookahead = env.lookahead_0();
             (
@@ -2714,6 +2747,9 @@ pub mod eat {
     }
 
     pub(crate) fn comments_until_next_line(env: &mut ParserEnv) -> Vec<Comment<Loc>> {
+        if !env.attach_comments() {
+            return Vec::new();
+        }
         if let Some(last_loc) = env.last_loc() {
             let last_loc_end = last_loc.end;
             let comments: Vec<Comment<Loc>> = peek::comments(env)
@@ -2731,6 +2767,9 @@ pub mod eat {
     }
 
     pub(crate) fn program_comments(env: &mut ParserEnv) -> Vec<Comment<Loc>> {
+        if !env.attach_comments() {
+            return Vec::new();
+        }
         let comments = peek::comments(env);
 
         for (i, comment) in comments.iter().enumerate().rev() {

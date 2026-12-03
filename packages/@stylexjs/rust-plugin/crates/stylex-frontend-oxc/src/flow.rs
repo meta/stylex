@@ -474,7 +474,8 @@ impl FlowError {
 /// The parser options: the Flow grammar the SWC Flow parser accepts for
 /// `.js` files (`all`, enums, components, decorators), plus pattern matching
 /// so `match` is reported as unsupported rather than misparsed. Flow comment
-/// types (`/*: T */`) stay comments, as in SWC and oxc.
+/// types (`/*: T */`) stay comments, as in SWC and oxc. Comments are not
+/// attached to nodes: the rewrite reads only `all_comments`.
 fn parse_options() -> flow_parser::ParseOptions {
   flow_parser::ParseOptions {
     components: true,
@@ -490,6 +491,7 @@ fn parse_options() -> flow_parser::ParseOptions {
     ambient: false,
     allow_return_outside_function: false,
     oxc_type_feature_parser_rules: false,
+    attach_comments: false,
   }
 }
 

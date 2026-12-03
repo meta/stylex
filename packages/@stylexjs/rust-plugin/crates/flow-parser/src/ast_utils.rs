@@ -1118,6 +1118,11 @@ pub fn mk_comments_with_internal_opt<M: Dupe>(
     trailing: Option<Arc<[Comment<M>]>>,
     internal: Option<Arc<[Comment<M>]>>,
 ) -> Option<Syntax<M, Arc<[Comment<M>]>>> {
+    // All empty: no `Arc`s to allocate (added when vendoring; see PROVENANCE.md).
+    let empty = |comments: &Option<Arc<[Comment<M>]>>| comments.as_ref().is_none_or(|c| c.is_empty());
+    if empty(&leading) && empty(&trailing) && empty(&internal) {
+        return None;
+    }
     let leading = leading.unwrap_or_else(|| Arc::from([]));
     let trailing = trailing.unwrap_or_else(|| Arc::from([]));
     let internal = internal.unwrap_or_else(|| Arc::from([]));
