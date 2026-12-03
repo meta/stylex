@@ -496,6 +496,11 @@ fn parse_checked<'a>(
   if let Some(error) = ret.diagnostics.iter().find(|error| !tolerated(error)) {
     return Err(parse_error(error, source.len()));
   }
+  if source_type == SourceType::Script
+    && let Some(error) = module_syntax_in_script(&ret.program)
+  {
+    return Err(error);
+  }
   if past_bounds {
     return Ok(ParsedProgram {
       program: ret.program,
@@ -556,6 +561,28 @@ fn parse_checked<'a>(
     source_type: resolved,
     past_bounds: false,
     flow,
+  })
+}
+
+/// The error for an import or export in a program the caller asked to read
+/// as a script. oxc's JavaScript parser reports it itself; its TypeScript
+/// parser makes such a file a module instead, as `tsc` does, where Babel and
+/// the requested source type reject it. The message is oxc's JavaScript one.
+fn module_syntax_in_script(program: &oxc_ast::ast::Program<'_>) -> Option<ParseError> {
+  use oxc_ast::ast::Statement;
+  let statement = program
+    .body
+    .iter()
+    .find(|statement| statement.is_module_declaration())?;
+  let keyword = match statement {
+    Statement::ImportDeclaration(_) => "import",
+    _ => "export",
+  };
+  let span = oxc_span::GetSpan::span(statement);
+  Some(ParseError {
+    message: format!("Cannot use {keyword} statement outside a module"),
+    start: span.start as usize,
+    end: span.end as usize,
   })
 }
 

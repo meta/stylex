@@ -145,3 +145,37 @@ export const C=()=>_jsx('div',{sx:s.a,[(k: string)]:1});
         Err(error) => assert!(error.contains("Flow syntax it cannot reproduce"), "{error}"),
     }
 }
+
+/// `__sourceType: 'script'` holds for TypeScript too: a module declaration is
+/// an error, as in Babel and in JavaScript files.
+#[test]
+fn an_explicit_script_rejects_module_syntax_in_typescript() {
+    for (filename, source) in [
+        // Each holds a needle of the pre-parse gate, so it is parsed.
+        ("/app/review.ts", "export const v=stylex;"),
+        ("/app/review.tsx", "export const v=stylex;"),
+        ("/app/review.tsx", "export const v=<div sx={a}/>;"),
+        ("/app/review.ts", "import x from '@stylexjs/stylex';\nx;"),
+        ("/app/review.mts", "export {}; stylex;"),
+        ("/app/review.js", "export const v=stylex;"),
+    ] {
+        let result = compile(
+            source,
+            filename,
+            json!({"__sourceType": "script", "sxPropName": "sx"}),
+        );
+        let error = result.expect_err(&format!("{filename}: {source}"));
+        assert!(
+            error.contains("Cannot use") && error.contains("outside a module"),
+            "{filename}: {error}"
+        );
+    }
+    // Script TypeScript without module syntax still compiles.
+    let code = compile(
+        "const v: number = stylex;",
+        "/app/review.ts",
+        json!({"__sourceType": "script"}),
+    )
+    .unwrap();
+    assert_eq!(code, "const v: number = stylex;");
+}
