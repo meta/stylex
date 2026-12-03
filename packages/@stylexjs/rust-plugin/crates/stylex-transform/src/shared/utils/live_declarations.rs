@@ -13,7 +13,7 @@ use stylex_oxc_ast::{
     Program, Statement, VariableDeclarator as VarDeclarator,
   },
   clone_keep,
-  span::{GetSpan, Span},
+  span::Span,
   visit::{Visit, VisitMut, walk_mut},
 };
 use stylex_structures::style_vars_to_keep::StyleVarsToKeep;
@@ -24,7 +24,6 @@ use stylex_ast::ast::{
 };
 
 use crate::shared::utils::validators::{is_attrs_call, is_props_call};
-use crate::transform::sites::Sites;
 use stylex_state::state_manager::{DeclId, StateManager};
 
 /// Collects variable references (by binding identity) in a top-level item, ignoring property
@@ -124,35 +123,11 @@ fn collect_decl_uses<'a>(state: &mut StateManager<'a>, decl: &VarDeclarator<'a>)
 /// JSX-spread replacements.
 struct MarkStyleVarsVisitor<'s, 'a> {
   state: &'s mut StateManager<'a>,
-  /// Where the walk has work, if it may skip the rest (`transform::sites`).
-  sites: Option<Sites>,
   /// Opening elements whose attributes a spread replacement rewrote.
   rewritten_openings: Vec<Span>,
 }
 
 impl<'a> VisitMut<'a> for MarkStyleVarsVisitor<'_, 'a> {
-  fn visit_statement(&mut self, statement: &mut Statement<'a>) {
-    if self
-      .sites
-      .as_ref()
-      .is_some_and(|sites| sites.skips_statement(statement, statement.span()))
-    {
-      return;
-    }
-    walk_mut::walk_statement(self, statement);
-  }
-
-  fn visit_expression(&mut self, expr: &mut Expr<'a>) {
-    if self
-      .sites
-      .as_ref()
-      .is_some_and(|sites| sites.skips(expr.span()))
-    {
-      return;
-    }
-    walk_mut::walk_expression(self, expr);
-  }
-
   fn visit_call_expression(&mut self, call: &mut CallExpr<'a>) {
     if is_stylex_consumer_call(call, self.state) {
       return;
@@ -256,11 +231,9 @@ fn member_namespace_name(member_prop: MemberProp<'_, '_>) -> Option<NonNullProp>
 pub(crate) fn mark_style_vars_to_keep<'a>(
   module: &mut Program<'a>,
   state: &mut StateManager<'a>,
-  sites: Option<Sites>,
 ) -> Vec<Span> {
   let mut visitor = MarkStyleVarsVisitor {
     state,
-    sites,
     rewritten_openings: Vec::new(),
   };
   visitor.visit_program(module);

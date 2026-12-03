@@ -6,7 +6,7 @@ use stylex_enums::core::TransformationCycle;
 
 impl<'a> StyleXTransform<'a> {
   pub(crate) fn visit_mut_expr_impl(&mut self, expr: &mut Expr<'a>) {
-    if self.unsited(expr.span()) {
+    if self.unsited(expr) {
       return;
     }
     let normalized_expr = normalize_expr_mut(expr);

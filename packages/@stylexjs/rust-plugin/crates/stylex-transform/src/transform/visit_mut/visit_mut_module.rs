@@ -1400,8 +1400,7 @@ impl<'a> StyleXTransform<'a> {
   /// set, then sweep unused declarations in one forward pass.
   pub(crate) fn finalize_module(&mut self, module: &mut Program<'a>) {
     // Runs first so the graph sees the final JSX shape.
-    let sites = self.mark_sites();
-    let rewritten_openings = mark_style_vars_to_keep(module, &mut self.state, sites);
+    let rewritten_openings = mark_style_vars_to_keep(module, &mut self.state);
     self
       .emit_log
       .modified_jsx_openings

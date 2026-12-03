@@ -1,29 +1,28 @@
-//! Where a walk has work: the StyleX sites, for the walks that act only near
-//! StyleX names.
+//! Where the producer and consumer walks have work: the StyleX sites.
 //!
-//! The producer and consumer walks act only on calls whose callee is a StyleX
-//! binding or a member of one (`process_declaration`). Their other hooks
-//! record class and function names, which `Discover` already recorded for
-//! every authored declaration (first one kept), or hold for `Discover` and
-//! `Finalize` only. The mark step of the finalize phase
-//! (`mark_style_vars_to_keep`) acts only on member expressions of a style
-//! variable and on JSX spreads with a recorded replacement. So a statement or
-//! expression that holds none of those, and none of the nodes the transform
-//! rewrote, has nothing to do and is skipped.
+//! Those walks act only on calls whose callee is a StyleX binding or a member
+//! of one (`process_declaration`). Their other hooks record class and
+//! function names, which `Discover` already recorded for every authored
+//! declaration (first one kept), or hold for `Discover` and `Finalize` only.
+//! So a statement or expression that holds no reference to a StyleX binding
+//! and none of the nodes the transform rewrote has nothing to do and is
+//! skipped.
 //!
 //! An authored identifier sits at its name in the text, so every reference to
-//! a binding starts at an occurrence of the binding's name; the sites are those
-//! occurrences of the names a walk acts on (a superset), and every span the
-//! emit log holds (the nodes rewritten so far, which may hold generated
-//! nodes), and any spans the walk adds. A node is walked when its span covers
-//! a name's occurrence or meets one of those spans. A node with an empty span
-//! (a generated one) is always walked, an export of a decorated class too (its
-//! decorators can precede the export). With an escaped identifier in the text
-//! (`\u`), or the atoms pass to run, nothing is skipped.
+//! a binding starts at an occurrence of the binding's name not inside a longer
+//! word; the sites are those occurrences (a superset) and every span the emit
+//! log holds (the nodes rewritten so far, which may hold generated nodes). A
+//! node is walked when its span covers an occurrence or meets a logged span.
+//! A node with an empty span (a generated one) is always walked, an export of
+//! a decorated class too (its decorators can precede the export). Only
+//! statements and expressions that can hold much are looked up; a smaller
+//! expression is cheaper walked. With an escaped identifier in the text
+//! (`\u`), the atoms pass to run, a short text or dense occurrences, nothing
+//! is skipped.
 
 use stylex_oxc_ast::{
-  ast::{Declaration, ExportDefaultDeclarationKind, Statement},
-  span::Span,
+  ast::{Declaration, ExportDefaultDeclarationKind, Expression, Statement},
+  span::{GetSpan, Span},
 };
 
 use crate::{EmitLog, StyleXTransform};
@@ -31,6 +30,10 @@ use crate::{EmitLog, StyleXTransform};
 /// Below this many bytes of text the walks are short and finding the sites
 /// costs about what skipping saves, so nothing is skipped.
 const MIN_SITE_TEXT: usize = 1024;
+
+/// With more than one name occurrence per this many bytes of text the walks
+/// would skip little, so nothing is skipped.
+const MAX_SITE_DENSITY: usize = 64;
 
 /// Where a walk has work.
 #[derive(Debug, Default)]
@@ -56,17 +59,37 @@ impl Sites {
     let mut names: Vec<&str> = names.collect();
     names.sort_unstable();
     names.dedup();
+    let bytes = text.as_bytes();
+    // A name's occurrence inside a longer word is no reference to it: an identifier character
+    // (or any non-ASCII byte, conservatively) right before or after it.
+    let word = |at: Option<&u8>| {
+      at.is_some_and(|&byte| {
+        byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80
+      })
+    };
     let mut sites = Sites::default();
+    let sorted = names.len() <= 1;
     for name in names {
       if name.is_empty() {
         return None;
       }
-      sites
-        .names
-        .extend(memchr::memmem::find_iter(text.as_bytes(), name).map(|at| at as u32));
+      for at in memchr::memmem::find_iter(bytes, name) {
+        if word(at.checked_sub(1).and_then(|before| bytes.get(before)))
+          || word(bytes.get(at + name.len()))
+        {
+          continue;
+        }
+        sites.names.push(at as u32);
+      }
+      // Sites this dense leave little to skip.
+      if sites.names.len() > bytes.len() / MAX_SITE_DENSITY {
+        return None;
+      }
     }
-    sites.names.sort_unstable();
-    sites.names.dedup();
+    if !sorted {
+      sites.names.sort_unstable();
+      sites.names.dedup();
+    }
     sites.log(log, spans);
     Some(sites)
   }
@@ -122,6 +145,28 @@ impl Sites {
       .is_some_and(|&(start, _)| start < span.end)
   }
 
+  /// [`Sites::skips`] for an expression of a kind that can hold much (functions, classes,
+  /// JSX, literals with members, calls, templates); a smaller one is cheaper walked than
+  /// looked up.
+  #[inline]
+  pub(crate) fn skips_expression(&self, expr: &Expression<'_>) -> bool {
+    matches!(
+      expr,
+      Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_)
+        | Expression::ClassExpression(_)
+        | Expression::JSXElement(_)
+        | Expression::JSXFragment(_)
+        | Expression::ObjectExpression(_)
+        | Expression::ArrayExpression(_)
+        | Expression::CallExpression(_)
+        | Expression::NewExpression(_)
+        | Expression::TemplateLiteral(_)
+        | Expression::TaggedTemplateExpression(_)
+        | Expression::ConditionalExpression(_)
+    ) && self.skips(expr.span())
+  }
+
   /// [`Sites::skips`] for a statement.
   #[inline]
   pub(crate) fn skips_statement(&self, statement: &Statement<'_>, span: Span) -> bool {
@@ -168,25 +213,13 @@ impl<'a> StyleXTransform<'a> {
     }
   }
 
-  /// The sites for the mark step of the finalize phase (names of style
-  /// variables, and the JSX spreads with a recorded replacement), if it may
-  /// skip anything.
-  pub(crate) fn mark_sites(&self) -> Option<Sites> {
-    if !self.state.atom_imports.is_empty() {
-      return None;
-    }
-    Sites::find(
-      self.site_text?,
-      self.state.style_var_names(),
-      &self.emit_log,
-      self.state.replaced_jsx_spread_spans(),
-    )
-  }
-
-  /// Whether the walk skips the node at `span` (see [`Sites::skips`]).
+  /// Whether the walk skips `expr` (see [`Sites::skips_expression`]).
   #[inline]
-  pub(crate) fn unsited(&self, span: Span) -> bool {
-    self.sites.as_ref().is_some_and(|sites| sites.skips(span))
+  pub(crate) fn unsited(&self, expr: &Expression<'_>) -> bool {
+    self
+      .sites
+      .as_ref()
+      .is_some_and(|sites| sites.skips_expression(expr))
   }
 
   /// Whether the walk skips `statement` (see [`Sites::skips_statement`]).
