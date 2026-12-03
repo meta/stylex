@@ -266,3 +266,37 @@ fn source_maps_count_every_kept_line_terminator() {
         assert_eq!((at.2, at.3), (2, 0), "{separator:?}");
     }
 }
+
+/// Flow syntax in an unchanged method or accessor next to a rewritten `sx`
+/// property is copied as written. Only text the printer really copied
+/// counts as kept.
+#[test]
+fn flow_syntax_in_reused_methods_is_kept() {
+    for (header, body) in [
+        ("onClick()", "enum E of symbol {A}\n  return E.A;"),
+        ("async onClick()", "type T=number;\n  const x:T=1;\n  return x;"),
+        ("*onClick()", "type T=number;\n  const x:T=1;\n  yield x;"),
+        ("get onClick()", "enum E of symbol {A}\n  return E.A;"),
+        ("set onClick(v)", "type T=number;\n  const x:T=v;\n  use(x);"),
+        ("onClick()", "match(x){1=>{touch();}_=>{}}"),
+    ] {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';
+import {{jsx as _jsx}} from 'react/jsx-runtime';
+const s=z.create({{a:{{color:'red'}}}});
+export const C=()=>_jsx('div',{{sx:s.a,{header}{{
+  {body}
+}}}});
+"
+        );
+        match compile(&source, "/app/review.js", json!({"sxPropName": "sx"})) {
+            Ok(code) => {
+                for line in body.lines() {
+                    assert!(code.contains(line.trim()), "{header}: {code}");
+                }
+                assert!(!code.contains("sx:s.a"), "{header}: {code}");
+            }
+            Err(error) => panic!("{header}: {error}"),
+        }
+    }
+}

@@ -38,9 +38,9 @@ pub(crate) enum New<'b, 'a> {
 }
 
 pub(crate) struct Planned {
+  /// The chosen copies. What the printer really wrote of them is
+  /// [`Reuse::written`].
   pub(crate) reuse: Reuse,
-  /// Source ranges copied, in the order they were chosen.
-  pub(crate) reused: Vec<Range<usize>>,
 }
 
 /// Chooses the subtrees of `new` to copy from `source`.
@@ -65,7 +65,6 @@ pub(crate) fn plan(
   }
   Planned {
     reuse: walker.reuse,
-    reused: walker.reused,
   }
 }
 
@@ -497,8 +496,8 @@ impl<'a> Walker<'_, 'a, '_> {
     } else {
       raw.to_owned()
     };
-    self.reused.push(found);
-    self.reuse.insert(kind, node, text);
+    self.reused.push(found.clone());
+    self.reuse.insert_from(kind, node, text, found);
   }
 
   fn slot(&mut self, e: &Expression<'a>) {
@@ -660,6 +659,21 @@ impl<'a> Visit<'a> for Walker<'_, 'a, '_> {
     }
     if it.kind == PropertyKind::Init && !it.method {
       self.slot(&it.value);
+    } else if let Expression::FunctionExpression(function) = &it.value {
+      // A method's or accessor's function is written after its key: its
+      // text from the parameters (or type parameters) on, copied bare, or
+      // its parts.
+      let span = function.span;
+      if !is_dummy(span)
+        && self.available(span)
+        && let Some(found) = self.find(Needle::Expr(&it.value), span)
+        && found == range(span)
+        && self.source[found.clone()].starts_with(['(', '<'])
+      {
+        self.take(ReuseKind::Expr, it.value.address(), found, false);
+      } else {
+        self.visit_function(function, ScopeFlags::Function);
+      }
     } else {
       self.visit_expression(&it.value);
     }

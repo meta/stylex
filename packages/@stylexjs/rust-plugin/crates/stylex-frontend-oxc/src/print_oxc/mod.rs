@@ -84,7 +84,11 @@ pub enum ReuseKind {
 /// copied, the other printed).
 #[derive(Clone, Debug, Default)]
 pub struct Reuse {
-  entries: rustc_hash::FxHashMap<(ReuseKind, Address), String>,
+  entries: rustc_hash::FxHashMap<(ReuseKind, Address), (String, Option<std::ops::Range<usize>>)>,
+  /// The source ranges of the entries the printer wrote, in the order it
+  /// wrote them: what the output really copied (an entry the printer never
+  /// reaches is printed from the AST instead).
+  written: std::cell::RefCell<Vec<std::ops::Range<usize>>>,
 }
 
 /// The address of a node that is not an enum of boxes.
@@ -95,11 +99,36 @@ pub fn address_of<T>(node: &T) -> Address {
 
 impl Reuse {
   pub fn insert(&mut self, kind: ReuseKind, node: Address, text: String) {
-    self.entries.insert((kind, node), text);
+    self.entries.insert((kind, node), (text, None));
+  }
+
+  /// [`Reuse::insert`] for text copied from the source range `from`.
+  pub fn insert_from(
+    &mut self,
+    kind: ReuseKind,
+    node: Address,
+    text: String,
+    from: std::ops::Range<usize>,
+  ) {
+    self.entries.insert((kind, node), (text, Some(from)));
   }
 
   pub fn get(&self, kind: ReuseKind, node: Address) -> Option<&str> {
-    self.entries.get(&(kind, node)).map(String::as_str)
+    self.entries.get(&(kind, node)).map(|(text, _)| text.as_str())
+  }
+
+  /// The entry's text, recording its source range as written.
+  pub(crate) fn write(&self, kind: ReuseKind, node: Address) -> Option<&str> {
+    let (text, from) = self.entries.get(&(kind, node))?;
+    if let Some(from) = from {
+      self.written.borrow_mut().push(from.clone());
+    }
+    Some(text.as_str())
+  }
+
+  /// The source ranges of the entries written so far.
+  pub fn written(&self) -> Vec<std::ops::Range<usize>> {
+    self.written.borrow().clone()
   }
 
   pub fn contains(&self, kind: ReuseKind, node: Address) -> bool {
@@ -420,7 +449,7 @@ impl P<'_> {
 
   pub(crate) fn reused(&mut self, kind: ReuseKind, node: Address) -> bool {
     if let Some(reuse) = self.reuse
-      && let Some(text) = reuse.get(kind, node)
+      && let Some(text) = reuse.write(kind, node)
     {
       self.w.write(text);
       return true;

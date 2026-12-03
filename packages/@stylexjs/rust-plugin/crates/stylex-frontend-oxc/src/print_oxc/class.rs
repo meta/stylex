@@ -1,12 +1,13 @@
 //! Objects, functions and classes.
 
 use anyhow::bail;
+use oxc_allocator::GetAddress;
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 
 use super::list::ListFormat;
 use super::stmt::items;
-use super::{P, ParamRef, Prec, R, params};
+use super::{P, ParamRef, Prec, R, ReuseKind, params};
 
 impl P<'_> {
   pub(crate) fn object(&mut self, n: &ObjectExpression<'_>) -> R {
@@ -62,7 +63,7 @@ impl P<'_> {
         }
         self.prop_key(&p.key, p.computed)?;
         self.sp();
-        self.fn_trailing(f)
+        self.method_function(&p.value, f)
       },
       PropertyKind::Init => {
         self.prop_key(&p.key, p.computed)?;
@@ -76,7 +77,7 @@ impl P<'_> {
         self.sp();
         self.prop_key(&p.key, p.computed)?;
         self.sp();
-        self.fn_trailing(f)
+        self.method_function(&p.value, f)
       },
       PropertyKind::Set => {
         let f = function()?;
@@ -84,6 +85,9 @@ impl P<'_> {
         self.sp();
         self.prop_key(&p.key, p.computed)?;
         self.sp();
+        if self.reused(ReuseKind::Expr, p.value.address()) {
+          return Ok(());
+        }
         if let Some(tp) = &f.type_parameters {
           self.ts_type_param_decl(tp, ListFormat::TypeParameters)?;
         }
@@ -125,6 +129,15 @@ impl P<'_> {
   }
 
   /// `emit_fn_trailing`: `<T>(params): R {body}`.
+  /// An object method's or accessor's function after its key: copied
+  /// source when the emitter chose to reuse it, else printed.
+  fn method_function(&mut self, value: &Expression<'_>, f: &Function<'_>) -> R {
+    if self.reused(ReuseKind::Expr, value.address()) {
+      return Ok(());
+    }
+    self.fn_trailing(f)
+  }
+
   pub(crate) fn fn_trailing(&mut self, f: &Function<'_>) -> R {
     if let Some(tp) = &f.type_parameters {
       self.ts_type_param_decl(tp, ListFormat::TypeParameters)?;

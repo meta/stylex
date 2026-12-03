@@ -251,7 +251,9 @@ impl<'s, 'a> Planner<'s, 'a> {
     let planned = reuse::plan(self.source, self.comments, old, New::Expr(&copy));
     print_oxc::prepare_generated_expression_with(self.allocator, &mut copy, &planned.reuse);
     let code = print_oxc::print_expression_with(&copy, self.options(Some(&planned.reuse)))?;
-    Ok((code, planned.reused))
+    // Only what the printer wrote was copied; a planned entry it never
+    // reached was printed from the AST.
+    Ok((code, planned.reuse.written()))
   }
 
   /// `emit_region_from_source_cached` for a JSX attribute.
@@ -264,7 +266,7 @@ impl<'s, 'a> Planner<'s, 'a> {
     let planned = reuse::plan(self.source, self.comments, old, New::Attr(&copy));
     print_oxc::prepare_generated_jsx_attribute_item_with(self.allocator, &mut copy, &planned.reuse);
     let code = print_oxc::print_jsx_attribute_item_with(&copy, self.options(Some(&planned.reuse)))?;
-    Ok((code, planned.reused))
+    Ok((code, planned.reuse.written()))
   }
 
   pub(crate) fn expr(
