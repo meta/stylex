@@ -1,5 +1,6 @@
-use std::{cmp::Ordering, rc::Rc};
+use std::rc::Rc;
 
+use stylex_css::utils::compare_strings::compare_strings_with_default_first;
 use stylex_macros::stylex_panic;
 use stylex_structures::{
   base_css_type::css_value_of,
@@ -112,13 +113,7 @@ pub(crate) fn stylex_create_theme_from_group(
 
   // Sort @-rules for a stable hash, with "default" first.
   rules_by_at_rule.sort_unstable_by(|left, _, right, _| {
-    if left.as_str() == "default" {
-      Ordering::Less
-    } else if right.as_str() == "default" {
-      Ordering::Greater
-    } else {
-      left.cmp(right)
-    }
+    compare_strings_with_default_first(left, right)
   });
 
   let declarations_by_at_rule = rules_by_at_rule

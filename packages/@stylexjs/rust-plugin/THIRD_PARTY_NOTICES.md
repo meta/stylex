@@ -89,12 +89,8 @@ crates, with their declared licenses.
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 | crates.io |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 | crates.io |
 | humantime | 2.1.0 | MIT/Apache-2.0 | crates.io |
-| icu_collator | 2.3.1 | Unicode-3.0 | crates.io |
-| icu_collator_data | 2.3.0 | Unicode-3.0 | crates.io |
 | icu_collections | 2.3.0 | Unicode-3.0 | crates.io |
 | icu_locale_core | 2.4.0 | Unicode-3.0 | crates.io |
-| icu_locale_fallback | 2.3.0 | Unicode-3.0 | crates.io |
-| icu_locale_fallback_data | 2.3.0 | Unicode-3.0 | crates.io |
 | icu_normalizer | 2.3.0 | Unicode-3.0 | crates.io |
 | icu_normalizer_data | 2.3.0 | Unicode-3.0 | crates.io |
 | icu_properties | 2.3.0 | Unicode-3.0 | crates.io |

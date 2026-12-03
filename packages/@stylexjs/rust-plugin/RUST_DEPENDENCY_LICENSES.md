@@ -77,15 +77,10 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 | hashbrown 0.17.1 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | hermit-abi 0.4.0 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | humantime 2.1.0 | MIT/Apache-2.0 | 59d8f0ba, fa58f7ee |
-| icu_collator 2.3.1 | Unicode-3.0 | 4bea89d5 |
-| icu_collator_data 2.3.0 | Unicode-3.0 | 4bea89d5 |
 | icu_collections 2.3.0 | Unicode-3.0 | 4bea89d5 |
 | icu_locale_core 2.4.0 | Unicode-3.0 | 4bea89d5 |
-| icu_locale_fallback 2.3.0 | Unicode-3.0 | 4bea89d5 |
-| icu_locale_fallback_data 2.3.0 | Unicode-3.0 | 4bea89d5 |
 | icu_normalizer 2.3.0 | Unicode-3.0 | 4bea89d5 |
 | icu_normalizer_data 2.3.0 | Unicode-3.0 | 4bea89d5 |
-| icu_properties 2.3.0 | Unicode-3.0 | 4bea89d5 |
 | icu_provider 2.4.0 | Unicode-3.0 | 4bea89d5 |
 | ident_case 1.0.1 | MIT/Apache-2.0 | fe2a9817 |
 | indexmap 2.14.2 | Apache-2.0 OR MIT | fe2a9817, 59d8f0ba |
@@ -828,7 +823,7 @@ windows 0.62.2, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, win
 
 ## Text 4bea89d5
 
-Packages: icu_collator 2.3.1, icu_collator_data 2.3.0, icu_collections 2.3.0, icu_locale_core 2.4.0, icu_locale_fallback 2.3.0, icu_locale_fallback_data 2.3.0, icu_normalizer 2.3.0, icu_normalizer_data 2.3.0, icu_properties 2.3.0, icu_provider 2.4.0, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.5, writeable 0.6.4, yoke 0.8.4, yoke-derive 0.8.4, zerofrom 0.1.8, zerofrom-derive 0.1.8, zerotrie 0.2.5, zerovec 0.11.9, zerovec-derive 0.11.7
+Packages: icu_collections 2.3.0, icu_locale_core 2.4.0, icu_normalizer 2.3.0, icu_normalizer_data 2.3.0, icu_provider 2.4.0, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.5, writeable 0.6.4, yoke 0.8.4, yoke-derive 0.8.4, zerofrom 0.1.8, zerofrom-derive 0.1.8, zerotrie 0.2.5, zerovec 0.11.9, zerovec-derive 0.11.7
 
 UNICODE LICENSE V3
 
@@ -878,7 +873,7 @@ ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation a
 Copyright notices:
 
 ```text
-icu_collator 2.3.1, icu_collator_data 2.3.0, icu_collections 2.3.0, icu_locale_core 2.4.0, icu_locale_fallback 2.3.0, icu_locale_fallback_data 2.3.0, icu_normalizer 2.3.0, icu_normalizer_data 2.3.0, icu_properties 2.3.0, icu_provider 2.4.0, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.5, writeable 0.6.4, yoke 0.8.4, yoke-derive 0.8.4, zerofrom 0.1.8, zerofrom-derive 0.1.8, zerotrie 0.2.5, zerovec 0.11.9, zerovec-derive 0.11.7:
+icu_collections 2.3.0, icu_locale_core 2.4.0, icu_normalizer 2.3.0, icu_normalizer_data 2.3.0, icu_provider 2.4.0, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.5, writeable 0.6.4, yoke 0.8.4, yoke-derive 0.8.4, zerofrom 0.1.8, zerofrom-derive 0.1.8, zerotrie 0.2.5, zerovec 0.11.9, zerovec-derive 0.11.7:
   Copyright © 2020-2024 Unicode, Inc.
 ```
 

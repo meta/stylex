@@ -29,8 +29,6 @@ ryu-js = "1.0.2"
 stacker = "0.1.23"
 memchr = "2.8.3"
 stylex_stack = { path = "crates/stylex-stack" }
-icu_collator = { workspace = true }
-icu_locale_core = "2.3.0"
 stylex_structures = { path = "crates/stylex-structures" }
 stylex_state = { path = "crates/stylex-state" }
 stylex_transform = { path = "crates/stylex-transform" }
@@ -107,23 +105,7 @@ cssparser = { version = "0.38.0" }
 ctor = "1.0.7"
 derive_more = { version = "2.1.1", features = ["display"] }
 fancy-regex = "0.19.0"
-# Root collation for the pseudo-key comparator. `crates/stylex-css/src/utils/pre_rule.rs` costs the choice
-# against the alternative it was measured against.
-# `unstable` is an empty marker feature -- it pulls no extra crates -- and it
-# gates `CollatorBorrowed::new_root`, the only constructor for root collation
-# that cannot fail. `Collator::try_new` returns a `Result` whose `Err` means the
-# compiled CLDR data this crate carries is absent, which is a build-time
-# dependency rather than a runtime state: unreachable, untestable, and therefore
-# an uncoverable region in a workspace that excludes nothing from coverage.
-# `new_root` has no such arm. See `crates/stylex-css/src/utils/pre_rule.rs`.
-#
-# The cost is an API the crate reserves the right to change in a minor release.
-# `Cargo.lock` is committed, so that can only surface on a deliberate
-# `cargo update`, and the failure is a compile error naming this line rather than
-# anything silent.
-icu_collator = { version = "2.3.1", features = ["unstable"] }
-# Already in the graph through `icu_collator`, with these features; named here
-# for `String.prototype.normalize`, so no package is added.
+# For `String.prototype.normalize`.
 icu_normalizer = { version = "2.3.0", default-features = false, features = ["compiled_data", "utf16_iter"] }
 indexmap = { version = "2.14.0", features = ["serde"] }
 insta = { version = "1.47.2" }

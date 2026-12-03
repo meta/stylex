@@ -4,6 +4,7 @@ use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::Value;
 use std::{cmp::Ordering, collections::HashSet, sync::OnceLock};
+use stylex_css::utils::compare_strings::compare_strings;
 
 pub fn process_stylex_rules(
     rules: &[RuleEntry],
@@ -73,9 +74,9 @@ pub fn process_stylex_rules_checked(
             return priority;
         }
         if config.use_legacy_classnames_sort {
-            return locale_compare(&a.0, &b.0);
+            return compare_strings(&a.0, &b.0);
         }
-        let property = locale_compare(declared_property(&a.1.ltr), declared_property(&b.1.ltr));
+        let property = compare_strings(declared_property(&a.1.ltr), declared_property(&b.1.ltr));
         if property != Ordering::Equal {
             return property;
         }
@@ -83,11 +84,11 @@ pub fn process_stylex_rules_checked(
         if widths != Ordering::Equal {
             return widths;
         }
-        let declaration = locale_compare(declaration(&a.1.ltr), declaration(&b.1.ltr));
+        let declaration = compare_strings(declaration(&a.1.ltr), declaration(&b.1.ltr));
         if declaration != Ordering::Equal {
             return declaration;
         }
-        locale_compare(&a.1.ltr, &b.1.ltr)
+        compare_strings(&a.1.ltr, &b.1.ltr)
     });
     let float_vars = super::get_logical_float_vars(&processed);
     let grouped = super::group_rules_by_priority(processed);
@@ -247,7 +248,7 @@ fn compare_width(
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(a), Some(b)) => locale_compare(&a.context, &b.context)
+        (Some(a), Some(b)) => compare_strings(&a.context, &b.context)
             .then_with(|| b.min.cmp(&a.min))
             .then_with(|| {
                 if a.min {
@@ -305,25 +306,6 @@ fn collect(
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// The collation of Babel's default `localeCompare` (English, punctuation significant).
-pub(crate) fn locale_compare(a: &str, b: &str) -> Ordering {
-    use icu_collator::{
-        options::{AlternateHandling, CaseLevel, CollatorOptions, Strength},
-        Collator, CollatorBorrowed,
-    };
-    static COLLATOR: OnceLock<CollatorBorrowed<'static>> = OnceLock::new();
-    COLLATOR
-        .get_or_init(|| {
-            let mut options = CollatorOptions::default();
-            options.strength = Some(Strength::Tertiary);
-            options.alternate_handling = Some(AlternateHandling::NonIgnorable);
-            options.case_level = Some(CaseLevel::Off);
-            Collator::try_new(icu_locale_core::locale!("en-US").into(), options)
-                .expect("compiled English collation data")
-        })
-        .compare(a, b)
 }
 
 #[cfg(test)]
