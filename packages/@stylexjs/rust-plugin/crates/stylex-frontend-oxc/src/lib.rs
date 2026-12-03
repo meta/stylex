@@ -569,13 +569,18 @@ fn parse_checked<'a>(
 /// parser makes such a file a module instead, as `tsc` does, where Babel and
 /// the requested source type reject it. The message is oxc's JavaScript one.
 fn module_syntax_in_script(program: &oxc_ast::ast::Program<'_>) -> Option<ParseError> {
-  use oxc_ast::ast::Statement;
-  let statement = program
-    .body
-    .iter()
-    .find(|statement| statement.is_module_declaration())?;
+  use oxc_ast::ast::{Statement, TSModuleReference};
+  // `import x = require('m')` is module syntax too; `import x = N.y` is not.
+  let statement = program.body.iter().find(|statement| {
+    statement.is_module_declaration()
+      || matches!(
+        statement,
+        Statement::TSImportEqualsDeclaration(declaration)
+          if matches!(declaration.module_reference, TSModuleReference::ExternalModuleReference(_))
+      )
+  })?;
   let keyword = match statement {
-    Statement::ImportDeclaration(_) => "import",
+    Statement::ImportDeclaration(_) | Statement::TSImportEqualsDeclaration(_) => "import",
     _ => "export",
   };
   let span = oxc_span::GetSpan::span(statement);
