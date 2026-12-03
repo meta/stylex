@@ -283,6 +283,22 @@ pub struct ParsedProgram<'a> {
   pub flow: Option<flow::FlowSource>,
 }
 
+/// The first comment, when oxc failed the parse and reported only that the
+/// comment says `@flow` (see `oxc_parser`'s `flow_error`).
+fn flow_pragma_comment(ret: &oxc_parser::ParserReturn<'_>, source: &str) -> Option<oxc_span::Span> {
+  let [error] = &ret.diagnostics[..] else {
+    return None;
+  };
+  if error.message != "Flow is not supported" {
+    return None;
+  }
+  let comment = ret.program.comments.first()?.span;
+  source
+    .get(comment.start as usize..comment.end as usize)?
+    .contains("@flow")
+    .then_some(comment)
+}
+
 /// The offset of a raw `>` or `}` in JSX text that oxc refused (Babel 7 accepts them as text).
 fn raw_jsx_text_char(error: &oxc_diagnostics::OxcDiagnostic, text: &str) -> Option<usize> {
   if !error
@@ -317,21 +333,36 @@ pub(crate) fn parse_source<'a>(
       parser.parse()
     }
   };
-  let ret = parse(allocator, source);
+  let mut ret = parse(allocator, source);
+  // oxc reports any error in a file whose first comment says `@flow` as only
+  // "Flow is not supported". The text is parsed again with the pragma
+  // spelled otherwise, for the real errors (and the raw characters below).
+  let mut text = source;
+  if let Some(pragma) = flow_pragma_comment(&ret, source) {
+    let mut unflagged = source.to_owned();
+    let comment = &source[pragma.start as usize..pragma.end as usize];
+    for (at, _) in comment.match_indices("@flow") {
+      let at = pragma.start as usize + at + 1;
+      unflagged.replace_range(at..at + 1, "F");
+    }
+    text = allocator.alloc_str(&unflagged);
+    ret = parse(allocator, text);
+    ret.program.source_text = source;
+  }
   if !source_type.is_jsx() {
     return ret;
   }
   let Some(first) = ret
     .diagnostics
     .iter()
-    .find_map(|error| raw_jsx_text_char(error, source))
+    .find_map(|error| raw_jsx_text_char(error, text))
   else {
     return ret;
   };
   // Each raw character found masks one byte and the parse runs again (one
   // parse per such character), in a scratch arena reset between attempts, so
   // memory stays that of one parse; the masked text is then parsed for real.
-  let mut masked = source.to_owned();
+  let mut masked = text.to_owned();
   masked.replace_range(first..first + 1, "x");
   let mut scratch = Allocator::default();
   loop {
@@ -390,7 +421,7 @@ pub fn parse_program<'a>(
   };
   // Through Flow's parser: its Flow-only syntax is blanked (`flow`), then oxc
   // parses the JavaScript that is left.
-  match flow::to_javascript(source) {
+  match flow::to_javascript_cached(source) {
     Ok(rewritten) => {
       let text: &'a str = allocator.alloc_str(&rewritten.text);
       let map = rewritten.map.clone();

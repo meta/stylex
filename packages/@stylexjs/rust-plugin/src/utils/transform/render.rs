@@ -312,5 +312,19 @@ pub(super) fn install_core_hooks() {
         print_expression: |expr, _style| {
             stylex_frontend_oxc::print_oxc::print_expression(expr).map_err(|e| e.to_string())
         },
+        parse_flow: Some(|allocator, text| {
+            let parsed = stylex_frontend_oxc::parse_program(
+                allocator,
+                text,
+                Dialect::Flow,
+                stylex_frontend_oxc::SourceType::Unambiguous,
+            )
+            .ok()?;
+            let mut program = parsed.program;
+            if let Some(flow) = &parsed.flow {
+                stylex_frontend_oxc::flow_ast::apply(&mut program, allocator, text, flow);
+            }
+            Some(program)
+        }),
     });
 }

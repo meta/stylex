@@ -35,7 +35,7 @@ use flow_parser::ast_visitor::{self, AstVisitor, TypeParamsContext};
 use flow_parser::loc::Loc;
 
 /// Flow input rewritten as JavaScript for oxc.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FlowSource {
   /// The JavaScript text oxc parses.
   pub text: String,
@@ -48,7 +48,7 @@ pub struct FlowSource {
 
 /// Flow-only facts the JavaScript text does not carry. Offsets are in the
 /// original text.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct FlowFacts {
   /// Start offsets of `import type` and `import typeof` declarations.
   pub type_only_imports: Vec<u32>,
@@ -424,10 +424,10 @@ pub enum FlowError {
     start: u32,
     end: u32,
   },
-  /// Input Flow's parser accepts and the SWC Flow parser rejects, with
-  /// SWC's message.
+  /// Input Flow's parser accepts and Babel, reading Flow through Flow's
+  /// hermes parser, rejects, with its message.
   Invalid {
-    message: &'static str,
+    message: String,
     start: u32,
     end: u32,
   },
@@ -442,7 +442,7 @@ impl FlowError {
       FlowError::Unsupported { what, .. } => {
         format!("Flow {what} is not supported by the oxc front end")
       },
-      FlowError::Invalid { message, .. } => (*message).to_owned(),
+      FlowError::Invalid { message, .. } => message.clone(),
       FlowError::TooDeep { .. } => "syntax nests too deeply for Flow's parser".to_owned(),
     }
   }
@@ -520,6 +520,30 @@ impl Lines {
     }
     self.starts.get(line as usize - 1).copied().unwrap_or(0) + column.max(0) as u32
   }
+}
+
+/// [`to_javascript`], remembering the last text it read on this thread. The
+/// compiler reads a file's text through it more than once (its parse, then
+/// the emitter's and the code frame's reparses of the authored text), and
+/// Flow's parser is most of the cost of each read.
+pub fn to_javascript_cached(source: &str) -> Result<FlowSource, FlowError> {
+  thread_local! {
+    static LAST: std::cell::RefCell<Option<(Box<str>, FlowSource)>> =
+      const { std::cell::RefCell::new(None) };
+  }
+  let hit = LAST.with(|last| {
+    last
+      .borrow()
+      .as_ref()
+      .filter(|(text, _)| **text == *source)
+      .map(|(_, flow)| flow.clone())
+  });
+  if let Some(flow) = hit {
+    return Ok(flow);
+  }
+  let flow = to_javascript(source)?;
+  LAST.with(|last| *last.borrow_mut() = Some((source.into(), flow.clone())));
+  Ok(flow)
 }
 
 /// Rewrites Flow `source` as JavaScript for oxc (see the module docs).
@@ -670,12 +694,12 @@ impl Blanker<'_> {
   }
 
   /// Input the SWC Flow parser rejects with `message` (at `range`).
-  fn invalid(&mut self, message: &'static str, range: Range<u32>) {
+  fn invalid(&mut self, message: String, loc: &Loc) {
     if self.error.is_none() {
       self.error = Some(FlowError::Invalid {
         message,
-        start: range.start,
-        end: range.end,
+        start: self.start(loc),
+        end: self.end(loc),
       });
     }
   }
@@ -1136,22 +1160,6 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
 
   fn normalize_type(type_: &'ast Loc) -> &'ast Loc {
     type_
-  }
-
-  fn for_in_left_declaration(
-    &mut self,
-    left: &'ast (Loc, ast::statement::VariableDeclaration<Loc, Loc>),
-  ) -> R {
-    self.annotated_loop_head(&left.1);
-    ast_visitor::for_in_left_declaration_default(self, left)
-  }
-
-  fn for_of_left_declaration(
-    &mut self,
-    left: &'ast (Loc, ast::statement::VariableDeclaration<Loc, Loc>),
-  ) -> R {
-    self.annotated_loop_head(&left.1);
-    ast_visitor::for_of_left_declaration_default(self, left)
   }
 
   fn toplevel_statement_list(&mut self, stmts: &'ast [ast::statement::Statement<Loc, Loc>]) -> R {
@@ -1978,28 +1986,6 @@ impl MatchBody for ast::statement::Statement<Loc, Loc> {
 }
 
 impl Blanker<'_> {
-  /// `for (const x: T of y)`: Flow's parser accepts an annotation on a loop
-  /// head's binding, the SWC Flow parser (like Babel) rejects it, with the
-  /// `for...of` message for `for...in` too.
-  fn annotated_loop_head(&mut self, decl: &ast::statement::VariableDeclaration<Loc, Loc>) {
-    for declarator in decl.declarations.iter() {
-      let annot = match &declarator.id {
-        ast::pattern::Pattern::Object { inner, .. } => &inner.annot,
-        ast::pattern::Pattern::Array { inner, .. } => &inner.annot,
-        ast::pattern::Pattern::Identifier { inner, .. } => &inner.annot,
-        ast::pattern::Pattern::Expression { .. } => continue,
-      };
-      if let ast::types::AnnotationOrHint::Available(annot) = annot {
-        let start = self.start(declarator.id.loc());
-        let end = self.end(&annot.loc);
-        self.invalid(
-          "The left-hand side of a 'for...of' statement cannot use a type annotation",
-          start..end,
-        );
-      }
-    }
-  }
-
   /// Rewrites a Flow `match` as an array of the argument and one arrow per
   /// case, with the case's bindings as the arrow's parameters, so every
   /// reference and binding keeps its scope:
@@ -2068,6 +2054,7 @@ impl Blanker<'_> {
       }
     };
     self.write(open, if statement { ";" } else { "," });
+    let mut caught_all = false;
     for case in m.cases.iter() {
       if self.error.is_some() {
         return;
@@ -2089,6 +2076,14 @@ impl Blanker<'_> {
         pattern_start..pattern_start,
         if statement { "{let [" } else { "(" }.into(),
       ));
+      // Babel reads no case after an unguarded catch-all.
+      if !caught_all {
+        if let Err((message, loc)) = validate_match_case(&case.pattern) {
+          self.invalid(message, loc);
+          return;
+        }
+        caught_all = case.guard.is_none() && catches_all(&case.pattern);
+      }
       if self.match_pattern(&case.pattern, true).is_err() {
         self.unsupported("match patterns in this form", case.pattern.loc());
         return;
@@ -2206,6 +2201,8 @@ impl Blanker<'_> {
   ) -> Result<(), ()> {
     use ast::match_pattern::MatchPattern as P;
     let range = self.range(pattern.loc());
+    // A parenthesized pattern: a pattern list cannot hold the parentheses.
+    self.unparen(range.clone());
     match pattern {
       P::WildcardPattern { .. } => {
         if top {
@@ -2239,24 +2236,25 @@ impl Blanker<'_> {
           self.match_rest(rest);
         }
       },
-      P::OrPattern { inner, .. } => {
-        if !inner.patterns.iter().all(is_constant_pattern) {
-          return Err(());
-        }
-        // A leading `|` is part of the pattern.
-        if self.source.as_bytes()[range.start as usize] == b'|' {
-          self.blank(range.start..range.start + 1);
-        }
+      P::OrPattern { .. } => {
+        // Alternatives bind nothing (Flow rejects bindings in them): the
+        // pattern becomes the default of an empty object pattern, a
+        // sequence of the alternatives as values.
         self
           .insertions
           .push((range.start..range.start, "{}=(".into()));
-        for pair in inner.patterns.windows(2) {
-          let from = self.end(pair[0].loc());
-          let to = self.start(pair[1].loc());
-          let bar = self.find_token(from, to, "|").ok_or(())?;
-          self.write(bar, ",");
-        }
+        self.match_value(pattern, false)?;
         self.insertions.push((range.end..range.end, ")".into()));
+      },
+      // `P as x` where `P` refers to nothing: only the binding is left
+      // (`_ as x`, `{k: 'a'} as const x`, at the top or nested).
+      P::AsPattern { inner, .. } if refers_to_nothing(&inner.pattern) => {
+        let id = match &inner.target {
+          ast::match_pattern::as_pattern::Target::Binding { pattern, .. } => &pattern.id.loc,
+          ast::match_pattern::as_pattern::Target::Identifier(id) => &id.loc,
+        };
+        let id = self.start(id);
+        self.blank(range.start..id);
       },
       P::AsPattern { inner, .. } if top => {
         self.match_pattern(&inner.pattern, true)?;
@@ -2284,6 +2282,109 @@ impl Blanker<'_> {
         self.match_object(&inner.properties.1)?;
       },
       P::AsPattern { .. } | P::InstancePattern { .. } => return Err(()),
+    }
+    Ok(())
+  }
+
+  /// Blanks the parentheses around `range`, as many pairs as there are.
+  fn unparen(&mut self, mut range: Range<u32>) {
+    let len = self.bytes.len() as u32;
+    while let (Some(open), Some(close)) = (
+      self.prev_significant(range.start),
+      self.next_significant(range.end, len),
+    ) {
+      let bytes = self.source.as_bytes();
+      if bytes[open as usize] != b'(' || bytes[close as usize] != b')' {
+        break;
+      }
+      self.blank(open..open + 1);
+      self.blank(close..close + 1);
+      range = open..close + 1;
+    }
+  }
+
+  /// Rewrites a match pattern that binds nothing (an `|` alternative) as
+  /// the value it matches: constants stay, `_` becomes `0`, arrays and
+  /// objects hold their elements' values, a bare `...` is blanked, and
+  /// alternatives are joined by `,` in a parenthesized sequence.
+  fn match_value(
+    &mut self,
+    pattern: &ast::match_pattern::MatchPattern<Loc, Loc>,
+    nested: bool,
+  ) -> Result<(), ()> {
+    use ast::match_pattern::MatchPattern as P;
+    let range = self.range(pattern.loc());
+    match pattern {
+      P::WildcardPattern { .. } => {
+        let at = self.next_significant(range.start, range.end).ok_or(())?;
+        if self.source.as_bytes()[at as usize] != b'_' || at + 1 != range.end {
+          return Err(());
+        }
+        self.write(at, "0");
+      },
+      P::NumberPattern { .. }
+      | P::BigIntPattern { .. }
+      | P::StringPattern { .. }
+      | P::BooleanPattern { .. }
+      | P::NullPattern { .. }
+      | P::UnaryPattern { .. }
+      | P::IdentifierPattern { .. }
+      | P::MemberPattern { .. } => {},
+      P::ArrayPattern { inner, .. } => {
+        for element in inner.elements.iter() {
+          self.match_value(&element.pattern, true)?;
+        }
+        if let Some(rest) = &inner.rest {
+          if rest.argument.is_some() {
+            return Err(());
+          }
+          self.blank(self.range(&rest.loc));
+        }
+      },
+      P::ObjectPattern { inner, .. } => {
+        use ast::match_pattern::object_pattern::Property;
+        for property in inner.properties.iter() {
+          match property {
+            Property::Valid { property, .. } if !property.shorthand => {
+              self.match_value(&property.pattern, true)?
+            },
+            _ => return Err(()),
+          }
+        }
+        if let Some(rest) = &inner.rest {
+          if rest.argument.is_some() {
+            return Err(());
+          }
+          self.blank(self.range(&rest.loc));
+        }
+      },
+      P::OrPattern { inner, .. } => {
+        // A leading `|` is part of the pattern.
+        if self.source.as_bytes()[range.start as usize] == b'|' {
+          self.blank(range.start..range.start + 1);
+        }
+        // Inside an array or object, the sequence needs parentheses.
+        if nested {
+          self.insertions.push((range.start..range.start, "(".into()));
+          self.insertions.push((range.end..range.end, ")".into()));
+        }
+        for alternative in inner.patterns.iter() {
+          self.match_value(alternative, true)?;
+        }
+        for pair in inner.patterns.windows(2) {
+          // `(a) | b`: the alternatives' locations exclude their parentheses.
+          let mut from = self.end(pair[0].loc());
+          let to = self.start(pair[1].loc());
+          while let Some(close) = self.find_token(from, to, ")") {
+            from = close + 1;
+          }
+          let bar = self.find_token(from, to, "|").ok_or(())?;
+          self.write(bar, ",");
+        }
+      },
+      P::BindingPattern { .. } | P::AsPattern { .. } | P::InstancePattern { .. } => {
+        return Err(());
+      },
     }
     Ok(())
   }
@@ -2437,21 +2538,216 @@ fn object_key_loc(key: &ast::expression::object::Key<Loc, Loc>) -> &Loc {
   }
 }
 
-/// Whether a match pattern is a constant (a literal or a reference), with no
-/// bindings.
-fn is_constant_pattern(pattern: &ast::match_pattern::MatchPattern<Loc, Loc>) -> bool {
-  use ast::match_pattern::MatchPattern as P;
-  matches!(
-    pattern,
-    P::NumberPattern { .. }
+/// The checks Babel makes on a `match` case pattern (hermes-parser's
+/// `TransformMatchSyntax`) and Flow's parser does not, with Babel's messages:
+/// the first failing one and where.
+fn validate_match_case(
+  pattern: &ast::match_pattern::MatchPattern<Loc, Loc>,
+) -> Result<(), (String, &Loc)> {
+  fn binding<'p>(
+    kind: &ast::VariableKind,
+    name: &str,
+    loc: &'p Loc,
+    seen: &mut rustc_hash::FxHashSet<String>,
+  ) -> Result<(), (String, &'p Loc)> {
+    if !seen.insert(name.to_owned()) {
+      return Err((
+        format!("Duplicate variable name '{name}' in match case pattern."),
+        loc,
+      ));
+    }
+    if matches!(kind, ast::VariableKind::Var) {
+      return Err((
+        "'var' bindings are not allowed. Use 'const' or 'let'.".to_owned(),
+        loc,
+      ));
+    }
+    Ok(())
+  }
+  fn key_name(key: &ast::match_pattern::object_pattern::Key<Loc, Loc>) -> String {
+    use ast::match_pattern::object_pattern::Key;
+    match key {
+      Key::Identifier(id) => id.name.to_string(),
+      Key::StringLiteral((_, literal)) => literal.value.to_string(),
+      Key::NumberLiteral((_, literal)) => js_number(literal.value),
+      Key::BigIntLiteral((_, literal)) => literal.raw.to_string(),
+    }
+  }
+  fn object<'p>(
+    object: &'p ast::match_pattern::ObjectPattern<Loc, Loc>,
+    seen: &mut rustc_hash::FxHashSet<String>,
+  ) -> Result<usize, (String, &'p Loc)> {
+    use ast::match_pattern::object_pattern::Property;
+    let mut names = rustc_hash::FxHashSet::default();
+    let mut bound = 0;
+    for property in object.properties.iter() {
+      if let Property::Valid { property, .. } = property {
+        let name = key_name(&property.key);
+        if !names.insert(name.clone()) {
+          return Err((
+            format!("Duplicate property name '{name}' in match object pattern."),
+            property.pattern.loc(),
+          ));
+        }
+        bound += walk(&property.pattern, seen)?;
+      }
+    }
+    Ok(bound + rest(&object.rest, seen)?)
+  }
+  fn rest<'p>(
+    rest: &'p Option<ast::match_pattern::RestPattern<Loc, Loc>>,
+    seen: &mut rustc_hash::FxHashSet<String>,
+  ) -> Result<usize, (String, &'p Loc)> {
+    match rest.as_ref().and_then(|rest| rest.argument.as_ref()) {
+      Some((loc, pattern)) => binding(&pattern.kind, &pattern.id.name, loc, seen).map(|()| 1),
+      None => Ok(0),
+    }
+  }
+  // The bindings `pattern` introduces.
+  fn walk<'p>(
+    pattern: &'p ast::match_pattern::MatchPattern<Loc, Loc>,
+    seen: &mut rustc_hash::FxHashSet<String>,
+  ) -> Result<usize, (String, &'p Loc)> {
+    use ast::match_pattern::MatchPattern as P;
+    match pattern {
+      P::UnaryPattern { inner, .. } => {
+        let zero = match &inner.argument.1 {
+          ast::match_pattern::unary_pattern::Argument::NumberLiteral(number) => number.value == 0.0,
+          ast::match_pattern::unary_pattern::Argument::BigIntLiteral(_) => false,
+        };
+        if zero {
+          return Err((
+            "'+0' and '-0' are not yet supported in match unary patterns.".to_owned(),
+            pattern.loc(),
+          ));
+        }
+        Ok(0)
+      },
+      P::BindingPattern { inner, .. } => {
+        binding(&inner.kind, &inner.id.name, pattern.loc(), seen).map(|()| 1)
+      },
+      P::ObjectPattern { inner, .. } => object(inner, seen),
+      P::ArrayPattern { inner, .. } => {
+        let mut bound = 0;
+        for element in inner.elements.iter() {
+          bound += walk(&element.pattern, seen)?;
+        }
+        Ok(bound + rest(&inner.rest, seen)?)
+      },
+      P::InstancePattern { inner, .. } => object(&inner.properties.1, seen),
+      P::AsPattern { inner, .. } => {
+        if matches!(inner.pattern, P::BindingPattern { .. }) {
+          return Err((
+            "Match 'as' patterns are not allowed directly on binding patterns.".to_owned(),
+            pattern.loc(),
+          ));
+        }
+        let bound = walk(&inner.pattern, seen)?;
+        let (kind, name) = match &inner.target {
+          ast::match_pattern::as_pattern::Target::Binding { pattern, .. } => {
+            (pattern.kind.clone(), &pattern.id.name)
+          },
+          ast::match_pattern::as_pattern::Target::Identifier(id) => {
+            (ast::VariableKind::Const, &id.name)
+          },
+        };
+        binding(&kind, name, pattern.loc(), seen)?;
+        Ok(bound + 1)
+      },
+      P::OrPattern { inner, .. } => {
+        for alternative in inner.patterns.iter() {
+          if walk(alternative, seen)? > 0 {
+            return Err((
+              "Bindings in match 'or' patterns are not yet supported.".to_owned(),
+              pattern.loc(),
+            ));
+          }
+        }
+        Ok(0)
+      },
+      P::WildcardPattern { .. }
+      | P::NumberPattern { .. }
       | P::BigIntPattern { .. }
       | P::StringPattern { .. }
       | P::BooleanPattern { .. }
       | P::NullPattern { .. }
-      | P::UnaryPattern { .. }
       | P::IdentifierPattern { .. }
-      | P::MemberPattern { .. }
-  )
+      | P::MemberPattern { .. } => Ok(0),
+    }
+  }
+  walk(pattern, &mut rustc_hash::FxHashSet::default()).map(|_| ())
+}
+
+/// Whether a match pattern matches every value (Babel's analysis gives it
+/// no condition): a wildcard, a binding, `as` over one, or `|` with one.
+fn catches_all(pattern: &ast::match_pattern::MatchPattern<Loc, Loc>) -> bool {
+  use ast::match_pattern::MatchPattern as P;
+  match pattern {
+    P::WildcardPattern { .. } | P::BindingPattern { .. } => true,
+    P::AsPattern { inner, .. } => catches_all(&inner.pattern),
+    P::OrPattern { inner, .. } => inner.patterns.iter().any(catches_all),
+    _ => false,
+  }
+}
+
+/// `String(value)` in JavaScript (`Number::toString`), for the numbers
+/// object keys spell.
+fn js_number(value: f64) -> String {
+  if value.is_nan() {
+    "NaN".to_owned()
+  } else if value.is_infinite() {
+    if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+  } else if value == 0.0 {
+    "0".to_owned()
+  } else {
+    dragonbox_ecma::Buffer::new()
+      .format_finite(value)
+      .to_owned()
+  }
+}
+
+/// Whether a match pattern binds no name and refers to none (wildcards,
+/// literals, and arrays, objects and `|` alternatives of them), so dropping
+/// it loses no binding or reference.
+fn refers_to_nothing(pattern: &ast::match_pattern::MatchPattern<Loc, Loc>) -> bool {
+  use ast::match_pattern::MatchPattern as P;
+  use ast::match_pattern::object_pattern::Property;
+  match pattern {
+    P::WildcardPattern { .. }
+    | P::NumberPattern { .. }
+    | P::BigIntPattern { .. }
+    | P::StringPattern { .. }
+    | P::BooleanPattern { .. }
+    | P::NullPattern { .. }
+    | P::UnaryPattern { .. } => true,
+    P::ArrayPattern { inner, .. } => {
+      inner
+        .elements
+        .iter()
+        .all(|element| refers_to_nothing(&element.pattern))
+        && inner
+          .rest
+          .as_ref()
+          .is_none_or(|rest| rest.argument.is_none())
+    },
+    P::ObjectPattern { inner, .. } => {
+      inner.properties.iter().all(|property| match property {
+        Property::Valid { property, .. } => {
+          !property.shorthand && refers_to_nothing(&property.pattern)
+        },
+        Property::InvalidShorthand { .. } => false,
+      }) && inner
+        .rest
+        .as_ref()
+        .is_none_or(|rest| rest.argument.is_none())
+    },
+    P::OrPattern { inner, .. } => inner.patterns.iter().all(refers_to_nothing),
+    P::IdentifierPattern { .. }
+    | P::MemberPattern { .. }
+    | P::BindingPattern { .. }
+    | P::AsPattern { .. }
+    | P::InstancePattern { .. } => false,
+  }
 }
 
 /// Whether a statement is Flow-only and blanked whole.
@@ -2551,6 +2847,45 @@ fn is_type_declaration(stmt: &ast::statement::Statement<Loc, Loc>) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_cached_read_is_the_read() {
+    let a = "hook useA(x: number): number { return x; }\nconst m = match (k) { 1 | _ => 2 };\n";
+    let b = "type T = number;\nexport component C(x: T) { return x; }\n";
+    for source in [a, a, b, a, b, b] {
+      let cached = to_javascript_cached(source).unwrap();
+      let fresh = to_javascript(source).unwrap();
+      assert_eq!(cached.text, fresh.text);
+      assert_eq!(format!("{:?}", cached.map), format!("{:?}", fresh.map));
+      assert_eq!(format!("{:?}", cached.facts), format!("{:?}", fresh.facts));
+    }
+    assert!(to_javascript_cached("const = 1;").is_err());
+    // An error is not remembered, and evicts nothing it should not.
+    assert_eq!(
+      to_javascript_cached(b).unwrap().text,
+      to_javascript(b).unwrap().text
+    );
+  }
+
+  #[test]
+  fn each_thread_remembers_its_own_read() {
+    let sources: Vec<String> = (0..4)
+      .map(|i| format!("type T{i} = number;\nexport component C{i}(x: T{i}) {{ return x; }}\n"))
+      .collect();
+    std::thread::scope(|scope| {
+      for (i, _) in sources.iter().enumerate() {
+        let sources = &sources;
+        scope.spawn(move || {
+          for round in 0..50 {
+            let source = &sources[(i + round) % sources.len()];
+            let cached = to_javascript_cached(source).unwrap();
+            assert_eq!(cached.text, to_javascript(source).unwrap().text);
+            assert_eq!(cached.text.len(), source.len());
+          }
+        });
+      }
+    });
+  }
 
   fn js(source: &str) -> String {
     let out = to_javascript(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));

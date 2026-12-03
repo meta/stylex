@@ -803,7 +803,11 @@ impl<'s, 'a> Planner<'s, 'a> {
       .filter(|i| !used.contains(i))
       .map(|i| old[i].span())
       .collect();
-    let list = super::List { items, end };
+    let list = super::List {
+      items,
+      end,
+      start: None,
+    };
     let (mut edits, _) = super::list_edits(self, &list, &super::ListOps { inserts, removes })?;
     for (stmt, matched) in new.iter().zip(&kept) {
       if let Some(index) = matched
