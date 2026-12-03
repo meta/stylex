@@ -86,7 +86,7 @@ pub fn apply<'a>(
   };
   types.visit_program(program);
   let restored = types.restored.into_inner();
-  Adjust(&flow.facts).visit_program(program);
+  Adjust::new(&flow.facts, original.len()).visit_program(program);
   // Comments the rewrite blanked with an arrow signature they would break.
   if !flow.facts.hidden_comments.is_empty() {
     for &(start, end, block) in &flow.facts.hidden_comments {
@@ -109,11 +109,58 @@ pub fn apply<'a>(
 
 /// SWC's spans for the nodes JavaScript spans differently (see `FlowFacts`).
 /// Opaque types already have their original spans.
-struct Adjust<'f>(&'f FlowFacts);
+struct Adjust<'f> {
+  facts: &'f FlowFacts,
+  /// Offsets `FlowFacts::adjust` reads a span by: one bit per offset that
+  /// some fact starts a span at (`starts`) or ends one at (`ends`). A span
+  /// whose start and end are both clear keeps its offsets, so most spans
+  /// skip the searches.
+  starts: Vec<u64>,
+  ends: Vec<u64>,
+}
+
+impl<'f> Adjust<'f> {
+  fn new(facts: &'f FlowFacts, len: usize) -> Self {
+    let words = len / 64 + 1;
+    let (mut starts, mut ends) = (vec![0u64; words], vec![0u64; words]);
+    let set = |bits: &mut Vec<u64>, at: u32| {
+      let at = at as usize;
+      if at / 64 < bits.len() {
+        bits[at / 64] |= 1 << (at % 64);
+      }
+    };
+    for &(start, _) in &facts.prefixes {
+      set(&mut starts, start);
+    }
+    for &(semicolon, _) in &facts.semicolons {
+      set(&mut ends, semicolon + 1);
+    }
+    for suffix in facts
+      .binding_suffixes
+      .iter()
+      .chain(&facts.other_binding_suffixes)
+      .chain(&facts.cast_suffixes)
+    {
+      set(&mut ends, suffix.end);
+    }
+    Adjust { facts, starts, ends }
+  }
+
+  /// Whether `at` may matter; offsets past the table always may.
+  fn marked(bits: &[u64], at: u32) -> bool {
+    let at = at as usize;
+    bits
+      .get(at / 64)
+      .is_none_or(|word| word & (1 << (at % 64)) != 0)
+  }
+}
 
 impl<'a> VisitMut<'a> for Adjust<'_> {
   fn visit_span(&mut self, it: &mut Span) {
-    let (start, end) = self.0.adjust(it.start, it.end);
+    if !Self::marked(&self.starts, it.start) && !Self::marked(&self.ends, it.end) {
+      return;
+    }
+    let (start, end) = self.facts.adjust(it.start, it.end);
     *it = Span::new(start, end);
   }
 
@@ -707,6 +754,40 @@ mod unrestorable_tests {
           "{source}"
         );
       }
+    }
+  }
+
+  /// The span table only skips spans `FlowFacts::adjust` leaves as they are:
+  /// with it and without it (empty tables mark every offset), the adjusted
+  /// programs are equal.
+  #[test]
+  fn adjusting_with_the_span_table_changes_nothing() {
+    use oxc_ast_visit::VisitMut;
+    for source in [
+      "const x: ?number = 1; let y: T; function f<T>(a?: T, {b}: U = {}): T { return (a: any); }",
+      "type T = number;\nconst x = 1\ntype U = T\n;[1].map(<T>(v: T): T => v);",
+      "class K<T> { +p: number = 1; -q: T; static r?: T; } const c = (x as T) satisfies U;",
+      "hook useV(x: number): number { return x; } const m = match (x) { 1 => 'a', _ => 'b' };",
+      "for (const x: T of y) {} try {} catch (e: mixed) {} const [a]: T = b, {c}: U = d;",
+      "export default component C(a: number, 'b' as b: T) renders R { return <div />; }",
+    ] {
+      let allocator = oxc_allocator::Allocator::default();
+      let rewritten = flow::to_javascript(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+      let text = allocator.alloc_str(&rewritten.text);
+      let parse = || {
+        oxc_parser::Parser::new(&allocator, text, oxc_span::SourceType::mjs().with_jsx(true))
+          .parse()
+          .program
+      };
+      let (mut table, mut full) = (parse(), parse());
+      super::Adjust::new(&rewritten.facts, source.len()).visit_program(&mut table);
+      super::Adjust {
+        facts: &rewritten.facts,
+        starts: Vec::new(),
+        ends: Vec::new(),
+      }
+      .visit_program(&mut full);
+      assert_eq!(format!("{table:?}"), format!("{full:?}"), "{source}");
     }
   }
 
