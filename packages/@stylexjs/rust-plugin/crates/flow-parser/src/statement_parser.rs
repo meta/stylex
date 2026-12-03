@@ -1209,6 +1209,9 @@ fn with_statement(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>,
 }
 
 fn block(env: &mut ParserEnv) -> Result<statement::Statement<Loc, Loc>, Rollback> {
+    // Recurses without passing through `with_loc` (stack guard added
+    // when vendoring, see crate::depth).
+    crate::depth::check();
     let (loc, mut block) = main_parser::parse_block_body(env)?;
     let result = statement_end_trailing_comments(env);
     if let Some(mut remover) = result.remover {

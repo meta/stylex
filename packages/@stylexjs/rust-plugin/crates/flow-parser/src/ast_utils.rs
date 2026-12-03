@@ -560,6 +560,9 @@ pub fn is_module_dot_exports<M: Dupe, T: Dupe>(callee: &expression::Expression<M
 /// Whether `expr` is a name or a chain of property reads off one, like `a.b.c`,
 /// what TypeScript calls an entity name expression.
 pub fn is_entity_name_expression<M: Dupe, T: Dupe>(expr: &expression::Expression<M, T>) -> bool {
+    // Recurses once per link of a chain the parser builds in a loop
+    // (stack guard added when vendoring, see crate::depth).
+    crate::depth::check();
     match expr.deref() {
         ExpressionInner::Identifier { .. } => true,
         ExpressionInner::Member { inner, .. } => {
@@ -577,6 +580,9 @@ pub fn is_entity_name_expression<M: Dupe, T: Dupe>(expr: &expression::Expression
 pub fn expression_typeof_target<M: Dupe, T: Dupe>(
     expr: &expression::Expression<M, T>,
 ) -> Option<types::typeof_::Target<M, T>> {
+    // Recurses once per link of a chain the parser builds in a loop
+    // (stack guard added when vendoring, see crate::depth).
+    crate::depth::check();
     match expr.deref() {
         ExpressionInner::Identifier { inner, .. } => {
             Some(types::typeof_::Target::Unqualified(inner.dupe()))
@@ -602,6 +608,9 @@ pub fn expression_typeof_target<M: Dupe, T: Dupe>(
 pub fn typeof_target_expression<M: Dupe, T: Dupe>(
     target: &types::typeof_::Target<M, T>,
 ) -> Option<expression::Expression<M, T>> {
+    // Recurses once per link of a chain the parser builds in a loop
+    // (stack guard added when vendoring, see crate::depth).
+    crate::depth::check();
     match target {
         types::typeof_::Target::Unqualified(id) => {
             Some(expression::Expression::new(ExpressionInner::Identifier {
@@ -909,6 +918,9 @@ fn names_of_rejectable_declaration<M: Dupe, T: Dupe>(
 
 /// The name that an entity name expression like `a.b.c` starts from.
 fn entity_name_root<M: Dupe, T: Dupe>(expr: &expression::Expression<M, T>) -> Option<&FlowSmolStr> {
+    // Recurses once per link of a chain the parser builds in a loop
+    // (stack guard added when vendoring, see crate::depth).
+    crate::depth::check();
     match expr.deref() {
         ExpressionInner::Identifier { inner, .. } => Some(&inner.name),
         ExpressionInner::Member { inner, .. } => entity_name_root(&inner.object),
@@ -1422,6 +1434,9 @@ pub fn hook_function<M: Dupe, T: Dupe>(func: &function::Function<M, T>) -> Optio
 pub fn hook_call<M: Dupe, T: Dupe>(call: &expression::Call<M, T>) -> bool {
     // A.B.C.useFoo() is a hook, A().useFoo() is not
     fn hook_callee<M: Dupe, T: Dupe>(top: bool, exp: &expression::Expression<M, T>) -> bool {
+        // Recurses once per link of a chain the parser builds in a loop
+        // (stack guard added when vendoring, see crate::depth).
+        crate::depth::check();
         match exp.deref() {
             ExpressionInner::Identifier { inner, .. } => hook_name(&inner.name) || !top,
             ExpressionInner::Member { inner, .. } => {
@@ -1452,6 +1467,9 @@ pub fn expression_of_match_member_pattern<L: Dupe>(
     visit_expression: &mut dyn FnMut(&expression::Expression<L, L>),
     pattern: &match_pattern::MemberPattern<L, L>,
 ) -> (expression::Expression<L, L>, Identifier<L, L>) {
+    // Recurses once per link of a chain the parser builds in a loop
+    // (stack guard added when vendoring, see crate::depth).
+    crate::depth::check();
     let (object, root_name) = match &pattern.base {
         match_pattern::member_pattern::Base::BaseIdentifier(id) => (
             expression::Expression::new(expression::ExpressionInner::Identifier {

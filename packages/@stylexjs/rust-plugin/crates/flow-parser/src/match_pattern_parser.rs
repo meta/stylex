@@ -112,6 +112,9 @@ pub(super) fn parse_match_pattern(
 }
 
 fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Loc>, Rollback> {
+    // Parenthesized patterns recurse here, not through `with_loc` (stack
+    // guard added when vendoring, see crate::depth).
+    crate::depth::check();
     match peek::token(env) {
         TokenKind::TIdentifier { raw, .. } if raw == "_" => {
             let leading = peek::comments(env);

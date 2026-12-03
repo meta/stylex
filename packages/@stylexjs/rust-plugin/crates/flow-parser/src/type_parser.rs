@@ -627,6 +627,9 @@ fn typeof_import_expr(env: &mut ParserEnv) -> Result<types::typeof_::Target<Loc,
 }
 
 fn typeof_arg(env: &mut ParserEnv) -> Result<Option<types::typeof_::Target<Loc, Loc>>, Rollback> {
+    // Parenthesized arguments recurse here, not through `with_loc` (stack
+    // guard added when vendoring, see crate::depth).
+    crate::depth::check();
     eat::push_lex_mode(env, LexMode::Normal);
     let result = match peek::token(env).clone() {
         TokenKind::TLparen => {
@@ -2289,6 +2292,9 @@ fn function_param_or_generic_type(env: &mut ParserEnv) -> Result<ParamListOrType
 }
 
 fn function_or_group(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
+    // Recurses without passing through `with_loc` (stack guard added
+    // when vendoring, see crate::depth).
+    crate::depth::check();
     let start_loc = peek::loc(env).dupe();
     match param_list_or_type(env)? {
         ParamListOrType::ParamList(params) => {
@@ -3387,6 +3393,9 @@ fn object_type(
     fn computed_key_expression_of_type_reference(
         id: &types::generic::Identifier<Loc, Loc>,
     ) -> Option<expression::Expression<Loc, Loc>> {
+        // Recurses once per link of a chain the parser builds in a loop
+        // (stack guard added when vendoring, see crate::depth).
+        crate::depth::check();
         match id {
             types::generic::Identifier::Unqualified(id) => Some(expression::Expression::new(
                 expression::ExpressionInner::Identifier {

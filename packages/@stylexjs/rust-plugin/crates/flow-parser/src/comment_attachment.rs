@@ -96,6 +96,9 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, std::convert::Infallible> for T
         _loc: &'ast Loc,
         expr: &'ast ast::expression::Binary<Loc, Loc>,
     ) -> ast::expression::Binary<Loc, Loc> {
+        // Follows chains the parser builds in loops (stack guard added when
+        // vendoring, see crate::depth).
+        crate::depth::check();
         let right = self.map_expression(&expr.right);
         ast::expression::Binary {
             operator: expr.operator,
@@ -353,6 +356,9 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, std::convert::Infallible> for T
         &mut self,
         git: &'ast ast::types::generic::Identifier<Loc, Loc>,
     ) -> ast::types::generic::Identifier<Loc, Loc> {
+        // Follows chains the parser builds in loops (stack guard added when
+        // vendoring, see crate::depth).
+        crate::depth::check();
         match git {
             ast::types::generic::Identifier::Unqualified(identifier) => {
                 ast::types::generic::Identifier::Unqualified(self.map_identifier(identifier))
@@ -445,6 +451,9 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, std::convert::Infallible> for T
         _loc: &'ast Loc,
         expr: &'ast ast::expression::Logical<Loc, Loc>,
     ) -> ast::expression::Logical<Loc, Loc> {
+        // Follows chains the parser builds in loops (stack guard added when
+        // vendoring, see crate::depth).
+        crate::depth::check();
         let right = self.map_expression(&expr.right);
         ast::expression::Logical {
             operator: expr.operator,
@@ -498,6 +507,9 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, std::convert::Infallible> for T
         _loc: &'ast Loc,
         expr: &'ast ast::expression::Member<Loc, Loc>,
     ) -> ast::expression::Member<Loc, Loc> {
+        // Follows chains the parser builds in loops (stack guard added when
+        // vendoring, see crate::depth).
+        crate::depth::check();
         let property = self.map_member_property(&expr.property);
         ast::expression::Member {
             object: expr.object.clone(),

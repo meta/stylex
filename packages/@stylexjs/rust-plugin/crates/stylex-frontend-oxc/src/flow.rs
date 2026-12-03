@@ -586,9 +586,13 @@ pub fn to_javascript(source: &str) -> Result<FlowSource, FlowError> {
   // `flow_parser::depth::RED_ZONE` of stack left in either, the input is
   // too deep.
   crate::limits::scan(source, true).map_err(|at| FlowError::TooDeep { at: at as u32 })?;
-  // Flow's parser builds operator and member chains in loops, but its AST
-  // is freed recursively, one frame per level, and each level takes at least
-  // two bytes of source. Run on a stack that holds that many frames.
+  // Flow's parser builds operator chains in loops, and the rewrite walks
+  // the AST one frame per level (each level takes at least two bytes of
+  // source). Run on a stack that holds that many frames. The parser and the
+  // walks stop with `DepthExceeded` when less than
+  // `flow_parser::depth::RED_ZONE` is left, and the AST's drop moves to a
+  // fresh stack when its stack runs low, so a plan that is too small gives
+  // an error, never an overflow.
   let stack = STACK_PER_BYTE * source.len() + (16 << 20);
   let rewritten = stylex_stack::maybe_grow(stack, stack, || {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rewrite(source)))
@@ -684,6 +688,61 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for TypeofNames {
     // The parser's name is decoded (`\u0073` reads `s`).
     self.names.push(id.name.to_string());
     Ok(())
+  }
+
+  // The walk checks the stack like the rewrite's.
+  fn statement(
+    &mut self,
+    stmt: &'ast ast::statement::Statement<Loc, Loc>,
+  ) -> Result<(), Infallible> {
+    flow_parser::depth::check();
+    ast_visitor::statement_default(self, stmt)
+  }
+
+  fn expression(
+    &mut self,
+    expr: &'ast ast::expression::Expression<Loc, Loc>,
+  ) -> Result<(), Infallible> {
+    flow_parser::depth::check();
+    ast_visitor::expression_default(self, expr)
+  }
+
+  fn type_(&mut self, t: &'ast ast::types::Type<Loc, Loc>) -> Result<(), Infallible> {
+    flow_parser::depth::check();
+    ast_visitor::type_default(self, t)
+  }
+
+  // Qualified names (`a.b.c`) recurse here, not through `type_`.
+  fn generic_identifier_type(
+    &mut self,
+    git: &'ast ast::types::generic::Identifier<Loc, Loc>,
+  ) -> Result<(), Infallible> {
+    flow_parser::depth::check();
+    ast_visitor::generic_identifier_type_default(self, git)
+  }
+
+  fn typeof_expression(
+    &mut self,
+    git: &'ast ast::types::typeof_::Target<Loc, Loc>,
+  ) -> Result<(), Infallible> {
+    flow_parser::depth::check();
+    ast_visitor::typeof_expression_default(self, git)
+  }
+
+  fn jsx_member_expression(
+    &mut self,
+    member: &'ast ast::jsx::MemberExpression<Loc, Loc>,
+  ) -> Result<(), Infallible> {
+    flow_parser::depth::check();
+    ast_visitor::jsx_member_expression_default(self, member)
+  }
+
+  fn match_member_pattern(
+    &mut self,
+    pattern: &'ast ast::match_pattern::MemberPattern<Loc, Loc>,
+  ) -> Result<(), Infallible> {
+    flow_parser::depth::check();
+    ast_visitor::match_member_pattern_default(self, pattern)
   }
 }
 
@@ -1400,6 +1459,12 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       _ => {},
     }
     Ok(())
+  }
+
+  // Dotted JSX names (`<a.b.c>`) are built in a loop and recurse here.
+  fn jsx_member_expression(&mut self, member: &'ast ast::jsx::MemberExpression<Loc, Loc>) -> R {
+    flow_parser::depth::check();
+    ast_visitor::jsx_member_expression_default(self, member)
   }
 
   fn type_args(&mut self, targs: &'ast ast::types::TypeArgs<Loc, Loc>) -> R {
@@ -3208,5 +3273,26 @@ mod tests {
       to_javascript(&source),
       Err(FlowError::TooDeep { .. })
     ));
+  }
+
+  /// Deep types, qualified names, JSX member names and `match` member
+  /// patterns reach the rewrite and
+  /// the walk that collects `typeof` names, which checks the stack like the rewrite's, and the deep AST
+  /// drops without overflowing.
+  #[test]
+  fn deep_types_are_read_or_too_deep() {
+    for source in [
+      format!("const t = typeof x; type T = number{};", "[]".repeat(200_000)),
+      format!("const t = typeof x; type T = {}number;", "?".repeat(200_000)),
+      format!("type T = typeof a{};", ".b".repeat(1_000_000)),
+      format!("const t = typeof x; type T = a{};", ".b".repeat(1_000_000)),
+      format!("const t = typeof x; <A{} />;", ".B".repeat(1_000_000)),
+      format!("const t = typeof x; const v = match (x) {{ a{} => 1 }};", ".b".repeat(1_000_000)),
+    ] {
+      assert!(matches!(
+        to_javascript(&source),
+        Ok(_) | Err(FlowError::TooDeep { .. })
+      ));
+    }
   }
 }

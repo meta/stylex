@@ -246,6 +246,9 @@ fn names_are_equal(a: &jsx::Name<Loc, Loc>, b: &jsx::Name<Loc, Loc>) -> bool {
         a: &jsx::MemberExpression<Loc, Loc>,
         b: &jsx::MemberExpression<Loc, Loc>,
     ) -> bool {
+        // Dotted names are built in a loop and compared here recursively
+        // (stack guard added when vendoring, see crate::depth).
+        crate::depth::check();
         let objs_equal = match (&a.object, &b.object) {
             (
                 jsx::member_expression::Object::Identifier(a),
@@ -691,6 +694,9 @@ fn element_with_optional_opening_less_than(
             }
             jsx::Name::MemberExpression(me) => {
                 fn normalize_object(obj: &jsx::member_expression::Object<Loc, Loc>) -> String {
+                    // Recurses once per link of a chain the parser builds in a loop
+                    // (stack guard added when vendoring, see crate::depth).
+                    crate::depth::check();
                     match obj {
                         jsx::member_expression::Object::Identifier(id) => {
                             id.name.as_str().to_owned()

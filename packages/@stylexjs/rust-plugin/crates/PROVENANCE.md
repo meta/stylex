@@ -194,6 +194,23 @@ Changes:
   reports the resource-limit error. The room left is measured with
   `stylex_stack::remaining_stack` (`crates/stylex-stack`), which also knows
   the stacks the compiler keeps per thread.
+- The stack guard also covers recursion that does not pass through
+  `with_loc`: member and call chains (`call_cover`, `member_cover`,
+  `assert_operator_cover`), parenthesized types (`function_or_group`),
+  `typeof` arguments (`typeof_arg`) and `match` patterns (`subpattern`),
+  blocks (`block`), and helpers that follow chains built in loops
+  (`member_expressions_are_equal` and `normalize_object` in `jsx_parser.rs`,
+  `computed_key_expression_of_type_reference`, six helpers in
+  `ast_utils.rs`, and the trailing comment remover's `map_binary`,
+  `map_logical`, `map_member` and `map_generic_identifier_type` in
+  `comment_attachment.rs`). It also covers the drop of the AST. Operator chains are built in
+  a loop, so the parse's checks do not bound how deep the tree is, and the
+  drop recursed once per level: `Drop` for `Expression`, `Statement` and
+  `Type` (`ast.rs`) moves the rest of the drop to a fresh stack when less
+  than 256 KiB is left (`depth::drop_node`), and so does `Drop` for the two
+  `Qualified` names (`a.b.c` in types and `typeof`), for
+  `jsx::MemberExpression` (`<a.b.c>`) and for `match_pattern::MemberPattern`
+  (`case a.b.c`), also built in loops (`depth::drop_field`).
 - The manifests are written for this workspace (`serde` from the workspace,
   `stylex_stack` by path).
 - Speed changes for the oxc front end, each with the same results. Checked

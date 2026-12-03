@@ -625,6 +625,16 @@ pub mod types {
             pub id: super::super::Identifier<M, T>,
         }
 
+        // Deep chains drop on fresh stacks (added when vendoring, see
+        // crate::depth::drop_field).
+        impl<M: Dupe, T: Dupe> Drop for Qualified<M, T> {
+            fn drop(&mut self) {
+                crate::depth::drop_field(&mut self.qualification, || {
+                    Identifier::Unqualified(self.id.clone())
+                });
+            }
+        }
+
         #[derive(
             Debug,
             Clone,
@@ -1012,6 +1022,16 @@ pub mod types {
             pub loc: T,
             pub qualification: Target<M, T>,
             pub id: Identifier<M, T>,
+        }
+
+        // Deep chains drop on fresh stacks (added when vendoring, see
+        // crate::depth::drop_field).
+        impl<M: Dupe, T: Dupe> Drop for Qualified<M, T> {
+            fn drop(&mut self) {
+                crate::depth::drop_field(&mut self.qualification, || {
+                    Target::Unqualified(self.id.clone())
+                });
+            }
         }
     }
 
@@ -1617,6 +1637,17 @@ pub mod types {
 
         pub fn loc(&self) -> &T {
             self.0.loc()
+        }
+    }
+
+    // Deep trees drop on fresh stacks (added when vendoring, see
+    // crate::depth::drop_node).
+    impl<M: Dupe, T: Dupe> Drop for Type<M, T> {
+        fn drop(&mut self) {
+            crate::depth::drop_node(&mut self.0, |t| TypeInner::Any {
+                loc: t.loc().dupe(),
+                comments: None,
+            });
         }
     }
 
@@ -3809,6 +3840,17 @@ pub mod statement {
             self.0.loc()
         }
     }
+
+    // Deep trees drop on fresh stacks (added when vendoring, see
+    // crate::depth::drop_node).
+    impl<M: Dupe, T: Dupe> Drop for Statement<M, T> {
+        fn drop(&mut self) {
+            crate::depth::drop_node(&mut self.0, |s| StatementInner::Empty {
+                loc: s.loc().dupe(),
+                inner: Arc::new(Empty { comments: None }),
+            });
+        }
+    }
 }
 
 pub mod expression {
@@ -5082,6 +5124,17 @@ pub mod expression {
             Self(Arc::new(inner))
         }
     }
+
+    // Deep trees drop on fresh stacks (added when vendoring, see
+    // crate::depth::drop_node).
+    impl<M: Dupe, T: Dupe> Drop for Expression<M, T> {
+        fn drop(&mut self) {
+            crate::depth::drop_node(&mut self.0, |e| ExpressionInner::This {
+                loc: e.loc().dupe(),
+                inner: Arc::new(This { comments: None }),
+            });
+        }
+    }
 }
 
 pub mod jsx {
@@ -5288,6 +5341,16 @@ pub mod jsx {
         pub loc: M,
         pub object: member_expression::Object<M, T>,
         pub property: Identifier<M, T>,
+    }
+
+    // Deep chains drop on fresh stacks (added when vendoring, see
+    // crate::depth::drop_field).
+    impl<M: Dupe, T: Dupe> Drop for MemberExpression<M, T> {
+        fn drop(&mut self) {
+            crate::depth::drop_field(&mut self.object, || {
+                member_expression::Object::Identifier(self.property.clone())
+            });
+        }
     }
 
     #[derive(
@@ -5667,6 +5730,22 @@ pub mod match_pattern {
         pub base: member_pattern::Base<M, T>,
         pub property: member_pattern::Property<M, T>,
         pub comments: Option<Syntax<M, ()>>,
+    }
+
+    // Deep chains drop on fresh stacks (added when vendoring, see
+    // crate::depth::drop_field).
+    impl<M: Dupe, T: Dupe> Drop for MemberPattern<M, T> {
+        fn drop(&mut self) {
+            crate::depth::drop_field(&mut self.base, || {
+                member_pattern::Base::BaseIdentifier(super::Identifier(Arc::new(
+                    super::IdentifierInner {
+                        loc: self.loc.dupe(),
+                        name: flow_data_structure_wrapper::smol_str::FlowSmolStr::default(),
+                        comments: None,
+                    },
+                )))
+            });
+        }
     }
 
     #[derive(

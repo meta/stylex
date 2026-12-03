@@ -1267,6 +1267,9 @@ pub(super) fn call_cover(
     start_loc: Loc,
     left: PatternCover,
 ) -> Result<PatternCover, Rollback> {
+    // Member and call chains recurse here, not through `with_loc` (stack
+    // guard added when vendoring, see crate::depth).
+    crate::depth::check();
     let (left, pending_call) = member_cover(
         env,
         allow_optional_chain,
@@ -1770,6 +1773,9 @@ fn member_cover(
     start_loc: Loc,
     left: PatternCover,
 ) -> Result<(PatternCover, Option<expression::OptionalCallKind<Loc>>), Rollback> {
+    // Member and call chains recurse here, not through `with_loc` (stack
+    // guard added when vendoring, see crate::depth).
+    crate::depth::check();
     fn dynamic(
         env: &mut ParserEnv,
         allow_optional_chain: bool,
@@ -2006,6 +2012,9 @@ fn assert_operator_cover(
     start_loc: Loc,
     left: PatternCover,
 ) -> Result<PatternCover, Rollback> {
+    // Recurses without passing through `with_loc` (stack guard added
+    // when vendoring, see crate::depth).
+    crate::depth::check();
     if peek::token(env) != &TokenKind::TNot || peek::is_line_terminator(env) {
         return Ok(left);
     }
