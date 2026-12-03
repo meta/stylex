@@ -58,7 +58,7 @@ pub(super) fn parse_decorator_list(
             Ok(class::Decorator {
                 loc: LOC_NONE,
                 expression,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         })?;
         d.loc = loc;
@@ -101,8 +101,8 @@ pub(super) fn key(
                         value,
                         raw,
                         comments: ast_utils::mk_comments_opt(
-                            Some(leading.into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(leading),
+                            ast_utils::arc_opt(trailing),
                         ),
                     },
                 )),
@@ -123,8 +123,8 @@ pub(super) fn key(
                         value,
                         raw,
                         comments: ast_utils::mk_comments_opt(
-                            Some(leading.into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(leading),
+                            ast_utils::arc_opt(trailing),
                         ),
                     },
                 )),
@@ -145,8 +145,8 @@ pub(super) fn key(
                         value,
                         raw,
                         comments: ast_utils::mk_comments_opt(
-                            Some(leading.into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(leading),
+                            ast_utils::arc_opt(trailing),
                         ),
                     },
                 )),
@@ -164,8 +164,8 @@ pub(super) fn key(
                     loc: LOC_NONE,
                     expression: expr,
                     comments: ast_utils::mk_comments_opt(
-                        Some(leading.into()),
-                        Some(trailing.into()),
+                        ast_utils::arc_opt(leading),
+                        ast_utils::arc_opt(trailing),
                     ),
                 })
             })?;
@@ -296,7 +296,7 @@ fn getter_or_setter(
                 return_: return_annot,
                 tparams,
                 sig_loc,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         })
     })?;
@@ -352,7 +352,7 @@ fn parse_method(
                 return_: return_annot,
                 tparams,
                 sig_loc,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         })
     })
@@ -384,7 +384,7 @@ pub(super) fn initializer(
                 loc,
                 key,
                 value,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             },
         ))
     }
@@ -403,7 +403,7 @@ pub(super) fn initializer(
                 loc,
                 key,
                 value,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             },
         ))
     }
@@ -495,7 +495,7 @@ pub(super) fn initializer(
                     let left = pattern_parser::from_expr(env, left_expr)?;
                     let right = expression_parser::assignment(env)?;
                     let comments =
-                        ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+                        ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
                     Ok((left, right, comments))
                 })?;
                 let expr = expression::Expression::new(ExpressionInner::Assignment {
@@ -652,7 +652,7 @@ pub(super) fn initializer(
             expression::object::Key::Identifier(Identifier::new(IdentifierInner {
                 loc,
                 name,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
 
@@ -668,7 +668,7 @@ pub(super) fn initializer(
                 expression::object::Property::SpreadProperty(expression::object::SpreadProperty {
                     loc,
                     argument,
-                    comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                    comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                 }),
                 errs,
             ));
@@ -829,9 +829,9 @@ pub(super) fn initializer(
             expression::Object {
                 properties: props.into(),
                 comments: ast_utils::mk_comments_with_internal_opt(
-                    Some(leading.into()),
-                    Some(trailing.into()),
-                    Some(internal.into()),
+                    ast_utils::arc_opt(leading),
+                    ast_utils::arc_opt(trailing),
+                    ast_utils::arc_opt(internal),
                 ),
             },
             errs,
@@ -949,7 +949,7 @@ pub(super) fn class_implements(
         Ok(class::Implements {
             loc: LOC_NONE,
             interfaces: interfaces.into(),
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
         })
     })?;
     i.loc = loc;
@@ -972,7 +972,7 @@ fn class_extends(
             loc: LOC_NONE,
             expr,
             targs,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
         })
     })?;
     e.loc = loc;
@@ -1409,7 +1409,7 @@ fn class_element(env: &mut ParserEnv) -> Result<class::BodyElement<Loc, Loc>, Ro
                 override_,
                 ts_accessibility,
                 decorators: decorators.into(),
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             }))
         }
     }
@@ -1533,7 +1533,7 @@ fn class_element(env: &mut ParserEnv) -> Result<class::BodyElement<Loc, Loc>, Ro
                 (Some(_), _) => class::property::Value::Declared,
             };
             let (key, annot, value, trailing) = property_end_and_semicolon(env, key, annot, value)?;
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok((key, annot, value, comments))
         })?;
 
@@ -1759,7 +1759,7 @@ fn class_element(env: &mut ParserEnv) -> Result<class::BodyElement<Loc, Loc>, Ro
                         variance: None,
                         ts_accessibility,
                         decorators: decorators.into(),
-                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                     }))
                 }
             };
@@ -1979,7 +1979,7 @@ fn class_element(env: &mut ParserEnv) -> Result<class::BodyElement<Loc, Loc>, Ro
                             annot: (annot_loc, func),
                             override_,
                             ts_accessibility,
-                            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                         }))
                     }
                     // Params couldn't be converted - fall back to normal method with body
@@ -2088,7 +2088,7 @@ fn class_element(env: &mut ParserEnv) -> Result<class::BodyElement<Loc, Loc>, Ro
                 kind: class::ts_accessibility::Kind::Public,
                 comments: ast_utils::mk_comments_opt(
                     Some(leading.clone().into()),
-                    Some(trailing.into()),
+                    ast_utils::arc_opt(trailing),
                 ),
             }),
             leading,
@@ -2104,7 +2104,7 @@ fn class_element(env: &mut ParserEnv) -> Result<class::BodyElement<Loc, Loc>, Ro
                 kind: class::ts_accessibility::Kind::Private,
                 comments: ast_utils::mk_comments_opt(
                     Some(leading.clone().into()),
-                    Some(trailing.into()),
+                    ast_utils::arc_opt(trailing),
                 ),
             }),
             leading,
@@ -2120,7 +2120,7 @@ fn class_element(env: &mut ParserEnv) -> Result<class::BodyElement<Loc, Loc>, Ro
                 kind: class::ts_accessibility::Kind::Protected,
                 comments: ast_utils::mk_comments_opt(
                     Some(leading.clone().into()),
-                    Some(trailing.into()),
+                    ast_utils::arc_opt(trailing),
                 ),
             }),
             leading,
@@ -2190,9 +2190,9 @@ fn class_element(env: &mut ParserEnv) -> Result<class::BodyElement<Loc, Loc>, Ro
             expect::token(env, TokenKind::TRcurly)?;
             let trailing = eat::trailing_comments(env);
             let comments = ast_utils::mk_comments_with_internal_opt(
-                Some(leading_static.into()),
-                Some(trailing.into()),
-                Some(internal.into()),
+                ast_utils::arc_opt(leading_static),
+                ast_utils::arc_opt(trailing),
+                ast_utils::arc_opt(internal),
             );
             Ok(class::StaticBlock {
                 loc: LOC_NONE,
@@ -2401,7 +2401,7 @@ fn class_element(env: &mut ParserEnv) -> Result<class::BodyElement<Loc, Loc>, Ro
                         optional,
                         comments: ast_utils::mk_comments_opt(
                             Some([leading.clone(), leading_lbracket.clone()].concat().into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(trailing),
                         ),
                     })
                 })?;
@@ -2418,7 +2418,7 @@ fn class_element(env: &mut ParserEnv) -> Result<class::BodyElement<Loc, Loc>, Ro
                         expression: expr,
                         comments: ast_utils::mk_comments_opt(
                             Some(leading_lbracket.clone().into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(trailing),
                         ),
                     })
                 })?;
@@ -2611,7 +2611,7 @@ fn class_body(
             Ok(class::Body {
                 loc: LOC_NONE,
                 body: body.into(),
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             })
         } else {
             expect::error(env, &TokenKind::TLcurly)?;
@@ -2686,7 +2686,7 @@ fn parse_class(
             implements,
             class_decorators: all_decorators.into(),
             abstract_,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
         })
     })
 }
@@ -2875,7 +2875,7 @@ fn record_body(
                                 let value = expression_parser::assignment(env)?;
                                 let invalid_syntax_final = end_property(env, invalid_syntax)?;
                                 let comments =
-                                    ast_utils::mk_comments_opt(Some(leading.into()), None);
+                                    ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
                                 Ok(statement::record_declaration::StaticProperty {
                                     loc: LOC_NONE,
                                     key,
@@ -2899,7 +2899,7 @@ fn record_body(
                                 };
                                 let invalid_syntax_final = end_property(env, invalid_syntax)?;
                                 let comments =
-                                    ast_utils::mk_comments_opt(Some(leading.into()), None);
+                                    ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
                                 Ok(statement::record_declaration::Property {
                                     loc: LOC_NONE,
                                     key,
@@ -2968,7 +2968,7 @@ fn record_body(
             Ok(statement::record_declaration::Body {
                 loc: LOC_NONE,
                 body: body.into(),
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             })
         } else {
             expect::error(env, &TokenKind::TLcurly)?;
@@ -3016,7 +3016,7 @@ pub(super) fn record_declaration(
             None
         };
         let body = record_body(env)?;
-        let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+        let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
         Ok(statement::RecordDeclaration {
             id,
             tparams,

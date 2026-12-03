@@ -50,7 +50,7 @@ pub(super) fn parse_match_pattern(
             }
             let (or_loc, or_pattern) = with_loc(Some(start_loc.dupe()), env, |env| {
                 let trailing = eat::trailing_comments(env);
-                let comments = ast_utils::mk_comments_opt(None, Some(trailing.into()));
+                let comments = ast_utils::mk_comments_opt(None, ast_utils::arc_opt(trailing));
                 Ok(match_pattern::OrPattern {
                     patterns: patterns.into(),
                     comments,
@@ -95,7 +95,7 @@ pub(super) fn parse_match_pattern(
                     ),
                 };
                 let trailing = eat::trailing_comments(env);
-                let comments = ast_utils::mk_comments_opt(None, Some(trailing.into()));
+                let comments = ast_utils::mk_comments_opt(None, ast_utils::arc_opt(trailing));
                 Ok(match_pattern::AsPattern {
                     pattern,
                     target,
@@ -118,7 +118,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
             let loc = peek::loc(env).dupe();
             eat::token(env)?;
             let trailing = eat::trailing_comments(env);
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(match_pattern::MatchPattern::WildcardPattern {
                 loc,
                 inner: Box::new(match_pattern::WildcardPattern {
@@ -132,7 +132,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
             let loc = peek::loc(env).dupe();
             eat::token(env)?;
             let trailing = eat::trailing_comments(env);
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(match_pattern::MatchPattern::WildcardPattern {
                 loc,
                 inner: Box::new(match_pattern::WildcardPattern {
@@ -157,7 +157,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
             let loc = peek::loc(env).dupe();
             let value = expression_parser::number(env, kind, &raw)?;
             let trailing = eat::trailing_comments(env);
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(match_pattern::MatchPattern::NumberPattern {
                 loc,
                 inner: Box::new(NumberLiteral {
@@ -174,7 +174,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
             let loc = peek::loc(env).dupe();
             let value = expression_parser::bigint(env, kind, &raw)?;
             let trailing = eat::trailing_comments(env);
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(match_pattern::MatchPattern::BigIntPattern {
                 loc,
                 inner: Box::new(BigIntLiteral {
@@ -195,7 +195,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
             }
             eat::token(env)?;
             let trailing = eat::trailing_comments(env);
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(match_pattern::MatchPattern::StringPattern {
                 loc: str_loc,
                 inner: Box::new(StringLiteral {
@@ -211,7 +211,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
             let value = matches!(peek::token(env), TokenKind::TTrue);
             eat::token(env)?;
             let trailing = eat::trailing_comments(env);
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(match_pattern::MatchPattern::BooleanPattern {
                 loc,
                 inner: Box::new(BooleanLiteral { value, comments }),
@@ -222,7 +222,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
             let loc = peek::loc(env).dupe();
             eat::token(env)?;
             let trailing = eat::trailing_comments(env);
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(match_pattern::MatchPattern::NullPattern {
                 loc,
                 inner: Box::new(comments),
@@ -304,7 +304,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
                                     );
                                         let trailing = eat::trailing_comments(env);
                                         let comments =
-                                            ast_utils::mk_comments_opt(None, Some(trailing.into()));
+                                            ast_utils::mk_comments_opt(None, ast_utils::arc_opt(trailing));
                                         Ok(match_pattern::MemberPattern {
                                             loc: LOC_NONE,
                                             base: acc,
@@ -336,8 +336,8 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
                                                 eat::token(env)?;
                                                 let trailing = eat::trailing_comments(env);
                                                 let comments = ast_utils::mk_comments_opt(
-                                                    Some(leading.into()),
-                                                    Some(trailing.into()),
+                                                    ast_utils::arc_opt(leading),
+                                                    ast_utils::arc_opt(trailing),
                                                 );
                                                 match_pattern::member_pattern::Property::PropertyString {
                                             loc,
@@ -356,8 +356,8 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
                                                     expression_parser::number(env, kind, &raw)?;
                                                 let trailing = eat::trailing_comments(env);
                                                 let comments = ast_utils::mk_comments_opt(
-                                                    Some(leading.into()),
-                                                    Some(trailing.into()),
+                                                    ast_utils::arc_opt(leading),
+                                                    ast_utils::arc_opt(trailing),
                                                 );
                                                 match_pattern::member_pattern::Property::PropertyNumber {
                                             loc,
@@ -376,8 +376,8 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
                                                     expression_parser::bigint(env, kind, &raw)?;
                                                 let trailing = eat::trailing_comments(env);
                                                 let comments = ast_utils::mk_comments_opt(
-                                                    Some(leading.into()),
-                                                    Some(trailing.into()),
+                                                    ast_utils::arc_opt(leading),
+                                                    ast_utils::arc_opt(trailing),
                                                 );
                                                 match_pattern::member_pattern::Property::PropertyBigInt {
                                             loc,
@@ -406,7 +406,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
                                         expect::token(env, TokenKind::TRbracket)?;
                                         let trailing = eat::trailing_comments(env);
                                         let comments =
-                                            ast_utils::mk_comments_opt(None, Some(trailing.into()));
+                                            ast_utils::mk_comments_opt(None, ast_utils::arc_opt(trailing));
                                         Ok(match_pattern::MemberPattern {
                                             loc: LOC_NONE,
                                             base: acc,
@@ -447,7 +447,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
                                 }
                             };
                             let trailing = eat::trailing_comments(env);
-                            let comments = ast_utils::mk_comments_opt(None, Some(trailing.into()));
+                            let comments = ast_utils::mk_comments_opt(None, ast_utils::arc_opt(trailing));
                             Ok(match_pattern::InstancePattern {
                                 constructor,
                                 properties,
@@ -484,7 +484,7 @@ fn subpattern(env: &mut ParserEnv) -> Result<match_pattern::MatchPattern<Loc, Lo
                     eat::token(env)?;
                 }
                 let comments =
-                    ast_utils::mk_comments_opt(Some(leading.into()), Some(Vec::new().into()));
+                    ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), Some(Vec::new().into()));
                 Ok(match_pattern::MatchPattern::WildcardPattern {
                     loc,
                     inner: Box::new(match_pattern::WildcardPattern {
@@ -511,7 +511,7 @@ fn unary_pattern(
             let loc = peek::loc(env).dupe();
             let value = expression_parser::number(env, kind, &raw)?;
             let trailing = eat::trailing_comments(env);
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             (
                 loc,
                 match_pattern::unary_pattern::Argument::NumberLiteral(NumberLiteral {
@@ -528,7 +528,7 @@ fn unary_pattern(
             let loc = peek::loc(env).dupe();
             let value = expression_parser::bigint(env, kind, &raw)?;
             let trailing = eat::trailing_comments(env);
-            let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             (
                 loc,
                 match_pattern::unary_pattern::Argument::BigIntLiteral(BigIntLiteral {
@@ -552,7 +552,7 @@ fn unary_pattern(
         }
     };
     let trailing = eat::trailing_comments(env);
-    let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+    let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
     Ok(match_pattern::UnaryPattern {
         operator,
         argument,
@@ -569,7 +569,7 @@ fn binding_pattern(
         eat::token(env)?;
         let id = main_parser::parse_identifier(env, Some(ParseError::StrictVarName))?;
         let trailing = eat::trailing_comments(env);
-        let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+        let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
         Ok(match_pattern::BindingPattern { kind, id, comments })
     })
 }
@@ -590,7 +590,7 @@ fn object_pattern(env: &mut ParserEnv) -> Result<match_pattern::ObjectPattern<Lo
                 eat::token(env)?;
                 let trailing = eat::trailing_comments(env);
                 let comments =
-                    ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+                    ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
                 Ok(match_pattern::object_pattern::Key::StringLiteral((
                     loc,
                     StringLiteral {
@@ -607,7 +607,7 @@ fn object_pattern(env: &mut ParserEnv) -> Result<match_pattern::ObjectPattern<Lo
                 let value = expression_parser::number(env, kind, &raw)?;
                 let trailing = eat::trailing_comments(env);
                 let comments =
-                    ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+                    ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
                 Ok(match_pattern::object_pattern::Key::NumberLiteral((
                     loc,
                     NumberLiteral {
@@ -624,7 +624,7 @@ fn object_pattern(env: &mut ParserEnv) -> Result<match_pattern::ObjectPattern<Lo
                 let value = expression_parser::bigint(env, kind, &raw)?;
                 let trailing = eat::trailing_comments(env);
                 let comments =
-                    ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+                    ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
                 Ok(match_pattern::object_pattern::Key::BigIntLiteral((
                     loc,
                     BigIntLiteral {
@@ -664,7 +664,7 @@ fn object_pattern(env: &mut ParserEnv) -> Result<match_pattern::ObjectPattern<Lo
                 };
                 let trailing = eat::trailing_comments(env);
                 let comments =
-                    ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+                    ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
                 Ok(match_pattern::object_pattern::Property::Valid {
                     loc: LOC_NONE,
                     property: match_pattern::object_pattern::PropertyStruct {
@@ -703,8 +703,8 @@ fn object_pattern(env: &mut ParserEnv) -> Result<match_pattern::ObjectPattern<Lo
                             let pattern = parse_match_pattern(env)?;
                             let trailing = eat::trailing_comments(env);
                             let comments = ast_utils::mk_comments_opt(
-                                Some(leading.into()),
-                                Some(trailing.into()),
+                                ast_utils::arc_opt(leading),
+                                ast_utils::arc_opt(trailing),
                             );
                             Ok(match_pattern::object_pattern::Property::Valid {
                                 loc: LOC_NONE,
@@ -722,7 +722,7 @@ fn object_pattern(env: &mut ParserEnv) -> Result<match_pattern::ObjectPattern<Lo
                         let pattern = parse_match_pattern(env)?;
                         let trailing = eat::trailing_comments(env);
                         let comments =
-                            ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+                            ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
                         Ok(match_pattern::object_pattern::Property::Valid {
                             loc: LOC_NONE,
                             property: match_pattern::object_pattern::PropertyStruct {
@@ -784,9 +784,9 @@ fn object_pattern(env: &mut ParserEnv) -> Result<match_pattern::ObjectPattern<Lo
     expect::token(env, TokenKind::TRcurly)?;
     let trailing = eat::trailing_comments(env);
     let comments = ast_utils::mk_comments_with_internal_opt(
-        Some(leading.into()),
-        Some(trailing.into()),
-        Some(internal.into()),
+        ast_utils::arc_opt(leading),
+        ast_utils::arc_opt(trailing),
+        ast_utils::arc_opt(internal),
     );
     Ok(match_pattern::ObjectPattern {
         properties: props.into(),
@@ -844,9 +844,9 @@ fn array_pattern(env: &mut ParserEnv) -> Result<match_pattern::ArrayPattern<Loc,
     expect::token(env, TokenKind::TRbracket)?;
     let trailing = eat::trailing_comments(env);
     let comments = ast_utils::mk_comments_with_internal_opt(
-        Some(leading.into()),
-        Some(trailing.into()),
-        Some(internal.into()),
+        ast_utils::arc_opt(leading),
+        ast_utils::arc_opt(trailing),
+        ast_utils::arc_opt(internal),
     );
     Ok(match_pattern::ArrayPattern {
         elements: elems.into(),
@@ -866,7 +866,7 @@ fn rest_pattern(env: &mut ParserEnv) -> Result<match_pattern::RestPattern<Loc, L
             _ => None,
         };
         let trailing = eat::trailing_comments(env);
-        let comments = ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+        let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
         Ok(match_pattern::RestPattern {
             loc: LOC_NONE,
             argument,

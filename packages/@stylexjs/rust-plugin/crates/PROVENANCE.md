@@ -200,7 +200,10 @@ Changes:
   - `expression_parser::add_comments` returns the expression as it is when
     there are no comments to add, rather than rebuilding an equal node, and
     `ast_utils::mk_comments_with_internal_opt` allocates nothing when all
-    three lists are empty.
+    three lists are empty. The `mk_comments*` call sites pass
+    `ast_utils::arc_opt(list)` (`None` for an empty list) instead of
+    `Some(list.into())`, which allocated an empty `Arc` the functions read as
+    no comments.
   - `declaration_parser.rs` and `parser_env.rs` use `hashbrown::HashSet`
     (its default hasher) for parameter names, labels and private names,
     which are only inserted and looked up, never iterated.

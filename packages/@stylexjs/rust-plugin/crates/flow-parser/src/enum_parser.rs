@@ -87,7 +87,7 @@ fn number_init(
             NumberLiteral {
                 value,
                 raw,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             },
         )
     } else {
@@ -132,8 +132,8 @@ fn member_init(env: &mut ParserEnv) -> Result<Init, Rollback> {
                         value,
                         raw,
                         comments: ast_utils::mk_comments_opt(
-                            Some(leading.into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(leading),
+                            ast_utils::arc_opt(trailing),
                         ),
                     },
                 ))
@@ -151,8 +151,8 @@ fn member_init(env: &mut ParserEnv) -> Result<Init, Rollback> {
                     BooleanLiteral {
                         value: is_true,
                         comments: ast_utils::mk_comments_opt(
-                            Some(leading.into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(leading),
+                            ast_utils::arc_opt(trailing),
                         ),
                     },
                 ))
@@ -172,8 +172,8 @@ fn member_init(env: &mut ParserEnv) -> Result<Init, Rollback> {
                         value,
                         raw,
                         comments: ast_utils::mk_comments_opt(
-                            Some(leading.into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(leading),
+                            ast_utils::arc_opt(trailing),
                         ),
                     },
                 ))
@@ -426,9 +426,9 @@ fn enum_body(
             }
         };
         let comments = ast_utils::mk_comments_with_internal_opt(
-            Some(leading.into()),
-            Some(trailing.into()),
-            Some(internal.into()),
+            ast_utils::arc_opt(leading),
+            ast_utils::arc_opt(trailing),
+            ast_utils::arc_opt(internal),
         );
         let members = acc.members;
         let has_unknown_members = acc.has_unknown_members;
@@ -461,7 +461,7 @@ pub(super) fn declaration(
         comments: _,
     } = id.deref();
     let body = enum_body(env, enum_name)?;
-    let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+    let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
     Ok(statement::EnumDeclaration {
         id,
         body,

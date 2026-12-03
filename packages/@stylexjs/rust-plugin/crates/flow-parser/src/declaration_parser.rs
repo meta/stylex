@@ -321,7 +321,7 @@ fn rest_param(
             expect::token(env, TokenKind::TEllipsis)?;
             pattern_parser::pattern(env, allow_optional, ParseError::StrictParamName)
         })?;
-        let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+        let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
         Ok(Some((loc, id, comments)))
     } else {
         Ok(None)
@@ -364,7 +364,7 @@ pub(super) fn parse_function_params(
         } else {
             class::property::Value::Uninitialized
         };
-        let comments = ast_utils::mk_comments_opt(Some(leading.into()), None);
+        let comments = ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None);
         Ok(class::Property {
             loc: name_loc,
             key,
@@ -419,7 +419,7 @@ pub(super) fn parse_function_params(
                 let ts_accessibility = class::ts_accessibility::TSAccessibility {
                     loc: acc_loc,
                     kind,
-                    comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                    comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                 };
                 let property = param_property(env, Some(ts_accessibility))?;
                 Ok(function::Param::ParamProperty {
@@ -524,7 +524,7 @@ pub(super) fn parse_function_params(
                     Ok(Some(function::ThisParam {
                         loc: this_loc,
                         annot,
-                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                     }))
                 }
             }
@@ -548,9 +548,9 @@ pub(super) fn parse_function_params(
                         params,
                         rest,
                         ast_utils::mk_comments_with_internal_opt(
-                            Some(leading.into()),
-                            Some(trailing.into()),
-                            Some(internal.into()),
+                            ast_utils::arc_opt(leading),
+                            ast_utils::arc_opt(trailing),
+                            ast_utils::arc_opt(internal),
                         ),
                         this_,
                     ))
@@ -605,7 +605,7 @@ pub(super) fn parse_variance(
             Some(Variance {
                 loc: loc.dupe(),
                 kind: VarianceKind::Plus,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         }
         TokenKind::TMinus => {
@@ -614,7 +614,7 @@ pub(super) fn parse_variance(
             Some(Variance {
                 loc: loc.dupe(),
                 kind: VarianceKind::Minus,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         }
         TokenKind::TIdentifier { raw, .. }
@@ -625,7 +625,7 @@ pub(super) fn parse_variance(
             Some(Variance {
                 loc: loc.dupe(),
                 kind: VarianceKind::Readonly,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         }
         TokenKind::TIdentifier { raw, .. }
@@ -636,7 +636,7 @@ pub(super) fn parse_variance(
             Some(Variance {
                 loc: loc.dupe(),
                 kind: VarianceKind::Writeonly,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         }
         _ => None,
@@ -957,8 +957,8 @@ pub(super) fn parse_function(
                         annot,
                         predicate,
                         comments: ast_utils::mk_comments_opt(
-                            Some(leading.into()),
-                            Some(trailing.into()),
+                            ast_utils::arc_opt(leading),
+                            ast_utils::arc_opt(trailing),
                         ),
                         implicit_declare: true,
                     },
@@ -982,7 +982,7 @@ pub(super) fn parse_function(
                         return_,
                         tparams,
                         sig_loc,
-                        comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                     },
                 ))
             }
@@ -1251,8 +1251,8 @@ pub(super) fn parse_component_params(
                             value: value.dupe(),
                             raw: str_raw.dupe(),
                             comments: ast_utils::mk_comments_opt(
-                                Some(leading.into()),
-                                Some(trailing.into()),
+                                ast_utils::arc_opt(leading),
+                                ast_utils::arc_opt(trailing),
                             ),
                         },
                     ));
@@ -1441,9 +1441,9 @@ pub(super) fn parse_component_params(
                 params,
                 rest,
                 ast_utils::mk_comments_with_internal_opt(
-                    Some(leading.into()),
-                    Some(trailing.into()),
-                    Some(internal.into()),
+                    ast_utils::arc_opt(leading),
+                    ast_utils::arc_opt(trailing),
+                    ast_utils::arc_opt(internal),
                 ),
             ))
         })
@@ -1511,7 +1511,7 @@ pub(super) fn parse_component(
             tparams,
             sig_loc,
             async_,
-            comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(statement::Statement::new(

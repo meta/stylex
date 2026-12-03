@@ -47,7 +47,7 @@ fn maybe_variance(
             Some(Variance {
                 loc,
                 kind: VarianceKind::Plus,
-                comments: mk_comments_opt(Some(leading.into()), None),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         }
         TokenKind::TMinus => {
@@ -56,7 +56,7 @@ fn maybe_variance(
             Some(Variance {
                 loc,
                 kind: VarianceKind::Minus,
-                comments: mk_comments_opt(Some(leading.into()), None),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         }
         TokenKind::TReadonly if parse_property_variance_keyword => {
@@ -65,7 +65,7 @@ fn maybe_variance(
             Some(Variance {
                 loc,
                 kind: VarianceKind::Readonly,
-                comments: mk_comments_opt(Some(leading.into()), None),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         }
         TokenKind::TWriteonly if parse_property_variance_keyword => {
@@ -74,7 +74,7 @@ fn maybe_variance(
             Some(Variance {
                 loc,
                 kind: VarianceKind::Writeonly,
-                comments: mk_comments_opt(Some(leading.into()), None),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         }
         TokenKind::TIdentifier { raw, .. } if raw == "in" && parse_in_out => {
@@ -92,7 +92,7 @@ fn maybe_variance(
                 Some(Variance {
                     loc,
                     kind,
-                    comments: mk_comments_opt(Some(leading.into()), None),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                 })
             } else {
                 None
@@ -105,7 +105,7 @@ fn maybe_variance(
                 Some(Variance {
                     loc,
                     kind: VarianceKind::Out,
-                    comments: mk_comments_opt(Some(leading.into()), None),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                 })
             } else {
                 None
@@ -121,7 +121,7 @@ fn maybe_const(env: &mut ParserEnv) -> Result<Option<(Loc, Option<Syntax<Loc, ()
             let (loc, comments) = with_loc(None, env, |env| {
                 let leading = peek::comments(env);
                 eat::token(env)?;
-                Ok(mk_comments_opt(Some(leading.into()), None))
+                Ok(mk_comments_opt(ast_utils::arc_opt(leading), None))
             })?;
             Ok(Some((loc, comments)))
         }
@@ -144,12 +144,12 @@ fn number_singleton(
     let trailing = eat::trailing_comments(env);
     let (value, raw, comments) = match neg {
         None => {
-            let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             (value, raw, comments)
         }
         Some(leading_neg) => {
             let leading = [leading_neg, leading].concat();
-            let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             (-value, FlowSmolStr::new(format!("-{}", raw)), comments)
         }
     };
@@ -171,12 +171,12 @@ fn bigint_singleton(
     let trailing = eat::trailing_comments(env);
     let (value, raw, comments) = match neg {
         None => {
-            let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             (value, raw, comments)
         }
         Some(leading_neg) => {
             let leading = [leading_neg, leading].concat();
-            let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             (
                 value.map(|v| -v),
                 FlowSmolStr::new(format!("-{}", raw)),
@@ -258,7 +258,7 @@ fn conditional_with(
                     extends_type,
                     true_type,
                     false_type,
-                    comments: mk_comments_opt(None, Some(trailing.into())),
+                    comments: mk_comments_opt(None, ast_utils::arc_opt(trailing)),
                 })
             })?;
             Ok(types::Type::new(TypeInner::Conditional {
@@ -312,7 +312,7 @@ fn union_with(
         let t1 = types.remove(0);
         Ok(types::Union {
             types: (t0, t1, types),
-            comments: mk_comments_opt(Some(leading.into()), None),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
         })
     }
 
@@ -374,7 +374,7 @@ fn intersection_with(
         let t1 = types.remove(0);
         Ok(types::Intersection {
             types: (t0, t1, types),
-            comments: mk_comments_opt(Some(leading.into()), None),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
         })
     }
 
@@ -434,7 +434,7 @@ fn prefix(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
                 let argument = env.with_function_type_parens_context(None, prefix)?;
                 Ok(types::Nullable {
                     argument,
-                    comments: mk_comments_opt(Some(leading.into()), None),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                 })
             })?;
             Ok(types::Type::new(TypeInner::Nullable {
@@ -505,7 +505,7 @@ fn postfix_brackets(
                 loc: LOC_NONE,
                 inner: Arc::new(types::Array {
                     argument: t,
-                    comments: mk_comments_opt(None, Some(trailing.into())),
+                    comments: mk_comments_opt(None, ast_utils::arc_opt(trailing)),
                 }),
             })
         } else {
@@ -515,7 +515,7 @@ fn postfix_brackets(
             let indexed_access = types::IndexedAccess {
                 object: t,
                 index,
-                comments: mk_comments_opt(None, Some(trailing.into())),
+                comments: mk_comments_opt(None, ast_utils::arc_opt(trailing)),
             };
 
             if in_optional_indexed_access {
@@ -621,7 +621,7 @@ fn typeof_import_expr(env: &mut ParserEnv) -> Result<types::typeof_::Target<Loc,
     let import_node = types::typeof_::Target::Import(Arc::new(types::generic::ImportType {
         loc: import_loc.dupe(),
         source,
-        comments: mk_comments_opt(Some(leading.into()), None),
+        comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
     }));
     typeof_qualification(env, import_loc, import_node)
 }
@@ -671,7 +671,7 @@ fn typeof_type(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
                     inner: Arc::new(types::Typeof {
                         argument,
                         targs,
-                        comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                        comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                     }),
                 })
             }
@@ -691,7 +691,7 @@ fn primary(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
             let trailing = eat::trailing_comments(env);
             Ok(types::Type::new(TypeInner::Exists {
                 loc: loc.dupe(),
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TLessThan => {
@@ -715,7 +715,7 @@ fn primary(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
                 Ok(types::Interface {
                     extends: extends.into(),
                     body,
-                    comments: mk_comments_opt(Some(leading.into()), None),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                 })
             })?;
             Ok(types::Type::new(TypeInner::Interface {
@@ -753,7 +753,7 @@ fn primary(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
                     tparams,
                     params,
                     renders,
-                    comments: mk_comments_opt(Some(leading.into()), None),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                 })
             })?;
             Ok(types::Type::new(TypeInner::Component {
@@ -787,7 +787,7 @@ fn primary(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
                 Ok(TypeInner::UniqueSymbol {
                     loc: LOC_NONE,
                     symbol_loc,
-                    comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                 })
             })?;
             *inner.loc_mut() = loc;
@@ -851,7 +851,7 @@ fn primary(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
                 literal: StringLiteral {
                     value,
                     raw,
-                    comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                 },
             }))
         }
@@ -880,7 +880,7 @@ fn primary(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
                 loc: loc.dupe(),
                 literal: BooleanLiteral {
                     value,
-                    comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                 },
             }))
         }
@@ -895,7 +895,7 @@ fn primary(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
                 )?;
                 Ok(types::Keyof {
                     argument,
-                    comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                 })
             })?;
             Ok(types::Type::new(TypeInner::Keyof {
@@ -918,7 +918,7 @@ fn primary(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
                 };
                 Ok(types::ReadOnly {
                     argument,
-                    comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                 })
             })?;
             Ok(types::Type::new(TypeInner::ReadOnly {
@@ -965,7 +965,7 @@ fn primary(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
                 tparam.loc = tparam_loc;
                 Ok(types::Infer {
                     tparam,
-                    comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                 })
             })?;
             Ok(types::Type::new(TypeInner::Infer {
@@ -1084,7 +1084,7 @@ fn template_literal_type(
         types::TypeTemplateLiteral {
             quasis: quasis.into(),
             types: types.into(),
-            comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         },
     ))
 }
@@ -1157,7 +1157,7 @@ fn generic_of_primitive(
     })
     .ok()?;
     let trailing = eat::trailing_comments(env);
-    let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+    let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
     let id = Identifier::new(IdentifierInner {
         loc: loc.dupe(),
         name: FlowSmolStr::new_inline(name),
@@ -1178,7 +1178,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::Any {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TMixedType => {
@@ -1186,7 +1186,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::Mixed {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TEmptyType => {
@@ -1194,7 +1194,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::Empty {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TBooleanType(b) => {
@@ -1204,7 +1204,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             };
             eat::token(env)?;
             let trailing = eat::trailing_comments(env);
-            let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Some(types::Type::new(TypeInner::Boolean { loc, raw, comments }))
         }
         TokenKind::TNumberType => {
@@ -1212,7 +1212,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::Number {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TBigintType => {
@@ -1220,7 +1220,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::BigInt {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TStringType => {
@@ -1228,7 +1228,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::String {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TSymbolType => {
@@ -1236,7 +1236,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::Symbol {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TVoidType => {
@@ -1244,7 +1244,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::Void {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TNull => {
@@ -1252,7 +1252,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::Null {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TUnknownType => {
@@ -1260,7 +1260,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::Unknown {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TNeverType => {
@@ -1268,7 +1268,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::Never {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TUndefinedType => {
@@ -1276,7 +1276,7 @@ fn primitive(env: &mut ParserEnv, loc: Loc) -> Result<Option<types::Type<Loc, Lo
             let trailing = eat::trailing_comments(env);
             Some(types::Type::new(TypeInner::Undefined {
                 loc,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             }))
         }
         TokenKind::TAsserts => generic_of_primitive(env, "asserts").map(|g| {
@@ -1501,7 +1501,7 @@ fn tuple(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rollback> {
         Ok(types::Tuple {
             elements: elements.into(),
             inexact,
-            comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(types::Type::new(TypeInner::Tuple {
@@ -1529,7 +1529,7 @@ fn render_type(env: &mut ParserEnv) -> Result<types::Renders<Loc, Loc>, Rollback
     Ok(types::Renders {
         operator_loc,
         argument,
-        comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+        comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         variant,
     })
 }
@@ -1756,7 +1756,7 @@ fn function_param_with_renders_question(
         let name = Identifier::new(IdentifierInner {
             loc: name_loc,
             name: FlowSmolStr::new_inline("renders"),
-            comments: mk_comments_opt(Some(leading.into()), None),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
         });
         Ok((name, annot))
     })?;
@@ -1845,7 +1845,7 @@ fn function_param_list_without_parens(
                         Ok(types::function::RestParam {
                             loc: LOC_NONE,
                             argument,
-                            comments: mk_comments_opt(Some(leading.into()), None),
+                            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                         })
                     })?;
                     param.loc = loc;
@@ -1879,7 +1879,7 @@ fn function_param_list_without_parens(
                     Ok(types::function::ThisParam {
                         loc: LOC_NONE,
                         annot,
-                        comments: mk_comments_opt(Some(leading.into()), None),
+                        comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                     })
                 })?;
                 this_param.loc = loc;
@@ -1913,9 +1913,9 @@ fn function_param_list(env: &mut ParserEnv) -> Result<types::function::Params<Lo
         expect::token(env, TokenKind::TRparen)?;
         let trailing = eat::trailing_comments(env);
         params.comments = ast_utils::mk_comments_with_internal_opt(
-            Some(leading.into()),
-            Some(trailing.into()),
-            Some(internal.into()),
+            ast_utils::arc_opt(leading),
+            ast_utils::arc_opt(trailing),
+            ast_utils::arc_opt(internal),
         );
         Ok(params)
     })?;
@@ -1954,7 +1954,7 @@ fn component_param_list_without_parens(
                     StringLiteral {
                         value,
                         raw,
-                        comments: mk_comments_opt(None, Some(trailing.into())),
+                        comments: mk_comments_opt(None, ast_utils::arc_opt(trailing)),
                     },
                 )))
             }
@@ -2009,7 +2009,7 @@ fn component_param_list_without_parens(
                             argument,
                             annot,
                             optional,
-                            comments: mk_comments_opt(Some(leading.into()), None),
+                            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                         })
                     })?;
                     rest.loc = loc;
@@ -2045,9 +2045,9 @@ fn component_param_list(
         expect::token(env, TokenKind::TRparen)?;
         let trailing = eat::trailing_comments(env);
         params.comments = ast_utils::mk_comments_with_internal_opt(
-            Some(leading.into()),
-            Some(trailing.into()),
-            Some(internal.into()),
+            ast_utils::arc_opt(leading),
+            ast_utils::arc_opt(trailing),
+            ast_utils::arc_opt(internal),
         );
         Ok(params)
     })?;
@@ -2239,9 +2239,9 @@ fn param_list_or_type(env: &mut ParserEnv) -> Result<ParamListOrType, Rollback> 
     let ret = match ret {
         ParamListOrType::ParamList(mut params) => {
             params.comments = ast_utils::mk_comments_with_internal_opt(
-                Some(leading.into()),
-                Some(trailing.into()),
-                Some(internal.into()),
+                ast_utils::arc_opt(leading),
+                ast_utils::arc_opt(trailing),
+                ast_utils::arc_opt(internal),
             );
             ParamListOrType::ParamList(params)
         }
@@ -2258,9 +2258,9 @@ fn param_list_or_type(env: &mut ParserEnv) -> Result<ParamListOrType, Rollback> 
                 comments: None,
             };
             params.comments = ast_utils::mk_comments_with_internal_opt(
-                Some(leading.into()),
-                Some(trailing.into()),
-                Some(internal.into()),
+                ast_utils::arc_opt(leading),
+                ast_utils::arc_opt(trailing),
+                ast_utils::arc_opt(internal),
             );
             ParamListOrType::ParamList(params)
         }
@@ -2436,12 +2436,12 @@ fn type_guard(env: &mut ParserEnv) -> Result<types::TypeGuard<Loc, Loc>, Rollbac
 
         let guard = (param, t);
         let comments = ast_utils::mk_comments_with_internal_opt(
-            Some(leading.into()),
+            ast_utils::arc_opt(leading),
             None,
             if internal.is_empty() {
                 None
             } else {
-                Some(internal.into())
+                ast_utils::arc_opt(internal)
             },
         );
 
@@ -2538,7 +2538,7 @@ fn object_type(
                 variance: None,
                 ts_accessibility,
                 init: None,
-                comments: mk_comments_opt(Some(leading.into()), None),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
             },
         ))
     }
@@ -2558,7 +2558,7 @@ fn object_type(
                 loc: LOC_NONE,
                 value,
                 static_: static_.is_some(),
-                comments: mk_comments_opt(Some(leading.into()), None),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         })?;
         prop.loc = loc;
@@ -2621,7 +2621,7 @@ fn object_type(
                 variance,
                 ts_accessibility,
                 init,
-                comments: mk_comments_opt(Some(leading.into()), None),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         })?;
         prop.loc = loc;
@@ -2710,7 +2710,7 @@ fn object_type(
                 variance: None,
                 ts_accessibility,
                 init: None,
-                comments: mk_comments_opt(Some(leading.into()), None),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         })?;
         prop.loc = loc;
@@ -2761,7 +2761,7 @@ fn object_type(
                 static_: static_.is_some(),
                 variance,
                 optional,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             })
         })?;
         indexer.loc = loc;
@@ -2834,7 +2834,7 @@ fn object_type(
                 variance,
                 variance_op,
                 optional,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             })
         })?;
 
@@ -2899,7 +2899,7 @@ fn object_type(
         let key = expression::object::Key::Computed(ComputedKey {
             loc: computed_loc.dupe(),
             expression: member_expr,
-            comments: mk_comments_opt(Some(leading.into()), None),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
         });
         computed_key_property(
             env,
@@ -3037,7 +3037,7 @@ fn object_type(
                 optional,
                 static_: static_.is_some(),
                 method,
-                comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             })
         })?;
         slot.loc = loc;
@@ -3055,7 +3055,7 @@ fn object_type(
             Ok(types::object::SpreadProperty {
                 loc: LOC_NONE,
                 argument: type_inner(env)?,
-                comments: mk_comments_opt(Some(leading.into()), None),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
             })
         })?;
         spread.loc = loc;
@@ -3200,7 +3200,7 @@ fn object_type(
         let key = expression::object::Key::Computed(ComputedKey {
             loc: computed_loc.dupe(),
             expression: expr,
-            comments: mk_comments_opt(Some(leading.into()), None),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
         });
         computed_key_property(
             env,
@@ -3271,7 +3271,7 @@ fn object_type(
         let key = expression::object::Key::Computed(ComputedKey {
             loc: computed_loc.dupe(),
             expression,
-            comments: mk_comments_opt(Some(leading.into()), None),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
         });
         computed_key_property(
             env,
@@ -3743,7 +3743,7 @@ fn object_type(
                         types::object::PrivateField {
                             loc,
                             key,
-                            comments: mk_comments_opt(Some(leading.into()), None),
+                            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                         },
                     ));
                 }
@@ -4021,12 +4021,12 @@ fn object_type(
             properties: properties.into(),
             inexact,
             comments: ast_utils::mk_comments_with_internal_opt(
-                Some(leading.into()),
-                Some(trailing.into()),
+                ast_utils::arc_opt(leading),
+                ast_utils::arc_opt(trailing),
                 if internal.is_empty() {
                     None
                 } else {
-                    Some(internal.into())
+                    ast_utils::arc_opt(internal)
                 },
             ),
         })
@@ -4245,9 +4245,9 @@ fn type_params(env: &mut ParserEnv) -> Result<Option<TypeParams<Loc, Loc>>, Roll
             expect::token_opt(env, TokenKind::TGreaterThan)?;
             let trailing = eat::trailing_comments(env);
             let comments = ast_utils::mk_comments_with_internal_opt(
-                Some(leading.into()),
-                Some(trailing.into()),
-                Some(internal.into()),
+                ast_utils::arc_opt(leading),
+                ast_utils::arc_opt(trailing),
+                ast_utils::arc_opt(internal),
             );
             Ok(TypeParams {
                 loc: LOC_NONE,
@@ -4297,9 +4297,9 @@ fn type_args(env: &mut ParserEnv) -> Result<Option<types::TypeArgs<Loc, Loc>>, R
                 loc: LOC_NONE,
                 arguments: arguments.into(),
                 comments: ast_utils::mk_comments_with_internal_opt(
-                    Some(leading.into()),
-                    Some(trailing.into()),
-                    Some(internal.into()),
+                    ast_utils::arc_opt(leading),
+                    ast_utils::arc_opt(trailing),
+                    ast_utils::arc_opt(internal),
                 ),
             })
         })?;
@@ -4418,7 +4418,7 @@ fn import_type_generic(env: &mut ParserEnv) -> Result<types::Type<Loc, Loc>, Rol
             types::generic::Identifier::ImportTypeAnnot(Arc::new(types::generic::ImportType {
                 loc: import_loc.dupe(),
                 source,
-                comments: mk_comments_opt(Some(leading.into()), None),
+                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
             }));
 
         let mut qualification = (import_loc.dupe(), initial);
@@ -4542,7 +4542,7 @@ fn add_comments(
     leading: Vec<Comment<Loc>>,
     trailing: Vec<Comment<Loc>>,
 ) -> types::Type<Loc, Loc> {
-    let outer = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+    let outer = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
 
     match t.deref() {
         TypeInner::Any { loc, comments } => types::Type::new(TypeInner::Any {
@@ -4830,14 +4830,14 @@ fn predicate_checks_contents(
         Ok(types::Predicate {
             loc: LOC_NONE,
             kind: types::PredicateKind::Declared(Arc::new(exp)),
-            comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     } else {
         let trailing = eat::trailing_comments(env);
         Ok(types::Predicate {
             loc: LOC_NONE,
             kind: types::PredicateKind::Inferred,
-            comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     }
 }

@@ -380,7 +380,7 @@ fn yield_expr(env: &mut ParserEnv) -> Result<expression::Expression<Loc, Loc>, R
         Ok(expression::Yield {
             argument,
             delegate,
-            comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             result_out: Loc::between(&start_loc, &end_loc),
         })
     })?;
@@ -947,7 +947,7 @@ fn unary_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
                                 operator,
                                 prefix: true,
                                 argument,
-                                comments: mk_comments_opt(Some(leading.into()), None),
+                                comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                             }),
                         },
                     )))
@@ -977,7 +977,7 @@ fn unary_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
                     inner: Arc::new(expression::Unary {
                         operator,
                         argument,
-                        comments: mk_comments_opt(Some(leading.into()), None),
+                        comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                     }),
                 },
             )))
@@ -1028,7 +1028,7 @@ fn postfix_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
                         operator,
                         prefix: false,
                         argument,
-                        comments: mk_comments_opt(None, Some(trailing.into())),
+                        comments: mk_comments_opt(None, ast_utils::arc_opt(trailing)),
                     }),
                 },
             )))
@@ -1123,7 +1123,7 @@ fn super_expr(env: &mut ParserEnv) -> Result<expression::Expression<Loc, Loc>, R
     let super_expr = expression::Expression::new(ExpressionInner::Super {
         loc: loc.dupe(),
         inner: Arc::new(expression::Super {
-            comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         }),
     });
 
@@ -1220,7 +1220,7 @@ fn import_expr(env: &mut ParserEnv) -> Result<expression::Expression<Loc, Loc>, 
                 inner: Arc::new(expression::MetaProperty {
                     meta: import_ident,
                     property: meta_ident,
-                    comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                    comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                 }),
             })
         } else {
@@ -1255,7 +1255,7 @@ fn import_call(
             argument,
             options,
             phase,
-            comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         }),
     })
 }
@@ -1510,7 +1510,7 @@ fn new_expression(env: &mut ParserEnv) -> Result<expression::Expression<Loc, Loc
             let meta = Identifier::new(IdentifierInner {
                 loc: start_loc.dupe(),
                 name: FlowSmolStr::new_inline("new"),
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             });
             match peek::token(env) {
                 TokenKind::TIdentifier { raw, .. } if raw == "target" => {
@@ -1584,7 +1584,7 @@ fn new_expression(env: &mut ParserEnv) -> Result<expression::Expression<Loc, Loc
                 None
             };
 
-            let comments = mk_comments_opt(Some(leading.into()), None);
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), None);
             Ok(ExpressionInner::New {
                 loc: LOC_NONE,
                 inner: Arc::new(expression::New {
@@ -1629,8 +1629,8 @@ pub(super) fn call_type_args(
                                 expression::CallTypeArg::Implicit(expression::CallTypeArgImplicit {
                                     loc,
                                     comments: mk_comments_opt(
-                                        Some(leading.into()),
-                                        Some(trailing.into()),
+                                        ast_utils::arc_opt(leading),
+                                        ast_utils::arc_opt(trailing),
                                     ),
                                 })
                             }
@@ -1653,9 +1653,9 @@ pub(super) fn call_type_args(
         };
 
         let comments = ast_utils::mk_comments_with_internal_opt(
-            Some(leading.into()),
-            Some(trailing.into()),
-            Some(internal.into()),
+            ast_utils::arc_opt(leading),
+            ast_utils::arc_opt(trailing),
+            ast_utils::arc_opt(internal),
         );
         Ok((arguments.into(), comments))
     }
@@ -1684,7 +1684,7 @@ pub(super) fn arguments(env: &mut ParserEnv) -> Result<expression::ArgList<Loc, 
             let leading = peek::comments(env);
             expect::token(env, TokenKind::TEllipsis)?;
             let argument = assignment(env)?;
-            Ok((argument, mk_comments_opt(Some(leading.into()), None)))
+            Ok((argument, mk_comments_opt(ast_utils::arc_opt(leading), None)))
         })?;
         Ok(expression::SpreadElement {
             loc,
@@ -1728,9 +1728,9 @@ pub(super) fn arguments(env: &mut ParserEnv) -> Result<expression::ArgList<Loc, 
         expect::token(env, TokenKind::TRparen)?;
         let trailing = eat::trailing_comments(env);
         let comments = ast_utils::mk_comments_with_internal_opt(
-            Some(leading.into()),
-            Some(trailing.into()),
-            Some(internal.into()),
+            ast_utils::arc_opt(leading),
+            ast_utils::arc_opt(trailing),
+            ast_utils::arc_opt(internal),
         );
         Ok((arguments.into(), comments))
     })?;
@@ -1785,7 +1785,7 @@ fn member_cover(
         let member = expression::Member {
             object: as_expression(env, left)?,
             property: expression::member::Property::PropertyExpression(expr),
-            comments: mk_comments_opt(None, Some(trailing.into())),
+            comments: mk_comments_opt(None, ast_utils::arc_opt(trailing)),
         };
 
         let in_optional_chain = optional.is_some();
@@ -2033,7 +2033,7 @@ fn assert_operator_cover(
                     inner: Arc::new(expression::Unary {
                         operator: expression::UnaryOperator::Nonnull,
                         argument,
-                        comments: mk_comments_opt(None, Some(trailing.into())),
+                        comments: mk_comments_opt(None, ast_utils::arc_opt(trailing)),
                     }),
                 }));
             assert_operator_cover(env, in_optional_chain, start_loc, left)
@@ -2160,7 +2160,7 @@ fn function_expr(env: &mut ParserEnv) -> Result<expression::Expression<Loc, Loc>
             return_: return_annot,
             tparams,
             sig_loc,
-            comments: mk_comments_opt(Some(leading.into()), None),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
         })
     })?;
     Ok(expression::Expression::new(ExpressionInner::Function {
@@ -2292,7 +2292,7 @@ fn primary_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
                 ExpressionInner::This {
                     loc,
                     inner: Arc::new(expression::This {
-                        comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                        comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
                     }),
                 },
             )))
@@ -2300,7 +2300,7 @@ fn primary_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
         TokenKind::TNumber { kind, raw } => {
             let value = number(env, kind, &raw)?;
             let trailing = eat::trailing_comments(env);
-            let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(PatternCover::CoverExpr(expression::Expression::new(
                 ExpressionInner::NumberLiteral {
                     loc,
@@ -2315,7 +2315,7 @@ fn primary_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
         TokenKind::TBigint { kind, raw } => {
             let value = bigint(env, kind, &raw)?;
             let trailing = eat::trailing_comments(env);
-            let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(PatternCover::CoverExpr(expression::Expression::new(
                 ExpressionInner::BigIntLiteral {
                     loc,
@@ -2333,7 +2333,7 @@ fn primary_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
             }
             eat::token(env)?;
             let trailing = eat::trailing_comments(env);
-            let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             let expr = match env.parse_options().module_ref_prefix {
                 Some(ref prefix) if value.starts_with(prefix.as_str()) => {
                     let prefix_len = prefix.len();
@@ -2364,7 +2364,7 @@ fn primary_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
             let value = peek::token(env) == &TokenKind::TTrue;
             eat::token(env)?;
             let trailing = eat::trailing_comments(env);
-            let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(PatternCover::CoverExpr(expression::Expression::new(
                 ExpressionInner::BooleanLiteral {
                     loc,
@@ -2375,7 +2375,7 @@ fn primary_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
         TokenKind::TNull => {
             eat::token(env)?;
             let trailing = eat::trailing_comments(env);
-            let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+            let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
             Ok(PatternCover::CoverExpr(expression::Expression::new(
                 ExpressionInner::NullLiteral {
                     loc,
@@ -2467,7 +2467,7 @@ fn primary_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
                     inner: id,
                 });
                 let loc = Loc::between(&match_keyword_loc, &args.loc);
-                let comments = mk_comments_opt(Some(leading.into()), None);
+                let comments = mk_comments_opt(ast_utils::arc_opt(leading), None);
                 let call = expression::Expression::new(ExpressionInner::Call {
                     loc,
                     inner: Arc::new(expression::Call {
@@ -2506,7 +2506,7 @@ fn primary_cover(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
 
                 // Really no idea how to recover from this. I suppose a null
                 // expression is as good as anything
-                let comments = mk_comments_opt(Some(leading.into()), Some(Arc::from([])));
+                let comments = mk_comments_opt(ast_utils::arc_opt(leading), None);
                 Ok(PatternCover::CoverExpr(expression::Expression::new(
                     ExpressionInner::NullLiteral {
                         loc,
@@ -2573,7 +2573,7 @@ fn match_expression(
             }
         };
         let trailing = eat::trailing_comments(env);
-        let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+        let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
         let invalid_syntax = match_::InvalidSyntax {
             invalid_prefix_case,
             invalid_infix_colon,
@@ -2616,7 +2616,7 @@ fn match_expression(
             arg,
             cases: cases.into(),
             match_keyword_loc,
-            comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         })
     })?;
     Ok(expression::Expression::new(ExpressionInner::Match {
@@ -2717,7 +2717,7 @@ fn template_literal(
         expression::TemplateLiteral {
             quasis: quasis.into(),
             expressions: expressions.into(),
-            comments: mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            comments: mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         },
     ))
 }
@@ -3185,7 +3185,7 @@ fn array_initializer(
                     let elem = expression::ArrayElement::Spread(expression::SpreadElement {
                         loc: loc.dupe(),
                         argument,
-                        comments: mk_comments_opt(Some(leading.into()), None),
+                        comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                     });
 
                     let is_last = peek::token(env) == &TokenKind::TRbracket;
@@ -3238,9 +3238,9 @@ fn array_initializer(
             elements: elems.into(),
             trailing_comma,
             comments: ast_utils::mk_comments_with_internal_opt(
-                Some(leading.into()),
-                Some(trailing.into()),
-                Some(internal.into()),
+                ast_utils::arc_opt(leading),
+                ast_utils::arc_opt(trailing),
+                ast_utils::arc_opt(internal),
             ),
         },
         errs,
@@ -3280,7 +3280,7 @@ fn regexp(env: &mut ParserEnv) -> Result<expression::Expression<Loc, Loc>, Rollb
     // text.
     let flags = raw_flags.as_str().to_owned();
 
-    let comments = mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+    let comments = mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
     Ok(expression::Expression::new(
         ExpressionInner::RegExpLiteral {
             loc,
@@ -3472,7 +3472,7 @@ fn try_arrow_function(env: &mut ParserEnv) -> Result<PatternCover, Rollback> {
                             return_: return_annot,
                             tparams,
                             sig_loc,
-                            comments: mk_comments_opt(Some(leading.into()), None),
+                            comments: mk_comments_opt(ast_utils::arc_opt(leading), None),
                         }),
                     },
                 )))

@@ -65,7 +65,7 @@ fn spread_attribute(env: &mut ParserEnv) -> Result<jsx::SpreadAttribute<Loc, Loc
     Ok(jsx::SpreadAttribute {
         loc,
         argument,
-        comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
     })
 }
 
@@ -98,9 +98,9 @@ fn expression_container(
         jsx::ExpressionContainer {
             expression,
             comments: ast_utils::mk_comments_with_internal_opt(
-                Some(leading.into()),
-                Some(trailing.into()),
-                Some(Arc::from([])),
+                ast_utils::arc_opt(leading),
+                ast_utils::arc_opt(trailing),
+                None,
             ),
         },
     ))
@@ -120,7 +120,7 @@ fn expression_container_or_spread_child(
                 loc: LOC_NONE,
                 inner: jsx::SpreadChild {
                     expression,
-                    comments: ast_utils::mk_comments_opt(Some(leading.into()), None),
+                    comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), None),
                 },
             }
         } else {
@@ -136,7 +136,7 @@ fn expression_container_or_spread_child(
                     comments: ast_utils::mk_comments_with_internal_opt(
                         None,
                         None,
-                        Some(internal.into()),
+                        ast_utils::arc_opt(internal),
                     ),
                 },
             }
@@ -174,7 +174,7 @@ fn identifier(env: &mut ParserEnv) -> Result<jsx::Identifier<Loc, Loc>, Rollback
     Ok(jsx::Identifier {
         loc,
         name,
-        comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+        comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
     })
 }
 
@@ -325,7 +325,7 @@ fn attribute(env: &mut ParserEnv) -> Result<(Loc, jsx::Attribute<Loc, Loc>), Rol
                     )?;
                     let trailing = tag_component_trailing_comments(env);
                     let comments =
-                        ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into()));
+                        ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing));
                     Some(jsx::attribute::Value::StringLiteral((
                         loc,
                         StringLiteral {
@@ -797,7 +797,7 @@ fn element_with_optional_opening_less_than(
                     _ => None,
                 },
                 children,
-                comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+                comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
             })
         }
         Ok(OpeningElementResult::Fragment(frag_loc))
@@ -809,7 +809,7 @@ fn element_with_optional_opening_less_than(
                 ClosingResult::None => end_loc.dupe(),
             },
             frag_children: children,
-            frag_comments: ast_utils::mk_comments_opt(Some(leading.into()), Some(trailing.into())),
+            frag_comments: ast_utils::mk_comments_opt(ast_utils::arc_opt(leading), ast_utils::arc_opt(trailing)),
         }),
     };
 

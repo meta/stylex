@@ -194,12 +194,12 @@ pub(super) fn parse_block_body(
         ast::statement::Block {
             body: body.into(),
             comments: ast_utils::mk_comments_with_internal_opt(
-                Some(leading.into()),
-                Some(trailing.into()),
+                ast_utils::arc_opt(leading),
+                ast_utils::arc_opt(trailing),
                 if internal.is_empty() {
                     None
                 } else {
-                    Some(internal.into())
+                    ast_utils::arc_opt(internal)
                 },
             ),
         },
@@ -234,12 +234,12 @@ pub(super) fn parse_function_block_body(
             }
         };
         let comments = ast_utils::mk_comments_with_internal_opt(
-            Some(leading.into()),
-            Some(trailing.into()),
+            ast_utils::arc_opt(leading),
+            ast_utils::arc_opt(trailing),
             if internal.is_empty() {
                 None
             } else {
-                Some(internal.into())
+                ast_utils::arc_opt(internal)
             },
         );
         Ok((
@@ -533,7 +533,7 @@ fn parse_program_inner(env: &mut ParserEnv) -> Result<ast::Program<Loc, Loc>, Ro
                 if leading.is_empty() {
                     None
                 } else {
-                    Some(leading.into())
+                    ast_utils::arc_opt(leading)
                 },
                 None,
             ),
