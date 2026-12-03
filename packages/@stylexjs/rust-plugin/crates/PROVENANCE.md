@@ -56,6 +56,17 @@ fb7cf2d616969dd5d1f4f49fc89af090c4ffffb5 crates/stylex-styleq
 - Comments in the vendored crates were condensed; code is unchanged (verified
   token-for-token).
 
+## Ported numerical code
+
+`stylex-js/src/fdlibm_pow.rs` ports `pow` from V8 10.0.139
+`src/base/ieee754.cc` (`base::ieee754::pow`, sha256
+`dacccc68ee2342339936bb3ca28b84e4ec09ae670da84109bc7db00f37965794`), itself
+adapted from fdlibm `e_pow.c`. V8 12.4 (Node 22) runs the same code as
+`ieee754::legacy::pow`. Its `scalbn` follows musl's. The file keeps Sun's
+fdlibm notice and V8's copyright line. `pow_fused` is the same function with
+the fused multiply-adds GCC forms under `-ffp-contract=fast`, checked against
+that build on 200,000 inputs. `stylex-js/src/exact_pow.rs` is original.
+
 ## Behaviour changes
 
 Each keeps the Babel plugin's output and diagnostics where upstream differed.

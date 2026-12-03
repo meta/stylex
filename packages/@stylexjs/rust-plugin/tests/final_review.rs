@@ -934,6 +934,19 @@ fn round_eight_shapes() {
             .contains("color:blue")
     );
     assert!(color("4 ** 1.5 === 8").contains("color:red"));
+    // Engines' pows round this one differently: it refuses, never guessing.
+    for expr in [
+        "10 ** 13.375 === 23713737056616.55",
+        "Math.pow(10, 13.375) === 23713737056616.55",
+    ] {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';\nconst s=z.create({{a:{{color:{expr}?'red':'blue'}}}});\nexport const out=z.props(s.a);\n"
+        );
+        assert!(
+            transform_source(&source, "/app/review.js", &options(json!({}))).is_err(),
+            "{expr}"
+        );
+    }
     assert!(color("Math.pow(4, 1.5) === 8").contains("color:red"));
     assert!(color("({['__proto__']:[],y:2}).hasOwnProperty('y')").contains("color:red"));
     assert!(

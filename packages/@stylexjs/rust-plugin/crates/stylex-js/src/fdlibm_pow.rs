@@ -61,13 +61,28 @@ fn scalbn(x: f64, mut n: i32) -> f64 {
 }
 
 /// fdlibm's `pow(x, y)`.
+pub(crate) fn pow(x: f64, y: f64) -> f64 {
+  pow_impl(x, y, false)
+}
+
+/// fdlibm's `pow(x, y)` as GCC compiles it with fused multiply-adds
+/// (`-ffp-contract=fast` with FMA): each multiplication whose only uses are
+/// additions is fused into the first of them. Some Node builds run this.
+pub(crate) fn pow_fused(x: f64, y: f64) -> f64 {
+  pow_impl(x, y, true)
+}
+
 #[allow(
   clippy::approx_constant,
   clippy::excessive_precision,
   clippy::many_single_char_names,
   clippy::needless_late_init
 )]
-pub(crate) fn pow(x: f64, y: f64) -> f64 {
+fn pow_impl(x: f64, y: f64, fused: bool) -> f64 {
+  // a*b + c, c - a*b and a*b - c, fused or not.
+  let ma = |a: f64, b: f64, c: f64| if fused { a.mul_add(b, c) } else { a * b + c };
+  let nma = |a: f64, b: f64, c: f64| if fused { (-a).mul_add(b, c) } else { c - a * b };
+  let ms = |a: f64, b: f64, c: f64| if fused { a.mul_add(b, -c) } else { a * b - c };
   const BP: [f64; 2] = [1.0, 1.5];
   const DP_H: [f64; 2] = [0.0, 5.84962487220764160156e-01];
   const DP_L: [f64; 2] = [0.0, 1.35003920212974897128e-08];
@@ -214,13 +229,10 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
     }
     // |1-x| is tiny <= 2**-20: log(x) by x-x^2/2+x^3/3-x^4/4
     let t = ax - ONE;
-    let w = (t * t) * (0.5 - t * (0.3333333333333333333333 - t * 0.25));
-    let u = IVLN2_H * t;
-    let v = t * IVLN2_L - w * IVLN2;
-    let mut tt = u + v;
-    tt = with_low(tt, 0);
-    t1 = tt;
-    t2 = v - (t1 - u);
+    let w = (t * t) * nma(t, nma(t, 0.25, 0.3333333333333333333333), 0.5);
+    let v = ms(t, IVLN2_L, w * IVLN2);
+    t1 = with_low(ma(IVLN2_H, t, v), 0);
+    t2 = v - nma(IVLN2_H, t, t1);
   } else {
     n = 0;
     // subnormal x
@@ -253,31 +265,30 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
     // t_h = ax + bp[k] High
     let t_h = with_high(ZERO, ((ix >> 1) | 0x2000_0000) + 0x0008_0000 + ((k as i32) << 18));
     let t_l = ax - (t_h - BP[k]);
-    let s_l = v * ((u - s_h * t_h) - s_h * t_l);
+    let s_l = v * nma(s_h, t_l, nma(s_h, t_h, u));
     // log(ax)
-    let mut s2 = ss * ss;
-    let mut r = s2 * s2 * (L1 + s2 * (L2 + s2 * (L3 + s2 * (L4 + s2 * (L5 + s2 * L6)))));
-    r += s_l * (s_h + ss);
-    s2 = s_h * s_h;
-    let t_h = with_low(3.0 + s2 + r, 0);
-    let t_l = r - ((t_h - 3.0) - s2);
-    // u + v = ss * (1 + ...)
-    let u = s_h * t_h;
-    let v = s_l * t_h + t_l * ss;
+    let s2 = ss * ss;
+    let mut r = s2 * s2 * ma(s2, ma(s2, ma(s2, ma(s2, ma(s2, L6, L5), L4), L3), L2), L1);
+    r = ma(s_l, s_h + ss, r);
+    // s2 = s_h * s_h
+    let t_h = with_low(ma(s_h, s_h, 3.0) + r, 0);
+    let t_l = r - nma(s_h, s_h, t_h - 3.0);
+    // u + v = ss * (1 + ...), u = s_h * t_h
+    let v = ma(s_l, t_h, t_l * ss);
     // 2/(3log2) * (ss + ...)
-    let p_h = with_low(u + v, 0);
-    let p_l = v - (p_h - u);
-    let z_h = CP_H * p_h;
-    let z_l = CP_L * p_h + p_l * CP + DP_L[k];
+    let p_h = with_low(ma(s_h, t_h, v), 0);
+    let p_l = v - nma(s_h, t_h, p_h);
+    // z_h = cp_h * p_h
+    let z_l = ma(CP_L, p_h, p_l * CP) + DP_L[k];
     // log2(ax) = (ss + ..) * 2/(3*log2) = n + dp_h + z_h + z_l
     let t = f64::from(n);
-    t1 = with_low(((z_h + z_l) + DP_H[k]) + t, 0);
-    t2 = z_l - (((t1 - t) - DP_H[k]) - z_h);
+    t1 = with_low((ma(CP_H, p_h, z_l) + DP_H[k]) + t, 0);
+    t2 = z_l - nma(CP_H, p_h, (t1 - t) - DP_H[k]);
   }
 
   // split up y into y1 + y2 and compute (y1 + y2) * (t1 + t2)
   let y1 = with_low(y, 0);
-  let p_l = (y - y1) * t1 + y * t2;
+  let p_l = ma(y - y1, t1, y * t2);
   let mut p_h = y1 * t1;
   let mut z = p_l + p_h;
   let j = high(z);
@@ -310,13 +321,13 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
     p_h -= t;
   }
   let t = with_low(p_l + p_h, 0);
-  let u = t * LG2_H;
-  let v = (p_l - (t - p_h)) * LG2 + t * LG2_L;
-  z = u + v;
-  let w = v - (z - u);
+  // u = t * lg2_h
+  let v = ma(p_l - (t - p_h), LG2, t * LG2_L);
+  z = ma(t, LG2_H, v);
+  let w = v - nma(t, LG2_H, z);
   let t = z * z;
-  let t1 = z - t * (P1 + t * (P2 + t * (P3 + t * (P4 + t * P5))));
-  let r = (z * t1) / ((t1 - TWO) - (w + z * w));
+  let t1 = nma(t, ma(t, ma(t, ma(t, ma(t, P5, P4), P3), P2), P1), z);
+  let r = (z * t1) / ((t1 - TWO) - ma(z, w, w));
   z = ONE - (r - z);
   let mut j = high(z);
   j = j.wrapping_add(((n as u32) << 20) as i32);

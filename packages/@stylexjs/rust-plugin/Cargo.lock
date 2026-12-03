@@ -2404,6 +2404,7 @@ version = "0.19.2"
 dependencies = [
  "icu_normalizer",
  "indexmap",
+ "num-bigint",
  "ryu-js",
  "stylex_ast",
  "stylex_constants",

@@ -44,8 +44,16 @@ value scanner as its own dependency-free crate.
 - **Modifications Copyright 2016 the V8 project authors**, BSD-style licence
 
 [`crates/stylex-js/src/fdlibm_pow.rs`](./stylex-js/src/fdlibm_pow.rs) is a Rust
-port of that `pow`, so folded exponentiation rounds as Node does. The file keeps
-the notice.
+port of that `pow` (V8 10.0.139 `src/base/ieee754.cc`, see
+[PROVENANCE.md](./PROVENANCE.md)). Its `scalbn` follows musl (MIT). The fdlibm
+notice, kept in the file:
+
+> Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+>
+> Developed at SunSoft, a Sun Microsystems, Inc. business.
+> Permission to use, copy, modify, and distribute this
+> software is freely granted, provided that this notice
+> is preserved.
 
 ## oj_stylex
 

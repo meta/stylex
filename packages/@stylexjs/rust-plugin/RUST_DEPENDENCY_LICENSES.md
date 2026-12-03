@@ -193,31 +193,31 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 | stacker 0.1.25 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | static_assertions 1.1.0 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | strsim 0.11.1 | MIT | fe2a9817 |
-| stylex_ast 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_atoms 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_constants 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_css 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_css_parser 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_diagnostics 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_enums 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_evaluator 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_js 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_macros 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_nested_config 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_oxc_ast 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_path_resolver 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_regex 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_ast 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_atoms 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_constants 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_css 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_css_parser 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_diagnostics 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_enums 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_evaluator 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_js 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_macros 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_nested_config 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_oxc_ast 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_path_resolver 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_regex 0.19.2 | MIT | fe2a9817, 0f21f56c |
 | stylex_rust_compiler 0.19.1 | MIT | fe2a9817 |
-| stylex_stack 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_state 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_state_index 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_structures 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_stack 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_state 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_state_index 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_structures 0.19.2 | MIT | fe2a9817, 0f21f56c |
 | stylex_styleq 0.19.2 | MIT | fe2a9817 |
-| stylex_transform 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_types 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_utils 0.19.2 | MIT | fe2a9817, 684bd207 |
-| stylex_values 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_transform 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_types 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_utils 0.19.2 | MIT | fe2a9817, 0f21f56c |
+| stylex_values 0.19.2 | MIT | fe2a9817, 0f21f56c |
 | swc_malloc 1.2.5 | Apache-2.0 | 59d8f0ba |
 | syn 2.0.119 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | syn 3.0.9 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
@@ -692,7 +692,7 @@ windows 0.62.2, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, win
      Copyright (c) Microsoft Corporation.
 ```
 
-## Text 684bd207
+## Text 0f21f56c
 
 Packages: stylex_ast 0.19.2, stylex_atoms 0.19.2, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_diagnostics 0.19.2, stylex_enums 0.19.2, stylex_evaluator 0.19.2, stylex_frontend_oxc 0.19.2, stylex_js 0.19.2, stylex_macros 0.19.2, stylex_nested_config 0.19.2, stylex_oxc_ast 0.19.2, stylex_path_resolver 0.19.2, stylex_regex 0.19.2, stylex_stack 0.19.2, stylex_state 0.19.2, stylex_state_index 0.19.2, stylex_structures 0.19.2, stylex_transform 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, stylex_values 0.19.2
 
@@ -742,8 +742,16 @@ value scanner as its own dependency-free crate.
 - **Modifications Copyright 2016 the V8 project authors**, BSD-style licence
 
 [`crates/stylex-js/src/fdlibm_pow.rs`](./stylex-js/src/fdlibm_pow.rs) is a Rust
-port of that `pow`, so folded exponentiation rounds as Node does. The file keeps
-the notice.
+port of that `pow` (V8 10.0.139 `src/base/ieee754.cc`, see
+[PROVENANCE.md](./PROVENANCE.md)). Its `scalbn` follows musl (MIT). The fdlibm
+notice, kept in the file:
+
+> Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+>
+> Developed at SunSoft, a Sun Microsystems, Inc. business.
+> Permission to use, copy, modify, and distribute this
+> software is freely granted, provided that this notice
+> is preserved.
 
 ## oj_stylex
 

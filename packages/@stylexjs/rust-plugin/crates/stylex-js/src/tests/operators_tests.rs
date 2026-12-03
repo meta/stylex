@@ -56,3 +56,28 @@ mod evaluate_bin_expr_tests {
     evaluate_bin_expr(BinaryOp::EqEq, 1.0, 1.0);
   }
 }
+
+#[test]
+fn exponentiation_answers_only_what_every_engine_build_computes() {
+  use crate::operators::js_exponentiate_checked as pow;
+  // Exact and special results.
+  assert_eq!(pow(4.0, 1.5), Some(8.0));
+  assert_eq!(pow(10.0, 3.0), Some(1000.0));
+  assert_eq!(pow(2.0, -1074.0), Some(f64::from_bits(1)));
+  assert!(pow(1.0, f64::NAN).unwrap().is_nan());
+  assert_eq!(pow(10.0, 400.0), Some(f64::INFINITY));
+  // fdlibm gives 23713737056616.555, fdlibm with fused multiply-adds and a
+  // correctly rounded pow give 23713737056616.55: refused.
+  assert_eq!(pow(10.0, 13.375), None);
+  // A power all builds round alike.
+  assert_eq!(pow(1148208900299085.8, 0.75), Some(197249395862.4679));
+}
+
+#[test]
+fn the_fdlibm_ports_round_as_their_builds_do() {
+  // Plain fdlibm (V8 as built without FMA) and GCC's fused build differ here.
+  let (x, y) = (4.1221162276303333e-8, -0.5889129638671875);
+  assert_eq!(crate::fdlibm_pow::pow(x, y), 22338.367495174356);
+  assert_eq!(crate::fdlibm_pow::pow_fused(x, y), 22338.36749517436);
+  assert_eq!(crate::operators::js_exponentiate_checked(x, y), None);
+}
