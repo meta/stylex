@@ -131,8 +131,27 @@ impl P<'_> {
         self.expr(&n.discriminant)?;
         self.p(")");
         self.p("{");
+        // Each case's authored text runs to the next case, or to the `}`.
+        let ends: Vec<Option<u32>> = n
+          .cases
+          .iter()
+          .enumerate()
+          .map(|(index, case)| {
+            if super::is_dummy(case.span) || super::is_dummy(n.span) {
+              return None;
+            }
+            match n.cases.get(index + 1) {
+              Some(next) if !super::is_dummy(next.span) => Some(next.span.start),
+              Some(_) => None,
+              None => Some(n.span.end - 1),
+            }
+          })
+          .collect();
+        let mut index = 0;
         self.list(&n.cases, ListFormat::CaseBlockClauses, |p, case| {
-          p.switch_case(case)
+          let end = ends[index];
+          index += 1;
+          p.switch_case(case, end)
         })?;
         self.p("}");
       },
@@ -267,7 +286,7 @@ impl P<'_> {
     }
   }
 
-  fn switch_case(&mut self, case: &SwitchCase<'_>) -> R {
+  fn switch_case(&mut self, case: &SwitchCase<'_>, end: Option<u32>) -> R {
     if let Some(test) = &case.test {
       self.p("case");
       self.sp();
@@ -295,7 +314,7 @@ impl P<'_> {
     let stmts = items(&[], &case.consequent);
     self.gapped_list(
       colon,
-      None,
+      end,
       &stmts,
       ListFormat::CaseOrDefaultClauseStatements,
     )
@@ -830,6 +849,7 @@ fn starts_like_a_declaration(e: &Expression<'_>) -> bool {
     Expression::TSAsExpression(t) => starts_like_a_declaration(&t.expression),
     Expression::TSSatisfiesExpression(t) => starts_like_a_declaration(&t.expression),
     Expression::TSNonNullExpression(t) => starts_like_a_declaration(&t.expression),
+    Expression::TSInstantiationExpression(t) => starts_like_a_declaration(&t.expression),
     Expression::ChainExpression(c) => match &c.expression {
       ChainElement::CallExpression(call) => starts_like_a_declaration(&call.callee),
       ChainElement::TSNonNullExpression(t) => starts_like_a_declaration(&t.expression),
