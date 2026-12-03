@@ -130,8 +130,10 @@ inputs are accepted and refused:
     and `|` alternatives (which bind nothing) as defaults of empty object
     patterns, an `as` over a pattern that binds and refers to nothing as
     its binding alone. Parentheses around a pattern in a pattern list go.
-    Bindings inside `|`, other `as` and instance patterns nested in
-    another pattern, and statement cases without a block are unsupported.
+    Patterns Babel rejects (duplicate names, bindings inside `|`, `as`
+    directly on a binding, `-0`, `var`) fail with Babel's messages. Other
+    `as` and instance patterns nested in another pattern, and statement
+    cases without a block, are unsupported.
   - A loop head's binding may carry an annotation (`for (const x: T of
     y)`), as Flow's parser and Babel read it.
   - The core keeps the `;`s the blanking left as statement guards.

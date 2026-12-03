@@ -1030,14 +1030,27 @@ pub fn check_output_program<'a>(
   {
     bail!("emitted code changes the directive prologue");
   }
-  if emitted.body.len() != expected.body.len() {
+  // Top-level empty statements mean nothing once the prologue is compared:
+  // a `;` that kept a string after a blanked Flow declaration from reading
+  // as a directive is not read back when statements go ahead of it.
+  let emitted_body: Vec<&Statement<'_>> = emitted
+    .body
+    .iter()
+    .filter(|statement| !matches!(statement, Statement::EmptyStatement(_)))
+    .collect();
+  let expected_body: Vec<&Statement<'_>> = expected
+    .body
+    .iter()
+    .filter(|statement| !matches!(statement, Statement::EmptyStatement(_)))
+    .collect();
+  if emitted_body.len() != expected_body.len() {
     bail!(
       "emitted code has {} statements, the rewritten program {}",
-      emitted.body.len(),
-      expected.body.len()
+      emitted_body.len(),
+      expected_body.len()
     );
   }
-  for (index, (a, b)) in emitted.body.iter().zip(&expected.body).enumerate() {
+  for (index, (a, b)) in emitted_body.iter().zip(&expected_body).enumerate() {
     if !a.content_eq(b) {
       if std::env::var_os("STYLEX_DEBUG_OUTPUT_CHECK").is_some() {
         eprintln!("emitted:\n{a:#?}\nexpected:\n{b:#?}");
@@ -1102,6 +1115,13 @@ fn strip_parens<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
         *it = inner;
       }
       walk_mut::walk_expression(self, it);
+    }
+    fn visit_ts_type(&mut self, it: &mut TSType<'a>) {
+      while let TSType::TSParenthesizedType(p) = it {
+        let inner = p.type_annotation.take_in(&self.0);
+        *it = inner;
+      }
+      walk_mut::walk_ts_type(self, it);
     }
   }
   Strip(allocator).visit_program(program);

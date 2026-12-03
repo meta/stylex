@@ -287,3 +287,90 @@ fn nested_match_bindings_compile() {
         assert!(code.contains("className=\"x1e2nbdu\""), "{code}");
     }
 }
+
+/// Match patterns Babel (through Flow's hermes parser) rejects are rejected
+/// with its messages, though Flow's parser reads them.
+#[test]
+fn invalid_match_patterns_are_rejected_like_babel() {
+    for (cases, message) in [
+        (
+            "(const y) as z => y,",
+            "Match 'as' patterns are not allowed directly on binding patterns.",
+        ),
+        (
+            "{a: 1, a: 2} | _ => 0,",
+            "Duplicate property name 'a' in match object pattern.",
+        ),
+        (
+            "{a: 1, 'a': 2} => 0,",
+            "Duplicate property name 'a' in match object pattern.",
+        ),
+        (
+            "{1: _, 1.0: _} => 0,",
+            "Duplicate property name '1' in match object pattern.",
+        ),
+        (
+            "[const a, const a] => a,",
+            "Duplicate variable name 'a' in match case pattern.",
+        ),
+        (
+            "{x: const a, ...const a} => a,",
+            "Duplicate variable name 'a' in match case pattern.",
+        ),
+        (
+            "([1, _] as const a) | 2 => 0,",
+            "Bindings in match 'or' patterns are not yet supported.",
+        ),
+        (
+            "[const a] | 2 => 0,",
+            "Bindings in match 'or' patterns are not yet supported.",
+        ),
+        (
+            "-0 => 0,",
+            "'+0' and '-0' are not yet supported in match unary patterns.",
+        ),
+        (
+            "[var a] => a,",
+            "'var' bindings are not allowed. Use 'const' or 'let'.",
+        ),
+    ] {
+        let source = format!("{DOCBLOCK}{STYLES}export const v = (x: mixed) => match (x) {{\n  {cases}\n  _ => 1,\n}};\nexport const p = stylex.props(styles.root);\n");
+        let error = transform_source(&source, "/app/a.js", &options(serde_json::json!({})))
+            .map(|output| output.code)
+            .unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains(message), "{cases}\n{error}");
+    }
+}
+
+/// Parenthesized `|` alternatives and parenthesized types in casts compile.
+#[test]
+fn parenthesized_alternatives_and_cast_types_compile() {
+    let source = format!(
+        "{DOCBLOCK}{STYLES}export const v = (x: mixed) => match (x) {{\n  (1) | (2 | 3) => stylex.props(styles.root),\n  _ => null,\n}};\n"
+    );
+    let code = compile(&source, "/app/a.js", serde_json::json!({}));
+    assert!(code.contains("(1) | (2 | 3) =>"), "{code}");
+    let typescript = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {color: 'red'}}) as (S & T);\nexport const t = (stylex.create({b: {color: 'blue'}}) satisfies (S | T)[]).b;\n";
+    let code = compile(typescript, "/app/a.ts", serde_json::json!({}));
+    assert!(code.contains("}) as (S & T);"), "{code}");
+    assert!(!code.contains("stylex.create"), "{code}");
+}
+
+/// A string after a blanked declaration at the start of the file keeps the
+/// `;` that stops it reading as a directive; statements inserted ahead of it
+/// make that `;` unneeded in the output, which still compiles and checks.
+#[test]
+fn prologue_guards_survive_insertions() {
+    let source = "/* @flow */\ntype T = number;\n'use client';\nimport * as stylex from 'stylex';\nconst s = stylex.create({a: {color: 'red'}});\nexport const p = stylex.props(s.a);\n";
+    let code = compile(
+        source,
+        "/app/a.js",
+        serde_json::json!({"runtimeInjection": true}),
+    );
+    assert!(code.contains("type T = number;\n'use client';"), "{code}");
+    assert!(
+        code.find("_inject2({").unwrap() > code.find("'use client'").unwrap(),
+        "{code}"
+    );
+}
