@@ -28,6 +28,8 @@ mod host_values;
 pub use host_values::{host_primitive_expr, materialize_result};
 mod native_call;
 mod nodes;
+pub(crate) mod plain_fold;
+pub use plain_fold::fold_plain_object;
 mod rebuild;
 
 pub(crate) use cache::{Memoized, evaluate_cached, folded_once};

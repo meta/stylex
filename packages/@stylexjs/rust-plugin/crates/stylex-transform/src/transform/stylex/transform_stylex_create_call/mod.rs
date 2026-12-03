@@ -32,7 +32,7 @@ use crate::{
       core::{
         add_source_map_data::add_source_map_data,
         dev_class_name::{convert_to_test_styles, inject_dev_class_names},
-        evaluate_stylex_create_arg::evaluate_stylex_create_arg,
+        evaluate_stylex_create_arg::{PlainNamespaces, evaluate_stylex_create_arg},
         flat_map_expanded_shorthands::flat_map_expanded_shorthands,
         js_to_ast::{compiled_namespaces, remove_objects_with_spreads},
       },
@@ -68,7 +68,7 @@ use stylex_state::{
   evaluate_result_value::EvaluateResultValue,
   functions::{FunctionConfig, FunctionConfigType, FunctionMap, FunctionType, StylexWhenFn},
   state_manager::{ImportKind, StateManager},
-  types::{FlatCompiledStyles, InjectableStylesMap},
+  types::InjectableStylesMap,
 };
 use stylex_structures::{
   dynamic_style::DynamicStyle, order_pair::OrderPair, stylex_state_options::StyleXStateOptions,
@@ -166,10 +166,15 @@ impl<'a> StyleXTransform<'a> {
       // Read in place: evaluation keeps its own arena copies of whatever it holds on to.
       let first_arg = argument_at(call, 0, STYLEX_CREATE);
 
-      let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::default();
       let function_map = build_runtime_function_map(self);
 
-      let evaluated_arg = evaluate_stylex_create_arg(first_arg, &mut self.state, &function_map);
+      let mut plain_namespaces = PlainNamespaces::default();
+      let evaluated_arg = evaluate_stylex_create_arg(
+        first_arg,
+        &mut self.state,
+        &function_map,
+        &mut plain_namespaces,
+      );
 
       // A refusal keeps its own message and position; a confident fold with no value (only the
       // evaluator's memo produces one, unreachable here) uses this message.
@@ -212,16 +217,9 @@ impl<'a> StyleXTransform<'a> {
 
       let (mut compiled_styles, injected_styles_sans_keyframes, class_paths_per_namespace) = {
         let mut host = AstHost::new(&mut self.state, &function_map);
-        let namespaces = create_namespaces(&value, &mut host);
+        let namespaces = create_namespaces(&value, &plain_namespaces, &mut host);
         stylex_create_set(namespaces, &mut host)
       };
-
-      for (namespace, properties) in compiled_styles.iter() {
-        resolved_namespaces
-          .entry(namespace.clone())
-          .or_default()
-          .extend(properties.iter().map(|(k, v)| (k.clone(), v.clone())));
-      }
 
       let mut injected_styles = self
         .state

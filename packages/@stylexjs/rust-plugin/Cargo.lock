@@ -2369,6 +2369,7 @@ dependencies = [
  "stylex_state",
  "stylex_structures",
  "stylex_utils",
+ "stylex_values",
 ]
 
 [[package]]
@@ -2620,6 +2621,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
+ "smallvec",
  "stylex_ast",
  "stylex_atoms",
  "stylex_constants",

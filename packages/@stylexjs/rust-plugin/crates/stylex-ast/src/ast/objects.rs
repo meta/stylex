@@ -35,7 +35,7 @@ fn prop_key(prop: &PropOrSpread<'_>) -> Option<Atom> {
 
 /// The array index a key spells: the canonical decimal form of an integer below 2^32 - 1
 /// (`"0"` but not `"00"`, `"+0"` or `"01"`).
-fn array_index_of(key: &str) -> Option<u32> {
+pub fn array_index_of(key: &str) -> Option<u32> {
   // Digits only, so `+0` stays a string key (Rust would accept the sign).
   if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_digit()) {
     return None;

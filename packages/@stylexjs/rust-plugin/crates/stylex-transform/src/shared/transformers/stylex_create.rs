@@ -19,7 +19,6 @@ use stylex_state::{
     ClassPathsInNamespace, ClassPathsMap, FlatCompiledStyles, InjectableStylesMap, StylesObjectMap,
   },
 };
-use stylex_types::enums::data_structures::injectable_style::InjectableStyleKind;
 use stylex_utils::hash::create_short_hash;
 use stylex_values::{KeyValue, Node};
 
@@ -41,22 +40,22 @@ pub(crate) fn stylex_create_set(
     validate_namespace(&namespace.iter().collect::<Vec<_>>(), &[], host);
 
     // Flattened map: a repeated property keeps its first position.
-    let mut flattened_namespace = flatten_raw_style_object(namespace, host);
+    let flattened_namespace = flatten_raw_style_object(namespace, host);
     let traversal_state = host.state();
 
     let compiled_namespace_tuples = flattened_namespace
-      .iter_mut()
-      .map(|(key, value)| {
+      .into_iter()
+      .map(|(key, mut value)| {
         let key = if traversal_state.options().enable_minified_keys && !key.starts_with("--") {
           let mut hash_input = String::with_capacity(2 + key.len());
           hash_input.push_str("<>");
-          hash_input.push_str(key);
+          hash_input.push_str(&key);
           let hashed_key = create_short_hash(&hash_input);
           let debug = traversal_state.options().debug;
           let mut minified =
             String::with_capacity(if debug { key.len() + 2 } else { 1 } + hashed_key.len());
           if debug {
-            minified.push_str(key);
+            minified.push_str(&key);
             minified.push_str("-k");
           } else {
             minified.push('k');
@@ -64,10 +63,10 @@ pub(crate) fn stylex_create_set(
           minified.push_str(&hashed_key);
           minified
         } else {
-          key.clone()
+          key
         };
 
-        let compiled_value = match value {
+        let compiled_value = match &mut value {
           PreRules::PreRuleSet(rule_set) => rule_set.compiled(traversal_state),
           PreRules::StylesPreRule(styles_pre_rule) => styles_pre_rule.compiled(traversal_state),
           PreRules::NullPreRule(rule_set) => rule_set.compiled(traversal_state),
@@ -112,17 +111,13 @@ pub(crate) fn stylex_create_set(
             },
           );
 
-          for ComputedStyle(class_name, injectable_styles, classes_to_original_path) in
+          for ComputedStyle(class_name, injectable_style, original_path) in
             class_name_tuples.into_iter()
           {
-            class_paths_in_namespace.extend(
-              classes_to_original_path
-                .into_iter()
-                .map(|(class_name, original_path)| (class_name.into_string(), original_path)),
-            );
+            class_paths_in_namespace.insert(class_name.as_str().to_owned(), original_path);
             injected_styles_map
               .entry(RuleKey::from(class_name.into_string()))
-              .or_insert_with(move || Rc::new(InjectableStyleKind::Regular(injectable_styles)));
+              .or_insert(injectable_style);
           }
         },
         _ => {

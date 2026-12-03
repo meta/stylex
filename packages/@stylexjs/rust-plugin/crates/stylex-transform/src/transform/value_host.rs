@@ -29,9 +29,13 @@ use stylex_state::{
 };
 use stylex_values::{KeyValue, Node, Origin, ValueHost};
 
+use std::cell::OnceCell;
+use stylex_ast::ast::{plain::PlainObject, views::as_key_value};
+
 use crate::shared::{
   style_host::{StyleHost, StyleState},
   transformers::stylex_create::CreateNamespace,
+  utils::core::evaluate_stylex_create_arg::{PlainNamespaces, plain_namespace_id},
   utils::style_validators::ThemeVarsInput,
 };
 use stylex_constants::constants::messages::VALUES_MUST_BE_OBJECT;
@@ -40,9 +44,12 @@ use stylex_state::evaluate_result_value::EvaluateResultValue;
 
 /// An expression a conversion read, kept so its nodes can be found again. Every
 /// evaluated value is an arena node owned by no tree, so roots are arena references.
-enum Root<'a> {
+enum Root<'h, 'a> {
   Expr(&'a Expr<'a>),
   KeyValues(Vec<&'a KeyValueProp<'a>>),
+  /// Plain data read without folding: the properties of the object the evaluator would
+  /// have folded it to are built when a node must be found.
+  Plain(&'h PlainObject<'h, 'a>, OnceCell<Vec<&'a KeyValueProp<'a>>>),
 }
 
 /// The function map the host resolves identifiers against.
@@ -71,7 +78,7 @@ pub(crate) struct AstHost<'h, 'a> {
   evaluation: EvaluationState<'a>,
   numbering: Numbering,
   /// Each conversion's first index, ascending, and what it read.
-  roots: Vec<(u32, Root<'a>)>,
+  roots: Vec<(u32, Root<'h, 'a>)>,
 }
 
 /// The next host source. Source 1 is left to numberings no host answers for.
@@ -138,6 +145,16 @@ impl<'h, 'a> AstHost<'h, 'a> {
       .collect()
   }
 
+  /// The properties plain data stands for, numbered as the properties of the object it
+  /// folds to would be.
+  pub(crate) fn plain_key_values(&mut self, object: &'h PlainObject<'h, 'a>) -> Vec<KeyValue> {
+    self.roots.push((
+      self.numbering.next_index(),
+      Root::Plain(object, OnceCell::new()),
+    ));
+    self.numbering.plain_key_values(object)
+  }
+
   /// The node an expression the host was handed stands for (SWC's owned expressions; here an
   /// arena node).
   pub(crate) fn owned_node(&mut self, expr: &'a Expr<'a>) -> Node {
@@ -171,6 +188,16 @@ impl<'h, 'a> AstHost<'h, 'a> {
       match root {
         Root::Expr(expr) => finder.expr(expr),
         Root::KeyValues(key_values) => finder.key_values(key_values),
+        Root::Plain(object, built) => finder.key_values(built.get_or_init(|| {
+          let allocator = self.state.allocator();
+          let folded: &'a Expr<'a> = allocator.alloc(object.rebuild(&AstBuilder::new(allocator)));
+          match folded {
+            Expr::ObjectExpression(folded) => {
+              folded.properties.iter().filter_map(as_key_value).collect()
+            },
+            _ => Vec::new(),
+          }
+        })),
       }
     });
 
@@ -238,9 +265,10 @@ impl StyleHost for AstHost<'_, '_> {
 
 /// The namespaces of an evaluated `stylex.create` argument; anything but the
 /// namespace map `evaluate_stylex_create_arg` folds to is refused.
-pub(crate) fn create_namespaces<'a>(
+pub(crate) fn create_namespaces<'h, 'a>(
   value: &EvaluateResultValue<'a>,
-  host: &mut AstHost<'_, 'a>,
+  plain: &'h PlainNamespaces<'h, 'a>,
+  host: &mut AstHost<'h, 'a>,
 ) -> Vec<CreateNamespace> {
   let Some(namespaces) = value.as_map() else {
     stylex_panic!("{}", VALUES_MUST_BE_OBJECT)
@@ -248,7 +276,14 @@ pub(crate) fn create_namespaces<'a>(
 
   namespaces
     .iter()
-    .map(|(name, style)| (host.node(name.expr), host.key_values(style)))
+    .map(|(name, style)| {
+      let name_node = host.node(name.expr);
+      let properties = match plain.get(&plain_namespace_id(name)) {
+        Some(object) => host.plain_key_values(object),
+        None => host.key_values(style),
+      };
+      (name_node, properties)
+    })
     .collect()
 }
 
@@ -351,8 +386,9 @@ pub(crate) mod testing {
     state: &mut StateManager<'a>,
     functions: &FunctionMap<'a>,
   ) -> (StylesObjectMap, InjectableStylesMap, ClassPathsMap) {
+    let plain = Default::default();
     let mut host = AstHost::new(state, functions);
-    let namespaces = create_namespaces(value, &mut host);
+    let namespaces = create_namespaces(value, &plain, &mut host);
     stylex_create_set(namespaces, &mut host)
   }
 }
