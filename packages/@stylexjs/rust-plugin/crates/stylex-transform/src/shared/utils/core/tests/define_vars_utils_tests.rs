@@ -114,3 +114,21 @@ fn refuses_a_declared_syntax_that_names_no_values() {
     ValueWithDefault::String("red".to_owned()),
   ));
 }
+
+/// Nested at-rules join in upstream's bare `.sort()` order (UTF-16 code units), so a
+/// supplementary character (a surrogate pair) sorts before U+E000.
+#[test]
+fn nested_at_rules_join_in_utf16_order() {
+  let collection = collect(&variable(
+    "{ default: '1px', '@media (a:\u{E000})': { default: '2px', '@media (a:\u{1F600})': '3px' } }",
+  ));
+  let keys: Vec<&String> = collection.keys().collect();
+
+  assert_eq!(keys.len(), 3, "{keys:?}");
+  assert!(
+    keys
+      .iter()
+      .any(|key| key.starts_with("@media (a:\u{1F600})") && key.ends_with("@media (a:\u{E000})")),
+    "{keys:?}"
+  );
+}

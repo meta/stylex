@@ -4,6 +4,7 @@ use stylex_constants::constants::{
   common::SPLIT_TOKEN,
   messages::{EXPECTED_CSS_VAR, missing_default_value},
 };
+use stylex_css::utils::compare_strings::compare_strings;
 use stylex_enums::value_with_default::ValueWithDefault;
 use stylex_macros::stylex_panic;
 use stylex_state::types::{ClassPathsInNamespace, InjectableStylesMap};
@@ -117,7 +118,8 @@ pub(crate) fn collect_vars_by_at_rules(
         "default".to_string()
       } else {
         let mut keys = at_rules.to_vec();
-        keys.sort_unstable();
+        // Upstream's bare `.sort()`: UTF-16 code units, not UTF-8 bytes.
+        keys.sort_unstable_by(|a, b| compare_strings(a, b));
         keys.join(SPLIT_TOKEN)
       };
 
