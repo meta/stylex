@@ -30,6 +30,15 @@ const PER_FILE: [&str; 5] = [
 /// How many option sets each thread keeps.
 const CACHED: usize = 8;
 
+/// The most option data, in estimated bytes, one entry keeps. An entry holds
+/// the options twice (the key and the normalized copy), so its cost is twice
+/// its options' size. Larger options are prepared for each call, as before
+/// the cache.
+pub(super) const CACHED_ENTRY_BYTES: usize = 1 << 20;
+
+/// The most option data, in estimated bytes, each thread's cache keeps.
+pub(super) const CACHED_BYTES: usize = 4 << 20;
+
 pub(super) struct Prepared {
     /// The normalized options, without the [`PER_FILE`] keys.
     pub options: StyleXTransformOptions,
@@ -43,9 +52,21 @@ pub(super) struct Prepared {
     pub verify: Verify,
 }
 
+struct Entry {
+    key: StyleXTransformOptions,
+    prepared: Rc<Prepared>,
+    /// The entry's estimated cost ([`CACHED_ENTRY_BYTES`]).
+    bytes: usize,
+}
+
 thread_local! {
-    static CACHE: RefCell<Vec<(StyleXTransformOptions, Rc<Prepared>)>> =
-        const { RefCell::new(Vec::new()) };
+    static CACHE: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The estimated bytes this thread's cache keeps.
+#[cfg(test)]
+fn cache_bytes() -> usize {
+    CACHE.with(|cache| cache.borrow().iter().map(|entry| entry.bytes).sum())
 }
 
 /// The deepest option data the cache keeps. Comparing, copying and freeing an
@@ -54,25 +75,25 @@ pub(super) const CACHED_DEPTH: usize = 64;
 
 /// The prepared form of `options`, from this thread's cache when an earlier
 /// call had the same options. `None` when the options nest deeper than
-/// [`CACHED_DEPTH`]: the caller prepares them on the large stack ([`prepare`]).
+/// [`CACHED_DEPTH`] or hold more than [`CACHED_ENTRY_BYTES`]: the caller
+/// prepares them on the large stack ([`prepare`]) and keeps nothing.
 pub(super) fn cached(options: &StyleXTransformOptions) -> Option<Rc<Prepared>> {
     // Comparing with a key recurses no deeper than the key.
     let hit = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let at = cache
             .iter()
-            .position(|(key, _)| same_options(key, options))?;
+            .position(|entry| same_options(&entry.key, options))?;
         let entry = cache.remove(at);
-        let prepared = Rc::clone(&entry.1);
+        let prepared = Rc::clone(&entry.prepared);
         cache.insert(0, entry);
         Some(prepared)
     });
     if hit.is_some() {
         return hit;
     }
-    if !within_depth(options, CACHED_DEPTH) {
-        return None;
-    }
+    // The key and the normalized options each keep the option data.
+    let bytes = 2 * option_bytes(options, CACHED_DEPTH, CACHED_ENTRY_BYTES / 2)?;
     let mut key = options.clone();
     for name in PER_FILE {
         key.additional_options.shift_remove(name);
@@ -80,32 +101,65 @@ pub(super) fn cached(options: &StyleXTransformOptions) -> Option<Rc<Prepared>> {
     let prepared = Rc::new(prepare(&key));
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        cache.insert(0, (key, Rc::clone(&prepared)));
+        cache.insert(
+            0,
+            Entry {
+                key,
+                prepared: Rc::clone(&prepared),
+                bytes,
+            },
+        );
         cache.truncate(CACHED);
+        let mut total = 0;
+        let keep = cache
+            .iter()
+            .take_while(|entry| {
+                total += entry.bytes;
+                total <= CACHED_BYTES
+            })
+            .count();
+        cache.truncate(keep.max(1));
     });
     Some(prepared)
 }
 
-/// Whether no value of `options` nests deeper than `limit` (without recursing).
-fn within_depth(options: &StyleXTransformOptions, limit: usize) -> bool {
-    let mut pending: Vec<(&Value, usize)> = options
-        .additional_options
-        .values()
-        .map(|value| (value, 1))
-        .collect();
+/// The estimated bytes the option data of `options` holds (strings, keys and
+/// a fixed cost per value), or `None` when a value nests deeper than
+/// `depth_limit` or the data is larger than `byte_limit`. Walks without
+/// recursing.
+fn option_bytes(
+    options: &StyleXTransformOptions,
+    depth_limit: usize,
+    byte_limit: usize,
+) -> Option<usize> {
+    const VALUE: usize = 32;
+    let mut bytes = 0usize;
+    let mut pending: Vec<(&Value, usize)> = Vec::new();
+    for (name, value) in &options.additional_options {
+        bytes += name.len() + VALUE;
+        pending.push((value, 1));
+    }
     while let Some((value, depth)) = pending.pop() {
-        if depth > limit {
-            return false;
+        if depth > depth_limit {
+            return None;
         }
+        bytes += VALUE;
         match value {
+            Value::String(text) => bytes += text.len(),
             Value::Array(items) => pending.extend(items.iter().map(|item| (item, depth + 1))),
             Value::Object(entries) => {
-                pending.extend(entries.values().map(|item| (item, depth + 1)))
+                for (name, item) in entries {
+                    bytes += name.len() + VALUE;
+                    pending.push((item, depth + 1));
+                }
             }
             _ => {}
         }
+        if bytes > byte_limit {
+            return None;
+        }
     }
-    true
+    Some(bytes)
 }
 
 /// Prepares `options` (the [`PER_FILE`] keys, if present, are not read).
@@ -202,6 +256,24 @@ mod tests {
             .additional_options
             .insert("unused".into(), Value::Array(vec![deep]));
         assert!(cached(&options).is_none());
+    }
+
+    #[test]
+    fn large_option_data_is_bounded_by_bytes() {
+        // Review: eight distinct 8 MiB payloads were all kept, twice each.
+        let with = |len: usize, tag: char| {
+            let mut options = StyleXTransformOptions::default();
+            options.additional_options.insert(
+                "ignoredOptionData".into(),
+                Value::String(std::iter::repeat_n(tag, len).collect()),
+            );
+            options
+        };
+        assert!(cached(&with(CACHED_ENTRY_BYTES, 'a')).is_none());
+        for tag in ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] {
+            assert!(cached(&with(CACHED_ENTRY_BYTES / 4, tag)).is_some());
+            assert!(cache_bytes() <= CACHED_BYTES, "{}", cache_bytes());
+        }
     }
 
     #[test]

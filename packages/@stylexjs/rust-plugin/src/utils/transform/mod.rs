@@ -273,8 +273,8 @@ fn transform_on_large_stack(
         }
     }
     large_stack(|| {
-        // Option data nested deeper than the cache keeps is prepared, used and
-        // freed here, as before the cache.
+        // Option data nested deeper, or larger, than the cache keeps is
+        // prepared, used and freed here, as before the cache.
         let prepared =
             prepared::cached(options).unwrap_or_else(|| Rc::new(prepared::prepare(options)));
         transform_prepared(source, filename, per_file, host, &prepared)
