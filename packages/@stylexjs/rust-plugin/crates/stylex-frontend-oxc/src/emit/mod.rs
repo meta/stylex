@@ -1033,6 +1033,12 @@ pub fn check_output_program<'a>(
   let mut expected = oxc_allocator::CloneIn::clone_in(expected, &scratch);
   strip_parens(&scratch, &mut expected);
   oxc_ast_visit::VisitMut::visit_program(&mut ClearHints, &mut expected);
+  oxc_ast_visit::VisitMut::visit_program(
+    &mut JsxStringsAsWritten {
+      allocator: &scratch,
+    },
+    &mut expected,
+  );
   if emitted.directives.len() != expected.directives.len()
     || !emitted
       .directives
@@ -1071,6 +1077,40 @@ pub fn check_output_program<'a>(
     }
   }
   Ok(())
+}
+
+/// Generated JSX attribute strings of the rewritten program, as the emitted
+/// code reads them back. JSX strings have no escapes, and a generated
+/// attribute string is spelled as Babel spells it (escaped, as in JavaScript),
+/// so `"a\\b"` reads back as two backslashes where the rewritten program holds
+/// one. Authored attribute strings already hold their written text.
+struct JsxStringsAsWritten<'a> {
+  allocator: &'a Allocator,
+}
+
+impl<'a> oxc_ast_visit::VisitMut<'a> for JsxStringsAsWritten<'a> {
+  fn visit_jsx_attribute(&mut self, it: &mut JSXAttribute<'a>) {
+    if let Some(JSXAttributeValue::StringLiteral(value)) = &mut it.value
+      && crate::print_oxc::is_dummy(value.span)
+    {
+      let written = match &value.raw {
+        Some(raw) if raw.len() >= 2 => Some(raw.as_str()[1..raw.len() - 1].to_string()),
+        Some(_) => None,
+        None => value
+          .value
+          .as_str()
+          .filter(|text| !text.contains('"'))
+          .map(|text| {
+            let quoted = crate::print_oxc::js_string_literal(text);
+            quoted[1..quoted.len() - 1].to_string()
+          }),
+      };
+      if let Some(written) = written {
+        value.value = oxc_str::JSStr::from_str_in(&written, &self.allocator);
+      }
+    }
+    oxc_ast_visit::walk_mut::walk_jsx_attribute(self, it);
+  }
 }
 
 fn strip_parens<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
