@@ -192,10 +192,29 @@ impl P<'_> {
 
   pub(crate) fn decorator(&mut self, d: &Decorator<'_>) -> R {
     self.p("@");
-    // The IR drops the parentheses of `@(expr)`.
-    match &d.expression {
-      Expression::ParenthesizedExpression(p) => self.expr(&p.expression)?,
-      e => self.expr(e)?,
+    // The IR dropped the parentheses of `@(expr)`. They are kept where the
+    // decorator grammar needs them: around anything but a name, a chain of
+    // `.name` members on one, or a call of such a chain. A copied expression
+    // is written parenthesized already.
+    let e = match &d.expression {
+      Expression::ParenthesizedExpression(p)
+        if !self
+          .reuse
+          .is_some_and(|reuse| reuse.contains(ReuseKind::Expr, d.expression.address())) =>
+      {
+        &p.expression
+      },
+      e => e,
+    };
+    let copied = self
+      .reuse
+      .is_some_and(|reuse| reuse.contains(ReuseKind::Expr, e.address()));
+    if copied || !decorator_needs_parens(e) {
+      self.expr(e)?;
+    } else {
+      self.p("(");
+      self.expr(e)?;
+      self.p(")");
     }
     self.w.line();
     Ok(())
@@ -652,5 +671,23 @@ fn push_empty(
       },
       _ => break,
     }
+  }
+}
+
+/// Whether a decorator's expression needs `@(...)`: it is not a name, a chain
+/// of `.name` members on a name, or a call of such a chain.
+fn decorator_needs_parens(e: &Expression<'_>) -> bool {
+  fn chain(e: &Expression<'_>) -> bool {
+    match e {
+      Expression::Identifier(_) => true,
+      Expression::StaticMemberExpression(m) => !m.optional && chain(&m.object),
+      _ => false,
+    }
+  }
+  match e {
+    Expression::CallExpression(c) => {
+      c.optional || c.type_arguments.is_some() || !chain(&c.callee)
+    },
+    e => !chain(e),
   }
 }

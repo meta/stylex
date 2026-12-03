@@ -402,3 +402,36 @@ export const C=()=>_jsx('div',{{
         assert!(!code.contains("z.props"), "{member}: {code}");
     }
 }
+
+/// A decorator whose expression is not a plain name, member chain or call of
+/// one keeps its parentheses when its class is reprinted.
+#[test]
+fn reprinted_decorators_keep_needed_parentheses() {
+    for (member, expect) in [
+        // A copied operand may keep its own parentheses too: `@((k ? a : b))`.
+        ("@(k ? a : b) m(){}", "(k ? a : b)"),
+        ("@(k ? z.props(s.a) : null) #m(){}", "#m()"),
+        ("@(f(z.props(s.a)).g) m(){}", ").g)"),
+        ("@(a + b) m(){}", "(a + b)"),
+        ("@a.b.c m(){}", "a.b.c"),
+        ("@a.b(z.props(s.a)) m(){}", "a.b"),
+    ] {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+import {{jsx as _jsx}} from 'react/jsx-runtime';
+export const C=()=>_jsx('div',{{sx:s.a,c:class {{
+  {member}
+  x=z.props(s.a);
+}}}});
+"
+        );
+        let code = compile(&source, "/app/review.ts", json!({"sxPropName": "sx"}))
+            .unwrap_or_else(|error| panic!("{member}: {error}"));
+        assert!(code.contains(expect), "{member}: {code}");
+        assert!(!code.contains("z.props"), "{member}: {code}");
+        if member.starts_with("@(") {
+            assert!(code.contains("@("), "{member}: {code}");
+        }
+    }
+}
