@@ -474,3 +474,36 @@ export const C=()=>_jsx('div',{{sx:s.a,{member}}});
         }
     }
 }
+
+/// A reprinted anonymous class keeps its type parameters.
+#[test]
+fn reprinted_anonymous_classes_keep_type_parameters() {
+    for (class, expect) in [
+        ("class<T> { v:T; x=z.props(s.a); }", "class<T>"),
+        (
+            "class<T: string> { v:T; x=z.props(s.a); }",
+            "class<T: string>",
+        ),
+        (
+            "class<T = number> { v:T; x=z.props(s.a); }",
+            "class<T = number>",
+        ),
+    ] {
+        for (filename, header) in [("/app/review.ts", ""), ("/app/review.js", "// @flow\n")] {
+            if filename.ends_with(".ts") && class.contains(": string") {
+                continue;
+            }
+            let source = format!(
+                "{header}import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+import {{jsx as _jsx}} from 'react/jsx-runtime';
+export const C=()=>_jsx('div',{{sx:s.a,c:{class}}});
+"
+            );
+            match compile(&source, filename, json!({"sxPropName": "sx"})) {
+                Ok(code) => assert!(code.contains(expect), "{filename} {class}: {code}"),
+                Err(error) => panic!("{filename} {class}: {error}"),
+            }
+        }
+    }
+}

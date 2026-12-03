@@ -295,9 +295,11 @@ impl P<'_> {
     if let Some(id) = &c.id {
       self.sp();
       self.name(id.name.as_str());
-      if let Some(tp) = &c.type_parameters {
-        self.ts_type_param_decl(tp, ListFormat::TypeParameters)?;
-      }
+    }
+    // An anonymous class may have type parameters too (SWC 33 printed them
+    // only after a name).
+    if let Some(tp) = &c.type_parameters {
+      self.ts_type_param_decl(tp, ListFormat::TypeParameters)?;
     }
     self.class_trailing(c)
   }
