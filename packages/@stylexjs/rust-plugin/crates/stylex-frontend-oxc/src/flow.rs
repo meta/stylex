@@ -1080,6 +1080,19 @@ impl Blanker<'_> {
 
   /// The last offset before `before` outside comments and not whitespace in
   /// the original text.
+  /// The start of `export default` right before `at`, if it is there.
+  fn default_export_before(&self, at: u32) -> Option<u32> {
+    let bytes = self.source.as_bytes();
+    let last = self.prev_significant_original(at)? as usize;
+    let default = last.checked_sub(6)?;
+    if bytes.get(default..=last)? != b"default" {
+      return None;
+    }
+    let last = self.prev_significant_original(default as u32)? as usize;
+    let export = last.checked_sub(5)?;
+    (bytes.get(export..=last)? == b"export").then_some(export as u32)
+  }
+
   fn prev_significant_original(&self, before: u32) -> Option<u32> {
     let mut i = before;
     while i > 0 {
@@ -1819,6 +1832,16 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
         id,
         init,
       });
+    }
+    // `export default enum E {...}`: `export default` is blanked, and
+    // `;export default E;` follows the enum (an insertion the offset map
+    // takes out again), since `export default let` is not JavaScript.
+    if let Some(export) = self.default_export_before(span.start) {
+      self.blank(export..span.start);
+      let name = &self.source[id.start as usize..id.end as usize];
+      self
+        .insertions
+        .push((span.end..span.end, format!(";export default {name};").into()));
     }
     self.blank(span.start..id.start);
     self.write(span.start, "let");

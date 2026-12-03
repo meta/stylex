@@ -976,3 +976,28 @@ fn round_eight_shapes() {
     )
     .unwrap();
 }
+
+/// A default-exported Flow enum compiles and stays as written.
+#[test]
+fn default_exported_flow_enums_compile() {
+    for (enum_, file) in [
+        ("export default enum E{A}", "/app/e.js"),
+        (
+            "export default enum E of string {A = 'a', B = 'b'}",
+            "/app/e.js",
+        ),
+        ("export default enum E {}", "/app/e.js"),
+        (
+            "export default /* c */ enum Tab {\n  A,\n  B,\n}",
+            "/app/e.js",
+        ),
+    ] {
+        let source = format!(
+            "// @flow\nimport * as z from '@stylexjs/stylex';\n{enum_}\nconst s=z.create({{a:{{color:'red'}}}});\nexport const p=z.props(s.a);\n"
+        );
+        let code = compile(&source, file, json!({"sxPropName": false}))
+            .unwrap_or_else(|error| panic!("{enum_}: {error}"));
+        assert!(code.contains(enum_), "{enum_}: {code}");
+        assert!(!code.contains("z.create"), "{enum_}: {code}");
+    }
+}
