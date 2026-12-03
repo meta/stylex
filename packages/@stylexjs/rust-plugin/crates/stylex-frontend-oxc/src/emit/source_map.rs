@@ -1,8 +1,11 @@
 //! Source maps from text edits (the root crate's `source_maps.rs`
 //! `MappingWriter` and `apply_source_edits_with`): unchanged text maps every
 //! code unit to itself, inserted text maps one segment per line to the
-//! start of the replaced range. Generated and original lines both end at
-//! JavaScript line terminators, and columns count UTF-16 code units.
+//! start of the replaced range. Original lines end at JavaScript line
+//! terminators. Generated lines end at LF, at a CR not followed by LF, and at
+//! U+2028 and U+2029, which the output keeps from the input; the CR of a CRLF
+//! is a generated column, as in today's writer. Columns count UTF-16 code
+//! units.
 
 use anyhow::{Result, anyhow, bail};
 
@@ -85,11 +88,36 @@ impl Position {
     }
   }
 
-  /// Advances a generated position. The output is JavaScript that keeps the
-  /// input's line terminators, so lines end as original ones do (CRLF, CR,
-  /// LF, U+2028, U+2029); columns count UTF-16 code units.
+  /// Advances a generated position: LF, U+2028 and U+2029 end the line; a
+  /// CR is a column that ends the line only if no LF follows
+  /// ([`Position::settle_generated`] decides at the next character). UTF-16
+  /// columns.
   pub fn advance_generated(&mut self, c: char) {
-    self.advance(c);
+    match c {
+      '\n' | '\u{2028}' | '\u{2029}' => {
+        self.line += 1;
+        self.column = 0;
+        self.cr = false;
+      },
+      '\r' => {
+        self.column += 1;
+        self.cr = true;
+      },
+      _ => {
+        self.column += c.len_utf16();
+        self.cr = false;
+      },
+    }
+  }
+
+  /// Ends the generated line a CR left open unless `next` (the next
+  /// character, `None` at the end) is the LF of a CRLF.
+  pub fn settle_generated(&mut self, next: Option<char>) {
+    if self.cr && next != Some('\n') {
+      self.line += 1;
+      self.column = 0;
+      self.cr = false;
+    }
   }
 }
 
@@ -159,6 +187,7 @@ impl MappingWriter {
   /// to `original`.
   pub fn text(&mut self, text: &str, mut original: Position, unchanged: bool) {
     for c in text.chars() {
+      self.generated.settle_generated(Some(c));
       self.map(original);
       if unchanged && c.len_utf16() == 2 {
         let mut generated_half = self.generated;
@@ -174,7 +203,14 @@ impl MappingWriter {
     }
   }
 
+  /// Maps the end of the text to `original`.
+  pub fn map_end(&mut self, original: Position) {
+    self.generated.settle_generated(None);
+    self.map(original);
+  }
+
   pub fn finish(mut self) -> String {
+    self.generated.settle_generated(None);
     while self.mapping_line < self.generated.line {
       self.mappings.push(';');
       self.mapping_line += 1;
@@ -239,7 +275,7 @@ pub fn from_edits(source: &str, file_name: &str, edits: &[TextEdit]) -> Result<S
     cursor = edit.end;
   }
   writer.text(&source[cursor..], at(cursor)?, true);
-  writer.map(at(source.len())?);
+  writer.map_end(at(source.len())?);
   Ok(SourceMap {
     file: file_name.to_owned(),
     source_content: source.to_owned(),
