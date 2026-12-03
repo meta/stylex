@@ -415,6 +415,9 @@ fn reprinted_decorators_keep_needed_parentheses() {
         ("@(a + b) m(){}", "(a + b)"),
         ("@a.b.c m(){}", "a.b.c"),
         ("@a.b(z.props(s.a)) m(){}", "a.b"),
+        ("@(x=>x) #m(){}", "x=>x"),
+        ("@(function(){}) m(){}", "function(){}"),
+        ("@(z.props(s.a)) #m(){}", "@({"),
     ] {
         let source = format!(
             "import * as z from '@stylexjs/stylex';
