@@ -307,10 +307,9 @@ fn loose_equal(l: &Value, r: &Value) -> Option<bool> {
   }
   Some(false)
 }
-/// `**` as Node computes it, or `None` where its rounding is not certain
-/// ([`crate::operators::js_exponentiate_checked`]).
-pub fn pow(l: f64, r: f64) -> Option<f64> {
-  crate::operators::js_exponentiate_checked(l, r)
+/// `**` as Node computes it ([`crate::operators::js_exponentiate`]).
+pub fn pow(l: f64, r: f64) -> f64 {
+  crate::operators::js_exponentiate(l, r)
 }
 pub fn binary(l: &Value, r: &Value, op: BinaryOp) -> Option<Value> {
   use BinaryOp::*;
@@ -334,7 +333,7 @@ pub fn binary(l: &Value, r: &Value, op: BinaryOp) -> Option<Value> {
     Mul => n(|a, b| a * b),
     Div => n(|a, b| a / b),
     Mod => n(|a, b| a % b),
-    Exp => Some(Value::Number(pow(l.to_number()?, r.to_number()?)?)),
+    Exp => n(pow),
     BitOr | BitAnd | BitXor | LShift | RShift | ZeroFillRShift => {
       let a = to_int32(l.to_number()?);
       let b = to_int32(r.to_number()?);

@@ -19,9 +19,9 @@ implementation follow Meta's structure to match it exactly.
 - **Upstream:** <https://github.com/necolas/styleq>
 - **Copyright (c) Nicolas Gallagher**
 - **Licence:** MIT, text at
-  [crates/stylex-styleq/LICENSE](./crates/stylex-styleq/LICENSE)
+  [crates/stylex-styleq/LICENSE](./stylex-styleq/LICENSE)
 
-[`crates/stylex-styleq`](./crates/stylex-styleq) is a Rust port of the class-name
+[`crates/stylex-styleq`](./stylex-styleq) is a Rust port of the class-name
 merger the StyleX runtime uses.
 
 ## postcss-value-parser
@@ -29,10 +29,23 @@ merger the StyleX runtime uses.
 - **Upstream:** <https://github.com/TrySound/postcss-value-parser>
 - **Copyright (c) Bogdan Chadkin**
 - **Licence:** MIT, text at
-  [crates/postcss-value-parser/LICENSE](./crates/postcss-value-parser/LICENSE)
+  [crates/postcss-value-parser/LICENSE](./postcss-value-parser/LICENSE)
 
-[`crates/postcss-value-parser`](./crates/postcss-value-parser) carries this CSS
+[`crates/postcss-value-parser`](./postcss-value-parser) carries this CSS
 value scanner as its own dependency-free crate.
+
+## fdlibm (as adapted by V8)
+
+- **Upstream:** <http://www.netlib.org/fdlibm>, through V8's
+  `src/base/ieee754.cc` (<https://github.com/v8/v8>)
+- **Copyright (C) 1993 by Sun Microsystems, Inc.** Permission to use, copy,
+  modify, and distribute this software is freely granted, provided that this
+  notice is preserved.
+- **Modifications Copyright 2016 the V8 project authors**, BSD-style licence
+
+[`crates/stylex-js/src/fdlibm_pow.rs`](./stylex-js/src/fdlibm_pow.rs) is a Rust
+port of that `pow`, so folded exponentiation rounds as Node does. The file keeps
+the notice.
 
 ## oj_stylex
 

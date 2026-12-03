@@ -185,7 +185,7 @@ fn math(name: &str, args: &[Value]) -> Option<Value> {
     "log10" => n.log10(),
     "log1p" => n.ln_1p(),
     "log2" => n.log2(),
-    "pow" => pow(n, num(args, 1)?)?,
+    "pow" => pow(n, num(args, 1)?),
     "round" => {
       if n == 0.0 || !n.is_finite() {
         n

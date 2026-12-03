@@ -516,15 +516,13 @@ pub(crate) fn binary_expr_to_num_or_str<'a>(
     | BinaryOp::Mul
     | BinaryOp::Div
     | BinaryOp::Mod
+    | BinaryOp::Exp
     | BinaryOp::RShift
     | BinaryOp::LShift
     | BinaryOp::BitAnd
     | BinaryOp::BitOr
     | BinaryOp::BitXor
     | BinaryOp::ZeroFillRShift => evaluate_bin_expr(op, left_num, right_num),
-
-    BinaryOp::Exp => stylex_js::operators::js_exponentiate_checked(left_num, right_num)
-      .ok_or_else(|| anyhow!("Exponentiation whose result Node may round differently"))?,
 
     BinaryOp::In => convert_bool_to_number(right_num == 0.0),
     BinaryOp::InstanceOf => convert_bool_to_number(right_num == 0.0),

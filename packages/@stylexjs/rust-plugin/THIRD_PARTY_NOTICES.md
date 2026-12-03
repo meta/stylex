@@ -16,6 +16,9 @@ text came from.
   `crates/flow-data-structure-wrapper` is vendored from
   [facebook/flow](https://github.com/facebook/flow) under the MIT license: see
   each crate's `LICENSE`, `crates/NOTICE.md` and `crates/PROVENANCE.md`.
+- `crates/stylex-js/src/fdlibm_pow.rs` ports fdlibm's `pow` as V8 adapted it
+  (Sun Microsystems' fdlibm notice, kept in the file; V8's changes under its
+  BSD-style license): see `crates/NOTICE.md`.
 - On Windows, macOS and 64-bit Linux (GNU) the addon uses mimalloc as its memory
   allocator through `swc_malloc`; `libmimalloc-sys` compiles Microsoft's mimalloc
   C sources (MIT). On 32-bit ARM Linux (GNU), `swc_malloc` selects jemalloc

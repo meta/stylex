@@ -193,31 +193,31 @@ or the Apache-2.0 appendix template appear once; each package's copyright lines 
 | stacker 0.1.25 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | static_assertions 1.1.0 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | strsim 0.11.1 | MIT | fe2a9817 |
-| stylex_ast 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_atoms 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_constants 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_css 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_css_parser 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_diagnostics 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_enums 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_evaluator 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_js 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_macros 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_nested_config 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_oxc_ast 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_path_resolver 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_regex 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_ast 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_atoms 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_constants 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_css 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_css_parser 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_diagnostics 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_enums 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_evaluator 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_frontend_oxc 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_js 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_macros 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_nested_config 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_oxc_ast 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_path_resolver 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_regex 0.19.2 | MIT | fe2a9817, 684bd207 |
 | stylex_rust_compiler 0.19.1 | MIT | fe2a9817 |
-| stylex_stack 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_state 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_state_index 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_structures 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_stack 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_state 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_state_index 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_structures 0.19.2 | MIT | fe2a9817, 684bd207 |
 | stylex_styleq 0.19.2 | MIT | fe2a9817 |
-| stylex_transform 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_types 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_utils 0.19.2 | MIT | fe2a9817, 8faadd52 |
-| stylex_values 0.19.2 | MIT | fe2a9817, 8faadd52 |
+| stylex_transform 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_types 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_utils 0.19.2 | MIT | fe2a9817, 684bd207 |
+| stylex_values 0.19.2 | MIT | fe2a9817, 684bd207 |
 | swc_malloc 1.2.5 | Apache-2.0 | 59d8f0ba |
 | syn 2.0.119 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
 | syn 3.0.9 | MIT OR Apache-2.0 | fe2a9817, 59d8f0ba |
@@ -692,7 +692,7 @@ windows 0.62.2, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, win
      Copyright (c) Microsoft Corporation.
 ```
 
-## Text 8faadd52
+## Text 684bd207
 
 Packages: stylex_ast 0.19.2, stylex_atoms 0.19.2, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_diagnostics 0.19.2, stylex_enums 0.19.2, stylex_evaluator 0.19.2, stylex_frontend_oxc 0.19.2, stylex_js 0.19.2, stylex_macros 0.19.2, stylex_nested_config 0.19.2, stylex_oxc_ast 0.19.2, stylex_path_resolver 0.19.2, stylex_regex 0.19.2, stylex_stack 0.19.2, stylex_state 0.19.2, stylex_state_index 0.19.2, stylex_structures 0.19.2, stylex_transform 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, stylex_values 0.19.2
 
@@ -717,9 +717,9 @@ implementation follow Meta's structure to match it exactly.
 - **Upstream:** <https://github.com/necolas/styleq>
 - **Copyright (c) Nicolas Gallagher**
 - **Licence:** MIT, text at
-  [crates/stylex-styleq/LICENSE](./crates/stylex-styleq/LICENSE)
+  [crates/stylex-styleq/LICENSE](./stylex-styleq/LICENSE)
 
-[`crates/stylex-styleq`](./crates/stylex-styleq) is a Rust port of the class-name
+[`crates/stylex-styleq`](./stylex-styleq) is a Rust port of the class-name
 merger the StyleX runtime uses.
 
 ## postcss-value-parser
@@ -727,10 +727,23 @@ merger the StyleX runtime uses.
 - **Upstream:** <https://github.com/TrySound/postcss-value-parser>
 - **Copyright (c) Bogdan Chadkin**
 - **Licence:** MIT, text at
-  [crates/postcss-value-parser/LICENSE](./crates/postcss-value-parser/LICENSE)
+  [crates/postcss-value-parser/LICENSE](./postcss-value-parser/LICENSE)
 
-[`crates/postcss-value-parser`](./crates/postcss-value-parser) carries this CSS
+[`crates/postcss-value-parser`](./postcss-value-parser) carries this CSS
 value scanner as its own dependency-free crate.
+
+## fdlibm (as adapted by V8)
+
+- **Upstream:** <http://www.netlib.org/fdlibm>, through V8's
+  `src/base/ieee754.cc` (<https://github.com/v8/v8>)
+- **Copyright (C) 1993 by Sun Microsystems, Inc.** Permission to use, copy,
+  modify, and distribute this software is freely granted, provided that this
+  notice is preserved.
+- **Modifications Copyright 2016 the V8 project authors**, BSD-style licence
+
+[`crates/stylex-js/src/fdlibm_pow.rs`](./stylex-js/src/fdlibm_pow.rs) is a Rust
+port of that `pow`, so folded exponentiation rounds as Node does. The file keeps
+the notice.
 
 ## oj_stylex
 
