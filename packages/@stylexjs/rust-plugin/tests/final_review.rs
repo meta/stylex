@@ -166,6 +166,12 @@ fn an_explicit_script_rejects_module_syntax_in_typescript() {
         ("/app/review.js", "export const v=stylex;"),
         ("/app/review.ts", "import x=require('a');\nstylex;"),
         ("/app/review.tsx", "import x=require('a');\nstylex;"),
+        ("/app/review.ts", "import x=N.y;\nstylex;"),
+        ("/app/review.tsx", "import x=N.y;\nstylex;"),
+        ("/app/review.ts", "namespace N { export const x=stylex; }"),
+        ("/app/review.ts", "namespace A.B { export const x=stylex; }"),
+        ("/app/review.ts", "declare module 'm' { export const x: typeof stylex; }"),
+        ("/app/review.ts", "namespace N { import x=require('a'); stylex; }"),
     ] {
         let result = compile(
             source,
@@ -186,10 +192,10 @@ fn an_explicit_script_rejects_module_syntax_in_typescript() {
     )
     .unwrap();
     assert_eq!(code, "const v: number = stylex;");
-    // A namespace alias is not module syntax.
-    let alias = "namespace N { export const y = 1; }\nimport x = N.y;\nstylex;";
-    let code = compile(alias, "/app/review.ts", json!({"__sourceType": "script"})).unwrap();
-    assert_eq!(code, alias);
+    // A namespace without exports or imports is not module syntax.
+    let namespace = "namespace N { const y = stylex; }";
+    let code = compile(namespace, "/app/review.ts", json!({"__sourceType": "script"})).unwrap();
+    assert_eq!(code, namespace);
 }
 
 /// An authored Flow `typeof` specifier keeps its keyword when the compiler

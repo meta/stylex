@@ -565,20 +565,32 @@ fn parse_checked<'a>(
 }
 
 /// The error for an import or export in a program the caller asked to read
-/// as a script. oxc's JavaScript parser reports it itself; its TypeScript
-/// parser makes such a file a module instead, as `tsc` does, where Babel and
-/// the requested source type reject it. The message is oxc's JavaScript one.
+/// as a script, as Babel reports it for an explicit script source type: an
+/// import or export declaration, or a TypeScript `import x = ...`, at the top
+/// level or inside a namespace or module declaration. oxc's JavaScript parser
+/// reports the top-level ones itself; its TypeScript parser makes such a file
+/// a module instead, as `tsc` does. The message is oxc's JavaScript one.
 fn module_syntax_in_script(program: &oxc_ast::ast::Program<'_>) -> Option<ParseError> {
-  use oxc_ast::ast::{Statement, TSModuleReference};
-  // `import x = require('m')` is module syntax too; `import x = N.y` is not.
-  let statement = program.body.iter().find(|statement| {
-    statement.is_module_declaration()
-      || matches!(
-        statement,
-        Statement::TSImportEqualsDeclaration(declaration)
-          if matches!(declaration.module_reference, TSModuleReference::ExternalModuleReference(_))
-      )
-  })?;
+  use oxc_ast::ast::{Statement, TSNamespaceDeclaration, TSNamespaceDeclarationBody};
+  fn in_namespace<'b, 'a>(namespace: &'b TSNamespaceDeclaration<'a>) -> Option<&'b Statement<'a>> {
+    match &namespace.body {
+      TSNamespaceDeclarationBody::TSNamespaceDeclaration(inner) => in_namespace(inner),
+      TSNamespaceDeclarationBody::TSModuleBlock(block) => find(&block.body),
+    }
+  }
+  fn find<'b, 'a>(statements: &'b [Statement<'a>]) -> Option<&'b Statement<'a>> {
+    statements.iter().find_map(|statement| match statement {
+      statement if statement.is_module_declaration() => Some(statement),
+      Statement::TSImportEqualsDeclaration(_) => Some(statement),
+      Statement::TSNamespaceDeclaration(namespace) => in_namespace(namespace),
+      Statement::TSExternalModuleDeclaration(module) => {
+        module.body.as_ref().and_then(|block| find(&block.body))
+      },
+      Statement::TSGlobalDeclaration(global) => find(&global.body.body),
+      _ => None,
+    })
+  }
+  let statement = find(&program.body)?;
   let keyword = match statement {
     Statement::ImportDeclaration(_) | Statement::TSImportEqualsDeclaration(_) => "import",
     _ => "export",
