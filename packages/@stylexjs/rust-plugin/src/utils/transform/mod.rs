@@ -284,10 +284,17 @@ fn transform_prepared(
     host: Host,
     prepared: &Prepared,
 ) -> Result<TransformOutput> {
+    // What the host lends the transform is freed on the large stack (its drop
+    // may recurse), also when this returns early.
+    let mut host = HostGuard(Some(host));
     let (dialect, source_type) = parse_options(options, filename)?;
-    let params = prepared.params.clone().map_err(|error| anyhow!(error))?;
+    prepared
+        .params
+        .as_ref()
+        .map_err(|error| anyhow!(error.clone()))?;
+    let ordinary_pipeline = host.0.as_ref().is_some_and(|host| host.ordinary_pipeline);
     // A file the compiler cannot act on is returned as it is, unparsed.
-    if !host.ordinary_pipeline
+    if !ordinary_pipeline
         && prepared
             .gate
             .as_ref()
@@ -299,6 +306,8 @@ fn transform_prepared(
             None => unchanged(source, filename, options, prepared),
         };
     }
+    let params = prepared.params.clone().map_err(|error| anyhow!(error))?;
+    let host = host.0.take().expect("the host is held until here");
     render::install_core_hooks();
     let file = File {
         source,
@@ -317,6 +326,25 @@ fn transform_prepared(
             })
         })
     })
+}
+
+/// Frees a host the transform did not take on the large stack, unless it lends
+/// nothing (the default host of `transform_source`).
+struct HostGuard(Option<Host>);
+
+impl Drop for HostGuard {
+    fn drop(&mut self) {
+        let Some(host) = self.0.take() else {
+            return;
+        };
+        let lends = host.environment.is_some()
+            || !host.env.is_empty()
+            || host.resolver.is_some()
+            || host.debug_file_namer.is_some();
+        if lends {
+            large_stack(move || drop(host));
+        }
+    }
 }
 
 /// One transform's input: the caller's options (read for the per-file keys)

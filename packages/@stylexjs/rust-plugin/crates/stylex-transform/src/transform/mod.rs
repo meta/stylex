@@ -345,8 +345,6 @@ impl<'a> StyleXTransform<'a> {
     }
   }
 
-  /// A builder over the transform's arena. Builders are a pointer to the arena, so one is made
-  /// where needed instead of borrowing the state's.
   /// [`StyleXTransform::new`] taking the parameters by value.
   pub fn with_params(
     allocator: &'a Allocator,
@@ -369,6 +367,8 @@ impl<'a> StyleXTransform<'a> {
     }
   }
 
+  /// A builder over the transform's arena. Builders are a pointer to the arena, so one is made
+  /// where needed instead of borrowing the state's.
   #[inline]
   pub(crate) fn ast(&self) -> AstBuilder<'a> {
     AstBuilder::new(self.state.allocator())

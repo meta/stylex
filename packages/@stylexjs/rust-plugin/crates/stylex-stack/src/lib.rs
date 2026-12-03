@@ -110,6 +110,31 @@ mod tests {
       .unwrap()
   }
 
+  /// Every target: the work runs, and a panic unwinds out of it.
+  #[test]
+  fn work_runs_and_panics_propagate() {
+    small_thread(|| {
+      assert_eq!(with_large_stack(RED_ZONE, SIZE, || 7), 7);
+      let caught = std::panic::catch_unwind(|| with_large_stack(RED_ZONE, SIZE, || panic!("out")));
+      assert!(caught.is_err());
+      assert_eq!(maybe_grow(RED_ZONE, SIZE, || 8), 8);
+    });
+  }
+
+  /// Recurses in frames of about 64 KiB until less than `left` bytes of stack
+  /// are left, then runs `work`.
+  #[cfg(all(unix, not(miri)))]
+  fn burn<R>(left: usize, work: impl FnOnce() -> R) -> R {
+    if remaining_stack().unwrap() < left {
+      return work();
+    }
+    let frame = std::hint::black_box([0u8; 64 << 10]);
+    let result = burn(left, work);
+    std::hint::black_box(&frame);
+    result
+  }
+
+  #[cfg(all(unix, not(miri)))]
   #[test]
   fn a_small_thread_runs_on_a_kept_stack_and_measures_it() {
     small_thread(|| {
@@ -126,6 +151,41 @@ mod tests {
     });
   }
 
+  #[cfg(all(unix, not(miri)))]
+  #[test]
+  fn a_run_nested_past_the_kept_stack_maps_another_and_restores_the_measure() {
+    const RED: usize = 8 << 20;
+    const STACK: usize = 16 << 20;
+    small_thread(|| {
+      let outer_thread = remaining_stack();
+      with_large_stack(RED, STACK, || {
+        let outer = stack_pointer().unwrap();
+        // Down the kept stack until less than `RED` is left.
+        burn(RED - (1 << 20), || {
+          let before = remaining_stack().unwrap();
+          assert!(before < RED, "{before}");
+          let caught = std::panic::catch_unwind(|| {
+            with_large_stack(RED, STACK, || {
+              let inner = stack_pointer().unwrap();
+              assert!(remaining_stack().unwrap() >= RED);
+              assert!(inner.abs_diff(outer) > STACK, "a second mapping");
+              panic!("unwinds through both kept stacks");
+            })
+          });
+          assert!(caught.is_err());
+          assert_eq!(remaining_stack().unwrap() / 4096, before / 4096);
+        });
+      });
+      assert_eq!(
+        remaining_stack().map(|left| left / 4096),
+        outer_thread.map(|left| left / 4096)
+      );
+      // The thread keeps one of the two mappings and runs on it again.
+      assert!(with_large_stack(RED, STACK, || remaining_stack().unwrap() >= RED));
+    });
+  }
+
+  #[cfg(all(unix, not(miri)))]
   #[test]
   fn nested_runs_and_panics_restore_the_measure() {
     small_thread(|| {

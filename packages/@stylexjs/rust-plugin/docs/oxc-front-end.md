@@ -81,7 +81,10 @@ splice into the original source (see Parsing).
 The transform runs with 256 MiB of stack left at least (the deepest input the
 parser accepts). On a thread with less room, `crates/stylex-stack` maps a
 512 MiB stack once and keeps it for the thread's later transforms; the pages
-below its top 1 MiB are returned to the system after each run. The Node
+below its top 1 MiB are returned to the system after each run. That is on
+Unix targets where psm can switch stacks; elsewhere `stacker` maps a fresh
+stack for every transform, as before. Data the host lends a transform is
+freed on that stack too, also when a file returns early. The Node
 addon's compiler thread has 512 MiB of its own, so nothing is mapped there.
 Every stack check (`limits.rs`, the binder, the Flow rewrite, Flow's parser,
 the evaluator) measures the room left with `stylex_stack::remaining_stack`,

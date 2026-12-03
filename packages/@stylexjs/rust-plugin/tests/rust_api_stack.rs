@@ -119,3 +119,72 @@ fn deep_option_data_does_not_overflow_a_512_kib_thread() {
         String::from_utf8_lossy(&output.stdout)
     );
 }
+
+const DEEP_HOST_CHILD: &str = "STYLEX_DEEP_HOST_CHILD";
+
+/// A resolver that owns deeply nested data, freed recursively when dropped.
+#[derive(Debug)]
+struct DeepResolver(#[allow(dead_code)] serde_json::Value);
+
+impl stylex_swc_plugin::ImportResolver for DeepResolver {
+    fn resolve_theme_import(&self, _: &str, _: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+}
+
+/// Transforms a file the pre-parse gate passes over, with a resolver that only
+/// the transform holds, on a 512 KiB thread. Runs only in the child process
+/// the next test starts.
+#[test]
+fn deep_host_child() {
+    if std::env::var_os(DEEP_HOST_CHILD).is_none() {
+        return;
+    }
+    let mut deep = serde_json::Value::Null;
+    for _ in 0..3000 {
+        deep = serde_json::Value::Array(vec![deep]);
+    }
+    let result = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let resolver: std::rc::Rc<dyn stylex_swc_plugin::ImportResolver> =
+                std::rc::Rc::new(DeepResolver(deep));
+            stylex_swc_plugin::transform_source_with_resolver(
+                "export const x=1;",
+                "deep-host.js",
+                &StyleXTransformOptions::default(),
+                resolver,
+            )
+            .map(|output| output.code)
+            .map_err(|error| format!("{error:#}"))
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    println!("OUTCOME {result:?}");
+}
+
+#[test]
+fn host_data_is_freed_on_the_large_stack_for_a_gated_file() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "deep_host_child",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(DEEP_HOST_CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "the transform overflowed: {:?}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("OUTCOME Ok(\"export const x=1;\")"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
