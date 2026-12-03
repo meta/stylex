@@ -476,6 +476,22 @@ impl<'a> VisitMut<'a> for Types<'a, '_> {
   }
 
   fn visit_function(&mut self, it: &mut Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+    if it.this_param.is_none()
+      && let Ok(index) = self
+        .facts
+        .this_params
+        .binary_search_by_key(&it.params.span.start, |fact| fact.0)
+    {
+      let (_, blanked, annot) = self.facts.this_params[index].clone();
+      self.restored.borrow_mut().push(blanked.clone());
+      let annotation = self.annotation(&annot);
+      it.this_param = Some(TSThisParameter::boxed(
+        Span::new(blanked.start, annot.end),
+        Span::new(blanked.start, blanked.start + 4),
+        Some(annotation),
+        &self.b,
+      ));
+    }
     if it.type_parameters.is_none() {
       it.type_parameters = FlowFacts::keyed(&self.facts.type_params, it.params.span.start)
         .map(|range| self.type_params(&range));

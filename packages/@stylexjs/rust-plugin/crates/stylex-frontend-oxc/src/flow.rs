@@ -53,9 +53,12 @@ pub struct FlowFacts {
   /// Start offsets of `import type` and `import typeof` declarations.
   pub type_only_imports: Vec<u32>,
   /// The names Flow types read as values (`typeof x`, and `a` in
-  /// `typeof a.b`), as ranges of the original text. The types are blanked or
-  /// opaque, so the declarations these name are otherwise unreferenced.
-  pub type_value_refs: Vec<Range<u32>>,
+  /// `typeof a.b`), decoded. The types are blanked or opaque, so the
+  /// declarations these name are otherwise unreferenced.
+  pub type_value_names: Vec<String>,
+  /// `this` parameters: the `(` of their function's parameter list, the
+  /// blanked text (`this: T` and its comma) and the annotation from its colon.
+  pub this_params: Vec<(u32, Range<u32>, Range<u32>)>,
   /// Specifiers written `type x` or `typeof x`: the start of the local name
   /// as oxc sees it, the start of the keyword, and whether it is `typeof`.
   pub type_only_specifiers: Vec<TypeOnlySpecifier>,
@@ -627,25 +630,22 @@ fn rewrite(source: &str) -> Result<FlowSource, FlowError> {
     return Err(error);
   }
   if source.contains("typeof") {
-    let mut names = TypeofNames {
-      lines: &lines,
-      names: Vec::new(),
-    };
+    let mut names = TypeofNames { names: Vec::new() };
     let Ok(()) = names.program(&program);
-    names.names.sort_unstable_by_key(|range| (range.start, range.end));
-    blanker.facts.type_value_refs = names.names;
+    names.names.sort_unstable();
+    names.names.dedup();
+    blanker.facts.type_value_names = names.names;
   }
   blanker.finish()
 }
 
 /// Collects [`FlowFacts::type_value_refs`]: every `typeof` target's leftmost
 /// name, wherever a type stands.
-struct TypeofNames<'l> {
-  lines: &'l Lines,
-  names: Vec<Range<u32>>,
+struct TypeofNames {
+  names: Vec<String>,
 }
 
-impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for TypeofNames<'_> {
+impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for TypeofNames {
   fn normalize_loc(loc: &'ast Loc) -> &'ast Loc {
     loc
   }
@@ -655,9 +655,8 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for TypeofNames<'_>
   }
 
   fn typeof_identifier(&mut self, id: &'ast ast::Identifier<Loc, Loc>) -> Result<(), Infallible> {
-    let start = self.lines.offset(id.loc.start.line, id.loc.start.column);
-    let end = self.lines.offset(id.loc.end.line, id.loc.end.column);
-    self.names.push(start..end);
+    // The parser's name is decoded (`\u0073` reads `s`).
+    self.names.push(id.name.to_string());
     Ok(())
   }
 }
@@ -1403,10 +1402,24 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
   }
 
   fn function_this_param(&mut self, this_param: &'ast ast::function::ThisParam<Loc, Loc>) -> R {
+    let start = self.start(&this_param.loc);
     let end = self.end(&this_param.loc);
+    let annot = self.range(&this_param.annot.loc);
     self.blank_loc(&this_param.loc);
     let len = self.bytes.len() as u32;
+    let comma = self
+      .next_significant(end, len)
+      .filter(|at| self.bytes[*at as usize] == b',');
     self.blank_next_if(end, len, b',');
+    // Keyed by the `(` right before it, as oxc's parameter list starts there.
+    let open = self.source.as_bytes()[..start as usize]
+      .iter()
+      .rposition(|byte| !byte.is_ascii_whitespace())
+      .filter(|at| self.source.as_bytes()[*at] == b'(');
+    if let Some(open) = open {
+      let blanked_end = comma.map_or(end, |at| at + 1);
+      self.facts.this_params.push((open as u32, start..blanked_end, annot));
+    }
     Ok(())
   }
 
