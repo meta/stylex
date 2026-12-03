@@ -1,0 +1,67 @@
+//! Regressions from the final review of the oxc core: rewrites the transform
+//! makes must reach the output, Flow input must keep its statement
+//! boundaries and reusable code, and an explicit source type must hold.
+
+use serde_json::{json, Value};
+use stylex_swc_plugin::{transform_source, StyleXTransformOptions};
+
+fn options(extra: Value) -> StyleXTransformOptions {
+    let mut base = json!({"runtimeInjection": false});
+    base.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    serde_json::from_value(base).unwrap()
+}
+
+/// The transform's code in the shipped (auto) verification mode and with the
+/// output check forced: both must agree.
+fn compile(source: &str, filename: &str, extra: Value) -> Result<String, String> {
+    let auto = transform_source(source, filename, &options(extra.clone()))
+        .map(|output| output.code)
+        .map_err(|error| format!("{error:#}"));
+    let mut forced_extra = extra;
+    forced_extra
+        .as_object_mut()
+        .unwrap()
+        .insert("__verifyOutput".into(), json!(true));
+    let forced = transform_source(source, filename, &options(forced_extra))
+        .map(|output| output.code)
+        .map_err(|error| format!("{error:#}"));
+    assert_eq!(auto, forced, "auto and forced verification disagree");
+    auto
+}
+
+fn padded(source: &str) -> String {
+    format!("/*{}*/\n{source}", "p".repeat(1100))
+}
+
+/// A decorator before `export` belongs to the exported class: the rewrite of
+/// a StyleX call in it must be emitted, as Babel emits it.
+#[test]
+fn decorators_before_an_export_keep_their_rewrites() {
+    let header = "import * as z from '@stylexjs/stylex';\nconst s = z.create({a: {color: 'red'}});\n";
+    for export in ["export class C {}", "export default class C {}"] {
+        for source in [
+            format!("{header}@dec(z.props(s.a)) {export}\n"),
+            padded(&format!("{header}@dec(z.props(s.a)) {export}\n")),
+            format!("{header}@dec(z.props(s.a))\n@other {export}\nfoo();\n"),
+        ] {
+            let code = compile(&source, "/app/review.js", json!({})).unwrap();
+            assert!(!code.contains("z.props"), "{code}");
+            assert!(!code.contains("z.create"), "{code}");
+            assert!(code.contains("className: \"x1e2nbdu\""), "{code}");
+            assert!(code.contains(&format!("{export}")), "{code}");
+        }
+    }
+    // Statements the transform inserts go before the decorators, not between
+    // them and `export`.
+    for export in ["export class C {}", "export default class C {}"] {
+        let source = format!("{header}@dec(z.props(s.a)) {export}\n");
+        let code = compile(&source, "/app/review.js", json!({"runtimeInjection": true})).unwrap();
+        let decorator = code.find("@dec(").expect(&code);
+        let between = &code[decorator..code.find(export).expect(&code)];
+        assert!(!between.contains("inject"), "{code}");
+        assert!(code.contains("className: \"x1e2nbdu\""), "{code}");
+        assert!(code.find("inject").expect(&code) < decorator, "{code}");
+    }
+}

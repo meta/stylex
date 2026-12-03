@@ -19,7 +19,7 @@
 use anyhow::{anyhow, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use stylex_frontend_oxc::emit::Edit;
+use stylex_frontend_oxc::emit::{item_extent, Edit};
 use stylex_oxc_ast::{
     allocator::Allocator,
     ast::{Expression, JSXOpeningElement, Program, Statement},
@@ -622,9 +622,18 @@ pub(super) fn build<'p, 'a>(
     let mut edits: Vec<Edit<'p, 'a>> = Vec::new();
     let mut unguided = false;
 
+    // Where an authored top-level statement's text starts and ends: decorators written
+    // before `export` belong to the exported class.
+    let extent_of = |span: Span| {
+        authored
+            .get(&key(span))
+            .map_or(span, |statement| item_extent(statement))
+    };
     for span in top_level_spans {
         if !surviving.contains(&key(*span)) {
-            edits.push(Edit::RemoveItem { span: *span });
+            edits.push(Edit::RemoveItem {
+                span: extent_of(*span),
+            });
         }
     }
 
@@ -665,6 +674,9 @@ pub(super) fn build<'p, 'a>(
         let Some(&old) = authored.get(&key(span)) else {
             return Err(anyhow!("a surviving statement has no authored counterpart"));
         };
+        // The statement's own `span` identifies it; `extent` is the text it occupies.
+        let statement_span = span;
+        let span = item_extent(old);
         let mut item_edits: Vec<Edit<'p, 'a>> = Vec::new();
         let mut reprint = false;
         if let Statement::ImportDeclaration(import) = old {
@@ -756,7 +768,7 @@ pub(super) fn build<'p, 'a>(
             removed[start..]
                 .iter()
                 .take_while(|removed| removed.0 <= span.end)
-                .filter(|removed| removed.1 <= span.end && **removed != key(span))
+                .filter(|removed| removed.1 <= span.end && **removed != key(statement_span))
                 .filter(|removed| {
                     !covered
                         .iter()

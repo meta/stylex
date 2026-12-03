@@ -124,7 +124,7 @@ impl Item<'_, '_> {
   pub(crate) fn span(&self) -> Span {
     match self {
       Item::Directive(d) => d.span,
-      Item::Stmt(s) => s.span(),
+      Item::Stmt(s) => item_extent(s),
     }
   }
 
@@ -330,6 +330,30 @@ pub(crate) fn lists(program: &Program<'_>, positions: &[usize]) -> Vec<List> {
   };
   lists.visit_program(program);
   lists.lists
+}
+
+/// The source a statement of a list occupies: its span, and for an export of
+/// a decorated class the decorators written before `export` too (oxc's span
+/// of the export starts at `export`). Insertions before the statement go
+/// before its decorators, and its removal removes them.
+pub fn item_extent(stmt: &Statement<'_>) -> Span {
+  let span = stmt.span();
+  let decorators = match stmt {
+    Statement::ExportDeclaration(export) => match &export.declaration {
+      Declaration::ClassDeclaration(class) => &class.decorators,
+      _ => return span,
+    },
+    Statement::ExportDefaultDeclaration(export) => match &export.declaration {
+      ExportDefaultDeclarationKind::ClassDeclaration(class) => &class.decorators,
+      _ => return span,
+    },
+    _ => return span,
+  };
+  let start = decorators
+    .iter()
+    .map(|decorator| decorator.span.start)
+    .fold(span.start, u32::min);
+  Span::new(start, span.end)
 }
 
 /// Whether `stmt` is an export of a decorated class.
