@@ -813,7 +813,12 @@ impl<'a> Visit<'a> for Walker<'_, 'a, '_> {
 
   fn visit_statement(&mut self, it: &Statement<'a>) {
     let span = it.span();
+    // The Flow front end's `;` guards stand on blanked text: their source is
+    // not a `;`, so it is never copied for them.
+    let synthetic = matches!(it, Statement::EmptyStatement(_))
+      && self.source.as_bytes().get(span.start as usize) != Some(&b';');
     if !is_dummy(span)
+      && !synthetic
       && self.available(span)
       && let Some(found) = self.find(Needle::Stmt(it), span)
     {

@@ -517,6 +517,8 @@ fn reprinted_object_statements_stay_expressions() {
         ("static { if(ok){z.props(s.a)} }", false),
         ("static { try { z.props(s.a) } finally {} }", true),
         ("static { if(ok){z.props(s.a).className} }", false),
+        ("m(){<const>z.props(s.a);}", false),
+        ("m(){<const>z.props(s.a).className;}", true),
     ] {
         let source = format!(
             "import * as z from '@stylexjs/stylex';
@@ -531,7 +533,10 @@ export const C=()=>_jsx('div',{{sx:s.a,c:class {{ {body} }}}});
             json!({"sxPropName": "sx", "dev": dev}),
         )
         .unwrap_or_else(|error| panic!("{body} dev={dev}: {error}"));
-        assert!(code.contains("({"), "{body} dev={dev}: {code}");
+        assert!(
+            code.contains("({") || code.contains("<const>{"),
+            "{body} dev={dev}: {code}"
+        );
     }
 }
 
@@ -582,6 +587,13 @@ fn changed_flow_callbacks_keep_local_declarations() {
         "m(){ return z.props(s.a); type T=number; }",
         "m(){ type A=1; /* c */ type B=2; return z.props(s.a) }",
         "m(){ a()\n type T = number\n (b)(); return z.props(s.a) }",
+        "m(){type T=number; \"x\"; return z.props(s.a);}",
+        "m(){opaque type T=number; \"x\"; \"y\"; return z.props(s.a);}",
+        "m(){try{type T=number; return z.props(s.a);}finally{}}",
+        "m(){try{ f(); }catch(e){type T=number; return z.props(s.a);}}",
+        "m(){try{ f(); }finally{type T=number; g(z.props(s.a));}}",
+        "m(x){switch(x){case 1: type T=number; return z.props(s.a); default: return null;}}",
+        "m(x){switch(x){default: f(); type T=number; return z.props(s.a);}}",
     ] {
         let source = format!(
             "// @flow
@@ -598,6 +610,7 @@ export const C=()=>_jsx('div',{{sx:s.a,{member}}});
             "type T = number",
             "type A=1;",
             "type B=2;",
+            "opaque type T=number;",
         ] {
             if member.contains(declaration) {
                 assert!(code.contains(declaration), "{member}: {code}");

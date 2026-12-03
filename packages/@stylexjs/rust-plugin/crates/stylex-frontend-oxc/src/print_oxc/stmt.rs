@@ -145,7 +145,7 @@ impl P<'_> {
       S::TryStatement(n) => {
         self.p("try");
         self.sp();
-        self.braced(&items(&[], &n.block.body))?;
+        self.braced_in(Some(n.block.span), &items(&[], &n.block.body))?;
         if let Some(catch) = &n.handler {
           self.sp();
           self.p("catch");
@@ -156,12 +156,12 @@ impl P<'_> {
             self.p(")");
           }
           self.sp();
-          self.braced(&items(&[], &catch.body.body))?;
+          self.braced_in(Some(catch.body.span), &items(&[], &catch.body.body))?;
         }
         if let Some(finalizer) = &n.finalizer {
           self.sp();
           self.p("finally");
-          self.braced(&items(&[], &finalizer.body))?;
+          self.braced_in(Some(finalizer.span), &items(&[], &finalizer.body))?;
         }
       },
       S::WhileStatement(n) => {
@@ -276,10 +276,28 @@ impl P<'_> {
       self.p("default");
     }
     self.p(":");
-    self.list(
-      &case.consequent,
+    // The authored statements start after the case's `:`.
+    let colon = (!super::is_dummy(case.span))
+      .then(|| {
+        let from = case
+          .test
+          .as_ref()
+          .map_or(case.span.start + "default".len() as u32, |test| {
+            oxc_span::GetSpan::span(test).end
+          });
+        let src = self.src?;
+        src
+          .get(from as usize..case.span.end as usize)?
+          .find(':')
+          .map(|at| from + at as u32 + 1)
+      })
+      .flatten();
+    let stmts = items(&[], &case.consequent);
+    self.gapped_list(
+      colon,
+      None,
+      &stmts,
       ListFormat::CaseOrDefaultClauseStatements,
-      |p, s| p.stmt(s),
     )
   }
 
@@ -297,12 +315,33 @@ impl P<'_> {
     if stmts.is_empty() {
       format -= ListFormat::MultiLine | ListFormat::Indented;
     }
+    let span = span.filter(|span| !super::is_dummy(*span));
+    self.gapped_list(
+      span.map(|span| span.start + 1),
+      span.map(|span| span.end - 1),
+      stmts,
+      format,
+    )?;
+    self.p("}");
+    Ok(())
+  }
+
+  /// Prints a statement list whose authored text runs from `start` to `end`.
+  /// When the list is printed with reuse and gaps, authored text between its
+  /// statements that the AST lacks (blanked Flow declarations) is copied back
+  /// in place, and the front end's synthetic `;` guards, which stand inside
+  /// that text, are not printed.
+  fn gapped_list(
+    &mut self,
+    start: Option<u32>,
+    end: Option<u32>,
+    stmts: &[Item<'_, '_>],
+    format: ListFormat,
+  ) -> R {
     let gaps = self.reuse.is_some() && self.src.is_some() && self.gaps.is_some();
     // Where the authored text before the next statement starts, while the
     // statements keep their authored order.
-    let mut previous = span
-      .filter(|span| gaps && !super::is_dummy(*span))
-      .map(|span| span.start + 1);
+    let mut previous = start.filter(|_| gaps);
     let last = stmts.len().saturating_sub(1);
     let mut index = 0;
     self.list(stmts, format, |p, s| {
@@ -310,27 +349,33 @@ impl P<'_> {
         Item::Directive(d) => d.span,
         Item::Stmt(s) => oxc_span::GetSpan::span(*s),
       };
-      if super::is_dummy(item) {
-        previous = None;
-      } else {
-        if let Some(from) = previous.filter(|from| *from <= item.start) {
-          p.authored_gap(from, item.start);
+      let synthetic = gaps
+        && matches!(s, Item::Stmt(Statement::EmptyStatement(_)))
+        && !super::is_dummy(item)
+        && p
+          .src
+          .and_then(|src| src.as_bytes().get(item.start as usize))
+          .is_some_and(|byte| *byte != b';');
+      if !synthetic {
+        if super::is_dummy(item) {
+          previous = None;
+        } else {
+          if let Some(from) = previous.filter(|from| *from <= item.start) {
+            p.authored_gap(from, item.start);
+          }
+          previous = Some(item.end);
         }
-        previous = Some(item.end);
+        p.item(s)?;
       }
-      p.item(s)?;
       if index == last
-        && let (Some(from), Some(span)) = (previous, span)
-        && !super::is_dummy(span)
-        && from < span.end
+        && let (Some(from), Some(end)) = (previous, end)
+        && from < end
       {
-        p.authored_gap(from, span.end - 1);
+        p.authored_gap(from, end);
       }
       index += 1;
       Ok(())
-    })?;
-    self.p("}");
-    Ok(())
+    })
   }
 
   /// Copies the significant authored text in `from..to` (outside white space

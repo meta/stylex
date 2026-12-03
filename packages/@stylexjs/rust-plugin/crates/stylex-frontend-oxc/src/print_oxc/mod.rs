@@ -657,25 +657,16 @@ impl P<'_> {
         self.ts_type(&s.type_annotation)?;
       },
       E::TSTypeAssertion(t) => {
-        // `<const>x` is a const assertion in the IR, printed `x as const`.
-        if let TSType::TSTypeReference(r) = &t.type_annotation
-          && r.type_arguments.is_none()
-          && matches!(&r.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
-        {
-          self.expr(&t.expression)?;
+        // `<const>x` too keeps its prefix form, as Babel prints it (the IR
+        // printed `x as const`, a different node, which could also start a
+        // statement with `{`).
+        self.p("<");
+        if ts::type_starts_with_lt(&t.type_annotation) {
           self.sp();
-          self.p("as");
-          self.sp();
-          self.p("const");
-        } else {
-          self.p("<");
-          if ts::type_starts_with_lt(&t.type_annotation) {
-            self.sp();
-          }
-          self.ts_type(&t.type_annotation)?;
-          self.p(">");
-          self.expr_prec(&t.expression, Prec::Exponentiation)?;
         }
+        self.ts_type(&t.type_annotation)?;
+        self.p(">");
+        self.expr_prec(&t.expression, Prec::Exponentiation)?;
       },
       E::TSNonNullExpression(n) => {
         self.expr_prec_in(&n.expression, Prec::Postfix, chain)?;
