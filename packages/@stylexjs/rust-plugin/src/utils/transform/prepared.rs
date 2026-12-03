@@ -14,7 +14,7 @@ use stylex_structures::stylex_options::StyleXOptionsParams;
 use super::gate::Gate;
 use super::options::{normalize_options, TransformState};
 use super::render::Verify;
-use crate::shared::StyleXTransformOptions;
+use crate::shared::{ImportSource, RuntimeInjectionOption, StyleXTransformOptions};
 
 /// Options set per file by the integrations (the Babel plugin passes the
 /// file's name, source type and input map with every call). Normalization
@@ -92,8 +92,7 @@ pub(super) fn cached(options: &StyleXTransformOptions) -> Option<Rc<Prepared>> {
     if hit.is_some() {
         return hit;
     }
-    // The key and the normalized options each keep the option data.
-    let bytes = 2 * option_bytes(options, CACHED_DEPTH, CACHED_ENTRY_BYTES / 2)?;
+    let bytes = option_bytes(options, CACHED_DEPTH, CACHED_ENTRY_BYTES)?;
     let mut key = options.clone();
     for name in PER_FILE {
         key.additional_options.shift_remove(name);
@@ -123,16 +122,34 @@ pub(super) fn cached(options: &StyleXTransformOptions) -> Option<Rc<Prepared>> {
     Some(prepared)
 }
 
-/// The estimated bytes the option data of `options` holds (strings, keys and
-/// a fixed cost per value), or `None` when a value nests deeper than
-/// `depth_limit` or the data is larger than `byte_limit`. Walks without
-/// recursing.
+/// The estimated bytes an entry for `options` keeps (strings, keys and a
+/// fixed cost per value, for each copy), or `None` when a value nests deeper
+/// than `depth_limit` or the estimate is larger than `byte_limit`. The key
+/// and the normalized options each copy every option; the gate also keeps
+/// the import sources and the runtime injection path as needles. Walks
+/// without recursing.
 fn option_bytes(
     options: &StyleXTransformOptions,
     depth_limit: usize,
     byte_limit: usize,
 ) -> Option<usize> {
     const VALUE: usize = 32;
+    let names = |from: &str, alias: &str| from.len() + alias.len() + 2 * VALUE;
+    let mut typed = options
+        .import_sources
+        .iter()
+        .map(|source| match source {
+            ImportSource::Named(name) => name.len() + VALUE,
+            ImportSource::Aliased { from, as_ } => names(from, as_),
+        })
+        .sum::<usize>();
+    typed += match &options.runtime_injection {
+        RuntimeInjectionOption::Bool(_) => VALUE,
+        RuntimeInjectionOption::Path(path) => path.len() + VALUE,
+        RuntimeInjectionOption::Named { from, as_ } => names(from, as_),
+    };
+    // Additional options are kept twice, typed ones three times.
+    let byte_limit = byte_limit.checked_sub(3 * typed)? / 2;
     let mut bytes = 0usize;
     let mut pending: Vec<(&Value, usize)> = Vec::new();
     for (name, value) in &options.additional_options {
@@ -159,7 +176,7 @@ fn option_bytes(
             return None;
         }
     }
-    Some(bytes)
+    Some(2 * bytes + 3 * typed)
 }
 
 /// Prepares `options` (the [`PER_FILE`] keys, if present, are not read).
@@ -270,6 +287,14 @@ mod tests {
             options
         };
         assert!(cached(&with(CACHED_ENTRY_BYTES, 'a')).is_none());
+        // Typed options count too.
+        let mut sources = StyleXTransformOptions::default();
+        sources.import_sources = vec![ImportSource::Named("s".repeat(CACHED_ENTRY_BYTES))];
+        assert!(cached(&sources).is_none());
+        let mut injection = StyleXTransformOptions::default();
+        injection.runtime_injection =
+            RuntimeInjectionOption::Path("r".repeat(CACHED_ENTRY_BYTES / 2));
+        assert!(cached(&injection).is_none());
         for tag in ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] {
             assert!(cached(&with(CACHED_ENTRY_BYTES / 4, tag)).is_some());
             assert!(cache_bytes() <= CACHED_BYTES, "{}", cache_bytes());
