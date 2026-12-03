@@ -960,14 +960,18 @@ fn optimizer_hints_are_not_part_of_equality() {
   let alloc = Allocator::default();
   let ast = AstBuilder::new(&alloc);
   let source = "const x = f(a);";
-  let program = parse(&alloc, source);
-  let old = find(&program, "f(a)");
-  let copy = old.clone_in_with_semantic_ids(&alloc);
-  // The authored call carries the flag a `/*#__PURE__*/` would set.
-  let Expression::CallExpression(call) = old else {
+  let mut program = parse(&alloc, source);
+  let copy = find(&program, "f(a)").clone_in_with_semantic_ids(&alloc);
+  // The authored call carries the flag a `/*#__PURE__*/` would set, set
+  // through a mutable borrow before the shared ones below.
+  let Statement::VariableDeclaration(declaration) = &mut program.body[0] else {
     panic!()
   };
-  unsafe { (*(std::ptr::from_ref(&**call) as *mut CallExpression)).pure = true };
+  let Some(Expression::CallExpression(call)) = &mut declaration.declarations[0].init else {
+    panic!()
+  };
+  call.pure = true;
+  let old = find(&program, "f(a)");
   let mut args = AVec::new_in(&&alloc);
   args.push(Argument::from(copy));
   let new = Expression::new_call_expression(
