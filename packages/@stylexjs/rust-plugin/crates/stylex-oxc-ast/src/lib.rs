@@ -34,6 +34,8 @@ pub use source::{FileName, SourceFile};
 pub use oxc_allocator as allocator;
 pub use oxc_ast as oxc;
 pub use oxc_ast::ast;
+// `visit::Visit::alloc` is unsound (its result outlives its input); clippy.toml
+// disallows it.
 pub use oxc_ast_visit as visit;
 pub use oxc_codegen as codegen;
 pub use oxc_parser as parser;
