@@ -1925,7 +1925,9 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       return Ok(());
     }
     if component.body.is_none() {
-      self.blank_statement(loc);
+      // Only `declare component` may omit the body (a separate node); Hermes
+      // and Babel reject a bodyless `component C();`.
+      self.invalid("'{' expected in component declaration".into(), loc);
       return Ok(());
     }
     self.write(start, "function ");
@@ -2943,7 +2945,9 @@ fn is_blanked_statement(stmt: &ast::statement::Statement<Loc, Loc>) -> bool {
       inner.export_kind == ast::statement::ExportKind::ExportType
         || inner.declaration.as_ref().is_some_and(is_type_declaration)
     },
-    S::ComponentDeclaration { inner, .. } => inner.body.is_none(),
+    // A bodyless `component C();` is not type-only: Hermes and Babel reject it
+    // (`component_declaration` refuses it), and with a line break after
+    // `component` they read runtime statements.
     _ => false,
   }
 }
