@@ -394,6 +394,9 @@ pub(super) fn compose_input_source_map(
             source_maps::ComposeOptions {
                 intermediate_positions: source_maps::IntermediatePositions::JavaScript,
                 generated_source: Some(&output.code),
+                // The emitter ends a generated line at every JavaScript line
+                // terminator.
+                javascript_generated_lines: true,
             },
         )?;
     }

@@ -383,6 +383,7 @@ fn js_intermediate_coordinates_are_explicitly_bridged_to_lf_upstream() {
         ComposeOptions {
             intermediate_positions: IntermediatePositions::JavaScript,
             generated_source: Some(intermediate),
+            javascript_generated_lines: false,
         },
     )
     .unwrap();
@@ -530,6 +531,7 @@ fn range_and_file_identity_validation_does_not_accept_wrong_maps() {
     let options = ComposeOptions {
         intermediate_positions: IntermediatePositions::JavaScript,
         generated_source: None,
+        javascript_generated_lines: false,
     };
     direct.as_object_mut().unwrap().remove("sourcesContent");
     assert!(compose_source_maps_with_options(&direct, Some(&upstream), options).is_err());
@@ -723,6 +725,7 @@ process.stdout.write(JSON.stringify({code:output.code,map:output.map,original,qu
         ComposeOptions {
             intermediate_positions: IntermediatePositions::JavaScript,
             generated_source: Some(code),
+            javascript_generated_lines: false,
         },
     )
     .unwrap();

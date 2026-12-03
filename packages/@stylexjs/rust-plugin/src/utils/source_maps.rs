@@ -175,6 +175,9 @@ pub struct ComposeOptions<'a> {
     pub intermediate_positions: IntermediatePositions,
     /// Optional output text for strict direct generated-range validation.
     pub generated_source: Option<&'a str>,
+    /// Whether the direct map's generated lines end at every JavaScript line
+    /// terminator (the emitter's maps) rather than at LF only.
+    pub javascript_generated_lines: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -471,7 +474,7 @@ fn encode_lines(lines: &[Vec<Segment>]) -> String {
 pub fn validate_source_map(map: &Value, generated_source: Option<&str>) -> Result<()> {
     let map = FlatMap::parse(map)?;
     if let Some(text) = generated_source {
-        validate_generated_lines(&map, text, true)?;
+        validate_generated(&map, text)?;
     }
     Ok(())
 }
@@ -525,7 +528,11 @@ fn js_lengths(text: &str) -> Result<Vec<usize>> {
 /// JavaScript line terminator (the emitter's own maps), else LF only (an
 /// upstream map, per the source map format).
 fn validate_generated_lines(map: &FlatMap<'_>, text: &str, js: bool) -> Result<()> {
-    let lengths = if js { js_lengths(text)? } else { lf_lengths(text)? };
+    let lengths = if js {
+        js_lengths(text)?
+    } else {
+        lf_lengths(text)?
+    };
     if map.lines.len() > lengths.len() {
         return Err(error("map has more generated lines than the supplied text"));
     }
@@ -558,7 +565,7 @@ pub fn compose_source_maps_with_options(
 ) -> Result<Value> {
     let mut direct_map = FlatMap::parse(direct)?;
     if let Some(text) = options.generated_source {
-        validate_generated_lines(&direct_map, text, true)?;
+        validate_generated_lines(&direct_map, text, options.javascript_generated_lines)?;
     }
     let Some(input) = input_source_map else {
         return Ok(direct.clone());
@@ -771,6 +778,7 @@ mod tests {
         let javascript = ComposeOptions {
             intermediate_positions: IntermediatePositions::JavaScript,
             generated_source: Some("x"),
+            javascript_generated_lines: false,
         };
         assert_eq!(
             compose_source_maps_with_options(&map, None, javascript).unwrap(),
