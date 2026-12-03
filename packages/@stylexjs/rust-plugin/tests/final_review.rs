@@ -39,7 +39,8 @@ fn padded(source: &str) -> String {
 /// a StyleX call in it must be emitted, as Babel emits it.
 #[test]
 fn decorators_before_an_export_keep_their_rewrites() {
-    let header = "import * as z from '@stylexjs/stylex';\nconst s = z.create({a: {color: 'red'}});\n";
+    let header =
+        "import * as z from '@stylexjs/stylex';\nconst s = z.create({a: {color: 'red'}});\n";
     for export in ["export class C {}", "export default class C {}"] {
         for source in [
             format!("{header}@dec(z.props(s.a)) {export}\n"),
@@ -50,7 +51,7 @@ fn decorators_before_an_export_keep_their_rewrites() {
             assert!(!code.contains("z.props"), "{code}");
             assert!(!code.contains("z.create"), "{code}");
             assert!(code.contains("className: \"x1e2nbdu\""), "{code}");
-            assert!(code.contains(&format!("{export}")), "{code}");
+            assert!(code.contains(export), "{code}");
         }
     }
     // Statements the transform inserts go before the decorators, not between
@@ -86,9 +87,8 @@ fn compact_flow_enums_keep_statement_boundaries() {
         let code = compile(&source, "/app/review.js", json!({}))
             .unwrap_or_else(|error| panic!("{body:?}: {error}"));
         assert_eq!(code, source, "{body:?}");
-        let with_create = format!(
-            "{header}{body}export const s = stylex.create({{a: {{color: 'red'}}}});\n"
-        );
+        let with_create =
+            format!("{header}{body}export const s = stylex.create({{a: {{color: 'red'}}}});\n");
         let code = compile(&with_create, "/app/review.js", json!({}))
             .unwrap_or_else(|error| panic!("{body:?}: {error}"));
         assert!(code.contains(body.trim_end()), "{body:?}: {code}");
@@ -189,7 +189,10 @@ import * as stylex from '@stylexjs/stylex';
 export const s = stylex.create({a:{color:'red'}});
 ";
     let code = compile(source, "/app/review.js", json!({"runtimeInjection": true})).unwrap();
-    assert!(code.contains("{ typeof Foo, default as _inject }"), "{code}");
+    assert!(
+        code.contains("{ typeof Foo, default as _inject }"),
+        "{code}"
+    );
     let typed = source.replace("typeof Foo", "type Foo");
     let code = compile(&typed, "/app/review.js", json!({"runtimeInjection": true})).unwrap();
     assert!(code.contains("{ type Foo, default as _inject }"), "{code}");
@@ -211,7 +214,11 @@ fn decode_mappings(mappings: &str) -> Vec<(i64, i64, i64, i64)> {
                 value |= (digit & 31) << shift;
                 shift += 5;
                 if digit & 32 == 0 {
-                    values.push(if value & 1 == 1 { -(value >> 1) } else { value >> 1 });
+                    values.push(if value & 1 == 1 {
+                        -(value >> 1)
+                    } else {
+                        value >> 1
+                    });
                     value = 0;
                     shift = 0;
                 }
