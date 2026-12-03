@@ -87,3 +87,75 @@ impl<V: Clone> BoundedMemo<V> {
     self.inner.borrow().bytes
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::{BoundedMemo, MAX_BYTES, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_SCRATCH_BYTES};
+
+  fn write_id(key: &mut Vec<u8>, id: u64) {
+    key.clear();
+    key.extend_from_slice(&id.to_le_bytes());
+  }
+
+  /// Keeps an answer of `bytes` bytes under an 8-byte key.
+  fn insert(memo: &BoundedMemo<String>, id: u64, bytes: usize) {
+    let key = memo.lookup(|key| write_id(key, id)).unwrap_err();
+    memo.keep(key, "a".repeat(bytes), bytes);
+  }
+
+  #[test]
+  fn the_entry_cap_starts_over() {
+    let memo = BoundedMemo::<String>::default();
+    for id in 0..MAX_ENTRIES as u64 {
+      insert(&memo, id, 0);
+    }
+    assert_eq!(memo.len(), MAX_ENTRIES);
+    insert(&memo, MAX_ENTRIES as u64, 0);
+    assert_eq!((memo.len(), memo.bytes()), (1, 8));
+  }
+
+  #[test]
+  fn the_byte_cap_starts_over_and_keeps_the_new_answer() {
+    let memo = BoundedMemo::<String>::default();
+    let bytes = 8192 - 8;
+    let fill = (MAX_BYTES / 8192) as u64;
+    for id in 0..fill {
+      insert(&memo, id, bytes);
+    }
+    assert_eq!(memo.bytes(), MAX_BYTES);
+    insert(&memo, fill, bytes);
+    assert_eq!((memo.len(), memo.bytes()), (1, 8192));
+    assert_eq!(
+      memo.lookup(|key| write_id(key, fill)),
+      Ok("a".repeat(bytes))
+    );
+  }
+
+  #[test]
+  fn an_entry_at_the_limit_is_kept_and_one_past_it_is_not() {
+    let memo = BoundedMemo::<String>::default();
+    insert(&memo, 0, MAX_ENTRY_BYTES - 8);
+    assert_eq!((memo.len(), memo.bytes()), (1, MAX_ENTRY_BYTES));
+    insert(&memo, 1, MAX_ENTRY_BYTES - 7);
+    assert_eq!((memo.len(), memo.bytes()), (1, MAX_ENTRY_BYTES));
+    assert!(memo.lookup(|key| write_id(key, 1)).is_err());
+  }
+
+  #[test]
+  fn a_grown_key_buffer_is_dropped() {
+    let memo = BoundedMemo::<String>::default();
+    let large = memo
+      .lookup(|key| {
+        *key = Vec::with_capacity(MAX_SCRATCH_BYTES + 1);
+        key.push(1);
+      })
+      .unwrap_err();
+    memo.keep(large, String::new(), 0);
+    let mut capacity = usize::MAX;
+    let _ = memo.lookup(|key| {
+      capacity = key.capacity();
+      key.push(2);
+    });
+    assert_eq!(capacity, 0);
+  }
+}
