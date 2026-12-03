@@ -1,9 +1,8 @@
 //! Source maps from text edits (the root crate's `source_maps.rs`
 //! `MappingWriter` and `apply_source_edits_with`): unchanged text maps every
 //! code unit to itself, inserted text maps one segment per line to the
-//! start of the replaced range. Generated lines count LF only and columns
-//! count UTF-16 code units; original positions use JavaScript line
-//! terminators.
+//! start of the replaced range. Generated and original lines both end at
+//! JavaScript line terminators, and columns count UTF-16 code units.
 
 use anyhow::{Result, anyhow, bail};
 
@@ -86,15 +85,11 @@ impl Position {
     }
   }
 
-  /// Advances a generated position: LF only, UTF-16 columns.
+  /// Advances a generated position. The output is JavaScript that keeps the
+  /// input's line terminators, so lines end as original ones do (CRLF, CR,
+  /// LF, U+2028, U+2029); columns count UTF-16 code units.
   pub fn advance_generated(&mut self, c: char) {
-    if c == '\n' {
-      self.line += 1;
-      self.column = 0;
-    } else {
-      self.column += c.len_utf16();
-    }
-    self.cr = false;
+    self.advance(c);
   }
 }
 

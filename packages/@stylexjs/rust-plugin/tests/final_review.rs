@@ -194,3 +194,68 @@ export const s = stylex.create({a:{color:'red'}});
     let code = compile(&typed, "/app/review.js", json!({"runtimeInjection": true})).unwrap();
     assert!(code.contains("{ type Foo, default as _inject }"), "{code}");
 }
+
+/// The decoded segments of a Source Map v3 `mappings` string, as
+/// `(generated line, generated column, original line, original column)`.
+fn decode_mappings(mappings: &str) -> Vec<(i64, i64, i64, i64)> {
+    const BASE64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::new();
+    let (mut source_line, mut source_column) = (0i64, 0i64);
+    for (line, text) in mappings.split(';').enumerate() {
+        let mut column = 0i64;
+        for segment in text.split(',').filter(|segment| !segment.is_empty()) {
+            let mut values = Vec::new();
+            let (mut value, mut shift) = (0i64, 0);
+            for byte in segment.bytes() {
+                let digit = BASE64.iter().position(|b| *b == byte).unwrap() as i64;
+                value |= (digit & 31) << shift;
+                shift += 5;
+                if digit & 32 == 0 {
+                    values.push(if value & 1 == 1 { -(value >> 1) } else { value >> 1 });
+                    value = 0;
+                    shift = 0;
+                }
+            }
+            column += values[0];
+            source_line += values[2];
+            source_column += values[3];
+            out.push((line as i64, column, source_line, source_column));
+        }
+    }
+    out
+}
+
+/// Text kept from the input keeps its line terminators (CR, U+2028, U+2029
+/// too): the map counts generated lines by them, as it counts original ones.
+#[test]
+fn source_maps_count_every_kept_line_terminator() {
+    for separator in ["\n", "\r\n", "\r", "\u{2028}", "\u{2029}"] {
+        let source = [
+            "import * as stylex from '@stylexjs/stylex';",
+            "export const s=stylex.create({a:{color:'red'}});",
+            "export const x=1;",
+        ]
+        .join(separator);
+        let output = transform_source(
+            &source,
+            "/app/review.js",
+            &options(json!({"sourceMaps": true})),
+        )
+        .unwrap();
+        let map = output.source_map.expect("a map");
+        let segments = decode_mappings(map["mappings"].as_str().unwrap());
+        // The generated line of the kept `export const x=1;`.
+        let kept = output.code.find("export const x").unwrap();
+        let before = &output.code[..kept];
+        let line = before
+            .chars()
+            .filter(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+            .count()
+            - before.matches("\r\n").count();
+        let at = segments
+            .iter()
+            .find(|segment| segment.0 == line as i64 && segment.1 == 0)
+            .unwrap_or_else(|| panic!("{separator:?}: no segment at line {line}: {segments:?}"));
+        assert_eq!((at.2, at.3), (2, 0), "{separator:?}");
+    }
+}
