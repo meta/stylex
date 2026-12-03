@@ -47,7 +47,7 @@ impl Ranges {
     fn new(keys: impl Iterator<Item = Key>) -> Self {
         // An empty span counts as its first byte.
         let mut keys: Vec<Key> = keys
-            .map(|(start, end)| (start, end.max(start + 1)))
+            .map(|(start, end)| (start, end.max(start.saturating_add(1))))
             .collect();
         keys.sort_unstable();
         let mut merged: Vec<Key> = Vec::with_capacity(keys.len());
@@ -73,23 +73,6 @@ impl Ranges {
     }
 }
 
-/// Whether `stmt` is an export of a decorated class: its decorators may come
-/// before `export`, outside the statement's span.
-fn decorators_before(stmt: &Statement<'_>) -> bool {
-    use stylex_oxc_ast::ast::{Declaration, ExportDefaultDeclarationKind};
-    match stmt {
-        Statement::ExportDeclaration(export) => matches!(
-            &export.declaration,
-            Declaration::ClassDeclaration(class) if !class.decorators.is_empty()
-        ),
-        Statement::ExportDefaultDeclaration(export) => matches!(
-            &export.declaration,
-            ExportDefaultDeclarationKind::ClassDeclaration(class) if !class.decorators.is_empty()
-        ),
-        _ => false,
-    }
-}
-
 pub(super) struct Planned<'p, 'a> {
     pub edits: Vec<Edit<'p, 'a>>,
     /// Some statement was printed whole (its changes are not in the log).
@@ -98,8 +81,6 @@ pub(super) struct Planned<'p, 'a> {
 
 /// The compiled nodes the log points at, found in the transformed program.
 struct Collect<'t, 'a> {
-    /// Where a node the log points at can be (the rewritten spans).
-    reach: &'t Ranges,
     tags: &'t FxHashSet<u32>,
     modified: &'t FxHashSet<Key>,
     openings: &'t FxHashSet<Key>,
@@ -136,23 +117,11 @@ fn collect<'t, 'a>(collector: &mut Collect<'t, 'a>, program: &'t Program<'a>) {
         collector: &'c mut Collect<'t, 'a>,
     }
     impl<'t, 'a> Visit<'a> for Walker<'_, 't, 'a> {
-        fn visit_statement(&mut self, stmt: &Statement<'a>) {
-            if !self.collector.reach.reached(stmt.span()) && !decorators_before(stmt) {
-                return;
-            }
-            walk::walk_statement(self, stmt);
-        }
-
         fn visit_expression(&mut self, expr: &Expression<'a>) {
             // SAFETY: every expression visited is a node of `program`, borrowed for `'t` by the
             // caller; the visitor API hands out shorter borrows of the same nodes.
             let expr: &'t Expression<'a> = unsafe { &*std::ptr::from_ref(expr) };
             if self.collector.expression(expr) {
-                return;
-            }
-            // A node the log points at sits where the rewritten node was, or inside a
-            // generated node.
-            if !self.collector.reach.reached(expr.span()) {
                 return;
             }
             walk::walk_expression(self, expr);
@@ -582,18 +551,8 @@ pub(super) fn build<'p, 'a>(
     removed.sort_unstable();
     let removed_set: FxHashSet<Key> = removed.iter().copied().collect();
 
-    let reach = Ranges::new(
-        replaced
-            .keys()
-            .chain(&modified)
-            .chain(&openings)
-            .chain(&touched)
-            .chain(&unlogged)
-            .copied(),
-    );
     let logged_ranges = Ranges::new(logged.iter().copied());
     let mut collector = Collect {
-        reach: &reach,
         tags: &tags,
         modified: &modified,
         openings: &openings,

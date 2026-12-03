@@ -2244,6 +2244,12 @@ impl<'a> StateManager<'a> {
     filepath: &str,
     package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
   ) -> Option<(Option<String>, String)> {
+    // A host callback (a resolver, a host environment, a debug file namer or an `env`
+    // function) may change the filesystem between two lookups: each lookup then reads it
+    // afresh, as `get_package_name_and_path` does.
+    if !self.keeps_package_lookups() {
+      return StateManager::<'static>::get_package_name_and_path(filepath, package_json_seen);
+    }
     if let Some(found) = self.package_lookups.borrow().roots.get(filepath) {
       return found.clone();
     }
@@ -2254,6 +2260,19 @@ impl<'a> StateManager<'a> {
       .roots
       .insert(filepath.to_owned(), found.clone());
     found
+  }
+
+  /// Whether no host callback can run during this transform, so its package lookups may be
+  /// kept for it.
+  fn keeps_package_lookups(&self) -> bool {
+    let core = &self.options.core;
+    core.import_resolver.is_none()
+      && core.host_environment.is_none()
+      && core.debug_file_namer.is_none()
+      && core
+        .env
+        .values()
+        .all(|entry| matches!(entry, stylex_structures::stylex_env::EnvEntry::Expr(_)))
   }
 
   /// [`StateManager::get_package_name_and_path`], with the walks and the

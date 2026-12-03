@@ -60,12 +60,11 @@ impl Sites {
     names.sort_unstable();
     names.dedup();
     let bytes = text.as_bytes();
-    // A name's occurrence inside a longer word is no reference to it: an identifier character
-    // (or any non-ASCII byte, conservatively) right before or after it.
+    // A name's occurrence inside a longer word is no reference to it: an ASCII identifier
+    // character right before or after it. Any other byte (punctuation, whitespace, or the
+    // start of a non-ASCII character, which may be whitespace) keeps the occurrence.
     let word = |at: Option<&u8>| {
-      at.is_some_and(|&byte| {
-        byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80
-      })
+      at.is_some_and(|&byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$')
     };
     let mut sites = Sites::default();
     let sorted = names.len() <= 1;
@@ -112,7 +111,7 @@ impl Sites {
       )
       .chain(spans)
       // An empty span counts as its first byte.
-      .map(|span| (span.start, span.end.max(span.start + 1)))
+      .map(|span| (span.start, span.end.max(span.start.saturating_add(1))))
       .collect();
     ranges.sort_unstable();
     let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
