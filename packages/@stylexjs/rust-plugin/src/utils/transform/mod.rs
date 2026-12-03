@@ -798,6 +798,15 @@ fn transform_on_stack<'a>(
             core.state.set_callback_scope(scope);
             core.state.set_input_source_file(Arc::clone(&source_file));
             core.kept_empty_statements = kept_empty_statements.clone();
+            if let Some(flow) = &flow {
+                core.state.flow_type_value_names = flow
+                    .facts
+                    .type_value_refs
+                    .iter()
+                    .filter_map(|range| text.get(range.start as usize..range.end as usize))
+                    .map(str::to_owned)
+                    .collect();
+            }
             // Spans index `text` (Flow input read through Flow's parser is left out:
             // its program was rewritten after the parse).
             if !flow_restored {

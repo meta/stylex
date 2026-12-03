@@ -970,6 +970,11 @@ pub struct StateManager<'a> {
   /// Declarators that must always survive cleanup, regardless of in-graph references.
   pub roots: FxHashSet<DeclId<'a>>,
 
+  /// Names a Flow type reads as values (`typeof x`). The front end erases
+  /// those types from the AST, so a top-level declarator with such a name is
+  /// a root: Babel counts the type's reference and keeps it.
+  pub flow_type_value_names: FxHashSet<String>,
+
   /// Transient live-set computed by [`compute_live_set`] at the start of `finalize_module`.
   /// Each `DeclId` in the set must survive the sweep; it holds only declarators in `decl_uses`, as those absent from it entirely survive via the "not-in-graph ⇒ keep by default" fallback.
   pub live_set: FxHashSet<DeclId<'a>>,
@@ -1032,6 +1037,7 @@ impl<'a> StateManager<'a> {
       style_vars_to_keep: IndexSet::default(),
       decl_uses: FxHashMap::default(),
       roots: FxHashSet::default(),
+      flow_type_value_names: FxHashSet::default(),
       live_set: FxHashSet::default(),
       export_id: None,
 

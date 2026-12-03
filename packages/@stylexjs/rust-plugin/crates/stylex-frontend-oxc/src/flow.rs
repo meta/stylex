@@ -52,6 +52,10 @@ pub struct FlowSource {
 pub struct FlowFacts {
   /// Start offsets of `import type` and `import typeof` declarations.
   pub type_only_imports: Vec<u32>,
+  /// The names Flow types read as values (`typeof x`, and `a` in
+  /// `typeof a.b`), as ranges of the original text. The types are blanked or
+  /// opaque, so the declarations these name are otherwise unreferenced.
+  pub type_value_refs: Vec<Range<u32>>,
   /// Specifiers written `type x` or `typeof x`: the start of the local name
   /// as oxc sees it, the start of the keyword, and whether it is `typeof`.
   pub type_only_specifiers: Vec<TypeOnlySpecifier>,
@@ -622,7 +626,40 @@ fn rewrite(source: &str) -> Result<FlowSource, FlowError> {
   if let Some(error) = blanker.error {
     return Err(error);
   }
+  if source.contains("typeof") {
+    let mut names = TypeofNames {
+      lines: &lines,
+      names: Vec::new(),
+    };
+    let Ok(()) = names.program(&program);
+    names.names.sort_unstable_by_key(|range| (range.start, range.end));
+    blanker.facts.type_value_refs = names.names;
+  }
   blanker.finish()
+}
+
+/// Collects [`FlowFacts::type_value_refs`]: every `typeof` target's leftmost
+/// name, wherever a type stands.
+struct TypeofNames<'l> {
+  lines: &'l Lines,
+  names: Vec<Range<u32>>,
+}
+
+impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for TypeofNames<'_> {
+  fn normalize_loc(loc: &'ast Loc) -> &'ast Loc {
+    loc
+  }
+
+  fn normalize_type(type_: &'ast Loc) -> &'ast Loc {
+    type_
+  }
+
+  fn typeof_identifier(&mut self, id: &'ast ast::Identifier<Loc, Loc>) -> Result<(), Infallible> {
+    let start = self.lines.offset(id.loc.start.line, id.loc.start.column);
+    let end = self.lines.offset(id.loc.end.line, id.loc.end.column);
+    self.names.push(start..end);
+    Ok(())
+  }
 }
 
 struct Blanker<'a> {

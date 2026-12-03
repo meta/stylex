@@ -624,3 +624,40 @@ export const C=()=>_jsx('div',{{sx:s.a,{member}}});
         );
     }
 }
+
+/// A Flow type that reads a style object with `typeof` keeps its declaration,
+/// as Babel counts that reference.
+#[test]
+fn flow_typeof_references_keep_their_declarations() {
+    for body in [
+        "type T=typeof s;\n",
+        "export type T=typeof s;\n",
+        "type K=$Keys<typeof s>;\n",
+        "interface I { p: typeof s }\n",
+        "declare var v: typeof s.a;\n",
+        "function f(x: typeof s) { return x; }\n",
+    ] {
+        let source = format!(
+            "import * as z from '@stylexjs/stylex';
+const s=z.create({{a:{{color:'red'}}}});
+{body}export const p=z.props(s.a);
+"
+        );
+        let code = compile(&source, "/app/review.js", json!({"sxPropName": false}))
+            .unwrap_or_else(|error| panic!("{body}: {error}"));
+        assert!(code.contains("const s="), "{body}: {code}");
+        assert!(code.contains(body.trim_end()), "{body}: {code}");
+    }
+    // Without the type reference the unused declaration still goes.
+    let code = compile(
+        "import * as z from '@stylexjs/stylex';
+const s=z.create({a:{color:'red'}});
+type T=typeof other;
+export const p=z.props(s.a);
+",
+        "/app/review.js",
+        json!({"sxPropName": false}),
+    )
+    .unwrap();
+    assert!(!code.contains("const s="), "{code}");
+}

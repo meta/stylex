@@ -64,6 +64,16 @@ pub(crate) fn build_decl_use_graph<'a>(module: &Program<'a>, state: &mut StateMa
       _ => None,
     })
     .collect();
+  // Declarations erased Flow types read as values stay, as their references
+  // count in Babel.
+  if !state.flow_type_value_names.is_empty() {
+    let named: Vec<DeclId<'a>> = graph
+      .iter()
+      .filter(|id| state.flow_type_value_names.contains(id.0.as_str()))
+      .copied()
+      .collect();
+    state.roots.extend(named);
+  }
   for item in &module.body {
     match item {
       // SWC's `Decl::Var`; a `using` declaration was its own node and fell to the last arm.
