@@ -1353,32 +1353,42 @@ impl<'a> StateManager<'a> {
   /// Whether a declarator written at `declarator`'s position and reading the same is already recorded -- the question the discovery cycle asks before storing one.
   pub(crate) fn holds_declaration(&self, declarator: &VarDeclarator<'_>) -> bool {
     // A copy of this very node that the discovery walk left unchanged reads the same.
-    if let Some(changes) = &self.discovery_changes {
-      let address = std::ptr::from_ref(declarator) as usize;
-      let first = changes.partition_point(|&at| at < declarator.span.start);
-      let changed = changes
-        .get(first)
-        .is_some_and(|&at| at < declarator.span.end);
-      if !changed
-        && self
-          .declaration_span_index
-          .candidates(|| declarator.span)
-          .iter()
-          .any(|position| {
-            self
-              .declaration_keys
-              .get(*position)
-              .is_some_and(|keys| keys.origin == Some(address))
-          })
-      {
-        debug_assert!(
-          self.holds_declaration_by_key(declarator),
-          "a declarator the discovery walk logged no change in changed"
-        );
-        return true;
-      }
+    if self.unchanged_declaration_copy(declarator).is_some() {
+      debug_assert!(
+        self.holds_declaration_by_key(declarator),
+        "a declarator the discovery walk logged no change in changed"
+      );
+      return true;
     }
     self.holds_declaration_by_key(declarator)
+  }
+
+  /// While `discovery_changes` is set: the recorded copy of `declarator` (this very node), if
+  /// the discovery walk logged no change in it, so the copy still reads as it does.
+  pub fn unchanged_declaration_copy(
+    &self,
+    declarator: &VarDeclarator<'_>,
+  ) -> Option<&'a VarDeclarator<'a>> {
+    let changes = self.discovery_changes.as_ref()?;
+    let first = changes.partition_point(|&at| at < declarator.span.start);
+    if changes
+      .get(first)
+      .is_some_and(|&at| at < declarator.span.end)
+    {
+      return None;
+    }
+    let address = std::ptr::from_ref(declarator) as usize;
+    self
+      .declaration_span_index
+      .candidates(|| declarator.span)
+      .iter()
+      .find(|position| {
+        self
+          .declaration_keys
+          .get(**position)
+          .is_some_and(|keys| keys.origin == Some(address))
+      })
+      .and_then(|position| self.declarations.get(*position).copied())
   }
 
   /// [`Self::holds_declaration`] by comparing the declarators' keys.

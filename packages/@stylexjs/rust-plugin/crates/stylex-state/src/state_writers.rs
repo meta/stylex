@@ -75,9 +75,18 @@ fn record_top_level_declarator<'a>(
   };
 
   if !is_unmatchable_literal(decl_init) {
+    // The copy of the declarator recorded before the discovery walk holds the same initializer
+    // when the walk left it unchanged; recorded nodes are never changed in place.
+    let recorded = match state
+      .unchanged_declaration_copy(decl)
+      .and_then(|copy| copy.init.as_ref())
+    {
+      Some(init) => init,
+      None => alloc_keep(decl_init, state.allocator()),
+    };
     state.push_top_level_expression(TopLevelExpression(
       kind,
-      alloc_keep(decl_init, state.allocator()),
+      recorded,
       Some(ident.name.as_str().into()),
     ));
   }
