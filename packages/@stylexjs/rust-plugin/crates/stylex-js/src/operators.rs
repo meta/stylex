@@ -48,7 +48,6 @@ pub fn js_exponentiate_checked(base: f64, exponent: f64) -> Option<f64> {
     || base == 0.0
     || base.abs() == 1.0
     || exponent == 1.0
-    || exponent == -1.0
     || exponent == 2.0
     || exponent == 0.5
     || (base < 0.0 && exponent.fract() != 0.0)

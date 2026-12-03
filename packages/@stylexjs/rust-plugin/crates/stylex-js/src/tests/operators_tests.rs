@@ -69,6 +69,9 @@ fn exponentiation_answers_only_what_every_engine_build_computes() {
   // fdlibm gives 23713737056616.555, fdlibm with fused multiply-adds and a
   // correctly rounded pow give 23713737056616.55: refused.
   assert_eq!(pow(10.0, 13.375), None);
+  // fdlibm divides for -1 (1.0000000000000002); a C library pow gives 1.
+  assert_eq!(pow(0.9999999999999999, -1.0), None);
+  assert_eq!(pow(4.0, -1.0), Some(0.25));
   // A power all builds round alike.
   assert_eq!(pow(1148208900299085.8, 0.75), Some(197249395862.4679));
 }
