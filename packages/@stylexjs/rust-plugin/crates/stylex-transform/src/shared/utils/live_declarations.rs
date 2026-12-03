@@ -31,38 +31,57 @@ use stylex_state::state_manager::{DeclId, StateManager};
 /// property and member names as identifier names, which it never collected).
 struct CollectIdentsVisitor<'s, 'a> {
   idents: &'s mut FxHashSet<DeclId<'a>>,
+  /// The declarations of the graph: only references to them can matter to the live set.
+  graph: &'s FxHashSet<DeclId<'a>>,
+}
+
+impl<'a> CollectIdentsVisitor<'_, 'a> {
+  fn collect(&mut self, id: DeclId<'a>) {
+    if self.graph.contains(&id) {
+      self.idents.insert(id);
+    }
+  }
 }
 
 impl<'a> Visit<'a> for CollectIdentsVisitor<'_, 'a> {
   fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
-    self.idents.insert(ident.to_id());
+    self.collect(ident.to_id());
   }
 
   fn visit_binding_identifier(&mut self, ident: &BindingIdentifier<'a>) {
-    self.idents.insert(ident.to_id());
+    self.collect(ident.to_id());
   }
 }
 
 /// Builds the top-level reference graph. Simple binding-identifier declarators get edges; every
 /// other item's references become roots.
 pub(crate) fn build_decl_use_graph<'a>(module: &Program<'a>, state: &mut StateManager<'a>) {
+  // The graph's declarations: the live set is asked only about them (`compute_live_set`), so
+  // only references to them are collected.
+  let graph: FxHashSet<DeclId<'a>> = graph_declarators(module)
+    .filter_map(|decl| match &decl.id {
+      BindingPattern::BindingIdentifier(bind_ident) => Some(bind_ident.to_id()),
+      _ => None,
+    })
+    .collect();
   for item in &module.body {
     match item {
       // SWC's `Decl::Var`; a `using` declaration was its own node and fell to the last arm.
       Statement::VariableDeclaration(var_decl) if !var_decl.kind.is_using() => {
         for decl in &var_decl.declarations {
-          collect_decl_uses(state, decl);
+          collect_decl_uses(state, decl, &graph);
         }
       },
       Statement::ExportDeclaration(export_decl) => match &export_decl.declaration {
         Declaration::VariableDeclaration(var_decl) if !var_decl.kind.is_using() => {
           for decl in &var_decl.declarations {
-            collect_decl_uses(state, decl);
+            collect_decl_uses(state, decl, &graph);
           }
         },
         other_decl => {
           CollectIdentsVisitor {
             idents: &mut state.roots,
+            graph: &graph,
           }
           .visit_declaration(other_decl);
         },
@@ -70,11 +89,32 @@ pub(crate) fn build_decl_use_graph<'a>(module: &Program<'a>, state: &mut StateMa
       _ => {
         CollectIdentsVisitor {
           idents: &mut state.roots,
+          graph: &graph,
         }
         .visit_statement(item);
       },
     }
   }
+}
+
+/// The declarators `build_decl_use_graph` gives edges to (when they bind a plain name).
+fn graph_declarators<'p, 'a>(
+  module: &'p Program<'a>,
+) -> impl Iterator<Item = &'p VarDeclarator<'a>> {
+  module.body.iter().flat_map(|item| {
+    let var_decl = match item {
+      Statement::VariableDeclaration(var_decl) => Some(&**var_decl),
+      Statement::ExportDeclaration(export_decl) => match &export_decl.declaration {
+        Declaration::VariableDeclaration(var_decl) => Some(&**var_decl),
+        _ => None,
+      },
+      _ => None,
+    };
+    var_decl
+      .filter(|var_decl| !var_decl.kind.is_using())
+      .into_iter()
+      .flat_map(|var_decl| var_decl.declarations.iter())
+  })
 }
 
 /// The declarations in the graph (keys of `state.decl_uses`) that the transitive closure of
@@ -107,7 +147,11 @@ pub(crate) fn compute_live_set<'a>(state: &StateManager<'a>) -> FxHashSet<DeclId
   live
 }
 
-fn collect_decl_uses<'a>(state: &mut StateManager<'a>, decl: &VarDeclarator<'a>) {
+fn collect_decl_uses<'a>(
+  state: &mut StateManager<'a>,
+  decl: &VarDeclarator<'a>,
+  graph: &FxHashSet<DeclId<'a>>,
+) {
   // Each reference in the initializer is collected straight into the set it ends up in.
   let idents = if let BindingPattern::BindingIdentifier(bind_ident) = &decl.id {
     let decl_id: DeclId<'a> = bind_ident.to_id();
@@ -121,7 +165,7 @@ fn collect_decl_uses<'a>(state: &mut StateManager<'a>, decl: &VarDeclarator<'a>)
     &mut state.roots
   };
   if let Some(init) = &decl.init {
-    CollectIdentsVisitor { idents }.visit_expression(init);
+    CollectIdentsVisitor { idents, graph }.visit_expression(init);
   }
 }
 
