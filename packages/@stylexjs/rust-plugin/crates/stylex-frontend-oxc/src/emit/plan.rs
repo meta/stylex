@@ -232,13 +232,41 @@ impl<'s, 'a> Planner<'s, 'a> {
   pub(crate) fn emit_expression(&self, e: &Expression<'a>) -> Result<String> {
     let mut copy = e.clone_in(self.allocator);
     print_oxc::prepare_generated_expression(self.allocator, &mut copy);
+    self.record_authored(|v| oxc_ast_visit::Visit::visit_expression(v, &copy));
     print_oxc::print_expression_with(&copy, self.options(None))
+  }
+
+  /// Records as regenerated what a printed node wrote from the AST in each
+  /// authored subtree: its range less its copied descendants. One authored
+  /// range can appear twice in a printed node (the transform copies code), and
+  /// one copy being copied says nothing of the other.
+  fn record_printed(&self, reuse: &print_oxc::Reuse, walk: impl FnOnce(&mut PrintedParts<'_>)) {
+    let mut parts = PrintedParts {
+      reuse,
+      frames: Vec::new(),
+      out: Vec::new(),
+    };
+    walk(&mut parts);
+    self.regenerated.borrow_mut().extend(parts.out);
+  }
+
+  /// Records as regenerated the authored subtrees a generated node prints from
+  /// the AST (a copy of authored code made by the transform), so the Flow
+  /// check sees the syntax they drop.
+  fn record_authored(&self, walk: impl FnOnce(&mut AuthoredSpans)) {
+    let mut spans = AuthoredSpans(Vec::new());
+    walk(&mut spans);
+    self
+      .regenerated
+      .borrow_mut()
+      .extend(spans.0.into_iter().map(range));
   }
 
   /// `emit_node` for a generated statement.
   pub(crate) fn emit_statement(&self, s: &Statement<'a>) -> Result<String> {
     let mut copy = s.clone_in(self.allocator);
     print_oxc::prepare_generated_statement(self.allocator, &mut copy);
+    self.record_authored(|v| oxc_ast_visit::Visit::visit_statement(v, &copy));
     print_oxc::print_statement_with(&copy, self.options(None))
   }
 
@@ -254,6 +282,7 @@ impl<'s, 'a> Planner<'s, 'a> {
     let planned = reuse::plan(self.source, self.comments, old, New::Expr(&copy));
     print_oxc::prepare_generated_expression_with(self.allocator, &mut copy, &planned.reuse);
     let code = print_oxc::print_expression_with(&copy, self.options(Some(&planned.reuse)))?;
+    self.record_printed(&planned.reuse, |v| oxc_ast_visit::Visit::visit_expression(v, &copy));
     // Only what the printer wrote was copied; a planned entry it never
     // reached was printed from the AST.
     Ok((code, planned.reuse.written()))
@@ -269,6 +298,9 @@ impl<'s, 'a> Planner<'s, 'a> {
     let planned = reuse::plan(self.source, self.comments, old, New::Attr(&copy));
     print_oxc::prepare_generated_jsx_attribute_item_with(self.allocator, &mut copy, &planned.reuse);
     let code = print_oxc::print_jsx_attribute_item_with(&copy, self.options(Some(&planned.reuse)))?;
+    self.record_printed(&planned.reuse, |v| {
+      oxc_ast_visit::Visit::visit_jsx_attribute_item(v, &copy);
+    });
     Ok((code, planned.reuse.written()))
   }
 
@@ -975,5 +1007,114 @@ fn guarded_sequence<'b, 'a>(e: &'b Expression<'a>) -> Option<&'b SequenceExpress
   match e {
     Expression::SequenceExpression(s) => Some(s),
     _ => None,
+  }
+}
+
+/// The outermost authored (non-dummy) expressions and statements in a
+/// generated node.
+struct AuthoredSpans(Vec<Span>);
+
+impl<'a> oxc_ast_visit::Visit<'a> for AuthoredSpans {
+  fn visit_expression(&mut self, it: &Expression<'a>) {
+    let span = it.span();
+    if is_dummy(span) {
+      oxc_ast_visit::walk::walk_expression(self, it);
+    } else {
+      self.0.push(span);
+    }
+  }
+
+  fn visit_statement(&mut self, it: &Statement<'a>) {
+    let span = it.span();
+    if is_dummy(span) {
+      oxc_ast_visit::walk::walk_statement(self, it);
+    } else {
+      self.0.push(span);
+    }
+  }
+}
+
+/// [`Planner::record_printed`]: each authored expression or statement printed
+/// from the AST opens a frame; copied descendants are holes in it.
+struct PrintedParts<'r> {
+  reuse: &'r print_oxc::Reuse,
+  frames: Vec<(Span, Vec<Range<usize>>)>,
+  out: Vec<Range<usize>>,
+}
+
+impl PrintedParts<'_> {
+  fn hole(&mut self, span: Span) {
+    if let Some((_, holes)) = self.frames.last_mut() {
+      holes.push(range(span));
+    }
+  }
+
+  fn framed(&mut self, span: Span, walk: impl FnOnce(&mut Self)) {
+    if is_dummy(span) {
+      walk(self);
+      return;
+    }
+    self.frames.push((span, Vec::new()));
+    walk(self);
+    let (span, holes) = self.frames.pop().expect("the frame just pushed");
+    self.out.extend(printed_parts(&range(span), &holes));
+    if let Some((_, parent)) = self.frames.last_mut() {
+      parent.extend(holes);
+    }
+  }
+}
+
+impl<'a> oxc_ast_visit::Visit<'a> for PrintedParts<'_> {
+  fn visit_expression(&mut self, it: &Expression<'a>) {
+    use oxc_allocator::GetAddress;
+    if self.reuse.contains(print_oxc::ReuseKind::Expr, it.address()) {
+      self.hole(it.span());
+      return;
+    }
+    self.framed(it.span(), |v| oxc_ast_visit::walk::walk_expression(v, it));
+  }
+
+  fn visit_statement(&mut self, it: &Statement<'a>) {
+    use oxc_allocator::GetAddress;
+    if self.reuse.contains(print_oxc::ReuseKind::Stmt, it.address()) {
+      self.hole(it.span());
+      return;
+    }
+    self.framed(it.span(), |v| oxc_ast_visit::walk::walk_statement(v, it));
+  }
+
+  fn visit_ts_type(&mut self, it: &TSType<'a>) {
+    use oxc_allocator::GetAddress;
+    if self.reuse.contains(print_oxc::ReuseKind::Type, it.address()) {
+      self.hole(it.span());
+      return;
+    }
+    oxc_ast_visit::walk::walk_ts_type(self, it);
+  }
+
+  fn visit_binding_pattern(&mut self, it: &BindingPattern<'a>) {
+    use oxc_allocator::GetAddress;
+    if self.reuse.contains(print_oxc::ReuseKind::Pat, it.address()) {
+      self.hole(it.span());
+      return;
+    }
+    oxc_ast_visit::walk::walk_binding_pattern(self, it);
+  }
+
+  fn visit_formal_parameter(&mut self, it: &FormalParameter<'a>) {
+    if self.reuse.contains(print_oxc::ReuseKind::Pat, print_oxc::address_of(it)) {
+      let end = it.initializer.as_ref().map_or(it.span.end, |init| init.span().end);
+      self.hole(Span::new(it.pattern.span().start, end));
+      return;
+    }
+    oxc_ast_visit::walk::walk_formal_parameter(self, it);
+  }
+
+  fn visit_ts_type_parameter_declaration(&mut self, it: &TSTypeParameterDeclaration<'a>) {
+    if self.reuse.contains(print_oxc::ReuseKind::TypeParams, print_oxc::address_of(it)) {
+      self.hole(it.span);
+      return;
+    }
+    oxc_ast_visit::walk::walk_ts_type_parameter_declaration(self, it);
   }
 }

@@ -1044,3 +1044,31 @@ fn component_and_hook_keywords_before_a_line_break_read_as_hermes_does() {
     let code = compile(source, "/app/review.js", json!({"sxPropName": false})).unwrap();
     assert!(!code.contains("z.props"), "{code}");
 }
+
+/// Shapes the tenth review found.
+#[test]
+fn round_ten_shapes() {
+    let pre = "// @flow\nimport * as z from '@stylexjs/stylex';\n";
+    // A bodyless component with a line break: Hermes reads runtime statements.
+    let result = compile(
+        &format!("{pre}const s=z.create({{a:{{color:'red'}}}});\ncomponent\nC(s);\nexport const out=z.props(s.a);\n"),
+        "/app/review.js",
+        json!({"sxPropName": false}),
+    );
+    assert!(result.is_err(), "{result:?}");
+    // A bodyless component is a syntax error for Hermes and Babel.
+    let result = compile(
+        &format!("{pre}component C(a: number);\nexport const done=1;\n"),
+        "/app/review.js",
+        json!({"sxPropName": false}),
+    );
+    assert!(result.is_err(), "{result:?}");
+    // A component the transform copies into generated code would lose its
+    // props-object calling convention: refuse.
+    let result = compile(
+        &format!("{pre}const t=z.create({{a:(x)=>({{\n  color:(function(){{\n    component C(color:string){{return color;}}\n    return C;\n  }})()({{color:x}})\n}})}});\nexport const out=t.a('red');\n"),
+        "/app/copied-flow.js",
+        json!({"sxPropName": false}),
+    );
+    assert!(result.is_err(), "{result:?}");
+}
