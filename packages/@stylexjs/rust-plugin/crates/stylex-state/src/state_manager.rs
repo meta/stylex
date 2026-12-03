@@ -656,6 +656,10 @@ impl<'a> CallExpressionState<'a> {
 #[path = "tests/callee_span_prefilter_tests.rs"]
 mod callee_span_prefilter_tests;
 
+#[cfg(test)]
+#[path = "tests/deferred_call_keys_tests.rs"]
+mod deferred_call_keys_tests;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CacheState<'a> {
   css_property_seen: FxHashMap<String, String>,
@@ -689,6 +693,27 @@ impl<'a> CacheState<'a> {
 }
 
 /// The structural key of `expr` where it is a call, and nothing where it is anything else -- what the call indexes are keyed by, spelled once for the four places that move an entry between keys.
+/// The identifier a callee reads members of (through parentheses and type wrappers), if
+/// it is one: calls whose keys agree read the same callee, so the same root.
+fn callee_root<'b>(callee: &'b Expr<'_>) -> Option<&'b str> {
+  let mut expr = callee;
+  loop {
+    expr = match expr {
+      Expr::ParenthesizedExpression(inner) => &inner.expression,
+      Expr::TSAsExpression(inner) => &inner.expression,
+      Expr::TSSatisfiesExpression(inner) => &inner.expression,
+      Expr::TSNonNullExpression(inner) => &inner.expression,
+      Expr::TSTypeAssertion(inner) => &inner.expression,
+      Expr::TSInstantiationExpression(inner) => &inner.expression,
+      Expr::StaticMemberExpression(member) => &member.object,
+      Expr::ComputedMemberExpression(member) => &member.object,
+      Expr::PrivateFieldExpression(member) => &member.object,
+      Expr::Identifier(ident) => return Some(ident.name.as_str()),
+      _ => return None,
+    };
+  }
+}
+
 fn call_key_of(expr: Option<&Expr<'_>>) -> Option<u128> {
   expr.and_then(call_key_of_expr)
 }
@@ -838,6 +863,12 @@ pub struct StateManager<'a> {
   evaluation_heap: Rc<std::cell::RefCell<EvaluationHeap<'a>>>,
   /// `import_path_resolver` answers, by importing file and import path.
   import_resolutions: Rc<std::cell::RefCell<FxHashMap<String, ImportPathResolution>>>,
+  /// While discovery records declarators: the positions of those whose initializer is a call,
+  /// not yet in `declaration_call_index` (see `defer_call_keys`).
+  deferred_call_keys: Option<Vec<usize>>,
+  /// The callee root names of the call initializers `settle_call_keys` left out of
+  /// `declaration_call_index`.
+  unindexed_call_roots: FxHashSet<String>,
   /// After the discovery walk and until the top-level expressions are recorded: the sorted
   /// starts of every span the walk changed, so a declarator it did not change is known to read
   /// as its copy taken before (`holds_declaration`).
@@ -983,6 +1014,8 @@ impl<'a> StateManager<'a> {
       import_resolutions: Rc::default(),
       package_lookups: Default::default(),
       discovery_changes: None,
+      deferred_call_keys: None,
+      unindexed_call_roots: FxHashSet::default(),
       kept_function_maps: Vec::new(),
       kept_function_map_addresses: FxHashSet::default(),
       input_source_file: None,
@@ -1202,6 +1235,44 @@ impl<'a> StateManager<'a> {
     }
   }
 
+  /// Leaves the call keys of the declarators recorded from now on to `settle_call_keys`:
+  /// hashing a call initializer (a component wrapped in `memo(...)`, say) can cost as much
+  /// as the declarator, and only StyleX calls are looked up.
+  pub fn defer_call_keys(&mut self) {
+    if self.deferred_call_keys.is_none() {
+      self.deferred_call_keys = Some(Vec::new());
+    }
+  }
+
+  /// Indexes the call initializers recorded since `defer_call_keys` whose callee's root
+  /// identifier is one of `roots` or is not an identifier; the others are left out, and a
+  /// lookup of a call with such a root reads the declarators instead.
+  pub fn settle_call_keys(&mut self, roots: &FxHashSet<&str>) {
+    let Some(deferred) = self.deferred_call_keys.take() else {
+      return;
+    };
+    for position in deferred {
+      let Some(call) = self
+        .declarations
+        .get(position)
+        .and_then(|decl| init_call(decl))
+      else {
+        continue;
+      };
+      match callee_root(&call.callee) {
+        Some(root) if !roots.contains(root) => {
+          if !self.unindexed_call_roots.contains(root) {
+            self.unindexed_call_roots.insert(root.to_owned());
+          }
+        },
+        _ => {
+          let key = stable_hash_unspanned_call(call);
+          Rc::make_mut(&mut self.declaration_call_index).record(key, position);
+        },
+      }
+    }
+  }
+
   /// [`Self::push_declaration`] for a node already in the arena and owned by no tree.
   pub fn push_declaration_node(&mut self, declarator: &'a VarDeclarator<'a>) {
     let position = self.declarations.len();
@@ -1214,7 +1285,15 @@ impl<'a> StateManager<'a> {
         .or_insert(position);
     }
 
-    let init_call_key = call_key_of(declarator.init.as_ref());
+    let init_call_key = match &mut self.deferred_call_keys {
+      Some(deferred) => {
+        if init_call(declarator).is_some() {
+          deferred.push(position);
+        }
+        None
+      },
+      None => call_key_of(declarator.init.as_ref()),
+    };
     if let Some(key) = init_call_key {
       Rc::make_mut(&mut self.declaration_call_index).record(key, position);
     }
@@ -1353,6 +1432,10 @@ impl<'a> StateManager<'a> {
       return;
     };
 
+    debug_assert!(
+      self.deferred_call_keys.is_none(),
+      "an initializer is replaced while call keys are deferred"
+    );
     let recorded = call_key_of_expr(&init);
     // Copy on write: a snapshot may still hold the replaced node.
     let replaced: &'a VarDeclarator<'a> = declarator;
@@ -2575,6 +2658,20 @@ impl<'a> StateManager<'a> {
     call: &CallExpr<'_>,
     call_key: impl FnOnce() -> u128,
   ) -> Option<usize> {
+    debug_assert!(
+      self.deferred_call_keys.is_none(),
+      "a call declaration is looked up while call keys are deferred"
+    );
+    // A call whose callee root names initializers left out of the index (or is no identifier)
+    // is matched against every recorded declarator, as the index would have.
+    if !self.unindexed_call_roots.is_empty()
+      && callee_root(&call.callee).is_none_or(|root| self.unindexed_call_roots.contains(root))
+    {
+      let key = call_key();
+      return self.declarations.iter().position(|decl| {
+        init_call(decl).is_some_and(|recorded| stable_hash_unspanned_call(recorded) == key)
+      });
+    }
     earliest_confirmed(
       self.declaration_call_index.candidates(call_key),
       |position| {

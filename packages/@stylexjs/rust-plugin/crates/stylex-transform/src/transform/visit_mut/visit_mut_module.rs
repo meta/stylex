@@ -1352,6 +1352,8 @@ impl<'a> StyleXTransform<'a> {
       self.state.local_rebinding_scopes = collector.local_rebinding_scopes;
     }
 
+    // Only StyleX calls are looked up, and the StyleX bindings are known once the walk is done.
+    self.state.defer_call_keys();
     self.visit_mut_module_items_impl(&mut module.body);
 
     if self.state.has_import_paths() {
@@ -1374,6 +1376,14 @@ impl<'a> StyleXTransform<'a> {
         .set_discovery_changes(None::<std::iter::Empty<stylex_oxc_ast::span::Span>>);
       fill_call_positions(module, &mut self.state);
     }
+    let roots: Vec<String> = self
+      .state
+      .stylex_binding_names()
+      .map(str::to_owned)
+      .collect();
+    self
+      .state
+      .settle_call_keys(&roots.iter().map(String::as_str).collect());
   }
 
   /// Producer pass: transforms `stylex.create`, `defineVars`, `keyframes`, etc.
