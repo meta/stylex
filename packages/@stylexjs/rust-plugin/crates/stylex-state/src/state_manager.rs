@@ -838,6 +838,10 @@ pub struct StateManager<'a> {
   evaluation_heap: Rc<std::cell::RefCell<EvaluationHeap<'a>>>,
   /// `import_path_resolver` answers, by importing file and import path.
   import_resolutions: Rc<std::cell::RefCell<FxHashMap<String, ImportPathResolution>>>,
+  /// After the discovery walk and until the top-level expressions are recorded: the sorted
+  /// starts of every span the walk changed, so a declarator it did not change is known to read
+  /// as its copy taken before (`holds_declaration`).
+  discovery_changes: Option<Vec<u32>>,
   /// Theme-import resolution's package lookups, kept for this transform.
   package_lookups: std::cell::RefCell<PackageLookups>,
   pub(crate) plugin_pass: PluginPass,
@@ -978,6 +982,7 @@ impl<'a> StateManager<'a> {
       evaluation_heap: Rc::default(),
       import_resolutions: Rc::default(),
       package_lookups: Default::default(),
+      discovery_changes: None,
       kept_function_maps: Vec::new(),
       kept_function_map_addresses: FxHashSet::default(),
       input_source_file: None,
@@ -1250,8 +1255,55 @@ impl<'a> StateManager<'a> {
     self.holds_declaration(declarator)
   }
 
+  /// Sets (or clears) the spans the discovery walk changed (see `discovery_changes`); a
+  /// dummy span among them leaves it unset.
+  pub fn set_discovery_changes(&mut self, changes: Option<impl Iterator<Item = Span>>) {
+    self.discovery_changes = changes.and_then(|changes| {
+      let mut starts = Vec::new();
+      for span in changes {
+        if span.end <= span.start {
+          return None;
+        }
+        starts.push(span.start);
+      }
+      starts.sort_unstable();
+      Some(starts)
+    });
+  }
+
   /// Whether a declarator written at `declarator`'s position and reading the same is already recorded -- the question the discovery cycle asks before storing one.
   pub(crate) fn holds_declaration(&self, declarator: &VarDeclarator<'_>) -> bool {
+    // A copy of this very node that the discovery walk left unchanged reads the same.
+    if let Some(changes) = &self.discovery_changes {
+      let address = std::ptr::from_ref(declarator) as usize;
+      let first = changes.partition_point(|&at| at < declarator.span.start);
+      let changed = changes
+        .get(first)
+        .is_some_and(|&at| at < declarator.span.end);
+      if !changed
+        && self
+          .declaration_span_index
+          .candidates(|| declarator.span)
+          .iter()
+          .any(|position| {
+            self
+              .declaration_keys
+              .get(*position)
+              .is_some_and(|keys| keys.origin == Some(address))
+          })
+      {
+        debug_assert!(
+          self.holds_declaration_by_key(declarator),
+          "a declarator the discovery walk logged no change in changed"
+        );
+        return true;
+      }
+    }
+    self.holds_declaration_by_key(declarator)
+  }
+
+  /// [`Self::holds_declaration`] by comparing the declarators' keys.
+  fn holds_declaration_by_key(&self, declarator: &VarDeclarator<'_>) -> bool {
     let wanted = OnceCell::new();
     let found = self
       .declaration_span_index

@@ -1355,7 +1355,23 @@ impl<'a> StyleXTransform<'a> {
     self.visit_mut_module_items_impl(&mut module.body);
 
     if self.state.has_import_paths() {
+      // The walk changes the program only where it logs a change.
+      let log = &self.emit_log;
+      self.state.set_discovery_changes(Some(
+        log
+          .replaced_exprs
+          .iter()
+          .map(|(span, _)| *span)
+          .chain(log.modified_exprs.iter().copied())
+          .chain(log.modified_jsx_openings.iter().copied())
+          .chain(log.touched.iter().copied())
+          .chain(log.unlogged.iter().copied())
+          .chain(log.removed_statements.iter().copied()),
+      ));
       fill_top_level_expressions(module, &mut self.state);
+      self
+        .state
+        .set_discovery_changes(None::<std::iter::Empty<stylex_oxc_ast::span::Span>>);
       fill_call_positions(module, &mut self.state);
     }
   }
