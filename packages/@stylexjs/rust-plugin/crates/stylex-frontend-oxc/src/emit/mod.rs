@@ -228,53 +228,99 @@ pub(crate) fn infos(directives: &[Directive<'_>], body: &[Statement<'_>]) -> Vec
     .collect()
 }
 
-/// Every statement list of `program` (module items, blocks, function and
-/// static-block bodies, module blocks, switch cases).
-pub(crate) fn lists(program: &Program<'_>) -> Vec<List> {
-  struct Lists(Vec<List>);
-  impl<'a> Visit<'a> for Lists {
+/// The statement lists of `program` (module items, blocks, function and
+/// static-block bodies, module blocks, switch cases) whose node covers one of
+/// `positions` (sorted), in walk order; the module items always, first. A
+/// statement or expression covering none of them is not walked: the lists in
+/// it cannot start an item, or end, at one of them. An export of a decorated
+/// class is walked, as its decorators may come before the export.
+pub(crate) fn lists(program: &Program<'_>, positions: &[usize]) -> Vec<List> {
+  struct Lists<'p> {
+    lists: Vec<List>,
+    positions: &'p [usize],
+  }
+  impl Lists<'_> {
+    fn covers(&self, span: Span) -> bool {
+      let first = self
+        .positions
+        .partition_point(|&at| at < span.start as usize);
+      self
+        .positions
+        .get(first)
+        .is_some_and(|&at| at < span.end as usize)
+    }
+  }
+  impl<'a> Visit<'a> for Lists<'_> {
+    fn visit_statement(&mut self, it: &Statement<'a>) {
+      if self.covers(it.span()) || decorators_before(it) {
+        walk::walk_statement(self, it);
+      }
+    }
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+      if self.covers(it.span()) {
+        walk::walk_expression(self, it);
+      }
+    }
     fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
-      self.0.push(List {
+      self.lists.push(List {
         items: infos(&[], &it.body),
         end: it.span.end as usize - 1,
       });
       walk::walk_block_statement(self, it);
     }
     fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
-      self.0.push(List {
+      self.lists.push(List {
         items: infos(&it.directives, &it.statements),
         end: it.span.end as usize - 1,
       });
       walk::walk_function_body(self, it);
     }
     fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
-      self.0.push(List {
+      self.lists.push(List {
         items: infos(&[], &it.body),
         end: it.span.end as usize - 1,
       });
       walk::walk_static_block(self, it);
     }
     fn visit_ts_module_block(&mut self, it: &TSModuleBlock<'a>) {
-      self.0.push(List {
+      self.lists.push(List {
         items: infos(&it.directives, &it.body),
         end: it.span.end as usize - 1,
       });
       walk::walk_ts_module_block(self, it);
     }
     fn visit_switch_case(&mut self, it: &SwitchCase<'a>) {
-      self.0.push(List {
+      self.lists.push(List {
         items: infos(&[], &it.consequent),
         end: it.span.end as usize,
       });
       walk::walk_switch_case(self, it);
     }
   }
-  let mut lists = Lists(vec![List {
-    items: infos(&program.directives, &program.body),
-    end: program.source_text.len(),
-  }]);
+  let mut lists = Lists {
+    lists: vec![List {
+      items: infos(&program.directives, &program.body),
+      end: program.source_text.len(),
+    }],
+    positions,
+  };
   lists.visit_program(program);
-  lists.0
+  lists.lists
+}
+
+/// Whether `stmt` is an export of a decorated class.
+fn decorators_before(stmt: &Statement<'_>) -> bool {
+  match stmt {
+    Statement::ExportDeclaration(export) => matches!(
+      &export.declaration,
+      Declaration::ClassDeclaration(class) if !class.decorators.is_empty()
+    ),
+    Statement::ExportDefaultDeclaration(export) => matches!(
+      &export.declaration,
+      ExportDefaultDeclarationKind::ClassDeclaration(class) if !class.decorators.is_empty()
+    ),
+    _ => false,
+  }
 }
 
 pub(crate) fn comment_ranges(program: &Program<'_>) -> Vec<Range<usize>> {
@@ -368,9 +414,15 @@ pub fn emit<'a>(
       }),
     }
   }
-  let all_lists = lists(program);
   let mut unguided = false;
   if !inserts.is_empty() || !removes.is_empty() {
+    let mut positions: Vec<usize> = inserts
+      .iter()
+      .map(|(at, _)| *at as usize)
+      .chain(removes.iter().map(|span| span.start as usize))
+      .collect();
+    positions.sort_unstable();
+    let all_lists = lists(program, &positions);
     let mut used = vec![false; inserts.len()];
     let mut used_removes = vec![false; removes.len()];
     for list in &all_lists {
@@ -412,7 +464,7 @@ pub fn emit<'a>(
       bail!("a removed span is not a statement of the program");
     }
   }
-  unguided |= guard::terminate_before_risky_starts(source, &comments, &all_lists, &mut text_edits);
+  unguided |= guard::terminate_before_risky_starts(source, &comments, program, &mut text_edits);
   apply_annotation_changes(source, program, &comments, &mut text_edits)?;
   let mut output = apply_text_edits(source, options.file_name, text_edits, options.source_map)?;
   output.unguided = unguided;

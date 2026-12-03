@@ -23,7 +23,7 @@ pub fn starts_risky(text: &str) -> bool {
 pub(crate) fn terminate_before_risky_starts(
   source: &str,
   comments: &[Range<usize>],
-  lists: &[List],
+  program: &oxc_ast::ast::Program<'_>,
   edits: &mut Vec<TextEdit>,
 ) -> bool {
   let texts: rustc_hash::FxHashMap<usize, &str> = edits
@@ -34,6 +34,10 @@ pub(crate) fn terminate_before_risky_starts(
   if texts.is_empty() {
     return false;
   }
+  // The lists with an item starting where risky text starts.
+  let mut starts: Vec<usize> = texts.keys().copied().collect();
+  starts.sort_unstable();
+  let lists: &[List] = &super::lists(program, &starts);
   let mut sorted: Vec<&TextEdit> = edits.iter().filter(|e| e.end > e.start).collect();
   sorted.sort_by_key(|e| (e.start, std::cmp::Reverse(e.end)));
   let covering = |range: &Range<usize>| -> Option<&TextEdit> {
