@@ -180,4 +180,14 @@ Changes:
   `stylex_stack::remaining_stack` (`crates/stylex-stack`), which also knows
   the stacks the compiler keeps per thread.
 - The manifests are written for this workspace (`serde` from the workspace,
-  `stylex_stack` by path). Code is otherwise unchanged.
+  `stylex_stack` by path).
+- Speed changes for the oxc front end, each with the same results (the front
+  end's digest of every www, React Native, Babel and Flow parser test file is
+  unchanged):
+  - `flow_lexer.rs`: identifier characters are read through a 256-entry
+    table (`ASCII_ID_CONTINUE`), and `token` and `type_token` skip the ASCII
+    spaces, tabs and line feeds before a token in one loop
+    (`skip_ascii_blanks`) instead of one `Whitespace` or
+    `LineTerminatorSequence` token at a time.
+
+  Code is otherwise unchanged.

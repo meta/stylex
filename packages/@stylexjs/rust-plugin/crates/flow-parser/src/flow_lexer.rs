@@ -35,8 +35,20 @@ static HEX_DIGIT: [char; 22] = [
     'D', 'E', 'F',
 ];
 
+/// `is_ascii_id_continue` for every byte (`false` past ASCII).
+static ASCII_ID_CONTINUE: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut byte = 0;
+    while byte < 128 {
+        let b = byte as u8;
+        table[byte] = b.is_ascii_alphanumeric() || b == b'$' || b == b'_';
+        byte += 1;
+    }
+    table
+};
+
 fn is_ascii_id_continue(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'$' | b'_')
+    ASCII_ID_CONTINUE[byte as usize]
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -119,14 +131,11 @@ fn loop_id_continues(lexer: &mut logos::Lexer<MainToken>, identifier_mode: Ident
         if remainder.is_empty() {
             return true;
         }
-        let mut ascii_len = 0;
-        for byte in remainder.as_bytes() {
-            if is_ascii_id_continue(*byte) {
-                ascii_len += 1;
-            } else {
-                break;
-            }
-        }
+        let ascii_len = remainder
+            .as_bytes()
+            .iter()
+            .position(|byte| !is_ascii_id_continue(*byte))
+            .unwrap_or(remainder.len());
         if ascii_len > 0 {
             lexer.bump(ascii_len);
             continue;
@@ -2818,17 +2827,41 @@ pub(super) fn template_tail_start<'a>(
     lex_wrapped(lexer, env, &mut template_tail_inner)
 }
 
+/// Skips the ASCII spaces, tabs and `\n` line breaks before the next token,
+/// as `token_base_inner` would one `Whitespace` or `LineTerminatorSequence`
+/// at a time (added when vendoring; see PROVENANCE.md).
+fn skip_ascii_blanks(lexer: &mut logos::Lexer<'_, MainToken>, env: &mut LexEnv) {
+    let bytes = lexer.remainder().as_bytes();
+    let mut skipped = 0;
+    let base = lexer.span().end;
+    while let Some(&byte) = bytes.get(skipped) {
+        match byte {
+            b' ' | b'\t' => skipped += 1,
+            b'\n' => {
+                skipped += 1;
+                env.new_line(base + skipped - 1..base + skipped);
+            }
+            _ => break,
+        }
+    }
+    if skipped > 0 {
+        lexer.bump(skipped);
+    }
+}
+
 pub(super) fn type_token<'a>(
     lexer: &mut logos::Lexer<'a, MainToken>,
     env: &mut LexEnv,
 ) -> LexResult {
     lex_wrapped(lexer, env, &mut |lexer, env, errors| {
+        skip_ascii_blanks(lexer, env);
         token_base_inner(true, lexer, env, errors)
     })
 }
 
 pub fn token<'a>(lexer: &mut logos::Lexer<'a, MainToken>, env: &mut LexEnv) -> LexResult {
     lex_wrapped(lexer, env, &mut |lexer, env, errors| {
+        skip_ascii_blanks(lexer, env);
         token_base_inner(false, lexer, env, errors)
     })
 }
