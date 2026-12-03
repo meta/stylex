@@ -705,6 +705,10 @@ fn proto_assignments_follow_babel() {
         ),
         ("String({['__proto__']:{},x:1})==='[object Object]'?'red':'blue'", "red"),
         ("Object.keys({['__proto__']:{},x:1}).length===1?'red':'blue'", "red"),
+        ("({['__proto__']:{x:1},y:2}).hasOwnProperty('y')?'red':'blue'", "red"),
+        ("Object.hasOwn({['__proto__']:{x:1},y:2},'x')?'blue':'red'", "red"),
+        ("String({['__proto__']:{valueOf:0},x:1})==='[object Object]'?'red':'blue'", "red"),
+        ("({['__proto__']:{x:1}}).x===1?'red':'blue'", "red"),
     ] {
         let source = format!(
             "import * as z from '@stylexjs/stylex';
@@ -837,5 +841,69 @@ export const p=<div sx={{s.a}} c={{{class}}}/>;
         let code = compile(&source, "/app/review.tsx", json!({"sxPropName": "sx"}))
             .unwrap_or_else(|error| panic!("{class}: {error}"));
         assert!(code.contains(expect), "{class}: {code}");
+    }
+}
+
+/// Shapes the last review found: TypeScript comparisons that could read as
+/// type arguments, nested Flow `this` parameters, declared Flow fields,
+/// exponentiation, and generic calls through an instantiation.
+#[test]
+fn round_seven_shapes_compile_as_babel_reads_them() {
+    let pre = "import * as z from '@stylexjs/stylex';\nconst s=z.create({a:{color:'red'}});\n";
+    // A `<` comparison followed by `>` is grouped, never a generic call.
+    let code = compile(
+        &format!("{pre}export const p=<div sx={{s.a}} c={{()=>z.props(s.a) <any> + x}}/>;\n"),
+        "/app/review.tsx",
+        json!({"sxPropName": "sx"}),
+    )
+    .unwrap();
+    assert!(code.contains(") > "), "{code}");
+    // Nested defaults with `this` parameters.
+    let code = compile(
+        &format!(
+            "// @flow\n{pre}export const p=<div sx={{s.a}} c={{function(this:any,x=function(this:any){{return z.props(s.a);}}){{return x;}}}}/>;\n"
+        ),
+        "/app/review.js",
+        json!({"sxPropName": "sx"}),
+    )
+    .unwrap();
+    assert!(!code.contains("z.props"), "{code}");
+    // Declared Flow fields in a regenerated class.
+    for class in [
+        "class {declare x:number;p=z.props(s.a);}",
+        "class {p=z.props(s.a); declare static y: string;}",
+    ] {
+        let code = compile(
+            &format!("// @flow\n{pre}export const p=<div sx={{s.a}} c={{{class}}}/>;\n"),
+            "/app/review.js",
+            json!({"sxPropName": "sx"}),
+        )
+        .unwrap_or_else(|error| panic!("{class}: {error}"));
+        assert!(code.contains("declare"), "{class}: {code}");
+    }
+    // A generic call through a parenthesized instantiation passes the check.
+    compile(
+        &format!(
+            "{pre}function f<T>(x:T):T{{return x;}}\nexport const p=(f<any>)(z.props(s.a));\n"
+        ),
+        "/app/review.ts",
+        json!({"sxPropName": false}),
+    )
+    .unwrap();
+    // Exponentiation: Node's NaN rule, and no result Node may round differently.
+    let output = transform_source(
+        &format!("{pre}const t=z.create({{a:{{content:String(1 ** NaN)}}}});\nexport const out=z.props(t.a);\n"),
+        "/app/pow.js",
+        &options(json!({})),
+    )
+    .unwrap();
+    let css = serde_json::to_string(&output.metadata_stylex).unwrap();
+    assert!(css.contains("content:\\\"NaN\\\""), "{css}");
+    let source = format!(
+        "{pre}const t=z.create({{a:{{color:(9007199254740992 ** 1.5) === 8.548396450010091e23?'red':'blue'}}}});\nexport const out=z.props(t.a);\n"
+    );
+    if let Ok(output) = transform_source(&source, "/app/pow.js", &options(json!({}))) {
+        let css = serde_json::to_string(&output.metadata_stylex).unwrap();
+        assert!(!css.contains("color:blue"), "{css}");
     }
 }

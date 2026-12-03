@@ -505,6 +505,33 @@ pub(super) fn fold<'a>(
   {
     return Some(Ok(expr_value(allocator, create_bool_expr(&b, equal))));
   }
+  // Own-property questions on an object whose known prototype chain reaches
+  // Object.prototype without redefining the method: the bridge cannot carry a
+  // custom prototype, and the answer reads only the object's own entries.
+  let own_question = match (namespace.as_deref(), receiver.as_ref()) {
+    (None, Some(EvaluateResultValue::Object(object)))
+      if matches!(method.as_str(), "hasOwnProperty" | "propertyIsEnumerable") =>
+    {
+      Some((object, args.first()))
+    },
+    (Some("Object"), _) if method == "hasOwn" => match args.first() {
+      Some(EvaluateResultValue::Object(object)) => Some((object, args.get(1))),
+      _ => None,
+    },
+    _ => None,
+  };
+  if let Some((object, key)) = own_question
+    && object.custom_prototype
+    && object.reaches_object_prototype()
+    && object
+      .prototype
+      .as_deref()
+      .is_some_and(|prototype| namespace.is_some() || prototype.lookup(&method) == Some(None))
+    && let Some(key) = key.and_then(own_key_name)
+  {
+    let own = object.entries.contains_key(&key);
+    return Some(Ok(expr_value(allocator, create_bool_expr(&b, own))));
+  }
   if args
     .iter()
     .any(|value| matches!(value, EvaluateResultValue::Host(_)))
@@ -882,6 +909,19 @@ fn shared_identity<'a>(
       Some(Rc::ptr_eq(a, b))
     },
     (EvaluateResultValue::Callback(a), EvaluateResultValue::Callback(b)) => Some(Rc::ptr_eq(a, b)),
+    _ => None,
+  }
+}
+
+/// A property key written as a string, or as an integer, read as its name.
+fn own_key_name(value: &EvaluateResultValue<'_>) -> Option<String> {
+  match value {
+    EvaluateResultValue::Expr(Expr::StringLiteral(string)) => string.value.as_str().map(str::to_owned),
+    EvaluateResultValue::Expr(Expr::NumericLiteral(number))
+      if number.value.fract() == 0.0 && number.value.abs() < 1e15 && number.value != 0.0 =>
+    {
+      Some(format!("{}", number.value as i64))
+    },
     _ => None,
   }
 }

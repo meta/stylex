@@ -52,26 +52,23 @@ pub(super) fn primitive<'a>(
       create_string_expr(&b, &reference.to_string_value()),
     )),
     EvaluateResultValue::Object(object) => {
-      // A custom prototype chain that is known, reaches Object.prototype and adds no
-      // conversion method converts as an ordinary object.
-      let ordinary_chain = object.reaches_object_prototype()
-        && object.prototype.as_deref().is_some_and(|prototype| {
-          prototype.lookup("toString") == Some(None) && prototype.lookup("valueOf") == Some(None)
-        });
-      if object.custom_prototype && !ordinary_chain {
-        return Err(failure(
-          "Unsupported custom prototype during static coercion.",
-          span,
-        ));
-      }
+      // Each conversion method is read along the prototype chain (OrdinaryToPrimitive): a
+      // callable one is called, anything else is skipped, and Object.prototype's toString
+      // answers when the chain reaches it. A chain the evaluator does not know refuses.
       let methods = if hint == PrimitiveHint::String {
         ["toString", "valueOf"]
       } else {
         ["valueOf", "toString"]
       };
       for method in methods {
-        match object.entries.get(method) {
-          Some(EvaluateResultValue::Callback(function)) => {
+        match object.lookup(method) {
+          None => {
+            return Err(failure(
+              "Unsupported custom prototype during static coercion.",
+              span,
+            ));
+          },
+          Some(Some(EvaluateResultValue::Callback(function))) => {
             let result = super::function_scope::evaluate_function_in_scope(
               function,
               vec![],
@@ -83,14 +80,14 @@ pub(super) fn primitive<'a>(
               return Ok(result);
             }
           },
-          Some(_) => {},
-          None if method == "toString" && !object.null_prototype => {
+          Some(Some(_)) => {},
+          Some(None) if method == "toString" && object.reaches_object_prototype() => {
             return Ok(expr_value(
               allocator,
               create_string_expr(&b, "[object Object]"),
             ));
           },
-          None => {},
+          Some(None) => {},
         }
       }
       Err(failure("Cannot convert object to primitive value", span))
