@@ -500,7 +500,7 @@ impl P<'_> {
         }
         self.p(")");
       },
-      E::NewExpression(n) => self.new_expr(n)?,
+      E::NewExpression(n) => self.new_expr(n, false)?,
       E::ObjectExpression(o) => self.object(o)?,
       E::ParenthesizedExpression(p) => {
         self.p("(");
@@ -622,7 +622,7 @@ impl P<'_> {
       return Ok(());
     }
     if let Expression::NewExpression(n) = e {
-      self.new_expr(n)
+      self.new_expr(n, true)
     } else {
       self.expr_prec_in(e, Prec::Postfix, chain)
     }
@@ -667,20 +667,37 @@ impl P<'_> {
     }
   }
 
-  fn new_expr(&mut self, n: &NewExpression<'_>) -> R {
+  /// `postfix`: the expression is a callee, tag or member object, where `new C`
+  /// without an argument list would mean something else (`new C.x` reads
+  /// `C.x` as the constructor, `new C()` takes the call's arguments). There
+  /// `()` is printed even when the source had none, as SWC's codegen does.
+  fn new_expr(&mut self, n: &NewExpression<'_>, postfix: bool) -> R {
     self.p("new");
     self.sp();
-    self.expr_prec(&n.callee, Prec::Postfix)?;
-    if let Some(args) = &n.type_arguments {
-      self.ts_type_args(args, ListFormat::TypeParameters)?;
-    }
     // `new A` has no argument list; `new A()` has an empty one. A generated
     // node (dummy span) always gets one.
     let head_end = n
       .type_arguments
       .as_ref()
       .map_or(n.callee.span().end, |t| t.span.end);
-    let has_args = !n.arguments.is_empty() || is_dummy(n.span) || n.span.end > head_end;
+    let has_args =
+      postfix || !n.arguments.is_empty() || is_dummy(n.span) || n.span.end > head_end;
+    match &n.callee {
+      // In `new new C()(x)` the constructed value takes `x`; in `new new C(x)`
+      // `C` does.
+      Expression::NewExpression(callee)
+        if has_args
+          && !self
+            .reuse
+            .is_some_and(|reuse| reuse.contains(ReuseKind::Expr, n.callee.address())) =>
+      {
+        self.new_expr(callee, true)?
+      },
+      callee => self.expr_prec(callee, Prec::Postfix)?,
+    }
+    if let Some(args) = &n.type_arguments {
+      self.ts_type_args(args, ListFormat::TypeParameters)?;
+    }
     if has_args {
       self.args(&n.arguments, ListFormat::NewExpressionArguments)?;
     }
@@ -724,7 +741,7 @@ impl P<'_> {
     let mut two_dots = false;
     match object {
       _ if self.reused(ReuseKind::Expr, object.address()) => {},
-      Expression::NewExpression(n) => self.new_expr(n)?,
+      Expression::NewExpression(n) => self.new_expr(n, true)?,
       Expression::NumericLiteral(n) => two_dots = self.num_lit_expr(n, Prec::Postfix, true),
       object => self.expr(object)?,
     }

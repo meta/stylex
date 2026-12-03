@@ -292,3 +292,48 @@ fn source_recovers_assignment_target_parentheses_and_empty_members() {
     .collect();
   assert_eq!(bare, ["a = 1;\n", "b.c++;\n", "class K {\n    m() {}\n}\n"]);
 }
+
+#[test]
+fn a_new_without_arguments_prints_them_where_it_would_change_meaning() {
+  // As SWC's codegen prints it: a `new C` without an argument list moved
+  // into a callee, tag or member object position gets `()`, since `new C.x`
+  // and `new C()` alone would read `C.x` as the constructor or take the
+  // call's arguments. Elsewhere it prints as written.
+  use oxc_allocator::CloneIn;
+  let alloc = Allocator::default();
+  let ast = AstBuilder::new(&alloc);
+  let source = "new C;";
+  let ret = oxc_parser::Parser::new(&alloc, source, oxc_span::SourceType::mjs())
+    .with_options(stylex_frontend_oxc::testing::parse_options())
+    .parse();
+  let Statement::ExpressionStatement(statement) = &ret.program.body[0] else {
+    panic!()
+  };
+  let authored = || statement.expression.clone_in(&alloc);
+  let print = |e: &Expression<'_>| print_oxc::print_expression(e).unwrap();
+  assert_eq!(print(&authored()), "new C");
+  let member = Expression::new_static_member_expression(
+    SPAN,
+    authored(),
+    IdentifierName::new(SPAN, "x", &ast),
+    false,
+    &ast,
+  );
+  assert_eq!(print(&member), "new C().x");
+  let computed =
+    Expression::new_computed_member_expression(SPAN, authored(), ident(&ast, "k"), false, &ast);
+  assert_eq!(print(&computed), "new C()[k]");
+  let call = Expression::new_call_expression(SPAN, authored(), None, AVec::new_in(&&alloc), false, &ast);
+  assert_eq!(print(&call), "new C()()");
+  let mut args = AVec::new_in(&&alloc);
+  args.push(Argument::from(ident(&ast, "x")));
+  let outer = Expression::new_new_expression(SPAN, authored(), None, args, &ast);
+  assert_eq!(print(&outer), "new new C()(x)");
+  // A `new` with no arguments of its own keeps the inner one bare.
+  let Expression::NewExpression(inner) = authored() else {
+    panic!()
+  };
+  let mut bare = inner.clone_in(&alloc);
+  bare.callee = authored();
+  assert_eq!(print(&Expression::NewExpression(bare)), "new new C");
+}
