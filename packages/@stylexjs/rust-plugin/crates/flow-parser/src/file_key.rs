@@ -535,7 +535,8 @@ impl FileKey {
     }
 }
 
-#[cfg(test)]
+// Copied from facebook/flow; these tests assume Unix paths.
+#[cfg(all(test, unix))]
 mod tests {
     use std::sync::Mutex;
 
