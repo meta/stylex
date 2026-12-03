@@ -39,6 +39,7 @@ stylex_oxc_ast = { path = "../stylex-oxc-ast", features = ["testing"] }
 criterion.workspace = true
 ctor.workspace = true
 pretty_env_logger.workspace = true
+stylex_values = { path = "../stylex-values" }
 
 [lints]
 workspace = true

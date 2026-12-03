@@ -32,7 +32,7 @@ use crate::{
       core::{
         add_source_map_data::add_source_map_data,
         dev_class_name::{convert_to_test_styles, inject_dev_class_names},
-        evaluate_stylex_create_arg::evaluate_stylex_create_arg,
+        evaluate_stylex_create_arg::{PlainNamespaces, evaluate_stylex_create_arg},
         flat_map_expanded_shorthands::flat_map_expanded_shorthands,
         js_to_ast::{compiled_namespaces, remove_objects_with_spreads},
       },
@@ -169,7 +169,13 @@ impl<'a> StyleXTransform<'a> {
       let mut resolved_namespaces: IndexMap<String, Box<FlatCompiledStyles>> = IndexMap::default();
       let function_map = build_runtime_function_map(self);
 
-      let evaluated_arg = evaluate_stylex_create_arg(first_arg, &mut self.state, &function_map);
+      let mut plain_namespaces = PlainNamespaces::default();
+      let evaluated_arg = evaluate_stylex_create_arg(
+        first_arg,
+        &mut self.state,
+        &function_map,
+        &mut plain_namespaces,
+      );
 
       // A refusal keeps its own message and position; a confident fold with no value (only the
       // evaluator's memo produces one, unreachable here) uses this message.
@@ -212,7 +218,7 @@ impl<'a> StyleXTransform<'a> {
 
       let (mut compiled_styles, injected_styles_sans_keyframes, class_paths_per_namespace) = {
         let mut host = AstHost::new(&mut self.state, &function_map);
-        let namespaces = create_namespaces(&value, &mut host);
+        let namespaces = create_namespaces(&value, &plain_namespaces, &mut host);
         stylex_create_set(namespaces, &mut host)
       };
 

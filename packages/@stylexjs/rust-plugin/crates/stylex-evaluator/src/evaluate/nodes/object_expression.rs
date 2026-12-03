@@ -96,6 +96,10 @@ pub(in super::super) fn evaluate<'a>(
   traversal_state: &mut StateManager<'a>,
   fns: &FunctionMap<'a>,
 ) -> Option<EvaluateResultValue<'a>> {
+  if let Some(value) = super::super::plain_fold::plain_object_lane(obj_path, state, traversal_state)
+  {
+    return Some(value);
+  }
   let allocator = state.allocator;
   let b = state.builder();
   let refusal_path = path;

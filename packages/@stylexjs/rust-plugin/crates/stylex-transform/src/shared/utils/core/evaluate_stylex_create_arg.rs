@@ -15,6 +15,7 @@ use stylex_oxc_ast::{
 use stylex_utils::collections::FxIndexMap as IndexMap;
 
 use crate::shared::utils::validators::validate_dynamic_style_params;
+use rustc_hash::FxHashMap;
 use stylex_ast::ast::convertors::{
   create_ident_expr, create_null_expr, create_string_expr, normalize_expr,
 };
@@ -23,6 +24,7 @@ use stylex_ast::ast::factories::{
   create_cond_expr, create_expr_or_spread, create_key_value_prop, create_object_expression,
   create_object_lit,
 };
+use stylex_ast::ast::plain::PlainObject;
 use stylex_ast::ast::views::{Prop, as_key_value, prop_of};
 use stylex_constants::constants::{
   length_units::LENGTH_UNITS,
@@ -35,7 +37,7 @@ use stylex_constants::constants::{
 use stylex_css::utils::pseudo::is_pseudo_selector;
 use stylex_diagnostics::code_frame::build_code_frame_error_and_panic_at;
 use stylex_evaluator::evaluate::{
-  evaluate_obj_key, evaluate_result_vec_to_array_expr, evaluate_with_functions,
+  evaluate_obj_key, evaluate_result_vec_to_array_expr, evaluate_with_functions, fold_plain_object,
   function_fold_to_object, spread_own_properties,
 };
 use stylex_evaluator::evaluate_result::EvaluateResult;
@@ -156,10 +158,47 @@ fn materialize_style_value<'a>(
   }
 }
 
-pub fn evaluate_stylex_create_arg<'a>(
-  path: &Expr<'a>,
+/// The namespaces of a `stylex.create` argument that folded as plain data
+/// ([`fold_plain_object`]), by the address of the key the namespace map keeps for
+/// them. Their entry in the map holds no properties.
+pub type PlainNamespaces<'b, 'a> = FxHashMap<usize, PlainObject<'b, 'a>>;
+
+/// The address [`PlainNamespaces`] knows a namespace key by.
+pub fn plain_namespace_id(key: &ExprKey<'_>) -> usize {
+  std::ptr::from_ref(key.expr) as usize
+}
+
+/// Files a namespace's properties, or its plain data, under its key; a repeated key keeps
+/// its first position and spelling, as the map does.
+fn insert_namespace<'b, 'a>(
+  result_value: &mut IndexMap<ExprKey<'a>, Vec<&'a KeyValueProp<'a>>>,
+  plain: &mut PlainNamespaces<'b, 'a>,
+  key_expr: &'a Expr<'a>,
+  properties: Vec<&'a KeyValueProp<'a>>,
+  plain_object: Option<PlainObject<'b, 'a>>,
+) {
+  let (index, _) = result_value.insert_full(ExprKey::new(key_expr), properties);
+  let Some(id) = result_value
+    .get_index(index)
+    .map(|(key, _)| plain_namespace_id(key))
+  else {
+    return;
+  };
+  match plain_object {
+    Some(object) => {
+      plain.insert(id, object);
+    },
+    None => {
+      plain.remove(&id);
+    },
+  }
+}
+
+pub fn evaluate_stylex_create_arg<'b, 'a>(
+  path: &'b Expr<'a>,
   traversal_state: &mut StateManager<'a>,
   functions: &Rc<FunctionMap<'a>>,
+  plain: &mut PlainNamespaces<'b, 'a>,
 ) -> Box<EvaluateResult<'a>> {
   let allocator = traversal_state.allocator();
   // Read through parentheses, as the validator beside this reader does.
@@ -242,7 +281,13 @@ pub fn evaluate_stylex_create_arg<'a>(
                             },
                           );
 
-                          result_value.insert(ExprKey::new(key_expr), key_value_props_in(value));
+                          insert_namespace(
+                            &mut result_value,
+                            plain,
+                            key_expr,
+                            key_value_props_in(value),
+                            None,
+                          );
                         } else {
                           return evaluate_with_functions(
                             path,
@@ -262,6 +307,19 @@ pub fn evaluate_stylex_create_arg<'a>(
                     }
                   },
                   _ => {
+                    // Plain data: the fold's answer, read without folding.
+                    if let Some(object) = fold_plain_object(value_path, traversal_state, functions)
+                    {
+                      insert_namespace(
+                        &mut result_value,
+                        plain,
+                        key_expr,
+                        Vec::new(),
+                        Some(object),
+                      );
+                      continue;
+                    }
+
                     let val =
                       evaluate_with_functions(value_path, traversal_state, Rc::clone(functions));
 
@@ -321,7 +379,7 @@ pub fn evaluate_stylex_create_arg<'a>(
                       },
                     };
 
-                    result_value.insert(ExprKey::new(key_expr), value_to_insert);
+                    insert_namespace(&mut result_value, plain, key_expr, value_to_insert, None);
 
                     continue;
                   },

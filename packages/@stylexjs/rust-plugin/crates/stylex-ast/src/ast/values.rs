@@ -64,6 +64,11 @@ impl Numbering {
     self.next
   }
 
+  /// The origin of the next node numbered.
+  pub fn next_origin(&mut self) -> Origin {
+    self.origin()
+  }
+
   fn origin(&mut self) -> Origin {
     let origin = Origin::new(self.source, self.next);
     let Some(next) = self.next.checked_add(1) else {

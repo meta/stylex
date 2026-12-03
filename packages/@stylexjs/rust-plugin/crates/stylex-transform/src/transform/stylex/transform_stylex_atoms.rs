@@ -16,7 +16,8 @@ use crate::{
     transformers::stylex_create::stylex_create_set,
     utils::core::{
       dev_class_name::inject_dev_class_names,
-      evaluate_stylex_create_arg::evaluate_stylex_create_arg, js_to_ast::convert_values_to_ast,
+      evaluate_stylex_create_arg::{PlainNamespaces, evaluate_stylex_create_arg},
+      js_to_ast::convert_values_to_ast,
     },
   },
   transform::value_host::{AstHost, create_namespaces},
@@ -91,7 +92,13 @@ impl<'a> Compile<'a> for StyleXTransform<'a> {
     // Save/restore rather than force `false`, in case a caller is already mid-create.
     let prev_in_stylex_create = self.state.in_stylex_create;
     self.state.in_stylex_create = true;
-    let evaluated = evaluate_stylex_create_arg(&first_arg, &mut self.state, &function_map);
+    let mut plain_namespaces = PlainNamespaces::default();
+    let evaluated = evaluate_stylex_create_arg(
+      &first_arg,
+      &mut self.state,
+      &function_map,
+      &mut plain_namespaces,
+    );
 
     // Leave the atom for the runtime when the fold fails (e.g. `maxEvaluationDepth` of one).
     let Some(value_result) = evaluated.value else {
@@ -101,7 +108,7 @@ impl<'a> Compile<'a> for StyleXTransform<'a> {
 
     let (mut compiled, injected, _class_paths) = {
       let mut host = AstHost::new(&mut self.state, &function_map);
-      let namespaces = create_namespaces(&value_result, &mut host);
+      let namespaces = create_namespaces(&value_result, &plain_namespaces, &mut host);
       stylex_create_set(namespaces, &mut host)
     };
 

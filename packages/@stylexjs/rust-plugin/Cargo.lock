@@ -2368,6 +2368,7 @@ dependencies = [
  "stylex_state",
  "stylex_structures",
  "stylex_utils",
+ "stylex_values",
 ]
 
 [[package]]
