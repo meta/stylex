@@ -411,7 +411,7 @@ pub fn parse_program<'a>(
   };
   // Through Flow's parser: its Flow-only syntax is blanked (`flow`), then oxc
   // parses the JavaScript that is left.
-  match flow::to_javascript(source) {
+  match flow::to_javascript_cached(source) {
     Ok(rewritten) => {
       let text: &'a str = allocator.alloc_str(&rewritten.text);
       let map = rewritten.map.clone();

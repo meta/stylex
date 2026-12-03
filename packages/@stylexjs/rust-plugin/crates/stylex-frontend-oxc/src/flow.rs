@@ -35,7 +35,7 @@ use flow_parser::ast_visitor::{self, AstVisitor, TypeParamsContext};
 use flow_parser::loc::Loc;
 
 /// Flow input rewritten as JavaScript for oxc.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FlowSource {
   /// The JavaScript text oxc parses.
   pub text: String,
@@ -48,7 +48,7 @@ pub struct FlowSource {
 
 /// Flow-only facts the JavaScript text does not carry. Offsets are in the
 /// original text.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct FlowFacts {
   /// Start offsets of `import type` and `import typeof` declarations.
   pub type_only_imports: Vec<u32>,
@@ -520,6 +520,30 @@ impl Lines {
     }
     self.starts.get(line as usize - 1).copied().unwrap_or(0) + column.max(0) as u32
   }
+}
+
+/// [`to_javascript`], remembering the last text it read on this thread. The
+/// compiler reads a file's text through it more than once (its parse, then
+/// the emitter's and the code frame's reparses of the authored text), and
+/// Flow's parser is most of the cost of each read.
+pub fn to_javascript_cached(source: &str) -> Result<FlowSource, FlowError> {
+  thread_local! {
+    static LAST: std::cell::RefCell<Option<(Box<str>, FlowSource)>> =
+      const { std::cell::RefCell::new(None) };
+  }
+  let hit = LAST.with(|last| {
+    last
+      .borrow()
+      .as_ref()
+      .filter(|(text, _)| **text == *source)
+      .map(|(_, flow)| flow.clone())
+  });
+  if let Some(flow) = hit {
+    return Ok(flow);
+  }
+  let flow = to_javascript(source)?;
+  LAST.with(|last| *last.borrow_mut() = Some((source.into(), flow.clone())));
+  Ok(flow)
 }
 
 /// Rewrites Flow `source` as JavaScript for oxc (see the module docs).
@@ -2632,6 +2656,20 @@ fn is_type_declaration(stmt: &ast::statement::Statement<Loc, Loc>) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_cached_read_is_the_read() {
+    let a = "hook useA(x: number): number { return x; }\nconst m = match (k) { 1 | _ => 2 };\n";
+    let b = "type T = number;\nexport component C(x: T) { return x; }\n";
+    for source in [a, a, b, a, b, b] {
+      let cached = to_javascript_cached(source).unwrap();
+      let fresh = to_javascript(source).unwrap();
+      assert_eq!(cached.text, fresh.text);
+      assert_eq!(format!("{:?}", cached.map), format!("{:?}", fresh.map));
+      assert_eq!(format!("{:?}", cached.facts), format!("{:?}", fresh.facts));
+    }
+    assert!(to_javascript_cached("const = 1;").is_err());
+  }
 
   fn js(source: &str) -> String {
     let out = to_javascript(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
