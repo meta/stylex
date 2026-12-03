@@ -2533,7 +2533,7 @@ pub mod statement {
         pub struct Param<M: Dupe, T: Dupe> {
             pub loc: T,
             /// Name should only be an Identifier or StringLiteral. However, we allow parsing
-            /// it as an option to have better error messages.  
+            /// it as an option to have better error messages.
             pub name: ParamName<M, T>,
             pub local: Pattern<M, T>,
             pub default: Option<super::super::expression::Expression<M, T>>,

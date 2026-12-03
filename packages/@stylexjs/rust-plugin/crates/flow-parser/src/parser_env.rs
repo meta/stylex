@@ -2501,7 +2501,7 @@ pub(crate) mod peek {
 /******************************************************************************/
 
 impl<'a> ParserEnv<'a> {
-    /// Complains about an error at the location of the lookahead  
+    /// Complains about an error at the location of the lookahead
     pub(crate) fn error(&mut self, e: ParseError) -> Result<(), Rollback> {
         let loc = peek::loc(self).dupe();
         self.error_at(loc, e)

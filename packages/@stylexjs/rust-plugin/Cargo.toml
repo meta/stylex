@@ -81,8 +81,8 @@ members = [".", "crates/*"]
 
 # The vendored StyleX core crates (crates/*) are the public stylex-swc-plugin
 # workspace at tag 0.19.2 (6e7d3983); see crates/PROVENANCE.md. Their
-# manifests inherit these settings. Upstream declares rust-version 1.97; the
-# selected crates have been checked to build on 1.96, which this repository pins.
+# manifests inherit these settings. rust-version is upstream's 1.97;
+# rust-toolchain.toml pins the toolchain CI builds with.
 [workspace.package]
 edition = "2024"
 license = "MIT"

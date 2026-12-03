@@ -51,9 +51,10 @@ oj_stylex's `gate.rs`.
 - **Licence:** Apache-2.0
 
 The oxc front end's printer
-([`crates/stylex-frontend-oxc/src/print/emit`](./stylex-frontend-oxc/src/print/emit))
+([`crates/stylex-frontend-oxc/src/print_oxc`](./stylex-frontend-oxc/src/print_oxc))
 reproduces `swc_ecma_codegen` 33.0.0's output byte for byte, so its layout rules
-follow that crate's emitter.
+follow that crate's emitter (and 34.0's `()` after a `new` callee or member
+object).
 
 The oxc binder's TypeScript namespace pass
 ([`crates/stylex-frontend-oxc/src/bind/namespace.rs`](./stylex-frontend-oxc/src/bind/namespace.rs))

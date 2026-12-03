@@ -155,8 +155,8 @@ pub(super) fn argument<'a>(
       };
       snapshot.observe_calls_in(body);
       let registered = match traversal.callback_scope() {
-        // The host may hold the function past the transform; the scope runs it while the
-        // transform is running and refuses after (`stylex_state::callback_scope`).
+        // The host may hold the function past the transform; the scope keeps the arena it
+        // borrows alive until the host drops it (`stylex_state::callback_scope`).
         Some(scope) => {
           let states = std::cell::RefCell::new(Vec::<StateManager<'a>>::new());
           let owner = host.clone();

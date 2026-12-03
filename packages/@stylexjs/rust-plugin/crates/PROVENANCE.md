@@ -48,7 +48,7 @@ fb7cf2d616969dd5d1f4f49fc89af090c4ffffb5 crates/stylex-styleq
   transforms, shapes, shadows and the like) and their tests. The compiler calls
   only its media-query parser, which needs `length`, `calc` and `common_types`.
 - Workspace package, dependency and lint tables are copied from upstream into
-  `../Cargo.toml`; `rust-version` is 1.96 (upstream 1.97).
+  `../Cargo.toml`, with upstream's `rust-version` 1.97.
 - `rustfmt.toml` carries upstream's stable formatting options;
   `stylex-state/package.json` keeps the package name upstream's tests read.
 - `scripts/test.cjs` runs the unit tests under `cargo test` with a 16 MiB
@@ -171,6 +171,8 @@ Changes:
   `ast_visitor.rs` and `comment_attachment.rs`, so the crates build on stable
   Rust.
 - Two imports only `parse_to_json` used are removed from `main_parser.rs`.
+- Trailing white space is removed from two doc comments (`ast.rs`,
+  `parser_env.rs`).
 - A stack guard: `src/depth.rs` (new) and one call to it in `with_loc`
   (`parser_common.rs`). The parser recurses without a bound, so input such as
   4,000,000 `?` in a type overflowed the stack and aborted the process. Now,
