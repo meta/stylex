@@ -1069,6 +1069,31 @@ impl Blanker<'_> {
       }
   }
 
+  /// Ends an enum rewritten without a `;` of its own (no byte was left for
+  /// one) where the next statement would otherwise continue it: on the same
+  /// line, or on the next one starting with a token that continues an
+  /// expression (`[`, `(`, a template...). The `;` is inserted at `end`, the
+  /// enum's end, and the offset map takes it out again.
+  fn terminate_enum(&mut self, end: u32) {
+    let len = self.bytes.len() as u32;
+    let Some(next) = self.next_significant(end, len) else {
+      return;
+    };
+    let byte = self.bytes[next as usize];
+    if matches!(byte, b';' | b'}') {
+      return;
+    }
+    let between = &self.bytes[end as usize..next as usize];
+    let line_break = between.iter().any(|b| matches!(b, b'\n' | b'\r'))
+      || between
+        .windows(3)
+        .any(|w| w[0] == 0xE2 && w[1] == 0x80 && matches!(w[2], 0xA8 | 0xA9));
+    if line_break && !matches!(byte, b'(' | b'[' | b'`' | b'+' | b'-' | b'/' | b'<' | b'.') {
+      return;
+    }
+    self.insertions.push((end..end, std::borrow::Cow::Borrowed(";")));
+  }
+
   fn finish(self) -> Result<FlowSource, FlowError> {
     let Blanker {
       bytes,
@@ -1739,6 +1764,7 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
         // `enum E{}`: `=0`.
         self.write(*eq, "=");
         self.write(span.end - 1, "0");
+        self.terminate_enum(span.end);
         self.facts.enums.push(EnumFact { span, id, members });
         return Ok(());
       },
@@ -1756,17 +1782,7 @@ impl<'ast> AstVisitor<'ast, Loc, Loc, &'ast Loc, Infallible> for Blanker<'_> {
       },
       [close] => {
         self.write(*close, "]");
-        let len = self.bytes.len() as u32;
-        let next = self
-          .next_significant(span.end, len)
-          .map(|i| self.bytes[i as usize]);
-        if matches!(
-          next,
-          Some(b'(' | b'[' | b'`' | b'+' | b'-' | b'/' | b'<' | b'.')
-        ) {
-          self.unsupported("enums in this form", loc);
-          return Ok(());
-        }
+        self.terminate_enum(span.end);
       },
       [] => {
         self.unsupported("enums in this form", loc);
@@ -2951,6 +2967,18 @@ mod tests {
       "let  E=[              'a',     'b']\n;\n(x)"
     );
     assert_eq!(js("enum E {}"), "let  E=[]");
+    // No byte is left for a `;`: one is inserted where the next statement
+    // would continue the enum, and the map takes it out.
+    let compact = to_javascript("enum E of number {A=1} touch();").unwrap();
+    assert_eq!(compact.text, "let  E=[            1]; touch();");
+    let map = compact.map.unwrap();
+    assert_eq!(map.original(22), 22);
+    assert_eq!(map.original(24), 23);
+    assert_eq!(map.original(compact.text.len() as u32), 31);
+    assert_eq!(js("enum E{} f();"), "let  E=0; f();");
+    assert_eq!(js("enum E {A}\n[1].map(f);"), "let  E=[];\n[1].map(f);");
+    assert!(to_javascript("enum E {A}\nf();").unwrap().map.is_none());
+    assert!(to_javascript("enum E {A};").unwrap().map.is_none());
     assert_eq!(
       js("component Foo(a: string, 'data-b' as b = 1, ...rest: R) renders Bar { return a; }"),
       "function  Foo(a        ,             b = 1, ...rest   )             { return a; }"

@@ -65,3 +65,33 @@ fn decorators_before_an_export_keep_their_rewrites() {
         assert!(code.find("inject").expect(&code) < decorator, "{code}");
     }
 }
+
+/// A compact Flow enum followed by a statement on the same line, or by a
+/// line that would continue an expression, keeps its statement boundary.
+#[test]
+fn compact_flow_enums_keep_statement_boundaries() {
+    let header = "import * as stylex from '@stylexjs/stylex';\n";
+    for body in [
+        "enum E of number {A=1} touch();\n",
+        "enum E of number {A=1}\n[1].forEach(touch);\n",
+        "enum E of number {A=1}\n(touch)();\n",
+        "enum E {A} touch();\n",
+        "enum E {} touch();\n",
+        "enum E{} touch();\n",
+        "enum E{}\n[1].forEach(touch);\n",
+        "enum E of number {A=1}touch();\n",
+        "export enum E of number {A=1} touch();\n",
+    ] {
+        let source = format!("{header}{body}");
+        let code = compile(&source, "/app/review.js", json!({}))
+            .unwrap_or_else(|error| panic!("{body:?}: {error}"));
+        assert_eq!(code, source, "{body:?}");
+        let with_create = format!(
+            "{header}{body}export const s = stylex.create({{a: {{color: 'red'}}}});\n"
+        );
+        let code = compile(&with_create, "/app/review.js", json!({}))
+            .unwrap_or_else(|error| panic!("{body:?}: {error}"));
+        assert!(code.contains(body.trim_end()), "{body:?}: {code}");
+        assert!(code.contains("x1e2nbdu"), "{body:?}: {code}");
+    }
+}
