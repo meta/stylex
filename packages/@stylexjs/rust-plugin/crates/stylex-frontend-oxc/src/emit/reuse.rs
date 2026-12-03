@@ -661,16 +661,23 @@ impl<'a> Visit<'a> for Walker<'_, 'a, '_> {
       self.slot(&it.value);
     } else if let Expression::FunctionExpression(function) = &it.value {
       // A method's or accessor's function is written after its key: its
-      // text from the parameters (or type parameters) on, copied bare, or
-      // its parts.
+      // text from the type parameters or parameters on, copied bare, or its
+      // parts. The function's span starts at the parameters; type
+      // parameters come before them.
       let span = function.span;
+      let start = function
+        .type_parameters
+        .as_ref()
+        .map_or(span.start, |tp| tp.span.start);
+      let whole = start as usize..span.end as usize;
       if !is_dummy(span)
-        && self.available(span)
+        && start <= span.start
+        && self.available(Span::new(start, span.end))
         && let Some(found) = self.find(Needle::Expr(&it.value), span)
         && found == range(span)
-        && self.source[found.clone()].starts_with(['(', '<'])
+        && self.source[whole.clone()].starts_with(['(', '<'])
       {
-        self.take(ReuseKind::Expr, it.value.address(), found, false);
+        self.take(ReuseKind::Expr, it.value.address(), whole, false);
       } else {
         self.visit_function(function, ScopeFlags::Function);
       }

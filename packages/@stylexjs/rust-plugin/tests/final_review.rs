@@ -312,6 +312,11 @@ fn flow_syntax_in_reused_methods_is_kept() {
             "type T=number;\n  const x:T=v;\n  use(x);",
         ),
         ("onClick()", "match(x){1=>{touch();}_=>{}}"),
+        // Generic headers: the type parameters come before the copied text.
+        ("m<T>(v:T):T", "return v;"),
+        ("async m<T>(v:T):Promise<T>", "return v;"),
+        ("*m<T: string = 'a', U = number>(v:T)", "yield v;"),
+        ("['m']<T>(v:T)", "type U=T;\n  const x:U=v;\n  return x;"),
     ] {
         let source = format!(
             "import * as z from '@stylexjs/stylex';
@@ -326,6 +331,10 @@ export const C=()=>_jsx('div',{{sx:s.a,{header}{{
             Ok(code) => {
                 for line in body.lines() {
                     assert!(code.contains(line.trim()), "{header}: {code}");
+                }
+                if let Some(at) = header.find('<') {
+                    let generics = &header[at..=header.find('>').unwrap()];
+                    assert!(code.contains(generics), "{header}: {code}");
                 }
                 assert!(!code.contains("sx:s.a"), "{header}: {code}");
             }
