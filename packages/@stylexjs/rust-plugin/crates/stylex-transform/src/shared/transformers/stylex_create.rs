@@ -83,17 +83,23 @@ pub(crate) fn stylex_create_set(
     for (key, value) in compiled_namespace_tuples {
       match value {
         CompiledResult::ComputedStyles(class_name_tuples) => {
-          let mut unique_class_names = IndexSet::default();
+          // One rule (the usual case) is its own class name list.
+          let class_name = match class_name_tuples.as_slice() {
+            [ComputedStyle(only, _, _)] => only.as_str().to_owned(),
+            _ => {
+              let mut unique_class_names = IndexSet::default();
 
-          for ComputedStyle(class_name, _, _) in class_name_tuples.iter() {
-            unique_class_names.insert(class_name.as_str());
-          }
+              for ComputedStyle(class_name, _, _) in class_name_tuples.iter() {
+                unique_class_names.insert(class_name.as_str());
+              }
 
-          let class_name = unique_class_names
-            .iter()
-            .copied()
-            .collect::<Vec<&str>>()
-            .join(" ");
+              unique_class_names
+                .iter()
+                .copied()
+                .collect::<Vec<&str>>()
+                .join(" ")
+            },
+          };
 
           namespace_obj.insert(
             key,
