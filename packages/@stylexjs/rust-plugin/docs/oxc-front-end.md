@@ -32,6 +32,14 @@ Measured on Linux x86_64, Rust 1.99.1, release build, single thread, warm.
   the SWC build's output and metadata, 9 fail only with SWC (3 files), none
   fail only here. Mostly files without StyleX, so the cost is parsing: 0.333
   ms/file against 0.150 with SWC's Flow parser (Flow's parser is slower).
+- www Flow sample (3,000 files importing StyleX, seeded random from 217,893;
+  www's options, `prod`, `dev` and `jest` sets): against Babel with Flow's
+  hermes parser, code (reprinted the same way) and metadata agree on 2,997
+  (`prod`) and 2,995 (`dev`, `jest`) files, and no file fails. The rest are
+  core differences the SWC build shares (a `defaultMarker()` spread, unused
+  namespaces Babel keeps) and injections placed after type declarations
+  between two removed `create()` calls. A further 19,992 files (`dev`):
+  19,936 agree, 2 fail (an unprefixed `var(name)`, refused on purpose).
 - Addon (release, stripped, `--features node`, Linux x86_64): 15,411,744
   bytes, against 18,689,752 for the SWC build.
 
@@ -103,6 +111,9 @@ inputs are accepted and refused:
   (`compiler statement/block nesting exceeds 8192`, ...).
 - A raw `>` or `}` in JSX text, which Babel 7 reads as text, is parsed as a
   text character of the same width and restored from the source.
+- oxc reports any error in a file whose first comment says `@flow` as "Flow
+  is not supported". The file is parsed again with the pragma spelled
+  otherwise, for the real error (and the raw characters above).
 - Flow (`.js` files): oxc first reads the file as it is. Two guards send
   it to Flow's parser instead: call or constructor type arguments (`f<T>(x)`,
   `new C<T>`, which JavaScript reads as comparisons) and `component` or
@@ -115,11 +126,28 @@ inputs are accepted and refused:
   argument and cast as an opaque type named by its original text. A `match`
   becomes a call of the unbound `%match` the core cannot evaluate. If Flow's
   parser rejects the file, oxc's error (or the guard's) is the file's error.
+  - `match` cases become arrow parameters: bindings as names, constants
+    and `|` alternatives (which bind nothing) as defaults of empty object
+    patterns, an `as` over a pattern that binds and refers to nothing as
+    its binding alone. Parentheses around a pattern in a pattern list go.
+    Bindings inside `|`, other `as` and instance patterns nested in
+    another pattern, and statement cases without a block are unsupported.
+  - A loop head's binding may carry an annotation (`for (const x: T of
+    y)`), as Flow's parser and Babel read it.
   - The core keeps the `;`s the blanking left as statement guards.
   - The emitter never reprints an authored node over Flow syntax the AST
     does not carry (type declarations, enum representation types,
     components, hooks, `this` parameters, class heritage types): the
-    transform fails instead. A copied `match` fails too.
+    transform fails instead. A copied `match` fails too. A JSX element
+    whose attributes change is checked only over the attributes it may
+    reprint.
+  - Blanked declarations are not statements in the AST. Statements the
+    compiler generates in place of removed ones go where those were,
+    before the next blanked declaration; statements added before the
+    first statement go before leading declarations, as Babel inserts them.
+  - A code frame's reparse (the `file:line` of debug data, error frames)
+    reads Flow input through the front end too
+    (`stylex_utils::front_end::parse_flow`), with original offsets.
   - Flow output is checked by reading it the same way.
 
 ## Binder
