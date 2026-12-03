@@ -190,7 +190,10 @@ Changes:
     (`skip_ascii_blanks`) instead of one `Whitespace` or
     `LineTerminatorSequence` token at a time. The keyword tables are one
     `match` on the identifier packed into a `u128` (`keyword_table!`)
-    instead of a string comparison per keyword.
+    instead of a string comparison per keyword. JSX text, JSX attribute
+    strings and template parts take each run of plain characters at once
+    instead of one character per loop, and line and block comments skip to
+    the next byte that matters (`memchr`, a new dependency).
   - `ParseOptions::attach_comments` (new, on by default as upstream): off,
     `peek::comments`, `has_eaten_comments`, `eat::trailing_comments`,
     `comments_until_next_line`, `program_comments` and the comma lookahead

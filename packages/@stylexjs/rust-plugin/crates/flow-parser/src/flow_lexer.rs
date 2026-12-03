@@ -565,11 +565,11 @@ fn scan_line_comment(
                     env.new_line(offset..(offset + newline_len));
                     return (offset + newline_len, offset, end);
                 }
-                offset += if bytes[offset].is_ascii() {
-                    1
-                } else {
-                    source[offset..].chars().next().unwrap().len_utf8()
-                };
+                // Up to the next byte that may start a line break, over
+                // characters this branch would step over one at a time
+                // (added when vendoring; see PROVENANCE.md).
+                offset = memchr::memchr3(b'\r', b'\n', 0xE2, &bytes[offset + 1..])
+                    .map_or(source.len(), |found| offset + 1 + found);
             }
         }
     }
@@ -630,11 +630,12 @@ fn scan_block_comment(
                     env.new_line(offset..(offset + newline_len));
                     offset += newline_len;
                 } else {
-                    offset += if bytes[offset].is_ascii() {
-                        1
-                    } else {
-                        source[offset..].chars().next().unwrap().len_utf8()
-                    };
+                    // Up to the next byte another branch reads (added when
+                    // vendoring; see PROVENANCE.md).
+                    offset = bytes[offset + 1..]
+                        .iter()
+                        .position(|b| matches!(b, b'*' | b'\r' | b'\n' | 0xE2))
+                        .map_or(source.len(), |found| offset + 1 + found);
                 }
             }
         }
@@ -949,6 +950,18 @@ fn template_part(
             let loc = env.loc_of_offsets(end_offset, end_offset);
             errors.push(loc, ParseError::UnexpectedTokenIllegal);
             return true;
+        }
+        // A run of plain characters at once, as in `jsx_child_text` (added
+        // when vendoring; see PROVENANCE.md).
+        let plain = remainder
+            .bytes()
+            .position(|b| matches!(b, b'`' | b'$' | b'\\' | b'\r' | b'\n' | 0xE2))
+            .unwrap_or(remainder.len());
+        if plain > 0 {
+            cooked.push_str(&remainder[..plain]);
+            raw.push_str(&remainder[..plain]);
+            lexer.bump(plain);
+            continue;
         }
         if remainder.starts_with('`') {
             lexer.bump(1);
@@ -2433,6 +2446,21 @@ fn jsx_child_text(
             errors.push(loc, ParseError::UnexpectedTokenIllegal);
             return;
         }
+        // A run of characters the branches below would each take one at a
+        // time as plain text, taken at once. It ends before any byte one of
+        // them treats otherwise (0xE2 starts U+2028 and U+2029). Added when
+        // vendoring; see PROVENANCE.md.
+        let plain = remainder
+            .bytes()
+            .position(|b| matches!(b, b'<' | b'{' | b'&' | b'\r' | b'\n' | b'>' | b'}' | 0xE2))
+            .unwrap_or(remainder.len());
+        if plain > 0 {
+            raw.push_str(&remainder[..plain]);
+            buf.push_str(&remainder[..plain]);
+            lexer.bump(plain);
+            normal_prev = true;
+            continue;
+        }
         if let Some(len) = line_terminator_len(remainder) {
             raw.push_str(&remainder[..len]);
             buf.push_str(&remainder[..len]);
@@ -2505,6 +2533,19 @@ fn jsx_quote_text(
         if (single && remainder.starts_with('\'')) || (!single && remainder.starts_with('"')) {
             lexer.bump(1);
             return;
+        }
+        // A run of plain characters at once, as in `jsx_child_text` (added
+        // when vendoring; see PROVENANCE.md).
+        let quote = if single { b'\'' } else { b'"' };
+        let plain = remainder
+            .bytes()
+            .position(|b| b == quote || matches!(b, b'&' | b'\r' | b'\n' | 0xE2))
+            .unwrap_or(remainder.len());
+        if plain > 0 {
+            raw.push_str(&remainder[..plain]);
+            buf.push_str(&remainder[..plain]);
+            lexer.bump(plain);
+            continue;
         }
         if let Some(len) = line_terminator_len(remainder) {
             raw.push_str(&remainder[..len]);

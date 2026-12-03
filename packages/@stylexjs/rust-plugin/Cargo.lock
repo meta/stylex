@@ -682,6 +682,7 @@ dependencies = [
  "flow_data_structure_wrapper",
  "hashbrown 0.17.1",
  "logos",
+ "memchr",
  "regex",
  "serde",
  "stylex_stack",
