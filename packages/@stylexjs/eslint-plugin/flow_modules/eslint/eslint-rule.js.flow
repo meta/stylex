@@ -77,7 +77,30 @@ type SkipOptions = {
   filter?: ((token: AST.Token) => boolean) | undefined,
 };
 
+export type Scope = {
+  set: $ReadOnlyMap<
+    string,
+    {
+      defs: $ReadOnlyArray<{
+        type: string,
+        node: ESTree.Node,
+        parent?: ?ESTree.Node,
+        ...
+      }>,
+      references: $ReadOnlyArray<{
+        init?: boolean,
+        isWrite(): boolean,
+        ...
+      }>,
+      ...
+    },
+  >,
+  upper: ?Scope,
+  ...
+};
+
 export type SourceCode = {
+  getScope(node: ESTree.Node): Scope,
   lines: string[],
   getTokensBetween(
     left: $ReadOnly<{ ...ESTree.Property, ... }>,
@@ -116,11 +139,11 @@ export type RuleContext = {
 
   // getDeclaredVariables(node: ESTree.Node): Scope.Variable[];
 
-  filename: string;
+  filename: string,
 
-  physicalFilename: string;
+  physicalFilename: string,
 
-  cwd: string;
+  cwd: string,
 
   // getScope(): Scope.Scope;
 
