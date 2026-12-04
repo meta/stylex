@@ -49,8 +49,8 @@ import {
   CSSProperties,
   CSSPropertyReplacements,
   pseudoElements,
-  pseudoClassesAndAtRules,
-  allModifiers,
+  pseudoClasses,
+  atRules,
   all,
 } from './reference/cssProperties';
 import { splitSpecificShorthands, CANNOT_FIX } from './utils/splitShorthands';
@@ -701,39 +701,52 @@ const stylexValidStyles = {
               message: 'Keys must be strings',
             } as Rule.ReportDescriptor);
           }
-          if (keyName.startsWith('@') || keyName.startsWith(':')) {
+          if (keyName.startsWith('::')) {
             if (level === 0) {
-              const ruleCheck = (
-                allowOuterPseudoAndMedia ? allModifiers : pseudoElements
-              )(key, variables);
-
-              if (ruleCheck !== undefined) {
-                if (keyName.startsWith('::')) {
-                  return context.report({
-                    node: style.value,
-                    loc: style.value.loc,
-                    message: `Unknown pseudo element "${keyName}"`,
-                  } as $ReadOnly<Rule.ReportDescriptor>);
-                }
+              if (pseudoElements(key, variables) !== undefined) {
                 return context.report({
                   node: style.value,
                   loc: style.value.loc,
-                  message: allowOuterPseudoAndMedia
-                    ? 'Nested styles can only be used for the pseudo selectors in the stylex allowlist and for @media queries'
-                    : 'Pseudo Classes, Media Queries and other At Rules should be nested as conditions within style properties. Only Pseudo Elements (::after) are allowed at the top-level',
+                  message: `Unknown pseudo element "${keyName}"`,
                 } as $ReadOnly<Rule.ReportDescriptor>);
               }
             } else {
-              const ruleCheck = pseudoClassesAndAtRules(key, variables);
+              return context.report({
+                node: style.value,
+                loc: style.value.loc,
+                message:
+                  'Invalid Pseudo class or At Rule used for conditional style value',
+              } as $ReadOnly<Rule.ReportDescriptor>);
+            }
+          } else if (keyName.startsWith(':') || keyName.startsWith('@')) {
+            const modifierRule = keyName.startsWith('@')
+              ? atRules
+              : pseudoClasses;
 
-              if (ruleCheck !== undefined) {
+            if (level === 0) {
+              if (!allowOuterPseudoAndMedia) {
                 return context.report({
                   node: style.value,
                   loc: style.value.loc,
                   message:
-                    'Invalid Pseudo class or At Rule used for conditional style value',
+                    'Pseudo Classes, Media Queries and other At Rules should be nested as conditions within style properties. Only Pseudo Elements (::after) are allowed at the top-level',
                 } as $ReadOnly<Rule.ReportDescriptor>);
               }
+              if (modifierRule(key, variables) !== undefined) {
+                return context.report({
+                  node: style.value,
+                  loc: style.value.loc,
+                  message:
+                    'Nested styles can only be used for the pseudo selectors in the stylex allowlist and for @media queries',
+                } as $ReadOnly<Rule.ReportDescriptor>);
+              }
+            } else if (modifierRule(key, variables) !== undefined) {
+              return context.report({
+                node: style.value,
+                loc: style.value.loc,
+                message:
+                  'Invalid Pseudo class or At Rule used for conditional style value',
+              } as $ReadOnly<Rule.ReportDescriptor>);
             }
           }
 
