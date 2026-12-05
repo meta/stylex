@@ -138,6 +138,10 @@ esbuild.build({
 - `dev`: boolean, defaults based on `NODE_ENV`/`BABEL_ENV`.
 - `importSources`: array of import sources to scan, default
   `['stylex', '@stylexjs/stylex']`.
+- `enableImportlessSx`: boolean, defaults to `false`. Set to `true` to transform
+  the JSX `sx` shorthand in files that don't import StyleX directly (for example,
+  when they only import shared styles). It uses the configured `sxPropName`;
+  leave it off if another library uses that prop on host elements.
 - `useCSSLayers`: boolean, emit CSS layers.
 - `babelConfig`: `{ plugins, presets }` to merge into the internal Babel call.
 - `unstable_moduleResolution`: forwarded to the StyleX Babel plugin.

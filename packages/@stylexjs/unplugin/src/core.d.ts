@@ -19,6 +19,8 @@ export type CSSLayersConfig =
     };
 
 export type UserOptions = StyleXOptions & {
+  /** Transform JSX shorthand in files without a StyleX import. Defaults to false. */
+  enableImportlessSx?: boolean;
   useCSSLayers?: CSSLayersConfig;
   enableLTRRTLComments?: boolean;
   legacyDisableLayers?: boolean;
