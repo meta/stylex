@@ -73,6 +73,21 @@ describe('@stylexjs/unplugin', () => {
     expect(result?.code).not.toContain('sx=');
   });
 
+  test('injects the configured named StyleX export for importless sx', async () => {
+    const plugin = unplugin.raw({
+      enableImportlessSx: true,
+      importSources: [{ from: '@acme/ui', as: 'css' }],
+    });
+    const source = `
+      import { styles } from './styles';
+      export default <div sx={styles.root} />;
+    `;
+    const result = await plugin.transform(source, '/virtual/example.tsx');
+    expect(result?.code).toContain('import { css as stylex } from "@acme/ui"');
+    expect(result?.code).toContain('stylex.props(styles.root)');
+    expect(result?.code).not.toContain('sx=');
+  });
+
   test('recognizes the configured shorthand name without a StyleX import', async () => {
     const plugin = unplugin.raw({
       enableImportlessSx: true,

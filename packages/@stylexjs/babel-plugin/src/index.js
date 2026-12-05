@@ -444,12 +444,20 @@ function getStylexRuntimeBinding(
       ? program.scope.generateUid('stylex')
       : 'stylex';
 
+  const local = t.identifier(stylexLocalName);
+  const namedExport = state.importAs(importSource);
+  const specifier =
+    namedExport == null
+      ? t.importNamespaceSpecifier(local)
+      : t.importSpecifier(
+          local,
+          t.isValidIdentifier(namedExport, false)
+            ? t.identifier(namedExport)
+            : t.stringLiteral(namedExport),
+        );
   const [importPath] = program.unshiftContainer(
     'body',
-    t.importDeclaration(
-      [t.importNamespaceSpecifier(t.identifier(stylexLocalName))],
-      t.stringLiteral(importSource),
-    ),
+    t.importDeclaration([specifier], t.stringLiteral(importSource)),
   );
   program.scope.registerDeclaration(importPath);
   state.stylexImport.add(stylexLocalName);

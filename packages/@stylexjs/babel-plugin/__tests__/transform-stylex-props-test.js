@@ -419,6 +419,31 @@ describe('@stylexjs/babel-plugin', () => {
           `);
         });
 
+        test('injects the named export for an existing custom import source', () => {
+          expect(
+            transform(
+              `
+                import { Button } from '@acme/ui';
+                function Foo(props) {
+                  return <div sx={props.x}><Button /></div>;
+                }
+              `,
+              {
+                importSources: [
+                  { from: 'other-stylex-path', as: 'otherCss' },
+                  { from: '@acme/ui', as: 'css' },
+                ],
+              },
+            ),
+          ).toMatchInlineSnapshot(`
+            "import { css as _stylex } from "@acme/ui";
+            import { Button } from '@acme/ui';
+            function Foo(props) {
+              return <div {..._stylex.props(props.x)}><Button /></div>;
+            }"
+          `);
+        });
+
         test('reuses an existing value namespace import', () => {
           expect(
             transform(`
