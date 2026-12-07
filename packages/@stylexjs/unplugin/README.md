@@ -142,7 +142,8 @@ esbuild.build({
 - `babelConfig`: `{ plugins, presets }` to merge into the internal Babel call.
 - `unstable_moduleResolution`: forwarded to the StyleX Babel plugin.
 - `lightningcssOptions`: pass-through options for `lightningcss`. Can override
-  `targets`, `exclude`, etc. See [Browserslist & CSS lowering](#browserslist--css-lowering).
+  `targets`, `exclude`, `minify`, etc. See
+  [Browserslist & CSS lowering](#browserslist--css-lowering).
 - `cssInjectionTarget`: `(fileName: string) => boolean` to pick a CSS asset to
   append to. Defaults to `index.css`, `style.css`, or the first `.css` asset.
 - `externalPackages`: package names inside `node_modules` that should be treated
@@ -165,6 +166,33 @@ resolution order:
 2. `browserslist` field in `package.json`
 3. `.browserslistrc` file in the project root
 4. Browserslist defaults (`"> 0.5%, last 2 versions, Firefox ESR, not dead"`)
+
+With Vite, the plugin also uses your `css.lightningcss` config, so targets set
+there apply to StyleX CSS too:
+
+```js
+// vite.config.js
+import browserslist from 'browserslist';
+import { browserslistToTargets } from 'lightningcss';
+
+export default defineConfig({
+  css: {
+    lightningcss: {
+      targets: browserslistToTargets(browserslist('>= 0.5%')),
+    },
+  },
+  plugins: [stylex.vite()],
+});
+```
+
+`lightningcssOptions` wins over `css.lightningcss`.
+
+### Minification
+
+StyleX CSS is minified when the bundler minifies CSS: Vite `build.cssMinify` in
+`vite build` (on by default), webpack/Rspack `optimization.minimize`, and
+esbuild `minify`. The Vite dev server keeps readable output. Set
+`lightningcssOptions.minify` to override.
 
 ### Controlling `light-dark()` lowering
 
