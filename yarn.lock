@@ -7363,9 +7363,9 @@ base64-js@^1.3.1:
   integrity sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==
 
 baseline-browser-mapping@^2.9.0, baseline-browser-mapping@^2.9.14, baseline-browser-mapping@^2.9.19:
-  version "2.11.41"
-  resolved "https://registry.yarnpkg.com/baseline-browser-mapping/-/baseline-browser-mapping-2.11.41.tgz#a6c7113e6b56fed236cb5bf341fc3469e3529e74"
-  integrity sha512-yjL/sZCpbpL0ocwmrUe1YFUelyMcifcByF4UYCBDyubFXQRs3lUjo9VoPKdjoFFhmzLAAGNJb1GBBCQJ6B4eyg==
+  version "2.11.42"
+  resolved "https://registry.yarnpkg.com/baseline-browser-mapping/-/baseline-browser-mapping-2.11.42.tgz#ddd58ec14b92216df248938d64c944594841ae47"
+  integrity sha512-zZavzWoNo65+3gcv5AQetEgQ86Rbsge3QPe3wjQFjl1D4/mYzqreOR6DkE0SMMBqYr95w0mLi+69+V0SSeOStQ==
 
 basic-ftp@^5.0.2:
   version "5.3.1"
@@ -8348,10 +8348,10 @@ cross-spawn@^6.0.0:
     shebang-command "^1.2.0"
     which "^1.2.9"
 
-cross-spawn@^7.0.2, cross-spawn@^7.0.3, cross-spawn@^7.0.6, cross-spawn@^7.1.0:
-  version "7.1.0"
-  resolved "https://registry.yarnpkg.com/cross-spawn/-/cross-spawn-7.1.0.tgz#b19da74cccf572e2fdba839bf02b72c895dc2074"
-  integrity sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==
+cross-spawn@^7.0.2, cross-spawn@^7.0.3, cross-spawn@^7.0.6, cross-spawn@^7.1.1:
+  version "7.1.1"
+  resolved "https://registry.yarnpkg.com/cross-spawn/-/cross-spawn-7.1.1.tgz#8be22fc31701a24c57d5a0f624cfce8503bac5af"
+  integrity sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==
   dependencies:
     path-key "^3.1.0"
     shebang-command "^2.0.0"
