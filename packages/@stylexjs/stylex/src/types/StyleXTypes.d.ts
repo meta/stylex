@@ -32,56 +32,83 @@ export type StyleXArray<T> = T | ReadonlyArray<StyleXArray<T>>;
 
 type PseudoClassStr = `:${string}`;
 type AtRuleStr = `@${string}`;
+type AttrSelectorStr = `[${string}]`;
 
-type CondStr = PseudoClassStr | AtRuleStr;
+type CondStr = PseudoClassStr | AtRuleStr | AttrSelectorStr;
 
-type CSSPropertiesWithExtras = Partial<
+type StyleXCSSVarValue<T> =
+  | StyleXVar<T>
+  | (T extends null | string | number ? StyleXVar<CSSType<T>> : never);
+
+type StyleXCSSValue<T> =
+  | T
+  | StyleXCSSVarValue<T>
+  | ReadonlyArray<T | StyleXCSSVarValue<T>>;
+
+type StyleXConditionalValue<T> =
+  | StyleXCSSValue<T>
+  | (Readonly<{
+      default?: StyleXConditionalValue<T>;
+    }> &
+      Readonly<{
+        [cond: string]: StyleXConditionalValue<T>;
+      }>);
+
+type CSSPropertiesWithConditionalValues = Readonly<{
+  [Key in keyof CSSProperties]?: StyleXConditionalValue<
+    Exclude<CSSProperties[Key], undefined>
+  >;
+}>;
+
+type CSSPropertiesWithExtrasBase<Props> = Partial<
   Readonly<
-    CSSProperties & {
-      '::after': CSSProperties;
-      '::backdrop': CSSProperties;
-      '::before': CSSProperties;
-      '::cue': CSSProperties;
-      '::cue-region': CSSProperties;
-      '::first-letter': CSSProperties;
-      '::first-line': CSSProperties;
-      '::file-selector-button': CSSProperties;
-      '::grammar-error': CSSProperties;
-      '::marker': CSSProperties;
+    Props & {
+      '::after': Props;
+      '::backdrop': Props;
+      '::before': Props;
+      '::cue': Props;
+      '::cue-region': Props;
+      '::first-letter': Props;
+      '::first-line': Props;
+      '::file-selector-button': Props;
+      '::grammar-error': Props;
+      '::marker': Props;
       // This is a pattern and not a static key so it cannot be typed correctly.
-      // [key: `::part(${string})` | `::slotted(${string})`]: CSSProperties;
-      '::placeholder': CSSProperties;
-      '::selection': CSSProperties;
+      // [key: `::part(${string})` | `::slotted(${string})`]: Props;
+      '::placeholder': Props;
+      '::selection': Props;
       // This is a pattern and not a static key so it cannot be typed correctly.
-      // '::slotted()': CSSProperties;
-      '::spelling-error': CSSProperties;
-      '::target-text': CSSProperties;
-      '::-webkit-scrollbar'?: CSSProperties;
-      '::-webkit-scrollbar-button'?: CSSProperties;
-      '::-webkit-scrollbar-thumb'?: CSSProperties;
-      '::-webkit-scrollbar-track'?: CSSProperties;
-      '::-webkit-scrollbar-track-piece'?: CSSProperties;
-      '::-webkit-scrollbar-corner'?: CSSProperties;
-      '::-webkit-resizer'?: CSSProperties;
+      // '::slotted()': Props;
+      '::spelling-error': Props;
+      '::target-text': Props;
+      '::-webkit-scrollbar'?: Props;
+      '::-webkit-scrollbar-button'?: Props;
+      '::-webkit-scrollbar-thumb'?: Props;
+      '::-webkit-scrollbar-track'?: Props;
+      '::-webkit-scrollbar-track-piece'?: Props;
+      '::-webkit-scrollbar-corner'?: Props;
+      '::-webkit-resizer'?: Props;
       // webkit styles used for Search in Safari
-      '::-webkit-search-decoration'?: CSSProperties;
-      '::-webkit-search-cancel-button'?: CSSProperties;
-      '::-webkit-search-results-button'?: CSSProperties;
-      '::-webkit-search-results-decoration'?: CSSProperties;
+      '::-webkit-search-decoration'?: Props;
+      '::-webkit-search-cancel-button'?: Props;
+      '::-webkit-search-results-button'?: Props;
+      '::-webkit-search-results-decoration'?: Props;
       // For input ranges in Chromium
-      '::-webkit-slider-thumb'?: CSSProperties;
-      '::-webkit-slider-runnable-track'?: CSSProperties;
+      '::-webkit-slider-thumb'?: Props;
+      '::-webkit-slider-runnable-track'?: Props;
       // For input ranges in Firefox
-      '::-moz-range-thumb'?: CSSProperties;
-      '::-moz-range-track'?: CSSProperties;
-      '::-moz-range-progress'?: CSSProperties;
+      '::-moz-range-thumb'?: Props;
+      '::-moz-range-track'?: Props;
+      '::-moz-range-progress'?: Props;
       // For progress elements
-      '::-webkit-progress-bar'?: CSSProperties;
-      '::-webkit-progress-value'?: CSSProperties;
-      '::-moz-progress-bar'?: CSSProperties;
+      '::-webkit-progress-bar'?: Props;
+      '::-webkit-progress-value'?: Props;
+      '::-moz-progress-bar'?: Props;
     }
   >
 >;
+
+type CSSPropertiesWithExtras = CSSPropertiesWithExtrasBase<CSSProperties>;
 
 export type NestedCSSPropTypes = Partial<
   Readonly<{
@@ -95,6 +122,9 @@ export type NestedCSSPropTypes = Partial<
 type NotUndefined = {} | null;
 type UserAuthoredStyles =
   | CSSPropertiesWithExtras
+  | { [key: string]: NotUndefined };
+type StyleXCreateStyles =
+  | CSSPropertiesWithExtrasBase<CSSPropertiesWithConditionalValues>
   | { [key: string]: NotUndefined };
 export type StyleXSingleStyle = false | (null | undefined | NestedCSSPropTypes);
 // NOTE: `XStyle` has been deprecated in favor of `StaticStyles` and `StyleXStyles`.
@@ -168,7 +198,11 @@ type ComplexStyleValueType<T> =
         ? ComplexStyleValueType<U>
         : T extends Readonly<{ default: infer A; [cond: CondStr]: infer B }>
           ? ComplexStyleValueType<A> | ComplexStyleValueType<B>
-          : T;
+          : [keyof T] extends [never]
+            ? T
+            : keyof T extends CondStr
+              ? ComplexStyleValueType<T[keyof T]>
+              : T;
 
 export type MapNamespace<CSS> = Readonly<{
   [Key in keyof CSS]: StyleXClassNameFor<Key, ComplexStyleValueType<CSS[Key]>>;
@@ -186,7 +220,7 @@ export type MapNamespaces<
 
 export type StyleX$Create = <
   const S extends {
-    [key: string]: UserAuthoredStyles | ((...args: any) => UserAuthoredStyles);
+    [key: string]: StyleXCreateStyles | ((...args: any) => StyleXCreateStyles);
   },
 >(
   styles: S,
