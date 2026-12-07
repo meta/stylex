@@ -20,9 +20,16 @@ import {
   INDEX_CSS_RE,
   STYLE_CSS_RE,
   pickCssAssetFromRollupBundle,
+  pickViteLightningcssOptions,
   replaceCssAssetWithHashedCopy,
   unpluginFactory,
 } from './core';
+
+// Vite resolves `build.cssMinify` per environment; `false` turns it off.
+function resolveViteCssMinify(buildConfig) {
+  if (!buildConfig || buildConfig.cssMinify === undefined) return undefined;
+  return Boolean(buildConfig.cssMinify);
+}
 
 function attachViteHooks(plugin) {
   const cssInjectionTarget = plugin.__stylexCssInjectionTarget;
@@ -33,9 +40,25 @@ function attachViteHooks(plugin) {
   let viteOutDir = null;
   let cssInjectedInGenerateBundle = false;
 
+  // Vite 6+ builds each environment with its own `build.cssMinify`.
+  function syncEnvironmentCssMinify(ctx) {
+    const minify = resolveViteCssMinify(ctx?.environment?.config?.build);
+    if (minify !== undefined) {
+      plugin.__stylexSetBundlerCssOptions?.({ minify });
+    }
+  }
+
   return {
     ...plugin,
     config(config) {
+      // Use the lightningcss options the app wrote (`css.lightningcss`), e.g.
+      // its `targets`, so they do not have to be repeated in
+      // `lightningcssOptions`. Read before Vite resolves the config, which
+      // fills in its own default `targets` when `css.transformer` is
+      // 'lightningcss'.
+      plugin.__stylexSetBundlerCssOptions?.({
+        lightningcss: pickViteLightningcssOptions(config?.css?.lightningcss),
+      });
       if (!stylexPackages || stylexPackages.length === 0) return;
       const addExcludes = (existing = []) =>
         Array.from(new Set([...existing, ...stylexPackages]));
@@ -57,6 +80,14 @@ function attachViteHooks(plugin) {
       try {
         viteOutDir = config.build?.outDir || viteOutDir;
       } catch {}
+      // Minify StyleX CSS like the rest of the app's CSS in `vite build`
+      // (#2023). The dev server keeps readable output.
+      plugin.__stylexSetBundlerCssOptions?.({
+        minify:
+          config.command === 'build'
+            ? resolveViteCssMinify(config.build)
+            : undefined,
+      });
     },
     configureServer(server) {
       viteServer = server;
@@ -158,6 +189,7 @@ function attachViteHooks(plugin) {
       } catch {}
     },
     generateBundle(_opts, bundle) {
+      syncEnvironmentCssMinify(this);
       const css = plugin.__stylexCollectCss?.();
       if (!css) return;
       const target = pickCssAssetFromRollupBundle(bundle, cssInjectionTarget);
@@ -173,6 +205,7 @@ function attachViteHooks(plugin) {
     },
     async writeBundle(options, bundle) {
       if (cssInjectedInGenerateBundle) return;
+      syncEnvironmentCssMinify(this);
       const css = plugin.__stylexCollectCss?.();
       if (!css) return;
       const target = pickCssAssetFromRollupBundle(bundle, cssInjectionTarget);
