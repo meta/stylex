@@ -597,15 +597,11 @@ export const styles = stylex.create({
       expect(plugin.resolveId('virtual:stylex:runtime')).toBe(
         '\0virtual:stylex:runtime',
       );
-      expect(plugin.resolveId('\0virtual:stylex:runtime')).toBe(
-        '\0virtual:stylex:runtime',
-      );
-      expect(plugin.resolveId('/@id/virtual:stylex:runtime')).toBe(
-        '\0virtual:stylex:runtime',
-      );
       expect(plugin.load('\0virtual:stylex:runtime')).toBe(
         VIRTUAL_STYLEX_RUNTIME_SCRIPT,
       );
+      expect(plugin.load('virtual:stylex:runtime')).toBeNull();
+      expect(plugin.resolveId('/@id/virtual:stylex:runtime')).toBeNull();
 
       expect(plugin.resolveId('virtual:stylex:css-only')).toBeNull();
       expect(plugin.load('\0virtual:stylex:css-only')).toBeNull();
@@ -618,15 +614,11 @@ export const styles = stylex.create({
       expect(plugin.resolveId('virtual:stylex:css-only')).toBe(
         '\0virtual:stylex:css-only',
       );
-      expect(plugin.resolveId('\0virtual:stylex:css-only')).toBe(
-        '\0virtual:stylex:css-only',
-      );
-      expect(plugin.resolveId('/@id/virtual:stylex:css-only')).toBe(
-        '\0virtual:stylex:css-only',
-      );
       expect(plugin.load('\0virtual:stylex:css-only')).toBe(
         VIRTUAL_STYLEX_CSS_ONLY_SCRIPT,
       );
+      expect(plugin.load('virtual:stylex:css-only')).toBeNull();
+      expect(plugin.resolveId('/@id/virtual:stylex:css-only')).toBeNull();
 
       expect(plugin.resolveId('virtual:stylex:runtime')).toBeNull();
       expect(plugin.load('\0virtual:stylex:runtime')).toBeNull();
