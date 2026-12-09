@@ -1426,7 +1426,11 @@ const writingMode: RuleCheck = makeUnionRule(
   makeLiteralRule('sideways-lr'),
   svgWritingMode,
 );
-const zIndex: RuleCheck = makeUnionRule(makeLiteralRule('auto'), isNumber);
+const zIndex: RuleCheck = makeUnionRule(
+  makeLiteralRule('auto'),
+  isNumber,
+  isCSSVariable,
+);
 const alignmentBaseline: RuleCheck = makeUnionRule(
   makeLiteralRule('auto'),
   makeLiteralRule('baseline'),
