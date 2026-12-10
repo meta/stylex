@@ -501,6 +501,15 @@ const stylexValidStyles = {
       propertyKey: string,
       ruleChecker: RuleCheck,
     ): ValidationResult | null {
+      // Tokens from `.stylex` files can appear anywhere a value is expected,
+      // including inside ternaries, logical expressions and `firstThatWorks`.
+      if (
+        stylexResolvedVarsTokenImports.size > 0 &&
+        isStylexResolvedVarsToken(valueNode, stylexResolvedVarsTokenImports)
+      ) {
+        return null;
+      }
+
       // For: condition ? <style-value> : <style-value>
       if (valueNode.type === 'ConditionalExpression') {
         const trueCheck = validateStyleValue(
