@@ -9,12 +9,18 @@
 
 // Runs the Babel plugin's own Jest suite twice, once with the real plugin and once with every
 // import of it mocked to js/babel.js, and compares the two runs test by test.
-//   node scripts/parity.cjs [--tests substr,substr]
+//   node scripts/parity.cjs [--tests substr,substr] [--json out.json]
 // Exit code 1 when any test's status or normalized failure differs.
+// Env: STYLEX_PARITY_WORKERS=N runs Jest with N workers instead of in band.
+//      STYLEX_PARITY_BABEL_CACHE=dir reuses the Babel run while the Babel plugin, its sources,
+//      tests and the packages it bundles are unchanged.
+// --json writes the suite counts and `ok`, the stable ids (`parity > <file> > <test>`) of every
+// test whose status and normalized failure match Babel's.
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const crypto = require('node:crypto');
+const { execFileSync, spawn } = require('node:child_process');
 const { stripVTControlCharacters } = require('node:util');
 
 const packageRoot = path.resolve(__dirname, '..');
@@ -26,6 +32,8 @@ const output = path.resolve(
 fs.mkdirSync(output, { recursive: true });
 
 const argv = process.argv.slice(2);
+const jsonOut = argv.includes('--json') ? path.resolve(argv[argv.indexOf('--json') + 1]) : null;
+const workers = Number(process.env.STYLEX_PARITY_WORKERS || 0);
 const only = argv.includes('--tests')
   ? argv[argv.indexOf('--tests') + 1].split(',')
   : null;
@@ -65,7 +73,52 @@ if (!fs.existsSync(path.join(babelRoot, 'lib/index.js'))) {
 }
 const config = require(path.join(babelRoot, 'jest.config.js'));
 
+// Everything the Babel run reads: the plugin package (sources, tests, built lib), the packages
+// it bundles or imports, Jest's config and the Node version.
+function babelKey() {
+  const hash = crypto.createHash('sha256');
+  hash.update(process.version + '\n' + tests.join('\n') + '\n');
+  const roots = [
+    'packages/@stylexjs/babel-plugin',
+    'packages/@stylexjs/shared',
+    'packages/@stylexjs/stylex',
+    'packages/style-value-parser',
+  ];
+  const walk = (rel) => {
+    const abs = path.join(repo, rel);
+    let entries;
+    try {
+      entries = fs.readdirSync(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      if (e.name === 'node_modules' || e.name === '.build') continue;
+      const p = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) hash.update(`${p}\0`).update(fs.readFileSync(path.join(repo, p)));
+    }
+  };
+  for (const r of roots) walk(r);
+  return hash.digest('hex').slice(0, 32);
+}
+
+const REPO_TOKEN = '<REPO>';
+
 function run(engine) {
+  let cached = null;
+  const cacheDir = process.env.STYLEX_PARITY_BABEL_CACHE;
+  if (engine === 'babel' && cacheDir && !only) {
+    cached = path.join(path.resolve(cacheDir), `babel-${babelKey()}.json`);
+    if (fs.existsSync(cached)) {
+      // The cache holds `<REPO>` where the run had its checkout path. Put this checkout back.
+      const results = path.join(output, 'babel.results.json');
+      fs.writeFileSync(results, fs.readFileSync(cached, 'utf8').split(REPO_TOKEN).join(repo));
+      console.log(`babel: reused ${path.basename(cached)}`);
+      return Promise.resolve(results);
+    }
+  }
   const configFile = path.join(output, `${engine}.config.json`);
   fs.writeFileSync(
     configFile,
@@ -82,13 +135,13 @@ function run(engine) {
   const results = path.join(output, `${engine}.results.json`);
   fs.rmSync(results, { force: true });
   const t0 = Date.now();
-  spawnSync(
+  const child = spawn(
     process.execPath,
     [
       path.join(repo, 'node_modules/jest/bin/jest.js'),
       '--config',
       configFile,
-      '--runInBand',
+      ...(workers > 0 ? [`--maxWorkers=${workers}`] : ['--runInBand']),
       '--ci',
       '--silent',
       '--watchman=false',
@@ -99,9 +152,27 @@ function run(engine) {
     ],
     { cwd: babelRoot, env: process.env, stdio: ['ignore', 'ignore', 'pipe'] },
   );
-  if (!fs.existsSync(results)) throw new Error(`jest wrote no results for ${engine}`);
-  console.log(`${engine}: jest took ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  return results;
+  let stderr = '';
+  child.stderr.on('data', (d) => {
+    stderr += d;
+    if (stderr.length > 1e6) stderr = stderr.slice(-5e5);
+  });
+  return new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', () => {
+      if (!fs.existsSync(results)) {
+        reject(new Error(`jest wrote no results for ${engine}\n${stderr.slice(-4000)}`));
+        return;
+      }
+      console.log(`${engine}: jest took ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+      if (cached) {
+        fs.mkdirSync(path.dirname(cached), { recursive: true });
+        fs.writeFileSync(cached + '.tmp', fs.readFileSync(results, 'utf8').split(repo).join(REPO_TOKEN));
+        fs.renameSync(cached + '.tmp', cached);
+      }
+      resolve(results);
+    });
+  });
 }
 
 // Strips colors, stack frames and code frames, which differ per compiler.
@@ -143,14 +214,24 @@ function outcomes(file) {
   return map;
 }
 
-const babel = outcomes(run('babel'));
-const oxc = outcomes(run('oxc'));
+main().catch((e) => {
+  console.error(e);
+  process.exitCode = 2;
+});
+
+async function main() {
+const [babelFile, oxcFile] = await Promise.all([run('babel'), run('oxc')]);
+const babel = outcomes(babelFile);
+const oxc = outcomes(oxcFile);
 const differences = [];
+const ok = [];
 for (const key of new Set([...babel.keys(), ...oxc.keys()])) {
   const expected = babel.get(key);
   const actual = oxc.get(key);
   if (expected?.status !== actual?.status || expected?.failure !== actual?.failure) {
     differences.push({ key, expected, actual });
+  } else {
+    ok.push(`parity > ${key}`);
   }
 }
 const babelPassed = [...babel.values()].filter((o) => o.status === 'passed');
@@ -169,4 +250,22 @@ for (const { key, expected, actual } of differences.slice(0, 30)) {
     console.log(`  babel failure:\n${expected?.failure}\n  oxc failure:\n${actual?.failure}`);
   }
 }
+if (jsonOut) {
+  fs.writeFileSync(
+    jsonOut,
+    JSON.stringify(
+      {
+        tests: babel.size,
+        babelPassed: babelPassed.length,
+        bothPassed,
+        oxcPassed,
+        differences: differences.map((d) => d.key),
+        ok,
+      },
+      null,
+      2,
+    ),
+  );
+}
 process.exitCode = differences.length === 0 ? 0 : 1;
+}

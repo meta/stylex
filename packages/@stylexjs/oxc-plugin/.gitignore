@@ -3,3 +3,5 @@
 /.build/
 /tools/perf/results/
 /node_modules/
+/.gate/
+/.bench/

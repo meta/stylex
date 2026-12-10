@@ -7,7 +7,7 @@
 //   lower   `// @flow` plus a `match` (lowered text, hermes-parser on Babel's side). hermes has
 //           its own messages, so only "both throw or neither" counts here.
 //
-//   node tests/early/run.cjs [--show]
+//   node tests/early/run.cjs [--show] [--json out.json]
 // Exits 1 when a case differs that is not in KNOWN.
 
 const fs = require('node:fs');
@@ -46,6 +46,7 @@ const strip = (m) => String(m).replace(/^\/t\/x\.(js|ts): /, '').split('\n')[0];
 const tally = {};
 const unexpected = [];
 const known = [];
+const ok = []; // stable ids of cases where oxs matches Babel
 for (const [form, f] of Object.entries(forms)) {
   for (const [id, snippet] of cases) {
     if (form === 'ts' && /<div|type T/.test(snippet)) continue;
@@ -66,6 +67,7 @@ for (const [form, f] of Object.entries(forms)) {
       oLoc = e.loc ? `${e.loc.line}:${e.loc.column}` : null;
     }
     const same = f.hermes ? (b == null) === (o == null) : b === o && (b == null || bLoc === oLoc);
+    if (same) ok.push(`early > ${form} ${id}`);
     const k = same ? 'same' : b == null ? 'oxs-only' : o == null ? 'babel-only' : 'diff';
     tally[`${form} ${k}`] = (tally[`${form} ${k}`] || 0) + 1;
     if (!same) {
@@ -104,12 +106,16 @@ for (const [form, f] of Object.entries(forms)) {
       o = String(e.message);
     }
     const k = b === o ? 'same' : 'diff';
+    if (k === 'same') ok.push(`early > cross ${id}`);
     tally[`cross ${k}`] = (tally[`cross ${k}`] || 0) + 1;
     if (k !== 'same') unexpected.push(`cross  ${id.padEnd(28)} babel: ${JSON.stringify(b)}\n${' '.repeat(36)}oxs:   ${JSON.stringify(o)}`);
   }
   fs.rmSync(dir, {recursive: true, force: true});
 }
 console.log(JSON.stringify(tally));
+if (process.argv.includes('--json')) {
+  fs.writeFileSync(process.argv[process.argv.indexOf('--json') + 1], JSON.stringify({tally, ok}, null, 2));
+}
 if (process.argv.includes('--show') && known.length) console.log('known:\n' + known.join('\n'));
 if (unexpected.length) {
   console.log('unexpected:\n' + unexpected.join('\n'));

@@ -46,6 +46,8 @@ module.exports = {
     '**/*.d.ts',
     '**/pages.gen.ts',
     '**/devtools-extension/extension/**',
+    // verbatim hermes-parser test samples, some of them invalid on purpose
+    '**/oxc-plugin/tests/flow/hermes/upstream/**',
   ],
   overrides: [
     {

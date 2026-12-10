@@ -11,15 +11,14 @@ private and not published.
 - Agrees with the Babel plugin on 100% of 30,000 fuzzed programs over two seeds.
 - Eight example apps (Vite, Vite React, Vite RSC, webpack, Next.js, esbuild, Rspack, React
   Router) build byte-identical CSS and JS bundles.
-- About 72x faster than the Babel plugin per file (geometric mean over 40 benchmark and example
-  app files). The median file takes 117 µs. The SWC port in #2008 takes 878 µs and Babel takes
-  5.4 ms.
-- `yarn workspace @stylexjs/oxc-plugin build:pgo` makes an opt-in profile-guided build. It is
-  about 17% faster with byte-identical output (cold-cache median 167 µs against 200 µs plain).
-- Large create-heavy files are still 1.15 to 1.37x slower than the fastest native StyleX
-  compiler we compared with, in the plain build.
-- Loading the addon plus the first call takes about 5 ms, against about 2.5 ms for that
-  compiler.
+- Per file, 45x to 70x faster than the Babel plugin on the benchmark fixtures and example apps,
+  warm or with a new `classNamePrefix` per call, and faster than #2008 and the fastest other
+  native StyleX compiler we compared with on every one of those files. [PERF.md](PERF.md) has
+  the numbers. `yarn workspace @stylexjs/oxc-plugin bench` reproduces them.
+- `yarn workspace @stylexjs/oxc-plugin build:pgo` makes an opt-in profile-guided build, 10 to
+  20% faster with byte-identical output.
+- Loading the addon plus the first call takes about 6.4 ms, against about 3 ms for that
+  compiler and 13 ms for #2008.
 
 ## Build and test
 
@@ -37,6 +36,12 @@ fuzz run against the built Babel plugin, and the Babel plugin's Jest suite run t
 uses the real plugin and one uses `js/babel.js`, and every test must end the same way. The root
 `build` and `test:packages` scripts skip this package, because it needs Rust.
 
+`.github/workflows/oxc-plugin.yml` runs cargo fmt, clippy `-D warnings`, the build and `test` on
+Linux, macOS and Windows. The addon embeds no build-machine paths, and two builds of one commit
+are byte-identical (`scripts/check-binary-paths.cjs`). After a `Cargo.lock` change, run
+`node scripts/licenses.cjs` to regenerate `THIRD_PARTY_NOTICES.md` and `LICENSE_PROVENANCE.json`.
+`test` fails until you do.
+
 Use it from Node or from a Babel config:
 
 ```js
@@ -46,8 +51,8 @@ const { code, metadata } = transformSync(source, { filename, ...stylexOptions })
 plugins: [['@stylexjs/oxc-plugin/babel', stylexOptions]];
 ```
 
-`yarn workspace @stylexjs/oxc-plugin fuzz --count 5000` runs the fuzzer. `perf` compares speed
-with the Babel plugin. `build:pgo` needs `rustup component add llvm-tools` and a built Babel
+`yarn workspace @stylexjs/oxc-plugin fuzz --count 5000` runs the fuzzer. `bench` compares speed
+with the Babel plugin and other native compilers (see [PERF.md](PERF.md)). `build:pgo` needs `rustup component add llvm-tools` and a built Babel
 plugin. It trains on the Babel plugin's test inputs and the Flow fixtures, not on the files the
 speed numbers come from.
 
@@ -73,7 +78,8 @@ The code and the notes call the compiler oxs.
 `crates/core` is carved from the SWC port in #2008, with the SWC parts removed. Those crates
 come from [Dwlad90/stylex-swc-plugin](https://github.com/Dwlad90/stylex-swc-plugin) under the
 MIT license. `crates/core/LICENSE`, `NOTICE.md` and `PROVENANCE.md` keep the license, the
-third-party notices and the upstream tree ids. The rest was written for this package, with
+third-party notices and the upstream tree ids. `THIRD_PARTY_NOTICES.md` has the license texts
+of every crate the addon is built from. The rest was written for this package, with
 the Babel plugin as the behavioral spec. It does not use code from any other oxc-based StyleX
 compiler.
 

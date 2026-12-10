@@ -42,6 +42,9 @@ if (!argv.includes('--skip-cargo')) {
   steps.push(['cargo test', () => cargo(['test', '--release', '--workspace', '--no-fail-fast'])]);
 }
 steps.push(
+  // Fails when Cargo.lock changed and THIRD_PARTY_NOTICES.md was not regenerated.
+  ['license inventory is current', () => node(['scripts/licenses.cjs', '--check'])],
+  ['addon embeds no build-machine paths', () => node(['scripts/check-binary-paths.cjs'])],
   [
     'golden fixtures',
     () => {
@@ -57,6 +60,7 @@ steps.push(
   ['Flow lowering fuzz', () => node(['tests/flow/fuzz-lower.cjs', flowBlank, '300', '1'])],
   ['Flow fast path fuzz', () => node(['tests/flow/fuzz-types.cjs', flowBlank, '2000', '1'])],
   ['early errors vs Babel', () => node(['tests/early/run.cjs'])],
+  ['correctness vs Babel', () => node(['tests/correctness/run.cjs'])],
   ['js: flow option', () => node(['js/test/flow-option.cjs'])],
   ['js: Babel pipeline', () => node(['js/test/babel-pipeline.cjs'])],
   ['js: options parity', () => node(['js/test/options-parity.cjs'])],

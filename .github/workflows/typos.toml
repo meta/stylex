@@ -8,6 +8,11 @@ extend-exclude = [
   "packages/benchmarks/**/fixtures/",
   # Crates carved from the SWC port: upstream identifiers and test data
   "packages/@stylexjs/oxc-plugin/crates/core/",
+  # Generated from third-party license texts
+  "packages/@stylexjs/oxc-plugin/THIRD_PARTY_NOTICES.md",
+  "packages/@stylexjs/oxc-plugin/LICENSE_PROVENANCE.json",
+  # #2008's test corpus, imported as data
+  "packages/@stylexjs/oxc-plugin/tests/corpus2008/",
 ]
 
 [default.extend-words]
@@ -16,3 +21,7 @@ stylex = "stylex"
 nd = "nd"
 # hermes-parser's runtime error text, kept verbatim by the oxc plugin's Flow lowering
 succesfully = "succesfully"
+# fdlibm's variable names, kept by the oxc plugin's port of its pow
+iy = "iy"
+# "literals" in the oxc plugin's fuzz generator (STR_LITS)
+lits = "lits"
