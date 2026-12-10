@@ -2088,7 +2088,11 @@ const CSSProperties = {
   orphans: orphans,
   outline: outline,
   outlineColor: color,
-  outlineOffset: makeUnionRule(isNumber, isLength) as RuleCheck,
+  outlineOffset: makeUnionRule(
+    isNumber,
+    isLength,
+    isNonNumericString,
+  ) as RuleCheck,
   outlineStyle: makeUnionRule(
     'auto',
     'none',

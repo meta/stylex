@@ -384,6 +384,43 @@ eslintTester.run('stylex-valid-styles', rule.default, {
       `,
       options: [{ allowOuterPseudoAndMedia: true }],
     },
+    // nested conditions inside a stylex.when key of a conditional value (#1614)
+    `
+      import * as stylex from '@stylexjs/stylex';
+      import { marker } from './markers.stylex';
+      const styles = stylex.create({
+        base: {
+          boxShadow: {
+            default: null,
+            [stylex.when.ancestor(':hover', marker)]: {
+              default: null,
+              ':focus-visible': 'none',
+            },
+          },
+          transitionDuration: {
+            default: '0.5s',
+            [stylex.when.siblingBefore(':active')]: {
+              default: null,
+              '@media (hover: hover)': '0.1s',
+            },
+          },
+        },
+      });
+    `,
+    `
+      import { create, when } from '@stylexjs/stylex';
+      const styles = create({
+        base: {
+          color: {
+            default: 'black',
+            [when.descendant(':focus')]: {
+              default: 'blue',
+              [when.anySibling(':hover')]: 'red',
+            },
+          },
+        },
+      });
+    `,
     // stylex.env member keys are compile time literals (issue 1764)
     `
       import * as stylex from '@stylexjs/stylex';
@@ -1042,6 +1079,18 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         });
       `,
     },
+    // tokens nested inside firstThatWorks, ternaries and logical expressions
+    `
+    import * as stylex from '@stylexjs/stylex';
+    import { tokens } from './tokens.stylex';
+    stylex.create({
+      default: (condition) => ({
+        position: stylex.firstThatWorks(tokens.position, 'fixed'),
+        display: condition ? tokens.display : 'none',
+        visibility: tokens.visibility || 'hidden',
+      }),
+    });
+    `,
     // bare numbers for px-related properties
     `
       import * as stylex from '@stylexjs/stylex';
@@ -1074,6 +1123,9 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         const styles = stylex.create({
           foo: {
             outlineOffset: 2,
+          },
+          calc: {
+            outlineOffset: 'calc(-1rem / 16)',
           },
         });
       `,
@@ -2937,10 +2989,11 @@ revert`,
             columnGap: "10",
             lineHeight: "10",
             outlineWidth: "10",
+            outlineOffset: "10",
           },
         });
       `,
-      errors: Array(31).fill({}),
+      errors: Array(32).fill({}),
     },
     {
       code: `
@@ -3295,6 +3348,114 @@ revert`,
         {
           message: 'Keys must be strings',
         },
+        {
+          message: 'Keys must be strings',
+        },
+      ],
+    },
+    // values next to a token are still validated
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        import { tokens } from './tokens.stylex';
+        stylex.create({
+          default: (condition) => ({
+            position: condition ? tokens.position : 'invalid-value',
+          }),
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    // values nested inside a stylex.when key are still validated
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          base: {
+            position: {
+              default: 'static',
+              [stylex.when.ancestor(':hover')]: {
+                default: null,
+                ':focus-visible': 'invalid-value',
+              },
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    // only the documented stylex.when methods are conditions
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          base: {
+            width: {
+              default: 10,
+              [stylex.when.notAMethod(':hover')]: {
+                default: 20,
+                '@media (hover: hover)': 30,
+              },
+            },
+            height: {
+              default: 10,
+              [stylex.when.notAMethod(':hover')]: 20,
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: 'Keys must be strings',
+        },
+        {
+          message: 'Computed key cannot be resolved.',
+        },
+      ],
+    },
+    // a stylex.when key cannot group whole style blocks inside a pseudo-element
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          base: {
+            '::after': {
+              [stylex.when.ancestor(':hover')]: {
+                width: 20,
+              },
+            },
+          },
+        });
+      `,
+      errors: [
         {
           message: 'Keys must be strings',
         },
