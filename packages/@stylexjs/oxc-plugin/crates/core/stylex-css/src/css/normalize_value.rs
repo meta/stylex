@@ -14,7 +14,6 @@ use crate::css::normalizers::{
   convert_camel_case_values::convert_camel_cased_values, detect_unclosed_fns::detect_unclosed_fns,
   detect_unclosed_strings::detect_unclosed_strings, font_size_px_to_rem::convert_font_size_to_rem,
   leading_zero::normalize_leading_zero, quotes::normalize_quotes, timings::normalize_timings,
-  unprefixed_custom_properties::detect_unprefixed_custom_properties,
   whitespace::normalize_whitespace, zero_dimensions::normalize_zero_dimensions,
 };
 
@@ -25,8 +24,7 @@ type Pass = fn(&mut ValueParser, &str);
 const SHARED_REJECTIONS: [Pass; 2] = [detect_unclosed_fns, detect_unclosed_strings];
 
 /// The passes that always run once the shared rejections have had their say.
-const PASSES: [Pass; 7] = [
-  detect_unprefixed_custom_properties,
+const PASSES: [Pass; 6] = [
   normalize_whitespace,
   normalize_timings,
   normalize_zero_dimensions,
@@ -37,8 +35,7 @@ const PASSES: [Pass; 7] = [
 
 /// Normalizes `value`, declared for property `key`, without the structural guards.
 ///
-/// Panics (caught and reported) on an unclosed function or string, an unprefixed custom-property
-/// reference, or an empty value. Production code wants
+/// Panics (caught and reported) on an unclosed function or string, or an empty value. Production code wants
 /// [`crate::css::common::normalize_css_property_value`]; this is `pub` for the benches.
 pub fn normalize_value(value: &str, key: &str, options: &StyleXStateOptions) -> String {
   normalize_value_guarded(value, key, options, None)

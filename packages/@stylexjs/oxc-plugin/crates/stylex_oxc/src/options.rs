@@ -77,6 +77,8 @@ pub struct Opts {
   /// `{...__oxs_folded_props__(expr)}` so the adapter can finish them at Program exit, where
   /// Babel's plugin folds them (after any JSX transform has run).
   pub jsx_fold_marker: bool,
+  /// The host parsed the file as a script (`js/babel.js` with sourceType `script`).
+  pub script: bool,
 }
 
 fn b(o: &J, k: &str, d: bool) -> bool {
@@ -90,11 +92,22 @@ pub fn json_to_val(j: &J) -> Val {
     J::Number(n) => Val::Num(n.as_f64().unwrap_or(0.0)),
     J::String(s) => Val::Str(s.clone()),
     J::Array(a) => Val::Arr(a.iter().map(json_to_val).collect::<Vec<_>>().into()),
-    J::Object(o) => Val::Obj(o.iter().map(|(k, v)| (k.clone(), json_to_val(v))).collect::<Obj>().into()),
+    J::Object(o) => Val::Obj(
+      o.iter()
+        .map(|(k, v)| (k.clone(), json_to_val(v)))
+        .collect::<Obj>()
+        .into(),
+    ),
   }
 }
 
 impl Opts {
+  /// Sets `classNamePrefix` as `from_json` would have. Returns the previous prefix.
+  pub fn set_prefix(&mut self, prefix: String) -> String {
+    self.css.core.class_name_prefix.clone_from(&prefix);
+    std::mem::replace(&mut self.prefix, prefix)
+  }
+
   pub fn from_json(o: &J) -> Opts {
     let mut import_sources = vec![
       ImportSource::Plain("@stylexjs/stylex".into()),
@@ -216,7 +229,9 @@ impl Opts {
       source_maps: match o.get("sourceMaps") {
         Some(J::Bool(v)) => *v,
         Some(J::String(s)) => s == "inline" || s == "both",
-        _ => o.get("inputSourceMap").is_some_and(|v| !v.is_null() && *v != J::Bool(false)),
+        _ => o
+          .get("inputSourceMap")
+          .is_some_and(|v| !v.is_null() && *v != J::Bool(false)),
       },
       input_source_map: o
         .get("inputSourceMap")
@@ -240,6 +255,7 @@ impl Opts {
       },
       flow: crate::parse::FlowOptions::from_json(o),
       jsx_fold_marker: b(o, "jsxFoldMarker", false),
+      script: b(o, "script", false),
     }
   }
 }

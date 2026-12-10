@@ -16,7 +16,6 @@ fn test_media_query_display() {
   assert_eq!(format!("{}", query), "@media (min-width: 768px)");
 }
 
-
 #[test]
 fn test_validate_media_query_success() {
   let result = validate_media_query("@media (min-width: 768px)");

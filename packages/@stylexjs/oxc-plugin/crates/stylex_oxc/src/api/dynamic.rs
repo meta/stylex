@@ -5,7 +5,9 @@ use crate::fx::IndexMap;
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
-use stylex_constants::constants::{length_units::LENGTH_UNITS, number_properties::NUMBER_PROPERTY_SUFFIXIES};
+use stylex_constants::constants::{
+  length_units::LENGTH_UNITS, number_properties::NUMBER_PROPERTY_SUFFIXIES,
+};
 use stylex_css::css::common::get_number_suffix;
 use stylex_utils::hash::create_hash;
 
@@ -31,12 +33,69 @@ pub struct DynFn<'b, 'a> {
 
 pub type DynFns<'b, 'a> = IndexMap<String, DynFn<'b, 'a>>;
 
+/// The first `,` in `text[from..limit]` outside brackets, strings and comments, or `limit`.
+/// Runs over the original text, where a Flow annotation still has its own commas.
+fn annotation_end(text: &str, from: usize, limit: usize) -> usize {
+  let b = text.as_bytes();
+  let end = limit.min(b.len());
+  let mut depth = 0i32;
+  let mut i = from;
+  while i < end {
+    match b[i] {
+      b',' if depth == 0 => return i,
+      b'(' | b'[' | b'{' | b'<' => depth += 1,
+      b'>' if i > 0 && b[i - 1] == b'=' => {},
+      b')' | b']' | b'}' | b'>' => depth -= 1,
+      q @ (b'"' | b'\'' | b'`') => {
+        i += 1;
+        while i < end && b[i] != q {
+          if b[i] == b'\\' {
+            i += 1;
+          }
+          i += 1;
+        }
+      },
+      b'/' if b.get(i + 1) == Some(&b'*') => {
+        i = text[i + 2..].find("*/").map_or(end, |k| i + 2 + k + 2);
+        continue;
+      },
+      b'/' if b.get(i + 1) == Some(&b'/') => {
+        i = text[i..].find('\n').map_or(end, |k| i + k);
+        continue;
+      },
+      _ => {},
+    }
+    i += 1;
+  }
+  limit
+}
+
 /// `evaluateStyleXCreateArg`: the plain object plus the dynamic functions found in it.
+///
+/// `code` is the text the spans index. For a Flow file that is the text with types blanked
+/// (or lowered), so parameters are copied from `original`, through `lowered` when there is one:
+/// Babel keeps `(v: number) =>` as written.
 pub fn evaluate_create_arg<'b, 'a>(
   ev: &mut Eval<'_, '_, 'a>,
   arg: &'b Expression<'a>,
   code: &str,
+  original: &str,
+  lowered: Option<&[crate::parse::Seg]>,
 ) -> Res<Option<(Obj, DynFns<'b, 'a>)>> {
+  let source_of = |start: u32, end: u32| -> String {
+    let (a, b) = match lowered {
+      Some(segs) => (
+        crate::parse::to_original(segs, start),
+        crate::parse::to_original(segs, end),
+      ),
+      None if original.len() == code.len() => (start, end),
+      None => return code[start as usize..end as usize].to_string(),
+    };
+    original
+      .get(a as usize..b as usize)
+      .unwrap_or(&code[start as usize..end as usize])
+      .to_string()
+  };
   let Expression::ObjectExpression(o) = arg.without_parentheses() else {
     return Ok(match ev.eval(arg)? {
       Some(Val::Obj(v)) => Some((std::rc::Rc::unwrap_or_clone(v), DynFns::default())),
@@ -65,6 +124,8 @@ pub fn evaluate_create_arg<'b, 'a>(
     };
     let Expression::ArrowFunctionExpression(f) = p.value.without_parentheses() else {
       match ev.eval(&p.value)? {
+        // Babel's `value[key] = v`: `__proto__` sets the prototype and is never a namespace.
+        Some(_) if key == "__proto__" => {},
         Some(v) => {
           value.insert(key, v);
         },
@@ -98,14 +159,52 @@ pub fn evaluate_create_arg<'b, 'a>(
     let r = evaluate_partial(ev, body, &[]);
     ev.shadowed = saved;
     let Some((v, inline)) = r? else {
+      // Babel returns the body's deopt without its reason, so create() reports the generic
+      // `Only static values are allowed inside of a create() call.` at that node.
+      if let Some(d) = ev.deopt.as_mut() {
+        d.reason.clear();
+      }
       return Ok(None);
     };
+    if key == "__proto__" {
+      continue;
+    }
     value.insert(key.clone(), Val::Obj(v.into()));
     let params_text = f
       .params
       .items
       .iter()
-      .map(|p| &code[p.span.start as usize..p.span.end as usize])
+      .enumerate()
+      .map(|(i, p)| {
+        // With Flow types blanked, a parameter's span stops at its name. Its annotation runs
+        // to the next top-level comma, or to the closing parenthesis.
+        let limit = match f.params.items.get(i + 1) {
+          Some(next) => next.span.start,
+          None
+            if code
+              .as_bytes()
+              .get(f.params.span.end.saturating_sub(1) as usize)
+              == Some(&b')') =>
+          {
+            f.params.span.end - 1
+          },
+          None => p.span.end,
+        };
+        let (start, name_end, limit) = match lowered {
+          Some(segs) => (
+            crate::parse::to_original(segs, p.span.start),
+            crate::parse::to_original(segs, p.span.end),
+            crate::parse::to_original(segs, limit),
+          ),
+          None if original.len() == code.len() => (p.span.start, p.span.end, limit),
+          None => return source_of(p.span.start, p.span.end),
+        };
+        let end = annotation_end(original, name_end as usize, limit as usize);
+        original.get(start as usize..end).map_or_else(
+          || source_of(p.span.start, p.span.end),
+          |t| t.trim_end().to_string(),
+        )
+      })
       .collect::<Vec<_>>()
       .join(", ");
     fns.insert(
@@ -149,7 +248,15 @@ fn evaluate_partial<'b, 'a>(
             return Ok(None);
           };
           obj.insert(key, Val::Obj(v.into()));
-          inline.extend(styles);
+          for style in styles {
+            match inline
+              .iter_mut()
+              .find(|s: &&mut InlineStyle| s.var_name == style.var_name)
+            {
+              Some(slot) => *slot = style,
+              None => inline.push(style),
+            }
+          }
         } else {
           match ev.eval(&p.value)? {
             Some(v) => {
@@ -162,18 +269,27 @@ fn evaluate_partial<'b, 'a>(
                 format!("--x-{}", create_hash(&path.join("_")))
               };
               obj.insert(key, Val::Str(format!("var({var_name})")));
-              inline.push(InlineStyle {
+              // Babel's `inlineStyles[varName] = ...`: a repeated key keeps its first slot and
+              // takes the last expression.
+              let style = InlineStyle {
                 var_name,
                 path,
                 expr: &p.value,
-              });
+              };
+              match inline
+                .iter_mut()
+                .find(|s: &&mut InlineStyle| s.var_name == style.var_name)
+              {
+                Some(slot) => *slot = style,
+                None => inline.push(style),
+              }
             },
           }
         }
       },
     }
   }
-  Ok(Some((obj, inline)))
+  Ok(Some((crate::value::js_order(obj), inline)))
 }
 
 fn safe_to_skip_null_check(e: &Expression) -> bool {
@@ -306,7 +422,7 @@ fn dynamic_styles<'b, 'a>(
     };
     for k in expanded {
       let p = if path == key {
-        k.clone()
+        k
       } else if path.contains(&format!("{key}_")) {
         path.replacen(&format!("{key}_"), &format!("{k}_"), 1)
       } else {
@@ -367,13 +483,14 @@ pub fn build_fn(
         .as_ref()
         .and_then(|o| dyn_styles.iter().find(|s| &s.path == o))
         .map(|s| s.expr);
-      if expr.is_none() && !nullish.is_empty() {
-        if let Some(inj) = injected.get(*cls) {
-          for v in rule_vars(&inj.ltr) {
-            if let Some(s) = nullish.iter().find(|s| s.var_name == v) {
-              expr = Some(s.expr);
-              break;
-            }
+      if expr.is_none()
+        && !nullish.is_empty()
+        && let Some(inj) = injected.get(*cls)
+      {
+        for v in rule_vars(&inj.ltr) {
+          if let Some(s) = nullish.iter().find(|s| s.var_name == v) {
+            expr = Some(s.expr);
+            break;
           }
         }
       }
@@ -425,7 +542,9 @@ pub fn build_fn(
           .cloned()
           .unwrap_or_else(|| s.path.last().cloned().unwrap_or_default());
         // `get_time_units()` is the key set of NUMBER_PROPERTY_SUFFIXIES, built afresh per call.
-        let unit = if NUMBER_PROPERTY_SUFFIXIES.contains_key(prop.as_str()) || LENGTH_UNITS.contains(prop.as_str()) {
+        let unit = if NUMBER_PROPERTY_SUFFIXIES.contains_key(prop.as_str())
+          || LENGTH_UNITS.contains(prop.as_str())
+        {
           get_number_suffix(&prop)
         } else {
           ""

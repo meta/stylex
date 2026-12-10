@@ -1,5 +1,5 @@
-use stylex_utils::collections::FxHashMap as HashMap;
 use std::sync::LazyLock;
+use stylex_utils::collections::FxHashMap as HashMap;
 
 use crate::css::{
   generate_ltr::generate_ltr, generate_rtl::generate_rtl, normalize_value::normalize_value_guarded,
@@ -154,6 +154,49 @@ pub fn generate_css_rule(
   const_rules: &mut [String],
   options: &StyleXStateOptions,
 ) -> InjectableStyle {
+  let decls = generate_css_decls(key, values, pseudos, at_rules, const_rules, options);
+  decls.into_rule(class_name, pseudos, at_rules, const_rules)
+}
+
+/// The part of a rule that does not depend on the class name: the LTR and RTL declarations and
+/// the priority. `into_rule` wraps them in the class selector, pseudos and at-rules.
+#[derive(Clone, Debug)]
+pub struct CssDecls {
+  pub ltr: String,
+  pub rtl: Option<String>,
+  pub priority: f64,
+}
+
+impl CssDecls {
+  /// The rule for `class_name`, the same text `generate_css_rule` gives.
+  pub fn into_rule(
+    self,
+    class_name: &str,
+    pseudos: &mut [String],
+    at_rules: &mut [String],
+    const_rules: &mut [String],
+  ) -> InjectableStyle {
+    let ltr = build_nested_css_rule(class_name, self.ltr, pseudos, at_rules, const_rules);
+    let rtl = self
+      .rtl
+      .map(|rtl| build_nested_css_rule(class_name, rtl, pseudos, at_rules, const_rules));
+    InjectableStyle {
+      priority: Some(self.priority),
+      rtl,
+      ltr,
+    }
+  }
+}
+
+/// The declarations and priority of one property's rule, without the class name.
+pub fn generate_css_decls(
+  key: &str,
+  values: &[String],
+  pseudos: &[String],
+  at_rules: &[String],
+  const_rules: &[String],
+  options: &StyleXStateOptions,
+) -> CssDecls {
   let decl_capacity = values
     .iter()
     .map(|value| key.len() + value.len() + 1)
@@ -180,28 +223,15 @@ pub fn generate_css_rule(
     }
   }
 
-  let ltr_rule = build_nested_css_rule(class_name, ltr_decls, pseudos, at_rules, const_rules);
-  let rtl_rule = if rtl_decls.is_empty() {
-    None
-  } else {
-    Some(build_nested_css_rule(
-      class_name,
-      rtl_decls,
-      pseudos,
-      at_rules,
-      const_rules,
-    ))
-  };
-
   let priority = get_priority(key)
     + pseudos.iter().map(|p| get_priority(p)).sum::<f64>()
     + at_rules.iter().map(|a| get_priority(a)).sum::<f64>()
     + const_rules.iter().map(|c| get_priority(c)).sum::<f64>();
 
-  InjectableStyle {
-    priority: Some(priority),
-    rtl: rtl_rule,
-    ltr: ltr_rule,
+  CssDecls {
+    ltr: ltr_decls,
+    rtl: (!rtl_decls.is_empty()).then_some(rtl_decls),
+    priority,
   }
 }
 
@@ -551,22 +581,6 @@ fn build_reported_css_rule(css_property: &str, css_property_value: &str) -> Stri
   )
 }
 
-/// Builds the rule text an unclosed-function report quotes back at the author.
-///
-/// `--x` has no grammar of its own, so `color` stands in for it.
-pub(crate) fn build_error_css_rule(css_property: &str, css_property_value: &str) -> String {
-  let error_property = match css_property.starts_with("--") {
-    true => "color",
-    false => css_property,
-  };
-
-  build_css_rule(
-    error_property,
-    css_property_value,
-    is_pseudo_selector(css_property),
-  )
-}
-
 /// Rewrites a declaration value into the canonical text the class name is hashed from.
 ///
 /// Rejects nesting past the budget before [`normalize_value_guarded`], whose parse would
@@ -603,12 +617,7 @@ pub fn normalize_css_property_value(
 
   // oxs: #2008 refused an unclosed comment or a rule-breaking `{`, `}` or `;` here. Babel's
   // plugin accepts both and prints the value as is, so the refusals are gone (see CARVE.md).
-  normalize_value_guarded(
-    css_property_value,
-    css_property,
-    options,
-    None,
-  )
+  normalize_value_guarded(css_property_value, css_property, options, None)
 }
 
 /// `var(--name)` with an ASCII name of letters, digits, `-` and `_`. No pass rewrites it: the

@@ -48,7 +48,7 @@ fn prop_key(m: &MemberExpression) -> Option<String> {
   match m {
     MemberExpression::StaticMemberExpression(s) => Some(s.property.name.to_string()),
     MemberExpression::ComputedMemberExpression(c) => match &c.expression {
-      Expression::StringLiteral(s) => Some(s.value.display().to_string()),
+      Expression::StringLiteral(s) => Some(crate::eval::str_of(s.value)),
       Expression::NumericLiteral(n) => Some(to_js_string(n.value)),
       _ => None,
     },

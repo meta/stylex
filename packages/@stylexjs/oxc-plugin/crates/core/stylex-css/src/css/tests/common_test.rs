@@ -460,8 +460,28 @@ mod normalize_css_property_value_tests {
     ];
     let mut vars: Vec<String> = vec![];
     for name in [
-      "a", "x", "a-b", "a_b", "aB", "A", "a1", "1", "0", "0px", "1px", "10ms", "e1", "fooBar",
-      "foo-bar-baz", "x1a2b3", "-", "--", "_", "a--", "colorRed", "important",
+      "a",
+      "x",
+      "a-b",
+      "a_b",
+      "aB",
+      "A",
+      "a1",
+      "1",
+      "0",
+      "0px",
+      "1px",
+      "10ms",
+      "e1",
+      "fooBar",
+      "foo-bar-baz",
+      "x1a2b3",
+      "-",
+      "--",
+      "_",
+      "a--",
+      "colorRed",
+      "important",
     ] {
       vars.push(format!("var(--{name})"));
     }
@@ -497,9 +517,33 @@ mod normalize_css_property_value_tests {
     }
     let opts = default_options();
     for not_fast in [
-      "var(--)", "var(foo)", "var(--a,b)", "var(--a )", "var( --a)", "var(--a)x", "VAR(--a)",
-      "var(--é)", "0", "0px", "0.5px", ".5px", "01px", "1.px", "1e3", "1e3px", "1e-3", "1e+3px", "10ms",
-      "10MS", "1px solid", "-1px", "+1px", "1.5.5px", "1px2", "1_px", "",
+      "var(--)",
+      "var(foo)",
+      "var(--a,b)",
+      "var(--a )",
+      "var( --a)",
+      "var(--a)x",
+      "VAR(--a)",
+      "var(--é)",
+      "0",
+      "0px",
+      "0.5px",
+      ".5px",
+      "01px",
+      "1.px",
+      "1e3",
+      "1e3px",
+      "1e-3",
+      "1e+3px",
+      "10ms",
+      "10MS",
+      "1px solid",
+      "-1px",
+      "+1px",
+      "1.5.5px",
+      "1px2",
+      "1_px",
+      "",
     ] {
       assert!(
         !(is_plain_var(not_fast) || is_plain_dimension("width", not_fast, &opts)),
@@ -996,14 +1040,22 @@ mod normalize_css_property_value_tests {
 
     for (property, value, expected) in [
       ("height", "}", "}"),
-      ("height", "1px solid } color: red", "1px solid } color : red"),
+      (
+        "height",
+        "1px solid } color: red",
+        "1px solid } color : red",
+      ),
       ("height", "@ } .evil{color:red", "@ } .evil{color : red"),
       ("height", "@ { color: red", "@ { color : red"),
       ("color", "red; x", "red; x"),
       ("fontFamily", "x{y}", "x{y}"),
       ("height", "1px /* x", "1px /* x"),
     ] {
-      assert_eq!(normalize_css_property_value(property, value, &opts), expected, "{value}");
+      assert_eq!(
+        normalize_css_property_value(property, value, &opts),
+        expected,
+        "{value}"
+      );
     }
   }
 

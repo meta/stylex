@@ -17,15 +17,11 @@ pub(crate) fn matches_file_suffix(suffix: &str, name: &str) -> bool {
 }
 
 /// Babel's `getPackageNameAndPath`: the nearest package.json's name and directory. A package.json
-/// without a name gives "undefined", as JS string interpolation does. Cached per process.
+/// without a name gives "undefined", as JS string interpolation does. Cached while the
+/// package.json files it looked at are unchanged.
 pub(crate) fn package_name_and_path(file: &Path) -> Option<(String, PathBuf)> {
   let dir = file.parent()?.to_path_buf();
-  if let Some(r) = caches().lock().unwrap().pkg_name.get(&dir) {
-    return r.clone();
-  }
-  let r = package_name_in(&dir);
-  caches().lock().unwrap().pkg_name.insert(dir, r.clone());
-  r
+  fresh(|c| &mut c.pkg_name, dir, |dir| package_name_in(dir))
 }
 
 fn package_name_in(dir: &Path) -> Option<(String, PathBuf)> {
@@ -51,7 +47,18 @@ fn package_name_in(dir: &Path) -> Option<(String, PathBuf)> {
   }
 }
 
+/// `path.relative` with `/` separators, as Babel writes import paths (`toPosixPath`).
 pub(crate) fn relative(from_dir: &Path, to: &Path) -> String {
+  relative_with(from_dir, to, "/")
+}
+
+/// `path.relative` with the platform separator (`path.sep`), as Babel writes canonical file paths
+/// (the input of defineVars hashes) and debug file names: `\` on Windows.
+pub(crate) fn relative_native(from_dir: &Path, to: &Path) -> String {
+  relative_with(from_dir, to, std::path::MAIN_SEPARATOR_STR)
+}
+
+fn relative_with(from_dir: &Path, to: &Path, sep: &str) -> String {
   let f: Vec<_> = from_dir.components().collect();
   let t: Vec<_> = to.components().collect();
   let common = f.iter().zip(&t).take_while(|(a, b)| a == b).count();
@@ -61,20 +68,20 @@ pub(crate) fn relative(from_dir: &Path, to: &Path) -> String {
       .iter()
       .map(|c| c.as_os_str().to_string_lossy().into_owned()),
   );
-  parts.join("/")
+  parts.join(sep)
 }
 
 pub(crate) fn canonical_file_path(file: &Path, opts: &Opts) -> String {
   let file = &absolutize(file);
   if let Some((name, dir)) = package_name_and_path(file) {
-    return format!("{name}:{}", relative(&dir, file));
+    return format!("{name}:{}", relative_native(&dir, file));
   }
   if let Some(root) = opts
     .module_resolution
     .as_ref()
     .and_then(|m| m.root_dir.as_ref())
   {
-    return relative(&absolutize(Path::new(root)), file);
+    return relative_native(&absolutize(Path::new(root)), file);
   }
   format!(
     "_unknown_path_:{}",
@@ -106,14 +113,17 @@ pub(crate) fn file_name_for_hashing(opts: &Opts) -> Option<String> {
       push_root(&mut key, mr.root_dir.as_deref());
       if Path::new(filename).is_relative() {
         key.push('\0');
-        key.push_str(&std::env::current_dir().unwrap_or_default().to_string_lossy());
+        key.push_str(
+          &std::env::current_dir()
+            .unwrap_or_default()
+            .to_string_lossy(),
+        );
       }
-      if let Some(r) = caches().lock().unwrap().hashing.get(&key) {
-        return Some(r.clone());
-      }
-      let r = canonical_file_path(Path::new(filename), opts);
-      caches().lock().unwrap().hashing.insert(key, r.clone());
-      r
+      fresh(
+        |c| &mut c.hashing,
+        key,
+        |_| canonical_file_path(Path::new(filename), opts),
+      )
     },
   })
 }
@@ -124,7 +134,11 @@ fn push_root(key: &mut String, root: Option<&str>) {
     None => key.push('\u{1}'),
     Some(r) => {
       if Path::new(r).is_relative() {
-        key.push_str(&std::env::current_dir().unwrap_or_default().to_string_lossy());
+        key.push_str(
+          &std::env::current_dir()
+            .unwrap_or_default()
+            .to_string_lossy(),
+        );
         key.push('\u{2}');
       }
       key.push_str(r);
@@ -180,7 +194,11 @@ pub(crate) fn resolve_vars_import(source: &str, opts: &Opts) -> Option<String> {
       key.push_str(source);
       key.push('\0');
       if dir.is_relative() {
-        key.push_str(&std::env::current_dir().unwrap_or_default().to_string_lossy());
+        key.push_str(
+          &std::env::current_dir()
+            .unwrap_or_default()
+            .to_string_lossy(),
+        );
         key.push('/');
       }
       key.push_str(&dir.to_string_lossy());
@@ -194,13 +212,14 @@ pub(crate) fn resolve_vars_import(source: &str, opts: &Opts) -> Option<String> {
           key.push_str(v);
         }
       }
-      if let Some(r) = caches().lock().unwrap().canonical.get(&key) {
-        return r.clone();
-      }
-      let r = file_path_resolver(source, filename, &opts.aliases, mr.root_dir.as_deref())
-        .map(|found| canonical_file_path(&found, opts));
-      caches().lock().unwrap().canonical.insert(key, r.clone());
-      r
+      fresh(
+        |c| &mut c.canonical,
+        key,
+        |_| {
+          file_path_resolver(source, filename, &opts.aliases, mr.root_dir.as_deref())
+            .map(|found| canonical_file_path(&found, opts))
+        },
+      )
     },
     _ => None,
   }
@@ -234,12 +253,11 @@ pub(crate) fn short_filename(abs: &str, opts: &Opts) -> String {
     mr.and_then(|m| m.root_dir.as_deref()).unwrap_or("\u{1}"),
     cwd.display()
   );
-  if let Some(r) = caches().lock().unwrap().short.get(&key) {
-    return r.clone();
-  }
-  let r = short_filename_uncached(abs, opts, &cwd);
-  caches().lock().unwrap().short.insert(key, r.clone());
-  r
+  fresh(
+    |c| &mut c.short,
+    key,
+    |_| short_filename_uncached(abs, opts, &cwd),
+  )
 }
 
 fn short_filename_uncached(abs: &str, opts: &Opts, cwd: &Path) -> String {
@@ -255,7 +273,7 @@ fn short_filename_uncached(abs: &str, opts: &Opts, cwd: &Path) -> String {
       && m.kind == "commonJS"
       && let Some(root) = &m.root_dir
     {
-      return relative(Path::new(root), p);
+      return relative_native(Path::new(root), p);
     }
     let parts: Vec<String> = p
       .components()
@@ -268,19 +286,14 @@ fn short_filename_uncached(abs: &str, opts: &Opts, cwd: &Path) -> String {
     let rel = if abs.is_empty() {
       String::new()
     } else {
-      relative(&dir, p)
+      relative_native(&dir, p)
     };
     if cwd_pkg.is_some_and(|(n, _)| n == name) {
       return rel;
     }
     return format!("{name}:{rel}");
   }
-  if let Some(i) = abs.find("node_modules") {
-    let pkg = abs[i + "node_modules".len() + 1..]
-      .split('/')
-      .next()
-      .unwrap_or("")
-      .to_string();
+  if let Some(pkg) = node_modules_package(abs, std::path::MAIN_SEPARATOR) {
     return format!("{pkg}:{}", short_path(p));
   }
   if opts
@@ -303,24 +316,43 @@ fn short_filename_uncached(abs: &str, opts: &Opts, cwd: &Path) -> String {
 // matter for files on disk: relative and absolute specifiers, `file:` URLs, bare packages through
 // `node_modules` (`exports`, `main` and index fallbacks, self references) and `#` imports.
 
+use crate::fscache::{self, FreshMap, Kind, Mode};
 use crate::fx::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value as J;
 
-/// Per-process caches. Resolution results and package.json reads do not change while a build
-/// runs. A long-lived watcher that adds files can call `clear_caches`.
-#[derive(Default)]
+/// Per-process caches of resolution results and package.json reads. Babel reads the file
+/// system on every transform, so watch mode sees renamed packages and added or removed files.
+/// Each entry keeps the file-system facts it was computed from (`fscache`) and is used only
+/// while they hold, which costs one `stat` per fact.
 struct Caches {
-  resolved: HashMap<(String, String, String, String), Option<PathBuf>>,
-  pkg_json: HashMap<PathBuf, Option<std::sync::Arc<J>>>,
-  pkg_name: HashMap<PathBuf, Option<(String, PathBuf)>>,
+  resolved: FreshMap<(String, String, String, String), Option<PathBuf>>,
+  /// package.json contents by path, with the stamp they were read at.
+  /// A read whose stamp was racy (`fscache`) is never reused.
+  pkg_json: HashMap<PathBuf, (fscache::Stamp, bool, Option<std::sync::Arc<J>>)>,
+  pkg_name: FreshMap<PathBuf, Option<(String, PathBuf)>>,
   /// `resolve_vars_import` results for commonJS.
-  canonical: HashMap<String, Option<String>>,
+  canonical: FreshMap<String, Option<String>>,
   /// `file_name_for_hashing` results for commonJS.
-  hashing: HashMap<String, String>,
+  hashing: FreshMap<String, String>,
   /// `short_filename` results.
-  short: HashMap<String, String>,
+  short: FreshMap<String, String>,
+}
+
+const CACHE_CAP: usize = 1 << 16;
+
+impl Default for Caches {
+  fn default() -> Self {
+    Caches {
+      resolved: FreshMap::new(CACHE_CAP),
+      pkg_json: HashMap::default(),
+      pkg_name: FreshMap::new(CACHE_CAP),
+      canonical: FreshMap::new(CACHE_CAP),
+      hashing: FreshMap::new(CACHE_CAP),
+      short: FreshMap::new(CACHE_CAP),
+    }
+  }
 }
 
 fn caches() -> &'static Mutex<Caches> {
@@ -332,20 +364,57 @@ pub fn clear_caches() {
   *caches().lock().unwrap() = Caches::default();
 }
 
+/// The cached value for `key` while its file-system facts hold, else `compute(&key)`, cached.
+fn fresh<K: std::hash::Hash + Eq, V: Clone>(
+  map: fn(&mut Caches) -> &mut FreshMap<K, V>,
+  key: K,
+  compute: impl FnOnce(&K) -> V,
+) -> V {
+  let hit = map(&mut caches().lock().unwrap()).get(&key);
+  if let Some((deps, v)) = hit
+    && fscache::still_valid(&deps)
+  {
+    return v;
+  }
+  let (v, deps) = fscache::record(|| compute(&key));
+  map(&mut caches().lock().unwrap()).insert(key, deps, v.clone());
+  v
+}
+
 /// `None` when the file is missing, `Some(Null)` when it does not parse.
 fn read_pkg_json(p: &Path) -> Option<std::sync::Arc<J>> {
-  if let Some(v) = caches().lock().unwrap().pkg_json.get(p) {
+  let stamp = fscache::probe(p, Mode::Content);
+  if stamp.kind == Kind::Missing {
+    return None;
+  }
+  if let Some((s, racy, v)) = caches().lock().unwrap().pkg_json.get(p)
+    && *s == stamp
+    && !racy
+  {
     return v.clone();
   }
-  let v = std::fs::read_to_string(p).ok().map(|t| {
-    std::sync::Arc::new(serde_json::from_str::<J>(&t).unwrap_or(J::Null))
-  });
-  caches()
-    .lock()
-    .unwrap()
-    .pkg_json
-    .insert(p.to_path_buf(), v.clone());
+  let v = std::fs::read_to_string(p)
+    .ok()
+    .map(|t| std::sync::Arc::new(serde_json::from_str::<J>(&t).unwrap_or(J::Null)));
+  let mut c = caches().lock().unwrap();
+  if c.pkg_json.len() >= CACHE_CAP {
+    c.pkg_json.clear();
+  }
+  c.pkg_json
+    .insert(p.to_path_buf(), (stamp, stamp.is_racy(), v.clone()));
   v
+}
+
+fn is_file(p: &Path) -> bool {
+  fscache::probe(p, Mode::Exists).kind == Kind::File
+}
+
+fn is_dir(p: &Path) -> bool {
+  fscache::probe(p, Mode::Exists).kind == Kind::Dir
+}
+
+fn exists(p: &Path) -> bool {
+  fscache::probe(p, Mode::Exists).kind != Kind::Missing
 }
 
 pub(crate) fn absolutize(p: &Path) -> PathBuf {
@@ -356,9 +425,23 @@ pub(crate) fn absolutize(p: &Path) -> PathBuf {
   }
 }
 
+/// Babel's `getPackagePrefix`: the path segment after the first `node_modules`, split on `path.sep`.
+fn node_modules_package(abs: &str, sep: char) -> Option<String> {
+  let i = abs.find("node_modules")?;
+  let rest = abs.get(i + "node_modules".len() + 1..).unwrap_or("");
+  Some(rest.split(sep).next().unwrap_or("").to_string())
+}
+
 /// `getPossibleFilePaths`: the path, then each code extension in place of its own.
 pub(crate) fn possible_file_paths(p: &str) -> Vec<String> {
-  let name_start = p.rfind('/').map_or(0, |i| i + 1);
+  possible_file_paths_for(p, cfg!(windows))
+}
+
+/// `path.extname` reads the name after the last `/`, or after the last `/` or `\` on Windows.
+fn possible_file_paths_for(p: &str, windows: bool) -> Vec<String> {
+  let name_start = p
+    .rfind(|c| c == '/' || (windows && c == '\\'))
+    .map_or(0, |i| i + 1);
   let ext = p[name_start..]
     .rfind('.')
     .filter(|&i| i > 0)
@@ -425,12 +508,11 @@ pub(crate) fn file_path_resolver(
     alias_key,
     root_dir.unwrap_or("").to_string(),
   );
-  if let Some(r) = caches().lock().unwrap().resolved.get(&key) {
-    return r.clone();
-  }
-  let r = file_path_resolver_uncached(spec, source_file, aliases, root_dir);
-  caches().lock().unwrap().resolved.insert(key, r.clone());
-  r
+  fresh(
+    |c| &mut c.resolved,
+    key,
+    |_| file_path_resolver_uncached(spec, source_file, aliases, root_dir),
+  )
 }
 
 fn file_path_resolver_uncached(
@@ -453,7 +535,7 @@ fn file_path_resolver_uncached(
         let real = real.to_string_lossy();
         if let Some(c) = possible_file_paths(&real)
           .into_iter()
-          .find(|c| Path::new(c).exists())
+          .find(|c| exists(Path::new(c)))
         {
           return Some(PathBuf::from(c));
         }
@@ -462,7 +544,7 @@ fn file_path_resolver_uncached(
       if Path::new(&p).is_absolute() {
         if let Some(c) = possible_file_paths(&p)
           .into_iter()
-          .find(|c| Path::new(c).exists())
+          .find(|c| exists(Path::new(c)))
         {
           return Some(PathBuf::from(c));
         }
@@ -539,8 +621,7 @@ fn join_url_path(base_file: &Path, spec: &str) -> PathBuf {
 
 /// `finalizeResolution`: an existing file (directories are rejected), then its real path.
 fn finalize(p: PathBuf) -> Option<PathBuf> {
-  let meta = std::fs::metadata(&p).ok()?;
-  if !meta.is_file() {
+  if !is_file(&p) {
     return None;
   }
   Some(std::fs::canonicalize(&p).unwrap_or(p))
@@ -554,11 +635,46 @@ pub(crate) fn module_resolve(spec: &str, base: &Path) -> Option<PathBuf> {
     package_imports_resolve(spec, base)?
   } else if has_url_scheme(spec) {
     let rest = spec.strip_prefix("file://")?;
-    normalize(Path::new(&percent_decode(rest.split(['?', '#']).next()?)))
+    normalize(Path::new(&file_url_path(
+      &percent_decode(rest.split(['?', '#']).next()?),
+      cfg!(windows),
+    )?))
   } else {
     package_resolve(spec, base)?
   };
   finalize(resolved)
+}
+
+/// `url.fileURLToPath` for the part after `file://` (already percent-decoded): `None` where Node
+/// throws. On Windows `/C:/x` is `C:\x` and a host names a UNC share; elsewhere only an empty host
+/// or `localhost` is allowed.
+fn file_url_path(rest: &str, windows: bool) -> Option<String> {
+  let (host, path) = match rest.find('/') {
+    Some(i) => (&rest[..i], &rest[i..]),
+    None => (rest, "/"),
+  };
+  if !windows {
+    return (host.is_empty() || host == "localhost").then(|| path.to_string());
+  }
+  let b = path.as_bytes();
+  if !host.is_empty() && host != "localhost" {
+    return Some(format!("\\\\{host}{}", path.replace('/', "\\")));
+  }
+  // `/C:/x`, `/C:` or `/C|/x`.
+  if b.len() >= 3
+    && b[1].is_ascii_alphabetic()
+    && (b[2] == b':' || b[2] == b'|')
+    && (b.len() == 3 || b[3] == b'/')
+  {
+    let rest = if b.len() == 3 {
+      "\\".to_string()
+    } else {
+      path[3..].replace('/', "\\")
+    };
+    return Some(format!("{}:{rest}", &path[1..2]));
+  }
+  // Node requires an absolute path with a drive letter on Windows.
+  None
 }
 
 /// `getPackageScopeConfig`: the nearest package.json above `base`, stopping at node_modules.
@@ -682,9 +798,10 @@ fn package_resolve(spec: &str, base: &Path) -> Option<PathBuf> {
   let mut dir = base.parent()?.to_path_buf();
   loop {
     let pkg_dir = dir.join("node_modules").join(&name);
-    if pkg_dir.is_dir() {
+    if is_dir(&pkg_dir) {
       let pj = pkg_dir.join("package.json");
-      let cfg = read_pkg_json(&pj).unwrap_or_else(|| std::sync::Arc::new(J::Object(Default::default())));
+      let cfg =
+        read_pkg_json(&pj).unwrap_or_else(|| std::sync::Arc::new(J::Object(Default::default())));
       if cfg.is_null() {
         // ERR_INVALID_PACKAGE_CONFIG
         return None;
@@ -705,13 +822,20 @@ fn package_resolve(spec: &str, base: &Path) -> Option<PathBuf> {
 
 fn legacy_main_resolve(pkg_dir: &Path, cfg: &J) -> Option<PathBuf> {
   let pj = pkg_dir.join("package.json");
-  let exists = |p: &PathBuf| p.is_file();
+  let exists = |p: &PathBuf| is_file(p);
   if let Some(main) = cfg.get("main").and_then(J::as_str) {
     let guess = join_url_path(&pj, main);
     if exists(&guess) {
       return Some(guess);
     }
-    for t in [".js", ".json", ".node", "/index.js", "/index.json", "/index.node"] {
+    for t in [
+      ".js",
+      ".json",
+      ".node",
+      "/index.js",
+      "/index.json",
+      "/index.node",
+    ] {
       let g = join_url_path(&pj, &format!("./{main}{t}"));
       if exists(&g) {
         return Some(g);
@@ -822,7 +946,13 @@ fn package_imports_resolve(name: &str, base: &Path) -> Option<PathBuf> {
 }
 
 /// `resolvePackageTarget` with conditions `node`, `import` and `default`.
-fn resolve_target(pj: &Path, target: &J, sub: &str, pattern: bool, internal: bool) -> Option<PathBuf> {
+fn resolve_target(
+  pj: &Path,
+  target: &J,
+  sub: &str,
+  pattern: bool,
+  internal: bool,
+) -> Option<PathBuf> {
   match target {
     J::String(t) => {
       if !t.starts_with("./") {
@@ -836,7 +966,11 @@ fn resolve_target(pj: &Path, target: &J, sub: &str, pattern: bool, internal: boo
         }
         return None;
       }
-      let t = if pattern { t.replace('*', sub) } else { format!("{t}{sub}") };
+      let t = if pattern {
+        t.replace('*', sub)
+      } else {
+        format!("{t}{sub}")
+      };
       let pkg_dir = pj.parent()?;
       let r = join_url_path(pj, &t);
       if !r.starts_with(pkg_dir) {
@@ -913,27 +1047,95 @@ mod tests {
     write(&d, "node_modules/@ds/tokens/esm/index.stylex.js", "");
     write(&d, "node_modules/@ds/tokens/src/colors.stylex.js", "");
     write(&d, "node_modules/@ds/tokens/src/themes/dark.stylex.js", "");
-    write(&d, "node_modules/plain/package.json", r#"{"name":"plain","main":"lib/main"}"#);
+    write(
+      &d,
+      "node_modules/plain/package.json",
+      r#"{"name":"plain","main":"lib/main"}"#,
+    );
     write(&d, "node_modules/plain/lib/main.js", "");
     write(&d, "node_modules/plain/sub/x.stylex.js", "");
     let src = d.join("app/src/a.js");
     let m = |s: &str| module_resolve(s, &src);
     let pkg = d.join("node_modules/@ds/tokens");
     assert_eq!(m("@ds/tokens"), Some(pkg.join("esm/index.stylex.js")));
-    assert_eq!(m("@ds/tokens/colors.stylex"), Some(pkg.join("src/colors.stylex.js")));
-    assert_eq!(m("@ds/tokens/themes/dark.stylex"), Some(pkg.join("src/themes/dark.stylex.js")));
+    assert_eq!(
+      m("@ds/tokens/colors.stylex"),
+      Some(pkg.join("src/colors.stylex.js"))
+    );
+    assert_eq!(
+      m("@ds/tokens/themes/dark.stylex"),
+      Some(pkg.join("src/themes/dark.stylex.js"))
+    );
     // Not exported.
     assert_eq!(m("@ds/tokens/src/colors.stylex.js"), None);
     assert_eq!(m("plain"), Some(d.join("node_modules/plain/lib/main.js")));
-    assert_eq!(m("plain/sub/x.stylex.js"), Some(d.join("node_modules/plain/sub/x.stylex.js")));
+    assert_eq!(
+      m("plain/sub/x.stylex.js"),
+      Some(d.join("node_modules/plain/sub/x.stylex.js"))
+    );
     assert_eq!(m("missing"), None);
   }
 
   #[test]
   fn alias_patterns() {
-    let a = vec![("@/*".to_string(), vec!["./src/*".to_string(), "/abs/*".to_string()])];
-    assert_eq!(possible_aliased_paths("@/x.stylex", &a), vec!["@/x.stylex", "./src/x.stylex", "/abs/x.stylex"]);
+    let a = vec![(
+      "@/*".to_string(),
+      vec!["./src/*".to_string(), "/abs/*".to_string()],
+    )];
+    assert_eq!(
+      possible_aliased_paths("@/x.stylex", &a),
+      vec!["@/x.stylex", "./src/x.stylex", "/abs/x.stylex"]
+    );
     assert_eq!(possible_file_paths("a/b.stylex.js")[2], "a/b.stylex.ts");
+  }
+
+  #[test]
+  fn windows_separators() {
+    // `path.extname` on Windows stops at either separator; on POSIX only at `/`. It differs for a
+    // dot file behind a backslash.
+    assert_eq!(possible_file_paths_for("x\\.js", true)[1], "x\\.js.js");
+    assert_eq!(possible_file_paths_for("x\\.js", false)[2], "x\\.ts");
+    assert_eq!(
+      possible_file_paths_for("C:\\x\\t.stylex.js", true)[2],
+      "C:\\x\\t.stylex.ts"
+    );
+    assert_eq!(
+      node_modules_package("C:\\app\\node_modules\\pkg\\src\\a.js", '\\').as_deref(),
+      Some("pkg")
+    );
+    assert_eq!(
+      node_modules_package("/app/node_modules/pkg/src/a.js", '/').as_deref(),
+      Some("pkg")
+    );
+    assert_eq!(node_modules_package("/app/src/a.js", '/'), None);
+    let rel = relative_with(
+      Path::new("/r/pkg"),
+      Path::new("/r/pkg/src/t.stylex.js"),
+      "\\",
+    );
+    assert_eq!(rel, "src\\t.stylex.js");
+    assert_eq!(
+      relative_native(Path::new("/r/pkg"), Path::new("/r/pkg/src/t.stylex.js")),
+      format!("src{}t.stylex.js", std::path::MAIN_SEPARATOR)
+    );
+  }
+
+  #[test]
+  fn file_urls() {
+    assert_eq!(
+      file_url_path("/C:/x/y.js", true).as_deref(),
+      Some("C:\\x\\y.js")
+    );
+    assert_eq!(file_url_path("/c|/x", true).as_deref(), Some("c:\\x"));
+    assert_eq!(
+      file_url_path("server/share/a.js", true).as_deref(),
+      Some("\\\\server\\share\\a.js")
+    );
+    assert_eq!(file_url_path("/x/y.js", true), None);
+    assert_eq!(file_url_path("/x/y.js", false).as_deref(), Some("/x/y.js"));
+    assert_eq!(file_url_path("/C:/x", false).as_deref(), Some("/C:/x"));
+    assert_eq!(file_url_path("localhost/x", false).as_deref(), Some("/x"));
+    assert_eq!(file_url_path("server/x", false), None);
   }
 
   /// Compares `module_resolve` with Babel's resolver on real package layouts. Generate the
@@ -967,7 +1169,9 @@ mod tests {
   #[test]
   #[ignore]
   fn bench_resolve() {
-    let Ok(fx) = std::env::var("OXS_FX") else { return };
+    let Ok(fx) = std::env::var("OXS_FX") else {
+      return;
+    };
     let opts = crate::options::Opts::from_json(&serde_json::json!({
       "unstable_moduleResolution": {"type": "commonJS", "rootDir": format!("{fx}/app")},
       "filename": format!("{fx}/app/src/main.js"),

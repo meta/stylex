@@ -23,6 +23,11 @@ pub enum Val {
   JsFn(u32),
   /// An arrow function closure made by one evaluator: (evaluator id, closure index).
   Closure(u32, u32),
+  /// A JS value from the host that is not plain data (a class instance, `Map`, `Date`, proxy,
+  /// object with getters, cycle or symbol), by its id in the JS-side table. Properties and
+  /// string forms are read from JS when the evaluation needs them (`crate::eval::host_op`),
+  /// as Babel reads the live value. `true` for a symbol.
+  JsObj(u32, bool),
 }
 
 pub type Obj = IndexMap<String, Val>;
@@ -66,6 +71,8 @@ impl Val {
       Val::Num(_) => "number",
       Val::Str(_) => "string",
       Val::JsFn(_) | Val::Closure(..) => "function",
+      Val::JsObj(_, true) => "symbol",
+      Val::JsObj(_, false) => "object",
     }
   }
 
@@ -74,7 +81,15 @@ impl Val {
   }
 
   pub fn is_primitive(&self) -> bool {
-    !matches!(self, Val::Arr(_) | Val::Obj(_) | Val::VarsProxy(..) | Val::JsFn(_) | Val::Closure(..))
+    !matches!(
+      self,
+      Val::Arr(_)
+        | Val::Obj(_)
+        | Val::VarsProxy(..)
+        | Val::JsFn(_)
+        | Val::Closure(..)
+        | Val::JsObj(_, false)
+    )
   }
 
   /// Converts a JSON value from the host bridge. Tagged objects carry what JSON cannot.
@@ -101,10 +116,17 @@ impl Val {
       },
       Val::Str(s) => J::String(s.clone()),
       Val::Arr(a) => J::Array(a.iter().map(Val::to_bridge_json).collect()),
-      Val::Obj(o) => J::Object(o.iter().map(|(k, v)| (k.clone(), v.to_bridge_json())).collect()),
+      Val::Obj(o) => J::Object(
+        o.iter()
+          .map(|(k, v)| (k.clone(), v.to_bridge_json()))
+          .collect(),
+      ),
       Val::VarsProxy(..) => tag("undefined"),
       Val::JsFn(id) => serde_json::json!({ "__oxsFn": id }),
-      Val::Closure(..) => tag("undefined"),
+      Val::JsObj(id, _) => serde_json::json!({ "__oxsRef": id }),
+      // A function from the compiled file. js/index.js makes it a function that runs it
+      // (`crate::eval::call_closure`) while the transform runs.
+      Val::Closure(owner, idx) => serde_json::json!({ "__oxsClosure": [owner, idx] }),
     }
   }
 }
@@ -133,11 +155,19 @@ pub fn from_bridge_json(j: &J) -> Val {
           return Val::JsFn(id);
         }
       }
-      Val::Obj(js_order(
-        o.iter()
-          .map(|(k, v)| (k.clone(), from_bridge_json(v)))
-          .collect(),
-      ).into())
+      if o.len() == 2
+        && let (Some(id), Some(J::String(t))) = (o.get("__oxsRef").and_then(J::as_u64), o.get("t"))
+      {
+        return Val::JsObj(id as u32, t == "symbol");
+      }
+      Val::Obj(
+        js_order(
+          o.iter()
+            .map(|(k, v)| (k.clone(), from_bridge_json(v)))
+            .collect(),
+        )
+        .into(),
+      )
     },
   }
 }
@@ -185,6 +215,7 @@ pub fn js_str(v: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> String {
     Val::VarsProxy(f, e) => proxy_str(f, e),
     Val::Closure(..) => CLOSURE_SOURCE.into(),
     Val::JsFn(_) => "function () { [native code] }".into(),
+    Val::JsObj(id, _) => crate::eval::host_string(*id),
     v => v.to_js_string().unwrap_or_default(),
   }
 }
@@ -211,6 +242,27 @@ pub fn to_number(v: &Val) -> f64 {
   }
 }
 
+/// The value of ASCII `digits` in `radix`, as V8 rounds it: exactly (round half to even) in
+/// radix 10 and the powers of two, which is what Node gives for long digit strings too.
+/// Other radixes accumulate in doubles.
+pub fn digits_to_f64(digits: &str, radix: u32) -> f64 {
+  if radix == 10 {
+    return digits.parse().unwrap_or(f64::NAN);
+  }
+  if radix.is_power_of_two() {
+    use num_bigint::BigUint;
+    use num_traits::ToPrimitive;
+    return BigUint::parse_bytes(digits.as_bytes(), radix)
+      .and_then(|n| n.to_f64())
+      .unwrap_or(f64::NAN);
+  }
+  let mut n = 0f64;
+  for c in digits.chars() {
+    n = n * f64::from(radix) + f64::from(c.to_digit(radix).unwrap_or(0));
+  }
+  n
+}
+
 /// ECMA-262 `StringToNumber`.
 pub fn str_to_number(s: &str) -> f64 {
   let t = s.trim_matches(is_js_whitespace);
@@ -226,14 +278,11 @@ pub fn str_to_number(s: &str) -> f64 {
       _ => 0,
     };
     if radix != 0 {
-      let mut n = 0f64;
-      for c in t[2..].chars() {
-        match c.to_digit(radix) {
-          Some(d) => n = n * f64::from(radix) + f64::from(d),
-          None => return f64::NAN,
-        }
+      let digits = &t[2..];
+      if !digits.chars().all(|c| c.is_digit(radix)) {
+        return f64::NAN;
       }
-      return n;
+      return digits_to_f64(digits, radix);
     }
   }
   let (sign, body) = match b[0] {
@@ -303,6 +352,7 @@ pub fn strict_eq(a: &Val, b: &Val) -> bool {
     (Val::Num(x), Val::Num(y)) => x == y,
     (Val::Str(x), Val::Str(y)) => x == y,
     (Val::JsFn(x), Val::JsFn(y)) => x == y,
+    (Val::JsObj(x, _), Val::JsObj(y, _)) => x == y,
     (Val::Closure(a, b), Val::Closure(c, d)) => a == c && b == d,
     _ => false,
   }
@@ -327,8 +377,12 @@ pub fn loose_eq(a: &Val, b: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> b
     (Num(_), Str(_)) | (Str(_), Num(_)) => to_number(a) == to_number(b),
     (Bool(_), _) => loose_eq(&Num(to_number(a)), b, proxy_str),
     (_, Bool(_)) => loose_eq(a, &Num(to_number(b)), proxy_str),
-    _ if a.is_primitive() && !b.is_primitive() => loose_eq(a, &to_primitive(b, proxy_str), proxy_str),
-    _ if !a.is_primitive() && b.is_primitive() => loose_eq(&to_primitive(a, proxy_str), b, proxy_str),
+    _ if a.is_primitive() && !b.is_primitive() => {
+      loose_eq(a, &to_primitive(b, proxy_str), proxy_str)
+    },
+    _ if !a.is_primitive() && b.is_primitive() => {
+      loose_eq(&to_primitive(a, proxy_str), b, proxy_str)
+    },
     _ => strict_eq(a, b),
   }
 }
@@ -338,7 +392,7 @@ pub fn less_than(a: &Val, b: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> 
   let pa = to_primitive(a, proxy_str);
   let pb = to_primitive(b, proxy_str);
   if let (Val::Str(x), Val::Str(y)) = (&pa, &pb) {
-    return Some(x.encode_utf16().lt(y.encode_utf16()));
+    return Some(stylex_utils::lone::units(x).lt(stylex_utils::lone::units(y)));
   }
   let (x, y) = (to_number(&pa), to_number(&pb));
   if x.is_nan() || y.is_nan() {
@@ -348,12 +402,9 @@ pub fn less_than(a: &Val, b: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> 
   }
 }
 
-/// `Math.pow` / `**`, which differ from `powf` on a few edges.
+/// `Math.pow` / `**` as the host Node computes them (`crate::pow`).
 pub fn js_pow(x: f64, y: f64) -> f64 {
-  if y.is_nan() || (x.abs() == 1.0 && y.is_infinite()) {
-    return f64::NAN;
-  }
-  x.powf(y)
+  crate::pow::js_pow(x, y)
 }
 
 // ---- printing -------------------------------------------------------------------------------
@@ -387,7 +438,7 @@ pub fn to_js(v: &Val, out: &mut String) {
       out.push('{');
       for (i, (k, e)) in o.iter().enumerate() {
         if i > 0 {
-          out.push_str(",");
+          out.push(',');
         }
         out.push('\n');
         out.push_str(&js_key(k));
@@ -396,7 +447,9 @@ pub fn to_js(v: &Val, out: &mut String) {
       }
       out.push_str("\n}");
     },
-    Val::VarsProxy(..) | Val::JsFn(_) | Val::Closure(..) => out.push_str("undefined"),
+    Val::VarsProxy(..) | Val::JsFn(_) | Val::Closure(..) | Val::JsObj(..) => {
+      out.push_str("undefined")
+    },
   }
 }
 
@@ -450,6 +503,9 @@ pub fn js_string(s: &str) -> String {
       ' '..='~' => out.push(c),
       c if (c as u32) < 0x100 => {
         let _ = write!(out, "\\x{:02X}", c as u32);
+      },
+      c if let Some(u) = stylex_utils::lone::unit(c) => {
+        let _ = write!(out, "\\u{:04X}", u);
       },
       c => {
         let mut buf = [0u16; 2];
@@ -507,13 +563,16 @@ mod tests {
 
   #[test]
   fn bridge_round_trips() {
-    let v = Val::Arr(vec![
-      Val::Undefined,
-      Val::Num(f64::NAN),
-      Val::Num(-0.0),
-      Val::Num(1.5),
-      Val::JsFn(3),
-    ].into());
+    let v = Val::Arr(
+      vec![
+        Val::Undefined,
+        Val::Num(f64::NAN),
+        Val::Num(-0.0),
+        Val::Num(1.5),
+        Val::JsFn(3),
+      ]
+      .into(),
+    );
     let back = from_bridge_json(&v.to_bridge_json());
     let Val::Arr(a) = back else { panic!() };
     assert_eq!(a[0], Val::Undefined);

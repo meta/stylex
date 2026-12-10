@@ -44,7 +44,6 @@ pub static UNDEFINED_CONST: &str = "Referenced constant is not defined.";
 
 pub static OBJECT_METHOD: &str = "Unsupported object method.\n\n";
 
-
 /// A call to a global or StyleX function with an argument the engine bridge cannot carry.
 pub fn uncoercible_value(callee: &str) -> String {
   format!(
@@ -269,8 +268,6 @@ pub static BLOCKED_PROPERTY_ACCESS: &str = concat!(
   "Accessing prototype-chain properties such as 'constructor', '__proto__', or 'prototype'\n",
   "is blocked to prevent arbitrary code execution.\n"
 );
-
-
 
 /// A read of `constructor`, `call`, `apply` or `bind`, which leads to the function graph.
 pub fn escaping_property(property: &str) -> String {

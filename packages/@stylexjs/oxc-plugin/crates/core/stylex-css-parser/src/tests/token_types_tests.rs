@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[test]
 fn test_rewind_and_slice() {
   let mut list = TokenList::new("a : b ; c");

@@ -97,15 +97,9 @@ mod resolve_path_pnpm_tests {
   fn resolve_work_dir_packages() {
     let test_path = PathBuf::from("workspace-pnpm");
 
-    assert_eq!(
-      resolve(&test_path, "test/index.js"),
-      "test/index.js"
-    );
+    assert_eq!(resolve(&test_path, "test/index.js"), "test/index.js");
 
-    assert_eq!(
-      resolve(&test_path, "index.js"),
-      "index.js"
-    );
+    assert_eq!(resolve(&test_path, "index.js"), "index.js");
   }
 
   #[test]
@@ -123,7 +117,10 @@ mod resolve_path_pnpm_tests {
     let test_path = PathBuf::from("workspace-pnpm");
 
     assert_eq!(
-      resolve(&test_path, "node_modules/@stylex/open-props/lib/colors.stylex.js"),
+      resolve(
+        &test_path,
+        "node_modules/@stylex/open-props/lib/colors.stylex.js"
+      ),
       "node_modules/@stylex/open-props/lib/colors.stylex.js"
     );
   }
@@ -136,7 +133,10 @@ mod resolve_path_pnpm_tests {
   fn resolve_work_dir_not_existed_external_package_file_with_namespace() {
     let test_path = PathBuf::from("workspace-pnpm");
 
-    resolve(&test_path, "node_modules/@stylex/open-props/lib/spaces.stylex.js");
+    resolve(
+      &test_path,
+      "node_modules/@stylex/open-props/lib/spaces.stylex.js",
+    );
   }
 
   #[test]
@@ -147,7 +147,10 @@ mod resolve_path_pnpm_tests {
   fn resolve_work_dir_not_existed_external_package_with_namespace() {
     let test_path = PathBuf::from("workspace-pnpm");
 
-    resolve(&test_path, "node_modules/@stylex/close-props/lib/colors.stylex.js");
+    resolve(
+      &test_path,
+      "node_modules/@stylex/close-props/lib/colors.stylex.js",
+    );
   }
 
   #[test]
@@ -283,15 +286,9 @@ mod resolve_path_npm_tests {
   fn resolve_work_dir_packages() {
     let test_path = PathBuf::from("workspace-npm/apps/web");
 
-    assert_eq!(
-      resolve(&test_path, "test/index.js"),
-      "test/index.js"
-    );
+    assert_eq!(resolve(&test_path, "test/index.js"), "test/index.js");
 
-    assert_eq!(
-      resolve(&test_path, "index.js"),
-      "index.js"
-    );
+    assert_eq!(resolve(&test_path, "index.js"), "index.js");
 
     assert!(get_root_dir(&test_path).join("node_modules").exists());
   }
@@ -311,7 +308,10 @@ mod resolve_path_npm_tests {
     let test_path = PathBuf::from("workspace-npm");
 
     assert_eq!(
-      resolve(&test_path, "node_modules/@stylex/open-props/lib/colors.stylex.js"),
+      resolve(
+        &test_path,
+        "node_modules/@stylex/open-props/lib/colors.stylex.js"
+      ),
       "node_modules/@stylex/open-props/lib/colors.stylex.js"
     );
   }
@@ -324,7 +324,10 @@ mod resolve_path_npm_tests {
   fn resolve_work_dir_not_existed_external_package_file_with_namespace() {
     let test_path = PathBuf::from("workspace-npm/apps/web");
 
-    resolve(&test_path, "node_modules/@stylex/open-props/lib/spaces.stylex.js");
+    resolve(
+      &test_path,
+      "node_modules/@stylex/open-props/lib/spaces.stylex.js",
+    );
   }
 
   #[test]
@@ -335,7 +338,10 @@ mod resolve_path_npm_tests {
   fn resolve_work_dir_not_existed_external_package_with_namespace() {
     let test_path = PathBuf::from("workspace-npm/apps/web");
 
-    resolve(&test_path, "node_modules/@stylex/close-props/lib/colors.stylex.js");
+    resolve(
+      &test_path,
+      "node_modules/@stylex/close-props/lib/colors.stylex.js",
+    );
   }
 
   #[test]
@@ -473,7 +479,10 @@ mod resolve_path_exports_tests {
     let test_path = PathBuf::from("exports");
 
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-main/dist/index.jsx"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-main/dist/index.jsx"
+      ),
       "node_modules/stylex-lib-dist-main/dist/index.jsx"
     );
   }
@@ -483,7 +492,10 @@ mod resolve_path_exports_tests {
   fn external_package_module_exports() {
     let test_path = PathBuf::from("exports");
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-module/dist/index.jsx"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-module/dist/index.jsx"
+      ),
       "node_modules/stylex-lib-dist-module/dist/index.jsx"
     );
   }
@@ -494,7 +506,10 @@ mod resolve_path_exports_tests {
     let test_path = PathBuf::from("exports");
 
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-exports/dist/index.js"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-exports/dist/index.js"
+      ),
       "node_modules/stylex-lib-dist-exports/dist/index.js"
     );
   }
@@ -505,12 +520,18 @@ mod resolve_path_exports_tests {
     let test_path = PathBuf::from("exports");
 
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/index.js"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/index.js"
+      ),
       "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/index.js"
     );
 
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/colors.stylex.cjs"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/colors.stylex.cjs"
+      ),
       "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/colors.stylex.cjs"
     );
   }
@@ -521,7 +542,10 @@ mod resolve_path_exports_tests {
     let test_path = PathBuf::from("exports");
 
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"
+      ),
       "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"
     );
   }
@@ -532,17 +556,26 @@ mod resolve_path_exports_tests {
     let test_path = PathBuf::from("exports");
 
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-exports-with-wildcard/src/index.ts"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-exports-with-wildcard/src/index.ts"
+      ),
       "node_modules/stylex-lib-dist-exports-with-wildcard/src/index.ts"
     );
 
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-exports-with-wildcard/src/colors.stylex.ts"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-exports-with-wildcard/src/colors.stylex.ts"
+      ),
       "node_modules/stylex-lib-dist-exports-with-wildcard/src/colors.stylex.ts"
     );
 
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-exports-with-wildcard/src/icons/arrow-right.tsx"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-exports-with-wildcard/src/icons/arrow-right.tsx"
+      ),
       "node_modules/stylex-lib-dist-exports-with-wildcard/src/icons/arrow-right.tsx"
     );
   }
@@ -561,7 +594,12 @@ mod resolve_path_exports_tests {
       root_path, "node_modules/stylex-lib-dist-exports-with-wildcard/src/index.ts"
     );
     assert_eq!(
-      resolve_file("stylex-lib-dist-exports-with-wildcard", &source_file_path, &root_path, &aliases),
+      resolve_file(
+        "stylex-lib-dist-exports-with-wildcard",
+        &source_file_path,
+        &root_path,
+        &aliases
+      ),
       PathBuf::from(expected_root)
     );
 
@@ -571,7 +609,12 @@ mod resolve_path_exports_tests {
       root_path, "node_modules/stylex-lib-dist-exports-with-wildcard/src/colors.stylex.ts"
     );
     assert_eq!(
-      resolve_file("stylex-lib-dist-exports-with-wildcard/colors.stylex", &source_file_path, &root_path, &aliases),
+      resolve_file(
+        "stylex-lib-dist-exports-with-wildcard/colors.stylex",
+        &source_file_path,
+        &root_path,
+        &aliases
+      ),
       PathBuf::from(expected_colors)
     );
 
@@ -581,7 +624,12 @@ mod resolve_path_exports_tests {
       root_path, "node_modules/stylex-lib-dist-exports-with-wildcard/src/icons/arrow-right.tsx"
     );
     assert_eq!(
-      resolve_file("stylex-lib-dist-exports-with-wildcard/icons/arrow-right", &source_file_path, &root_path, &aliases),
+      resolve_file(
+        "stylex-lib-dist-exports-with-wildcard/icons/arrow-right",
+        &source_file_path,
+        &root_path,
+        &aliases
+      ),
       PathBuf::from(expected_icon)
     );
   }
@@ -653,12 +701,18 @@ mod resolve_path_exports_tests {
     let local_package_test_path = PathBuf::from("");
 
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-exports/dist/index.js"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-exports/dist/index.js"
+      ),
       "node_modules/stylex-lib-dist-exports/dist/index.js"
     );
 
     assert_eq!(
-      resolve(&test_path, "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"),
+      resolve(
+        &test_path,
+        "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"
+      ),
       "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"
     );
 
@@ -757,7 +811,10 @@ mod resolve_path_exports_tests {
   fn resolve_work_dir_not_existed_external_package_exports() {
     let test_path = PathBuf::from("exports");
 
-    resolve(&test_path, "node_modules/stylex-lib-dist-exports/colors.stylex");
+    resolve(
+      &test_path,
+      "node_modules/stylex-lib-dist-exports/colors.stylex",
+    );
   }
 
   #[test]
@@ -768,7 +825,10 @@ mod resolve_path_exports_tests {
   fn resolve_work_dir_not_existed_external_package_exports_with_main() {
     let test_path = PathBuf::from("exports");
 
-    resolve(&test_path, "node_modules/stylex-lib-dist-exports-with-main/colors.stylex");
+    resolve(
+      &test_path,
+      "node_modules/stylex-lib-dist-exports-with-main/colors.stylex",
+    );
   }
 
   #[test]
@@ -807,7 +867,10 @@ mod resolve_path_exports_tests {
   fn failed_resolve_package_exports_dir_path() {
     let test_path = PathBuf::from("exports");
 
-    resolve(&test_path, "node_modules/stylex-lib-dist-exports/colors.stylex");
+    resolve(
+      &test_path,
+      "node_modules/stylex-lib-dist-exports/colors.stylex",
+    );
   }
 
   #[test]
@@ -818,7 +881,10 @@ mod resolve_path_exports_tests {
   fn failed_resolve_package_exports_dir_path_with_main() {
     let test_path = PathBuf::from("exports");
 
-    resolve(&test_path, "node_modules/stylex-lib-dist-exports-with-main/colors.stylex");
+    resolve(
+      &test_path,
+      "node_modules/stylex-lib-dist-exports-with-main/colors.stylex",
+    );
   }
 
   #[test]
@@ -865,7 +931,7 @@ mod resolve_path_exports_tests {
 }
 #[cfg(test)]
 mod resolve_path_application_pnpm_tests {
-  use super::{resolve_file};
+  use super::resolve_file;
   use serial_test::serial;
 
   use path_clean::PathClean;
@@ -1429,7 +1495,7 @@ mod resolve_path_aliases_tests {
 
 #[cfg(test)]
 mod resolve_file_path_aliases_tests {
-  use super::{resolve_file};
+  use super::resolve_file;
   use serial_test::serial;
 
   use rustc_hash::FxHashMap;

@@ -90,7 +90,11 @@ impl StyleXCore {
     let rtl_string = construct_position_try_obj(&declarations, |pair| {
       generate_rtl(pair, options).unwrap_or_else(|| PairCow::borrowed(pair))
     });
-    let name = format!("--{}{}", options.class_name_prefix, create_hash(&ltr_string));
+    let name = format!(
+      "--{}{}",
+      options.class_name_prefix,
+      create_hash(&ltr_string)
+    );
     let ltr = format!("@position-try {} {{{}}}", name, ltr_string);
     let rtl =
       (ltr_string != rtl_string).then(|| format!("@position-try {} {{{}}}", name, rtl_string));
@@ -104,7 +108,10 @@ impl StyleXCore {
     )
   }
 
-  pub(crate) fn view_transition_class_impl(&mut self, styles: &Object) -> (String, InjectableStyle) {
+  pub(crate) fn view_transition_class_impl(
+    &mut self,
+    styles: &Object,
+  ) -> (String, InjectableStyle) {
     let mut parts: IndexMap<String, String> = IndexMap::with_capacity(styles.len());
     for (part, value) in styles {
       let Value::Object(value) = value else {
@@ -120,7 +127,11 @@ impl StyleXCore {
     for (part, css_text) in &parts {
       let _ = write!(to_hash, "{}:{};", part, css_text);
     }
-    let class_name = format!("{}{}", self.options.class_name_prefix, create_hash(&to_hash));
+    let class_name = format!(
+      "{}{}",
+      self.options.class_name_prefix,
+      create_hash(&to_hash)
+    );
     let mut style = String::new();
     for (part, css_text) in &parts {
       let _ = write!(style, "{}(*.{}){{{}}}", part, class_name, css_text);
@@ -162,7 +173,9 @@ fn construct_position_try_obj(
     mapped.insert(pair.key.into_owned(), pair.value.into_owned());
   }
   let mut sorted = mapped.into_iter().collect::<Vec<_>>();
-  sorted.sort_unstable_by(|(l, _), (r, _)| l.encode_utf16().cmp(r.encode_utf16()));
+  sorted.sort_unstable_by(|(l, _), (r, _)| {
+    stylex_utils::lone::units(l).cmp(stylex_utils::lone::units(r))
+  });
   let mut output = String::new();
   for (key, value) in sorted {
     if let Some(css_text) = Pair::new(key, value).as_css_text() {

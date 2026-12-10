@@ -10,7 +10,7 @@
 // distinct options value (Babel's messages and fall-back defaults, see options.js) and turned
 // into one native Compiler, so a build pays the option cost once, not per file.
 const path = require('node:path');
-const { normalizeOptions, encodeValue, decodeValue } = require('./options.js');
+const { normalizeOptions, encodeValue, decodeValue, withStringFlags, encodeString: encodeLoneString } = require('./options.js');
 
 const ADDON = process.env.OXS_ADDON || path.join(__dirname, 'stylex_oxc.node');
 // Loaded with this module, as napi packages usually do: loading the native code (about 1 ms)
@@ -18,6 +18,15 @@ const ADDON = process.env.OXS_ADDON || path.join(__dirname, 'stylex_oxc.node');
 const native = require(ADDON);
 function addon() {
   return native;
+}
+// Folded `**` rounds as this Node's Math.pow does (crates/stylex_oxc/src/pow).
+{
+  const p = native.powProbes();
+  const results = [];
+  for (let i = 0; i < p.length; i += 2) results.push(Math.pow(p[i], p[i + 1]));
+  native.setPowResults(results);
+  // Babel's evaluation calls Math.f16round only where Node has it.
+  native.setHostMath(typeof Math.f16round === 'function');
 }
 
 // Keys the harness adds to the plugin options. Real callers never pass them.
@@ -43,16 +52,107 @@ function mockedModuleResolve() {
 }
 
 // callJs(id, argsJson) -> resultJson, the one callback Rust uses (INTERFACES.md).
-function makeCallJs(fns) {
-  return (id, argsJson) => {
-    const entry = fns[id];
+//
+// A throw from a caller's function (env function, resolver, getCanonicalFilePath,
+// debugFilePath) is kept here as thrown, and `run` throws that value when the transform
+// returns, as Babel does. Rust only sees a marker. Once one has thrown, later callbacks in the
+// same transform throw the marker without calling the caller's code, because Babel would have
+// stopped at the first throw.
+const NO_THROW = Symbol('no throw');
+// The callJs id of a request on a host value (crate::eval::HOST_OP).
+const HOST_OP = 0xffffffff;
+function makeCallJs(fns, state) {
+  // A function from the compiled file, passed to a callback. Calling it runs it on the waiting
+  // compiler thread, as Babel's evaluated functions run. A callback it calls that throws throws
+  // through it as thrown.
+  // One function per closure, so the same closure passed twice is the same function.
+  const made = new Map();
+  const closure = ([owner, idx]) => {
+    const key = `${owner}:${idx}`;
+    let fn = made.get(key);
+    if (fn === undefined) {
+      if (made.size >= 4096) made.clear();
+      fn = runClosure(owner, idx);
+      made.set(key, fn);
+    }
+    return fn;
+  };
+  const runClosure = (owner, idx) => (...a) => {
+    const before = state.thrown;
+    let reply;
     try {
-      const args = decodeValue(JSON.parse(argsJson));
-      return JSON.stringify(encodeValue(entry.fn.apply(entry.self, args), fns));
+      reply = native.callClosure(owner, idx, JSON.stringify(encodeValue(a, fns)), callJs);
+    } catch (e) {
+      if (state.thrown !== before) {
+        const thrown = state.thrown;
+        state.thrown = before;
+        throw thrown;
+      }
+      throw e;
+    }
+    return decodeValue(JSON.parse(reply), refs);
+  };
+  const target = (id) => (fns[id] ? (fns[id].fn !== undefined ? fns[id].fn : fns[id].obj) : undefined);
+  const refs = { closure, fn: target, obj: target };
+  // A request on a host value (crate::eval::host_op): [result, the object a function read off
+  // it is called on]. A throw goes out as the callback's.
+  const hostOp = (args) => {
+    switch (args[0]) {
+      case 'get': {
+        const t = target(args[1]);
+        return [t[args[2]], t];
+      }
+      case 'string':
+        return [String(target(args[1])), undefined];
+      case 'static':
+        return [Object[args[2]](...args.slice(3)), undefined];
+    }
+    throw new Error(`unknown host request ${args[0]}`);
+  };
+  const callJs = (id, argsJson) => {
+    if (state.thrown !== NO_THROW) return '{"__oxsErr":"host callback threw"}';
+    const entry = id === HOST_OP ? { fn: hostOp, self: undefined, op: true } : fns[id];
+    let args;
+    let value;
+    let self;
+    try {
+      args = decodeValue(JSON.parse(argsJson), refs);
+    } catch (e) {
+      return JSON.stringify({ __oxsErr: String(e && e.message !== undefined ? e.message : e) });
+    }
+    try {
+      if (entry.op) [value, self] = entry.fn(args);
+      else value = entry.fn.apply(entry.self, args);
+    } catch (e) {
+      if (entry.internal) return JSON.stringify({ __oxsErr: String(e && e.message !== undefined ? e.message : e) });
+      state.thrown = e;
+      return '{"__oxsErr":"host callback threw"}';
+    }
+    try {
+      const r = withStringFlags(() => encodeValue(value, fns, self));
+      if (!r.lone && !r.mapped) return JSON.stringify(r.value);
+      return JSON.stringify({ __oxsStrings: r.value, lone: r.lone, mapped: r.mapped });
     } catch (e) {
       return JSON.stringify({ __oxsErr: String(e && e.message !== undefined ? e.message : e) });
     }
   };
+  return callJs;
+}
+
+// Carries a callback's thrown value out to js/babel.js.
+class HostThrow {
+  constructor(value) {
+    this.value = value;
+  }
+}
+
+// What @babel/core does with an error thrown during a transform, in strict mode like Babel:
+// prefix the message with the file name and set a code. A thrown string or null then fails
+// with Babel's TypeError.
+function babelRethrow(e, filename) {
+  e.message = `${filename != null ? path.resolve(String(filename)) : 'unknown file'}: ${e.message}`;
+  if (!e.code) e.code = 'BABEL_TRANSFORM_ERROR';
+  throw e;
 }
 
 // ---------------------------------------------------------------- compilers
@@ -94,10 +194,10 @@ function keyOf(v, seen) {
   return out;
 }
 
-function cacheKey(options) {
+function cacheKey(options, skip) {
   let out = '{';
   for (const k of Object.keys(options)) {
-    if (SKIP_KEYS.has(k)) continue;
+    if (SKIP_KEYS.has(k) || k === skip) continue;
     out += `${JSON.stringify(k)}:${keyOf(options[k], new Set())},`;
   }
   return `${out}}`;
@@ -114,14 +214,17 @@ function build(options) {
     const mod = mockedModuleResolve();
     if (mod != null) {
       const resolver = require('./resolve.js').commonJSResolver(mod, mr.rootDir);
-      fns.push({ fn: (importPath, sourceFilePath) => resolver(importPath, sourceFilePath, aliases), self: undefined });
+      fns.push({ fn: (importPath, sourceFilePath) => resolver(importPath, sourceFilePath, aliases), self: undefined, internal: true });
       mr.filePathResolver = { __oxsFn: fns.length - 1 };
     }
   }
+  const host = { thrown: NO_THROW };
   return {
     compiler: new (addon().Compiler)(JSON.stringify(nativeOptions)),
     errors,
-    callJs: fns.length > 0 ? makeCallJs(fns) : undefined,
+    host,
+    fns,
+    callJs: fns.length > 0 ? makeCallJs(fns, host) : undefined,
   };
 }
 
@@ -244,21 +347,52 @@ function entryFor(options) {
   return entry;
 }
 
+// Options that differ only in a string `classNamePrefix` share one compiler: the entry for a
+// new prefix reuses the validated options and native compiler, and passes the prefix with each
+// transform (the compiler thread swaps it in). A string prefix is always valid, so the option
+// diagnostics are the same. A prefix with surrogates takes the full path (options.js encodes
+// lone ones).
+const byBase = new Map();
+const SURROGATE = /[\uD800-\uDFFF]/;
+
 function keyed(opts) {
-  const key = cacheKey(opts);
+  const prefix = opts.classNamePrefix;
+  const shared = typeof prefix === 'string' && !SURROGATE.test(prefix);
+  const baseKey = shared ? cacheKey(opts, 'classNamePrefix') : null;
+  // Shared keys end in the prefix's JSON string; full keys end in `}`.
+  const key = shared ? baseKey + JSON.stringify(prefix) : cacheKey(opts);
   let entry = byKey.get(key);
   if (entry == null) {
     // Evict the oldest compiler. Maps iterate in insertion order.
     if (byKey.size >= MAX_COMPILERS) byKey.delete(byKey.keys().next().value);
-    entry = build(opts);
+    const base = shared ? byBase.get(baseKey) : undefined;
+    if (base != null) {
+      const host = { thrown: NO_THROW };
+      entry = {
+        compiler: base.compiler,
+        prefix,
+        errors: base.errors,
+        host,
+        fns: base.fns,
+        callJs: base.fns.length > 0 ? makeCallJs(base.fns, host) : undefined,
+      };
+    } else {
+      entry = build(opts);
+      if (shared) {
+        if (byBase.size >= MAX_COMPILERS) byBase.delete(byBase.keys().next().value);
+        byBase.set(baseKey, entry);
+      }
+    }
     byKey.set(key, entry);
   }
   return entry;
 }
 
+// V8's limits surface as RangeError in Babel, so they do here too.
+const RANGE_ERRORS = /^(Maximum call stack size exceeded|Invalid string length)/;
 function toError(e) {
   const [message, loc] = String(e.message).split('\u0000');
-  const err = new Error(message);
+  const err = RANGE_ERRORS.test(message) ? new RangeError(message) : new Error(message);
   if (loc) {
     const [l1, c1, l2, c2] = loc.split(':').map(Number);
     err.loc = { line: l1, column: c1 };
@@ -273,6 +407,18 @@ function inputMapText(m) {
   if (m == null || m === false) return undefined;
   if (m === true) return 'true';
   return typeof m === 'string' ? m : JSON.stringify(m);
+}
+
+// Strings from the compiler hold lone surrogates as U+10F800 + (unit - 0xD800) when `lone` is
+// set (stylex_utils::lone). Map them back to code units.
+const MAPPED = /[\u{10F800}-\u{10FFFF}]/gu;
+const unmapChar = (c) => String.fromCharCode(c.codePointAt(0) - 0x10f800 + 0xd800);
+const unmap = (t) => (t == null ? t : t.replace(MAPPED, unmapChar));
+function unmapLone(out) {
+  out.code = unmap(out.code);
+  out.map = unmap(out.map);
+  out.rules = unmap(out.rules);
+  out.warnings = out.warnings.map(unmap);
 }
 
 // Non-finite numbers in defineConsts values arrive tagged (host.rs const_val_json).
@@ -301,8 +447,37 @@ function parseRules(text, tagged) {
   return tagged ? JSON.parse(text, untag) : JSON.parse(text);
 }
 
-function run(entry, code, filename, syntaxHint, inputSourceMap) {
+// `prefixHostThrows`: a value thrown by a caller's callback gets Babel's file name prefix
+// (transformSync and createCompiler). js/babel.js runs inside Babel, which adds it itself.
+// Test-only: OXS_VERIFY_OUTPUT=1 reparses every changed output with @babel/parser and throws if
+// it does not parse, so a fuzzer or test sees bad output as an error.
+const VERIFY_OUTPUT = process.env.OXS_VERIFY_OUTPUT === '1';
+let verifyParser;
+function verifyOutput(text, filename, syntaxHint) {
+  verifyParser ??= require('@babel/parser');
+  const name = String(filename ?? syntaxHint ?? '');
+  const ts = /\.[cm]?tsx?$/.test(name);
+  const plugins = ts ? (name.endsWith('x') ? ['jsx', 'typescript'] : ['typescript']) : ['jsx', 'flow'];
+  let first;
+  for (const [sourceType, p] of [['module', plugins], ['script', plugins], ['module', ['jsx', 'typescript']]]) {
+    try {
+      verifyParser.parse(text, { sourceType, plugins: p, errorRecovery: false });
+      return;
+    } catch (e) {
+      first ??= e;
+    }
+  }
+  // Flow runtime syntax (match, component, hook, ...) needs hermes-parser: not checked here.
+  if (/\b(match|component|hook|renders|enum|declare)\b/.test(text) && !ts) return;
+  throw new Error(`oxs output does not parse (OXS_VERIFY_OUTPUT): ${first.message}`);
+}
+
+function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows = true) {
   let out;
+  let failure = null;
+  const host = entry.host;
+  const saved = host.thrown;
+  host.thrown = NO_THROW;
   try {
     out = entry.compiler.transform(
       code,
@@ -310,10 +485,20 @@ function run(entry, code, filename, syntaxHint, inputSourceMap) {
       entry.callJs,
       filename == null ? syntaxHint : undefined,
       inputMapText(inputSourceMap),
+      entry.prefix,
     );
   } catch (e) {
-    throw toError(e);
+    failure = e;
   }
+  const thrown = host.thrown;
+  host.thrown = saved;
+  if (thrown !== NO_THROW) {
+    if (prefixHostThrows) babelRethrow(thrown, filename);
+    throw new HostThrow(thrown);
+  }
+  if (failure !== null) throw toError(failure);
+  if (out.lone) unmapLone(out);
+  if (VERIFY_OUTPUT && out.code != null && out.code !== code) verifyOutput(out.code, filename, syntaxHint);
   const mapText = out.map;
   const result = {
     code: out.code ?? code,
@@ -382,13 +567,15 @@ function createCompiler(options = {}) {
     get errors() {
       return entryFor(options).errors;
     },
-    transform: (code, filename, plugins, inputSourceMap) => {
-      // Options are re-checked per file (cheap), so changes made in place take effect.
-      const e = options.flow == null && flowAll(plugins) ? entryFor(withParserPlugins(options, plugins)) : entryFor(options);
-      const hint = plugins ? syntaxHint(plugins.map((p) => (Array.isArray(p) ? p[0] : p))) : undefined;
-      return run(e, code, filename, hint, inputSourceMap);
-    },
+    transform: (code, filename, plugins, inputSourceMap) => transformWith(options, code, filename, plugins, inputSourceMap, true),
   };
+}
+
+function transformWith(options, code, filename, plugins, inputSourceMap, prefixHostThrows) {
+  // Options are re-checked per file (cheap), so changes made in place take effect.
+  const e = options.flow == null && flowAll(plugins) ? entryFor(withParserPlugins(options, plugins)) : entryFor(options);
+  const hint = plugins ? syntaxHint(plugins.map((p) => (Array.isArray(p) ? p[0] : p))) : undefined;
+  return run(e, code, filename, hint, inputSourceMap, prefixHostThrows);
 }
 
 /** processStylexRules(rules, config) -> css. Same contract as the Babel plugin's. */
@@ -403,10 +590,17 @@ function processStylexRules(rules, config = {}) {
       Number.isFinite(priority) ? priority : String(priority),
     ];
   });
-  return addon().processStylexRules(JSON.stringify(normalized), config ?? null);
+  const text = withStringFlags(() => JSON.stringify(normalized, (_k, v) => (typeof v === 'string' ? encodeLoneString(v) : v)));
+  const css = addon().processStylexRules(text.value, config ?? null, text.lone);
+  return text.lone ? unmap(css) : css;
 }
 
 module.exports = { transformSync, createCompiler, processStylexRules };
+// For js/babel.js: createCompiler's transform, but a callback's throw comes out as a HostThrow.
+Object.defineProperty(module.exports, 'transformInBabel', {
+  value: (options, code, filename, plugins, inputSourceMap) => transformWith(options, code, filename, plugins, inputSourceMap, false),
+});
+Object.defineProperty(module.exports, 'HostThrow', { value: HostThrow });
 // The Babel plugin (babel.js). The harness uses it in place of its generic adapter, so the suite
 // runs the same adapter users get. Lazy: babel.js requires this file.
 Object.defineProperty(module.exports, 'babelPlugin', {

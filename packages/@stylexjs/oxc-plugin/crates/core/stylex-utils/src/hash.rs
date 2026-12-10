@@ -5,7 +5,6 @@ use std::{
 
 use xxhash_rust::xxh3::Xxh3Default;
 
-
 /// Collection-length cap of the structural (span-free) AST key. The AST walk itself is
 /// front-end code (it lived here over SWC's `Expr`); the cap stays shared so every front end
 /// falls back at the same size.
@@ -22,7 +21,7 @@ pub fn hash_f64(value: f64) -> u64 {
 }
 
 /// Runs murmur2 over the string's UTF-16 code units, each masked to its low byte, to match JS.
-/// A lone surrogate from a JS string literal cannot survive into a `&str`, so it is not hashed.
+/// Lone surrogates are read through `lone::units`.
 #[inline]
 fn murmur2_code_units(value: &str) -> u32 {
   // ASCII code units already equal their UTF-8 bytes.
@@ -32,7 +31,7 @@ fn murmur2_code_units(value: &str) -> u32 {
 
   // The UTF-8 length is an upper bound on the UTF-16 length, so this reserves once.
   let mut code_units = Vec::with_capacity(value.len());
-  code_units.extend(value.encode_utf16().map(|unit| (unit & 0xff) as u8));
+  code_units.extend(crate::lone::units(value).map(|unit| (unit & 0xff) as u8));
 
   murmur2::murmur2(&code_units, 1)
 }

@@ -26,8 +26,8 @@ use stylex_constants::constants::{
   common::COMPILED_KEY,
   messages::{EXPORT_ID_NOT_SET, VALUES_MUST_BE_OBJECT},
 };
-use stylex_macros::stylex_panic;
 use stylex_css::utils::pseudo::is_pseudo_element;
+use stylex_macros::stylex_panic;
 use stylex_types::{
   enums::data_structures::injectable_style::InjectableStyleKind,
   structures::injectable_style::InjectableStyle,
@@ -232,7 +232,10 @@ impl StyleXCore {
     gen_file_based_identifier(file_name, export_name, None)
   }
 
-  fn register(&mut self, rules: impl IntoIterator<Item = (String, InjectableStyleKind)>) -> Vec<RuleEntry> {
+  fn register(
+    &mut self,
+    rules: impl IntoIterator<Item = (String, InjectableStyleKind)>,
+  ) -> Vec<RuleEntry> {
     let mut added = Vec::new();
     for (key, style) in rules {
       if self.rules.contains_key(&key) {
@@ -378,7 +381,11 @@ impl StyleXCore {
 
   /// `stylex.createTheme(vars, overrides)`. `theme_vars` is the imported `defineVars` result
   /// as the front end resolved it (keys to `var(--…)`, plus `__varGroupHash__`).
-  pub fn create_theme(&mut self, theme_vars: &Value, overrides: &Value) -> CoreResult<ObjectOutput> {
+  pub fn create_theme(
+    &mut self,
+    theme_vars: &Value,
+    overrides: &Value,
+  ) -> CoreResult<ObjectOutput> {
     guarded(|| {
       let theme_vars = object_or_refuse(theme_vars);
       let overrides = object_or_refuse(overrides);
@@ -391,7 +398,11 @@ impl StyleXCore {
 
   /// `stylex.defineMarker()`: `{ [id]: id, $$css: true }`. No rule.
   pub fn define_marker(&self, export_id: &str) -> ObjectOutput {
-    let id = format!("{}{}", self.options.class_name_prefix, create_hash(export_id));
+    let id = format!(
+      "{}{}",
+      self.options.class_name_prefix,
+      create_hash(export_id)
+    );
     let mut value = Object::new();
     value.insert(id.clone(), Value::String(id));
     value.insert(COMPILED_KEY.to_owned(), Value::Bool(true));

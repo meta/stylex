@@ -21,8 +21,6 @@ mod test_token_types {
     }
   }
 
-
-
   #[test]
   fn test_token_list_restore_invalid_position() {
     let mut list = TokenList::new("a");

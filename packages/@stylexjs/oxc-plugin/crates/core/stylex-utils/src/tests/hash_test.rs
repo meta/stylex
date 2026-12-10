@@ -1,6 +1,5 @@
 //! Tests for the hashing helpers, with shared parsing, tower-building and byte-counting helpers.
 
-
 #[cfg(test)]
 mod stable_hash_tests {
   use crate::hash::stable_hash;
@@ -36,4 +35,3 @@ mod wide_hasher_tests {
     assert_eq!(wide, again.finish_wide());
   }
 }
-

@@ -20,4 +20,3 @@ pub use length::Length;
 #[cfg(test)]
 #[path = "../tests/css_types/double_precision_test.rs"]
 mod double_precision_test;
-

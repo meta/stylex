@@ -42,7 +42,10 @@ impl MediaQueryProp for (String, Value) {
 
   fn with_object_children(&self, children: Vec<Self>) -> Self {
     // Children are rebuilt in order; entries are already unique per key.
-    (self.0.clone(), Value::Object(children.into_iter().collect()))
+    (
+      self.0.clone(),
+      Value::Object(children.into_iter().collect()),
+    )
   }
 
   fn rekeyed(self, key: &str) -> Self {
@@ -64,9 +67,13 @@ pub fn last_media_query_wins_transform<P: MediaQueryProp>(styles: &[P]) -> Vec<P
 }
 
 /// [`last_media_query_wins_transform`] over one style object of the core's value tree.
-pub fn last_media_query_wins_transform_value(styles: &stylex_value::Object) -> stylex_value::Object {
+pub fn last_media_query_wins_transform_value(
+  styles: &stylex_value::Object,
+) -> stylex_value::Object {
   let entries: Vec<(String, Value)> = styles.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-  last_media_query_wins_transform(&entries).into_iter().collect()
+  last_media_query_wins_transform(&entries)
+    .into_iter()
+    .collect()
 }
 
 /// DFS traversal with depth tracking (upstream `dfsProcessQueries`).

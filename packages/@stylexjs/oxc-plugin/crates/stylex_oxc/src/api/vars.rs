@@ -10,8 +10,8 @@ use crate::eval::{Eval, Scope};
 use crate::options::Opts;
 use crate::transform::Cx;
 use crate::value::{Obj, Val, to_js};
-use stylex_utils::hash::create_hash;
 use stylex_css::utils::compare_strings::{compare_strings_with_default_first, sort_strings};
+use stylex_utils::hash::create_hash;
 
 pub(crate) const SPLIT: &str = "__$$__";
 
@@ -361,20 +361,28 @@ impl<'c> Cx<'c> {
       )?
     };
     let arg = first_arg(c, "defineVars")?;
-    let mut ev = Eval::new(&scope, self.opts);
+    let mut ev = Eval::new(scope, self.opts);
+    ev.types_calls = true;
     let pre = match pre_eval(&mut ev, arg)? {
       Some(Pre::O(m)) => m,
-      Some(Pre::V(Val::Obj(o))) => std::rc::Rc::unwrap_or_clone(o).into_iter().map(|(k, v)| (k, Pre::V(v))).collect(),
+      Some(Pre::V(Val::Obj(o))) => std::rc::Rc::unwrap_or_clone(o)
+        .into_iter()
+        .map(|(k, v)| (k, Pre::V(v)))
+        .collect(),
       Some(_) => bail(&err::non_style_object("defineVars"))?,
       None => bail(&err::non_static("defineVars"))?,
     };
+    // Function values a call returned are closures of this evaluator: call them now.
+    let pre = pre
+      .into_iter()
+      .map(|(k, p)| Ok((k, resolve_closures(&mut ev, p)?)))
+      .collect::<Res<IndexMap<String, Pre<'_, 'a>>>>()?;
     let side = std::mem::take(&mut ev.side);
     drop(ev);
     // Function values see the group itself, as Babel's self-reference proxy.
-    let prev = scope.values.insert(
-      name.clone(),
-      Val::VarsProxy(file.clone(), name.clone()),
-    );
+    let prev = scope
+      .values
+      .insert(name.clone(), Val::VarsProxy(file.clone(), name.clone()));
     let mut norm = Normalizer {
       scope: &*scope,
       opts: self.opts,
@@ -497,8 +505,8 @@ impl<'c> Cx<'c> {
     file_hash_name: Option<&String>,
     api: &str,
   ) -> Res<()> {
-    let mut ev = Eval::new(&scope, self.opts);
-    let arg = first_arg(c, &api)?;
+    let mut ev = Eval::new(scope, self.opts);
+    let arg = first_arg(c, api)?;
     let consts = api != "unstable_defineVarsNested";
     let v = if consts {
       ev.eval(arg)?
@@ -507,11 +515,11 @@ impl<'c> Cx<'c> {
     };
     let v = match v {
       _ if consts && crate::api::consts::uses_import_or_side(scope, arg) => {
-        bail(&err::non_static(&api))?
+        bail(&err::non_static(api))?
       },
       Some(Val::Obj(v)) => v,
-      Some(_) => bail(&err::non_style_object(&api))?,
-      None => bail(&err::non_static(&api))?,
+      Some(_) => bail(&err::non_style_object(api))?,
+      None => bail(&err::non_static(api))?,
     };
     // Babel evaluates before it checks the file name.
     let Some(file) = file_hash_name else {
@@ -548,6 +556,16 @@ impl<'c> Cx<'c> {
     let mut ev = Eval::new(scope, self.opts);
     let theme = match ev.eval(c.arguments[0].as_expression().unwrap())? {
       Some(Val::Obj(o)) => o,
+      // An imported group is Babel's var-group proxy: `{__varGroupHash__, ...rest}` reads the
+      // hash and spreads no keys, so only the hash is known (and any override key is a Babel
+      // crash).
+      Some(p @ Val::VarsProxy(..)) => {
+        let mut o = Obj::default();
+        if let Some(h) = ev.get_member(&p, "__varGroupHash__") {
+          o.insert("__varGroupHash__".into(), h);
+        }
+        o.into()
+      },
       _ => bail(&err::non_static(api))?,
     };
     if !matches!(theme.get("__varGroupHash__"), Some(Val::Str(s)) if !s.is_empty()) {
@@ -615,7 +633,8 @@ fn convert_numbers(v: &Val, f: &dyn Fn(f64) -> String) -> Val {
     Val::Obj(o) => Val::Obj(
       o.iter()
         .map(|(k, x)| (k.clone(), convert_numbers(x, f)))
-        .collect::<Obj>().into(),
+        .collect::<Obj>()
+        .into(),
     ),
     v => v.clone(),
   }
@@ -679,7 +698,7 @@ fn default_value(v: &Val) -> Res<Option<String>> {
 }
 
 /// The type name a callee names: `stylex.types.color` or `types.color` (named `types` import).
-fn types_callee<'b>(callee: &'b Expression, scope: &Scope) -> Option<&'b str> {
+pub(crate) fn types_callee<'b>(callee: &'b Expression, scope: &Scope) -> Option<&'b str> {
   let Expression::StaticMemberExpression(m) = callee.without_parentheses() else {
     return None;
   };
@@ -734,12 +753,9 @@ fn pre_eval_at<'b, 'p: 'b, 'a>(
   let e = strip(e);
   match e {
     Expression::ArrowFunctionExpression(f) => {
-      let simple = f
-        .params
-        .items
-        .iter()
-        .all(|p| matches!(p.pattern, BindingPattern::BindingIdentifier(_)) && p.initializer.is_none())
-        && f.params.rest.is_none();
+      let simple = f.params.items.iter().all(|p| {
+        matches!(p.pattern, BindingPattern::BindingIdentifier(_)) && p.initializer.is_none()
+      }) && f.params.rest.is_none();
       if f.get_expression().is_some() && simple {
         return Ok(Some(Pre::Fn(f)));
       }
@@ -810,11 +826,10 @@ fn pre_eval_at<'b, 'p: 'b, 'a>(
       if !out.keys().any(|k| crate::value::is_index_key(k)) {
         return Ok(Some(Pre::O(out)));
       }
-      let order: Vec<String> = crate::value::js_order(
-        out.keys().map(|k| (k.clone(), Val::Null)).collect(),
-      )
-      .into_keys()
-      .collect();
+      let order: Vec<String> =
+        crate::value::js_order(out.keys().map(|k| (k.clone(), Val::Null)).collect())
+          .into_keys()
+          .collect();
       let mut sorted = IndexMap::with_capacity_and_hasher(order.len(), Default::default());
       for k in order {
         // `out` is only drained here, so its order no longer matters: swap_remove is O(1).
@@ -848,6 +863,9 @@ pub(crate) fn eval_typed<'a>(ev: &mut Eval<'_, '_, 'a>, e: &Expression<'a>) -> R
   Ok(pre_eval(ev, e)?.and_then(pre_to_val))
 }
 
+/// Keys Babel's var-group proxy answers without resolving a variable.
+const PROXY_OWN_KEYS: [&str; 3] = ["__IS_PROXY", "toString", "__varGroupHash__"];
+
 /// `name.key` reads inside a function body: its same-group dependencies. Babel records the
 /// reads its proxy sees while the body runs, so branches that do not run are skipped.
 struct SelfRefs<'n, 'e, 'p, 'a> {
@@ -862,11 +880,19 @@ impl<'a, 'n, 'e, 'p> oxc_ast_visit::Visit<'a> for SelfRefs<'n, 'e, 'p, 'a> {
       && o.name == self.name
     {
       match it {
+        // Babel's proxy answers these itself, without recording a read.
         MemberExpression::StaticMemberExpression(m) => {
-          self.deps.insert(m.property.name.to_string());
+          if !PROXY_OWN_KEYS.contains(&m.property.name.as_str()) {
+            self.deps.insert(m.property.name.to_string());
+          }
         },
         MemberExpression::ComputedMemberExpression(m) => {
-          if let Ok(Some(k)) = self.ev.eval(&m.expression).map(|v| v.and_then(|v| v.to_js_string())) {
+          if let Ok(Some(k)) = self
+            .ev
+            .eval(&m.expression)
+            .map(|v| v.and_then(|v| v.to_js_string()))
+            && !PROXY_OWN_KEYS.contains(&k.as_str())
+          {
             self.deps.insert(k);
           }
         },
@@ -956,7 +982,11 @@ impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
       Pre::Fn(f) => self.call(f, root_key, deps),
       Pre::V(v) => {
         if as_typed(&v).is_some() {
-          return if allow_type { Ok(v) } else { bail(&invalid_fn()) };
+          return if allow_type {
+            Ok(v)
+          } else {
+            bail(&invalid_fn())
+          };
         }
         match v {
           Val::Str(_) | Val::Num(_) | Val::Null => Ok(v),
@@ -977,8 +1007,7 @@ impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
         }
       },
       Pre::O(m) => {
-        if !m.contains_key("default") || matches!(m.get("default"), Some(Pre::V(Val::Undefined)))
-        {
+        if !m.contains_key("default") || matches!(m.get("default"), Some(Pre::V(Val::Undefined))) {
           bail(&format!(
             "Default value is not defined for {root_key} variable."
           ))?;
@@ -991,6 +1020,45 @@ impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
       },
     }
   }
+}
+
+/// Replaces closures in an evaluated defineVars value by their zero-argument results.
+fn resolve_closures<'b, 'a>(ev: &mut Eval<'_, '_, 'a>, p: Pre<'b, 'a>) -> Res<Pre<'b, 'a>> {
+  fn val(ev: &mut Eval<'_, '_, '_>, v: Val, depth: u32) -> Res<Val> {
+    match v {
+      Val::Closure(..) => {
+        if depth > 0 || ev.closure_arity(&v).is_none_or(|n| n > 0) {
+          return bail(&invalid_fn());
+        }
+        let r = ev.call_no_args(&v)?;
+        val(ev, r, depth + 1)
+      },
+      Val::Obj(o) if o.values().any(has_closure) => {
+        let mut out = Obj::default();
+        for (k, x) in std::rc::Rc::unwrap_or_clone(o) {
+          out.insert(k, val(ev, x, depth)?);
+        }
+        Ok(Val::Obj(out.into()))
+      },
+      v => Ok(v),
+    }
+  }
+  fn has_closure(v: &Val) -> bool {
+    match v {
+      Val::Closure(..) => true,
+      Val::Obj(o) => o.values().any(has_closure),
+      _ => false,
+    }
+  }
+  Ok(match p {
+    Pre::V(v) => Pre::V(val(ev, v, 0)?),
+    Pre::O(m) => Pre::O(
+      m.into_iter()
+        .map(|(k, x)| Ok((k, resolve_closures(ev, x)?)))
+        .collect::<Res<_>>()?,
+    ),
+    f => f,
+  })
 }
 
 fn invalid_fn() -> String {

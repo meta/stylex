@@ -9,7 +9,6 @@ fn test_calc_constant_display() {
   assert_eq!(CalcConstant::NaN.to_string(), "NaN");
 }
 
-
 #[test]
 fn test_calc_constant_parser_creation() {
   let _parser = CalcConstant::parser();

@@ -11,9 +11,8 @@ use std::{
 };
 
 use stylex_constants::constants::messages::{
-  LINT_IMPORTANT_NOT_LAST, LINT_UNCLOSED_FUNCTION,
-  LINT_UNCLOSED_STRING, LINT_VALUE_HAS_NO_TOKENS, LINT_VALUE_NESTED_TOO_DEEPLY,
-  UNPREFIXED_CUSTOM_PROPERTIES,
+  LINT_IMPORTANT_NOT_LAST, LINT_UNCLOSED_FUNCTION, LINT_UNCLOSED_STRING, LINT_VALUE_HAS_NO_TOKENS,
+  LINT_VALUE_NESTED_TOO_DEEPLY,
 };
 use stylex_structures::stylex_state_options::StyleXStateOptions;
 
@@ -30,7 +29,6 @@ const REACHABLE_DIAGNOSTICS: &[&str] = &[
   LINT_UNCLOSED_STRING,
   LINT_VALUE_HAS_NO_TOKENS,
   LINT_VALUE_NESTED_TOO_DEEPLY,
-  UNPREFIXED_CUSTOM_PROPERTIES,
 ];
 
 /// A spelling or a named rejection; [`answer`] fails the test on any other panic.
@@ -226,7 +224,6 @@ fn every_diagnostic_the_seam_can_raise_is_reached() {
     "",                 // nothing to normalize
     "calc(",            // an unclosed function
     "\"a",              // an unclosed string
-    "var(a)",           // a custom property reference with no `--`
     "red !important a", // an importance annotation that is not last
   ];
 

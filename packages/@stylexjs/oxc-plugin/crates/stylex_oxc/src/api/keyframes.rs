@@ -147,7 +147,10 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     }
     let api = self.scope.imports.api(&c.callee);
     if let Some(
-      api @ ("defineVars" | "defineConsts" | "defineMarker" | "unstable_defineVarsNested"
+      api @ ("defineVars"
+      | "defineConsts"
+      | "defineMarker"
+      | "unstable_defineVarsNested"
       | "unstable_defineConstsNested"),
     ) = api
     {
@@ -165,9 +168,13 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         return false;
       };
       let r = if api == "createTheme" {
-        self.cx.compile_create_theme(self.scope, c, id.name.as_str())
+        self
+          .cx
+          .compile_create_theme(self.scope, c, id.name.as_str())
       } else {
-        self.cx.compile_create_theme_nested(self.scope, c, id.name.as_str(), api)
+        self
+          .cx
+          .compile_create_theme_nested(self.scope, c, id.name.as_str(), api)
       };
       match r {
         Ok((obj, rules)) => {
@@ -187,7 +194,9 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     let r = match api {
       Some("keyframes") => self.cx.compile_keyframes(self.scope, c),
       Some(api @ "positionTry") => self.cx.compile_position_try(self.scope, c, api),
-      Some(api @ "viewTransitionClass") => self.cx.compile_view_transition_class(self.scope, c, api),
+      Some(api @ "viewTransitionClass") => {
+        self.cx.compile_view_transition_class(self.scope, c, api)
+      },
       _ => return false,
     };
     match r {

@@ -2,8 +2,6 @@
 //! Ported from #2008's `stylex_define_vars.rs`, `define_vars_utils.rs`,
 //! `stylex_define_consts.rs`, `stylex_create_theme.rs` and `transform_define_marker_call.rs`.
 
-use std::cmp::Ordering;
-
 use indexmap::IndexMap;
 use stylex_constants::constants::{
   common::{SPLIT_TOKEN, VAR_GROUP_HASH_KEY},
@@ -140,7 +138,9 @@ fn initial_value_of_css_type(values: &IndexMap<String, ValueWithDefault>) -> Str
 fn wrap_with_at_rules(ltr: &str, at_rule: &str) -> String {
   at_rule
     .split(SPLIT_TOKEN)
-    .fold(ltr.to_string(), |acc, at_rule| format!("{}{{{}}}", at_rule, acc))
+    .fold(ltr.to_string(), |acc, at_rule| {
+      format!("{}{{{}}}", at_rule, acc)
+    })
 }
 
 fn priority_for_at_rule(at_rule: &str) -> f64 {
@@ -252,7 +252,9 @@ pub(crate) fn create_theme(
   let var_group_hash = var_group_hash.to_owned();
 
   let mut sorted: Vec<(&String, &Value)> = overrides.iter().collect();
-  sorted.sort_by(|(left, _), (right, _)| stylex_css::utils::compare_strings::compare_strings(left, right));
+  sorted.sort_by(|(left, _), (right, _)| {
+    stylex_css::utils::compare_strings::compare_strings(left, right)
+  });
 
   let mut typed = Injectables::new();
   let mut by_at_rule: IndexMap<String, Vec<String>> = IndexMap::new();
@@ -262,7 +264,9 @@ pub(crate) fn create_theme(
         "The referenced theme variable was not found. Ensure it was declared in defineVars()."
       )
     };
-    let Some(var_ref) = var_ref.as_str().filter(|s| s.starts_with("var(--") && s.ends_with(')'))
+    let Some(var_ref) = var_ref
+      .as_str()
+      .filter(|s| s.starts_with("var(--") && s.ends_with(')'))
     else {
       stylex_panic!("{}", EXPECTED_CSS_VAR)
     };
@@ -302,9 +306,15 @@ pub(crate) fn create_theme(
     let (suffix, ltr) = if at_rule == "default" {
       (String::new(), rule)
     } else {
-      (format!("-{}", create_hash(at_rule)), wrap_with_at_rules(&rule, at_rule))
+      (
+        format!("-{}", create_hash(at_rule)),
+        wrap_with_at_rules(&rule, at_rule),
+      )
     };
-    rules.insert(format!("{override_class_name}{suffix}"), regular(ltr, priority));
+    rules.insert(
+      format!("{override_class_name}{suffix}"),
+      regular(ltr, priority),
+    );
   }
 
   let mut out = Object::new();

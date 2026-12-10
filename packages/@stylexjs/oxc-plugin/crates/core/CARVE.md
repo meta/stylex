@@ -57,7 +57,10 @@ It needed `ryu-js`, which the root crate supplied.
 
 ## Changes after the carve (accuracy)
 
-- Rule-breaking values (2026-11-23, team closer). `stylex-css/src/css/common.rs`
+- Empty shadow flips (2026-12-10). `stylex-css/src/css/generate_rtl.rs`
+  `flip_shadow` returns no RTL value when the flip is empty (`text-shadow: ','`), as Babel's
+  `rtlVal ? ... : null` does.
+- Rule-breaking values (2026-11-23). `stylex-css/src/css/common.rs`
   `normalize_css_property_value` no longer refuses a value with a `{`, `}` or `;` outside strings
   and comments, or an unclosed `/*`. #2008 refused them to keep a value from splicing CSS into
   the stylesheet. Babel's plugin accepts them and prints the value as written (for example

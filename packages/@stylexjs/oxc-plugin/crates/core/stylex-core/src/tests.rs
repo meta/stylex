@@ -87,7 +87,12 @@ fn create_conditions_and_nulls() {
   }
   assert!(root.classes.values().any(Option::is_none));
   assert!(out.rules.iter().any(|r| r.1.ltr.contains(":hover")));
-  assert!(out.rules.iter().any(|r| r.1.ltr.starts_with("@media (min-width: 800px)")));
+  assert!(
+    out
+      .rules
+      .iter()
+      .any(|r| r.1.ltr.starts_with("@media (min-width: 800px)"))
+  );
 }
 
 #[test]
@@ -114,7 +119,10 @@ fn create_dynamic() {
   assert_eq!(leaves[0].var_name, "--x-backgroundColor");
   assert_eq!(leaves[1].var_name, "--x-color");
   assert_eq!(leaves[0].unit_suffix, None);
-  assert_eq!(root.controlling_leaf("x14rh7hd").map(|l| l.value), Some(OpaqueId(1)));
+  assert_eq!(
+    root.controlling_leaf("x14rh7hd").map(|l| l.value),
+    Some(OpaqueId(1))
+  );
   assert_eq!(
     rules_json(&out.rules),
     json!([
@@ -148,7 +156,9 @@ fn dynamic_padding_gets_px_unit() {
 fn keyframes() {
   let mut core = core();
   let r = core
-    .keyframes(&v(json!({"from": {"color": "red"}, "to": {"color": "blue"}})))
+    .keyframes(&v(
+      json!({"from": {"color": "red"}, "to": {"color": "blue"}}),
+    ))
     .unwrap();
   assert_eq!(r.name, "x2up61p-B");
   assert_eq!(
@@ -316,10 +326,20 @@ fn props_and_attrs_merge_last_wins() {
   // styleq walks arguments from the last; earlier classes are prepended (styleq.js).
   let a = obj(json!({"kMwMTN": "xju2f9n", "kWkggS": "xrkmrrc", "$$css": true}));
   let b = obj(json!({"kMwMTN": "x1e2nbdu", "$$css": true}));
-  let p = props(&[PropsArg::Style(a.clone()), PropsArg::Nullish, PropsArg::Style(b.clone())]);
-  assert_eq!(Value::Object(p).to_json(), json!({"className": "xrkmrrc x1e2nbdu"}));
+  let p = props(&[
+    PropsArg::Style(a.clone()),
+    PropsArg::Nullish,
+    PropsArg::Style(b.clone()),
+  ]);
+  assert_eq!(
+    Value::Object(p).to_json(),
+    json!({"className": "xrkmrrc x1e2nbdu"})
+  );
   let at = attrs(&[PropsArg::Style(a), PropsArg::Style(b)]);
-  assert_eq!(Value::Object(at).to_json(), json!({"class": "xrkmrrc x1e2nbdu"}));
+  assert_eq!(
+    Value::Object(at).to_json(),
+    json!({"class": "xrkmrrc x1e2nbdu"})
+  );
   assert!(props(&[]).is_empty());
 }
 
@@ -329,10 +349,16 @@ fn errors_are_results() {
   let err = core.keyframes(&Value::str("nope")).unwrap_err();
   assert!(err.message.contains("plain object"), "{}", err.message);
   let mut ns = IndexMap::new();
-  ns.insert("root".to_owned(), Namespace::Static(obj(json!({"color": {"default": "red"}}))));
+  ns.insert(
+    "root".to_owned(),
+    Namespace::Static(obj(json!({"color": {"default": "red"}}))),
+  );
   ns.insert(
     "bad".to_owned(),
-    Namespace::Static(Object::from_iter([("color".to_owned(), Value::Opaque(OpaqueId(3)))])),
+    Namespace::Static(Object::from_iter([(
+      "color".to_owned(),
+      Value::Opaque(OpaqueId(3)),
+    )])),
   );
   assert!(core.create(&ns).is_err());
 }

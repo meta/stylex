@@ -10,6 +10,7 @@ use oxc_span::{GetSpan, Span};
 use crate::diagnostics::Res;
 use crate::emit::{Keep, StyleVar};
 use crate::eval::{Eval, Scope};
+use crate::imports::BindKind;
 use crate::options::{ImportSource, Opts};
 use crate::transform::Pass2;
 use crate::value::{Obj, Val, js_string, to_js};
@@ -53,7 +54,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           continue;
         };
         // Babel adds the runtime binding before it knows whether props inlines.
-        let ns = self.runtime_binding();
+        let ns = self.runtime_binding(a.span.start);
         let mut flat = vec![];
         flatten_arg(Some(e), &mut flat);
         let text = match self.resolve_flat(flat) {
@@ -62,7 +63,10 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
             return true;
           },
           Ok(Ok(args)) if self.cx.opts.jsx_fold_marker => {
-            format!("{{...{JSX_FOLD_MARKER}{}}}", make_expression("props", &args))
+            format!(
+              "{{...{JSX_FOLD_MARKER}{}}}",
+              make_expression("props", &args)
+            )
           },
           Ok(Ok(args)) => {
             if args.iter().all(|a| matches!(a, Arg::Style(_))) {
@@ -213,11 +217,25 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   }
 
   /// Babel's `getStylexRuntimeBinding`: a value namespace import, or a new one.
-  pub(crate) fn runtime_binding(&mut self) -> String {
-    if let Some(n) = &self.cx.runtime_ns {
+  /// At `pos`, a StyleX namespace import is used only where that import is the binding in
+  /// scope (not shadowed); otherwise a new `import * as` is added once.
+  pub(crate) fn runtime_binding(&mut self, pos: u32) -> String {
+    // Babel: `path.scope.getBinding(name) === programBinding`.
+    let len = self.cx.code.len();
+    let imported_here = |name: &str| {
+      self.scope.bindings.lookup(name, pos).is_some_and(|b| {
+        matches!(
+          b.kind,
+          BindKind::ImportNamespace | BindKind::ImportDefault | BindKind::ImportNamed
+        ) || (b.scope.0 == 0 && b.scope.1 as usize >= len)
+      })
+    };
+    let mut names: Vec<&String> = self.scope.imports.ns.iter().collect();
+    names.sort();
+    if let Some(n) = names.into_iter().find(|n| imported_here(n)) {
       return n.clone();
     }
-    if let Some(n) = self.scope.imports.ns.iter().min() {
+    if let Some(n) = &self.cx.runtime_ns {
       return n.clone();
     }
     let existing = self.scope.imports.any_source.clone();
@@ -236,7 +254,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     });
     let stmt = self.stmt_start;
     self.cx.atoms.sx_after_inject = self.cx.atoms.main_inject_starts.iter().any(|s| *s <= stmt);
-    let name = if existing.is_some() || self.scope.declared.contains("stylex") {
+    let name = if existing.is_some() || self.scope.bindings.is_bound("stylex", pos) {
       "_stylex"
     } else {
       "stylex"
@@ -325,13 +343,19 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     let Expression::Identifier(o) = m.object() else {
       return None;
     };
-    if !self.style_vars.contains_key(o.name.as_str()) {
+    // Only creates that are a declarator's init are in Babel's `styleMap`; others (under a
+    // sequence or `as const`) are evaluated, which respects shadowing.
+    if !self
+      .style_vars
+      .get(o.name.as_str())
+      .is_some_and(|sv| sv.named)
+    {
       return None;
     }
     let prop = match m {
       MemberExpression::StaticMemberExpression(s) => s.property.name.to_string(),
       MemberExpression::ComputedMemberExpression(c) => match &c.expression {
-        Expression::StringLiteral(s) => s.value.display().to_string(),
+        Expression::StringLiteral(s) => crate::eval::str_of(s.value),
         Expression::NumericLiteral(n) => to_js_string(n.value),
         _ => return None,
       },
@@ -371,6 +395,24 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     {
       return Ok(Some(v));
     }
+    // A dynamic namespace read through `evaluate` (a create Babel's `styleMap` lacks) is the
+    // compiled arrow function: not a style object.
+    if let Some(m) = e.as_member_expression()
+      && let Expression::Identifier(o) = m.object().without_parentheses()
+      && let Some(sv) = self.style_vars.get(o.name.as_str())
+      && !sv.named
+      && m
+        .static_property_name()
+        .and_then(|p| p.as_str())
+        .is_some_and(|p| sv.created.dyn_text.contains_key(p))
+      && self
+        .scope
+        .bindings
+        .lookup(o.name.as_str(), o.span.start)
+        .is_some_and(|b| b.scope == (0, u32::MAX))
+    {
+      return Ok(None);
+    }
     // Anything else goes through `evaluate`, which deopts on a binding used before its
     // declaration.
     if used_before_declaration(self.scope, e) {
@@ -390,9 +432,31 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   ) -> Res<Result<Vec<Arg>, Option<usize>>> {
     let mut flat: Vec<Option<&Expression<'a>>> = Vec::with_capacity(c.arguments.len());
     for a in &c.arguments {
+      // `(s.root: any)`: Babel sees a TypeCastExpression, which it cannot resolve, and bails.
+      // With Flow types blanked it reads as a parenthesized member, so check the source.
+      if let Some(Expression::ParenthesizedExpression(p)) = a.as_expression()
+        && self.flow_cast_after(p.expression.span().end)
+      {
+        flat.push(None);
+        continue;
+      }
       flatten_arg(a.as_expression(), &mut flat);
     }
     self.resolve_flat(flat)
+  }
+
+  /// Whether a Flow cast (`: T`) follows `end` in the original source.
+  fn flow_cast_after(&self, end: u32) -> bool {
+    let (text, at) = match self.cx.lowered {
+      Some(segs) => (self.cx.original, crate::parse::to_original(segs, end)),
+      None if self.cx.original.len() == self.cx.code.len() => (self.cx.original, end),
+      None => (self.cx.code, end),
+    };
+    text
+      .get(at as usize..)
+      .unwrap_or("")
+      .trim_start()
+      .starts_with(':')
   }
 
   /// Arguments after Babel's one-level array flattening. `None` (a spread or a hole) bails.
@@ -453,21 +517,6 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     }
   }
 
-  pub(crate) fn resolve_exprs(&mut self, flat: Vec<&Expression<'a>>) -> Res<Option<Vec<Arg>>> {
-    Ok(match self.resolve_exprs_at(flat)? {
-      Ok(v) => Some(v),
-      Err(_) => None,
-    })
-  }
-
-  /// Resolved arguments, or `Err(bailOutIndex)` when the call cannot be inlined.
-  pub(crate) fn resolve_exprs_at(
-    &mut self,
-    flat: Vec<&Expression<'a>>,
-  ) -> Res<Result<Vec<Arg>, Option<usize>>> {
-    self.resolve_opt(flat.into_iter().map(Some).collect())
-  }
-
   /// Babel's argument loop: the first bail sets `bailOutIndex`, except a `||`/`??` argument,
   /// which overrides it and stops the loop. `None` entries (spreads, holes) bail.
   fn resolve_opt(
@@ -489,7 +538,11 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         first_bail = Some(index);
         break;
       }
+      // Babel keeps resolving the later arguments after a bail (its `continue` is the loop's
+      // last statement); only their throws matter then.
       if first_bail.is_some() {
+        let mut ignored = 0;
+        self.resolve_one(e, &mut ignored)?;
         continue;
       }
       match self.resolve_one(e, &mut conditional)? {
@@ -591,8 +644,12 @@ fn flatten_arg<'b, 'a>(e: Option<&'b Expression<'a>>, out: &mut Vec<Option<&'b E
   }
 }
 
-/// `styleq`: merges compiled style objects, later arguments winning.
-pub(crate) fn styleq(styles: &[&Obj]) -> (String, String) {
+/// `styleq` (the runtime's `merge`): merges style objects, later arguments winning. Compiled
+/// objects (with `$$css`) give class names; other objects are inline styles. Returns the class
+/// name, the inline style and the debug string.
+pub(crate) fn styleq(styles: &[&Obj]) -> (String, Option<Obj>, String) {
+  let compiled =
+    |s: &Obj| matches!(s.get("$$css"), Some(v) if !matches!(v, Val::Null | Val::Undefined));
   let mut debug = String::new();
   for style in styles.iter().rev() {
     if let Some(Val::Str(d)) = style.get("$$css") {
@@ -604,26 +661,49 @@ pub(crate) fn styleq(styles: &[&Obj]) -> (String, String) {
     }
   }
   let mut class_name = String::new();
-  // One style object has unique keys, so it needs no set. Otherwise size the set once.
-  let single = styles.len() <= 1;
+  let mut inline: Option<Obj> = None;
+  // One compiled object has unique keys, so it needs no set. Otherwise size the set once.
+  let single = styles.len() <= 1 && styles.iter().all(|s| compiled(s));
   let mut defined: HashSet<&str> = if single {
     HashSet::default()
   } else {
     HashSet::with_capacity_and_hasher(styles.iter().map(|s| s.len()).sum(), Default::default())
   };
   for style in styles.iter().rev() {
+    if !compiled(style) {
+      let mut sub = Obj::default();
+      for (prop, value) in style.iter() {
+        if matches!(value, Val::Undefined) || !defined.insert(prop.as_str()) {
+          continue;
+        }
+        if !matches!(value, Val::Null) {
+          sub.insert(prop.clone(), value.clone());
+        }
+      }
+      if !sub.is_empty() {
+        inline = Some(match inline.take() {
+          None => sub,
+          Some(prev) => {
+            sub.extend(prev);
+            sub
+          },
+        });
+      }
+      continue;
+    }
     let mut chunk = String::new();
     for (prop, value) in style.iter() {
       if prop == "$$css" {
         continue;
       }
-      if matches!(value, Val::Str(_) | Val::Null) && (single || defined.insert(prop.as_str())) {
-        if let Val::Str(v) = value {
-          if !chunk.is_empty() {
-            chunk.push(' ');
-          }
-          chunk.push_str(v);
+      if matches!(value, Val::Str(_) | Val::Null)
+        && (single || defined.insert(prop.as_str()))
+        && let Val::Str(v) = value
+      {
+        if !chunk.is_empty() {
+          chunk.push(' ');
         }
+        chunk.push_str(v);
       }
     }
     if !chunk.is_empty() {
@@ -635,7 +715,7 @@ pub(crate) fn styleq(styles: &[&Obj]) -> (String, String) {
     }
   }
   // styleq does not dedupe class names: two keys can compile to the same class.
-  (class_name, debug)
+  (class_name, inline, debug)
 }
 
 pub(crate) fn flatten_styles<'v>(v: &'v Val, out: &mut Vec<&'v Obj>) {
@@ -651,7 +731,7 @@ pub(crate) fn props_val(kind: &str, styles: &[Option<&Val>]) -> Val {
   for v in styles.iter().flatten() {
     flatten_styles(v, &mut s);
   }
-  let (cn, debug) = styleq(&s);
+  let (cn, inline, debug) = styleq(&s);
   match kind {
     "default" => Val::Str(cn),
     _ => {
@@ -665,6 +745,36 @@ pub(crate) fn props_val(kind: &str, styles: &[Option<&Val>]) -> Val {
           },
           Val::Str(cn),
         );
+      }
+      if let Some(style) = inline {
+        // attrs() prints the inline style as text: `key:value` joined by `;`, kebab-cased
+        // unless the key is a custom property.
+        let v = if kind == "attrs" {
+          let mut text = String::new();
+          for (k, v) in style.iter() {
+            if !text.is_empty() {
+              text.push(';');
+            }
+            if k.starts_with("--") {
+              text.push_str(k);
+            } else {
+              for ch in k.chars() {
+                if ch.is_ascii_uppercase() {
+                  text.push('-');
+                  text.push(ch.to_ascii_lowercase());
+                } else {
+                  text.push(ch);
+                }
+              }
+            }
+            text.push(':');
+            text.push_str(&crate::value::js_str(v, &|a, _| a.to_string()));
+          }
+          Val::Str(text)
+        } else {
+          Val::Obj(style.into())
+        };
+        o.insert("style".into(), v);
       }
       if !debug.is_empty() {
         o.insert("data-style-src".into(), Val::Str(debug));

@@ -61,12 +61,7 @@ impl CssWideKeyword {
       )
       .map(Self::ident_to_keyword, Some("to_keyword"))
   }
-
-
-
-
 }
-
 
 /// CSS variable reference: var(--name)
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,7 +190,6 @@ pub enum NumberOrPercentage {
   Percentage(Percentage),
 }
 
-
 #[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for NumberOrPercentage {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -205,7 +199,6 @@ impl Display for NumberOrPercentage {
     }
   }
 }
-
 
 #[cfg(test)]
 #[path = "../tests/css_types/common_types_tests.rs"]

@@ -35,9 +35,7 @@ pub mod css_types;
 pub mod token_parser;
 pub mod token_types;
 
-
 pub use at_queries::last_media_query_wins_transform;
-
 
 /// Error type for CSS parsing operations.
 #[derive(Debug, Clone, thiserror::Error)]

@@ -57,7 +57,12 @@ fn at_rules_sort_by_code_unit() {
   ]);
   assert_eq!(
     sorted,
-    vec!["@Media x", "@container c", "@media print", "@supports (a:b)"]
+    vec![
+      "@Media x",
+      "@container c",
+      "@media print",
+      "@supports (a:b)"
+    ]
   );
 }
 

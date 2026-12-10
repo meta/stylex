@@ -124,19 +124,22 @@ fn resolve_rule(rule: MediaQueryRule, query_list: bool) -> MediaQueryRule {
         let MediaQueryRule::Or(branches) = resolved.remove(index) else {
           unreachable!()
         };
-        return resolve_rule(MediaQueryRule::Or(MediaOrRules::new(
-          branches
-            .rules
-            .into_iter()
-            .map(|branch| {
-              MediaQueryRule::And(MediaAndRules::new(
-                std::iter::once(branch)
-                  .chain(resolved.iter().cloned())
-                  .collect(),
-              ))
-            })
-            .collect(),
-        )), false);
+        return resolve_rule(
+          MediaQueryRule::Or(MediaOrRules::new(
+            branches
+              .rules
+              .into_iter()
+              .map(|branch| {
+                MediaQueryRule::And(MediaAndRules::new(
+                  std::iter::once(branch)
+                    .chain(resolved.iter().cloned())
+                    .collect(),
+                ))
+              })
+              .collect(),
+          )),
+          false,
+        );
       }
       let mut media_type = "all".to_owned();
       let mut anchor = None;
@@ -176,7 +179,8 @@ fn resolve_rule(rule: MediaQueryRule, query_list: bool) -> MediaQueryRule {
       }
     },
     MediaQueryRule::Not(value) => match *value.rule {
-      inner @ (MediaQueryRule::MediaKeyword(_) | MediaQueryRule::And(_) | MediaQueryRule::Or(_)) => {
+      inner
+      @ (MediaQueryRule::MediaKeyword(_) | MediaQueryRule::And(_) | MediaQueryRule::Or(_)) => {
         resolve_rule(negate(inner), false)
       },
       inner => MediaQueryRule::Not(MediaNotRule::new(resolve_rule(inner, false))),

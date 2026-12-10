@@ -44,7 +44,6 @@ impl CalcConstant {
     }
   }
 
-
   /// Parser for calc constants
   pub fn parser() -> TokenParser<CalcConstant> {
     TokenParser::<CalcConstant>::one_of(vec![

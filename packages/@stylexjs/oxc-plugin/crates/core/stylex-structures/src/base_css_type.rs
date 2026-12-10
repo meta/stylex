@@ -37,7 +37,10 @@ impl BaseCSSType {
     Value::Object(obj)
   }
 
-  pub fn value_to_entries(value: &ValueWithDefault, top_key: Option<String>) -> Vec<(String, Value)> {
+  pub fn value_to_entries(
+    value: &ValueWithDefault,
+    top_key: Option<String>,
+  ) -> Vec<(String, Value)> {
     let key = top_key.unwrap_or_else(|| String::from("value"));
     match value {
       ValueWithDefault::Number(n) => vec![(key, Value::String(n.to_string()))],
@@ -69,7 +72,10 @@ impl BaseCSSType {
                 if matches!(other, Value::Null | Value::Bool(_)) {
                   stylex_panic!("{}", VALUE_MUST_BE_STRING);
                 }
-                stylex_panic!("Value must be an object or string, but got: {}", other.kind())
+                stylex_panic!(
+                  "Value must be an object or string, but got: {}",
+                  other.kind()
+                )
               };
               defaulted = Object::from_iter([("default".to_owned(), Value::String(v))]);
               &defaulted
@@ -92,7 +98,10 @@ impl BaseCSSType {
                 Some(s) => {
                   values.insert(key.clone(), ValueWithDefault::String(s));
                 },
-                None => stylex_panic!("Value must be a string or object, but got: {}", other.kind()),
+                None => stylex_panic!(
+                  "Value must be a string or object, but got: {}",
+                  other.kind()
+                ),
               },
             }
           }
@@ -154,7 +163,10 @@ mod tests {
 
   #[test]
   fn string_value_becomes_default() {
-    let input = Value::object([("syntax", Value::str("<length>")), ("value", Value::str("4px"))]);
+    let input = Value::object([
+      ("syntax", Value::str("<length>")),
+      ("value", Value::str("4px")),
+    ]);
     let ty = BaseCSSType::from_object(input.as_object().unwrap());
     assert_eq!(
       ty.value.as_map().unwrap().get("default"),

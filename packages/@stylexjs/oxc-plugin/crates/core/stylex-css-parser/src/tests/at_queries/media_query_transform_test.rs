@@ -1,7 +1,9 @@
 use crate::at_queries::media_query_transform::last_media_query_wins_transform;
 use serde_json::{Value, json};
 // Was swc_core; see mini_swc_ast.rs.
-use crate::at_queries::media_query_transform::mini_swc_ast::{Wtf8Atom, DUMMY_SP, Expr, KeyValueProp, ObjectLit, Prop, PropName, PropOrSpread, Str};
+use crate::at_queries::media_query_transform::mini_swc_ast::{
+  DUMMY_SP, Expr, KeyValueProp, ObjectLit, Prop, PropName, PropOrSpread, Str, Wtf8Atom,
+};
 
 fn create_key_value_prop(key: &str, value: Value) -> KeyValueProp {
   KeyValueProp {
@@ -17,11 +19,13 @@ fn create_key_value_prop(key: &str, value: Value) -> KeyValueProp {
 /// Convert JSON Value to SWC AST Expr
 fn json_to_expr(value: Value) -> Expr {
   match value {
-    Value::String(s) => Expr::Lit(crate::at_queries::media_query_transform::mini_swc_ast::Lit::Str(Str {
-      span: DUMMY_SP,
-      value: Wtf8Atom::from(s),
-      raw: None,
-    })),
+    Value::String(s) => Expr::Lit(
+      crate::at_queries::media_query_transform::mini_swc_ast::Lit::Str(Str {
+        span: DUMMY_SP,
+        value: Wtf8Atom::from(s),
+        raw: None,
+      }),
+    ),
     Value::Object(map) => {
       let props = map
         .into_iter()
@@ -42,11 +46,13 @@ fn json_to_expr(value: Value) -> Expr {
         props,
       })
     },
-    _ => Expr::Lit(crate::at_queries::media_query_transform::mini_swc_ast::Lit::Str(Str {
-      span: DUMMY_SP,
-      value: Wtf8Atom::from(value.to_string()),
-      raw: None,
-    })),
+    _ => Expr::Lit(
+      crate::at_queries::media_query_transform::mini_swc_ast::Lit::Str(Str {
+        span: DUMMY_SP,
+        value: Wtf8Atom::from(value.to_string()),
+        raw: None,
+      }),
+    ),
   }
 }
 
@@ -87,8 +93,9 @@ fn key_value_prop_to_json(props: &[KeyValueProp]) -> Value {
 fn expr_to_json(expr: &Expr) -> Value {
   match expr {
     Expr::Lit(lit) => match lit {
-      crate::at_queries::media_query_transform::mini_swc_ast::Lit::Str(s) => Value::String(convert_atom_to_string(&s.value)),
-      _ => Value::String(format!("{:?}", lit)),
+      crate::at_queries::media_query_transform::mini_swc_ast::Lit::Str(s) => {
+        Value::String(convert_atom_to_string(&s.value))
+      },
     },
     Expr::Object(obj) => {
       let mut result = serde_json::Map::new();
@@ -107,7 +114,6 @@ fn expr_to_json(expr: &Expr) -> Value {
       }
       Value::Object(result)
     },
-    _ => Value::String(format!("{:?}", expr)),
   }
 }
 
@@ -1844,4 +1850,3 @@ mod a_leading_not {
     );
   }
 }
-

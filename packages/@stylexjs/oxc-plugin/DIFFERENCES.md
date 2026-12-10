@@ -15,6 +15,25 @@ purpose, and say why.
 The fuzzer files Babel TypeErrors as `babel-crash` and does not count them against oxs, even
 when oxs matches.
 
+## Babel bugs
+
+| case | Babel | oxs |
+|---|---|---|
+| a style key named after an `Object.prototype` method, `{toString: 4}` or `{...{hasOwnProperty: 4}}` (fuzz2 34a8bf71) | its lookups find the prototype function and emit a broken rule such as `.x6zr4hv[{[:}` | compiles the key as written (`to-string:4px`). oxs does not copy the broken rule |
+
+oxs does copy one such quirk because it gives a clean error: a namespace or a condition object
+with an own `constructor` key fails Babel's `isPlainObject` (`obj.constructor === Object`), so
+it throws `A StyleX namespace must be an object.` or `A style value can only contain an array,
+string or number.` oxs throws the same. fuzz2 counts programs with a prototype-named key that
+differ as `babel-bug`, not against oxs.
+
+## Host boundary
+
+| case | Babel | oxs |
+|---|---|---|
+| an `env` object's `Object.prototype` methods, `stylex.env.inst.__defineGetter__('x', f)` (corpus2008 cf965c230463) | calls them on the caller's live object, which plants a getter on the options | plain `env` objects cross as data, so the call is `Unsupported expression: CallExpression` |
+| an arrow function from the file that an `env` function keeps and calls after the transform returns | still evaluates its body | throws `A function from a StyleX file can only be called while the file compiles.` The syntax tree is gone by then |
+
 ## Formatting that the fuzzer and apps treat as the same
 
 Through `js/index.js` the output is spliced text, not Babel-printed. Quoted vs unquoted keys,

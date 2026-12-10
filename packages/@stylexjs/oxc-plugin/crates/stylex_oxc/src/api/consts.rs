@@ -24,7 +24,7 @@ pub fn stylex_define_consts(consts: &Obj, export_id: &str, opts: &Opts) -> (Obj,
         create_hash(&format!("{export_id}.{key}"))
       ),
     };
-    rules.push((
+    let rule = (
       const_key.clone(),
       Injectable {
         ltr: String::new(),
@@ -33,9 +33,15 @@ pub fn stylex_define_consts(consts: &Obj, export_id: &str, opts: &Opts) -> (Obj,
         const_key: Some(const_key),
         const_val: Some(value.clone()),
       },
-    ));
+    );
+    // Babel's `injectableStyles[constKey] = ...`: two keys with one id keep the first slot and
+    // the last value.
+    match rules.iter_mut().find(|(k, _): &&mut Rule| *k == rule.0) {
+      Some(slot) => *slot = rule,
+      None => rules.push(rule),
+    }
   }
-  (consts.clone(), rules)
+  (consts.clone(), crate::css::js_order_rules(rules))
 }
 
 pub fn stylex_define_consts_nested(
@@ -105,7 +111,7 @@ impl<'c> Cx<'c> {
     file_hash_name: Option<&String>,
   ) -> Res<()> {
     let arg = first_arg(c, "defineConsts")?;
-    let mut ev = Eval::for_api(&scope, self.opts, "defineConsts");
+    let mut ev = Eval::for_api(scope, self.opts, "defineConsts");
     let consts = match ev.eval(arg)? {
       _ if uses_import_or_side(scope, arg) => bail(&err::non_static("defineConsts"))?,
       Some(Val::Obj(v)) => v,

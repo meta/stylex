@@ -695,7 +695,7 @@ fn normalizes_rather_than_rejects_a_malformed_token_sequence() {
 
 // ── Custom property references ──
 
-/// Unprefixed names are rejected locally; see `unprefixed_custom_properties_test`.
+/// Unprefixed names are spelled as written, as Babel does; see `unprefixed_custom_properties_test`.
 #[test]
 fn normalizes_a_custom_property_reference_like_any_other_function() {
   check(&[
@@ -703,6 +703,7 @@ fn normalizes_a_custom_property_reference_like_any_other_function() {
     ("var(--a, red)", "color", "var(--a,red)"),
     ("var(--a,red)", "color", "var(--a,red)"),
     ("var(--A)", "color", "var(--A)"),
+    ("var(foo)", "color", "var(foo)"),
     (
       "var(--a, var(--b, var(--c, red)))",
       "color",

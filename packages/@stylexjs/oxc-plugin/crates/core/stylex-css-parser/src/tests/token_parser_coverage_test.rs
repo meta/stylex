@@ -102,7 +102,6 @@ fn surrounded_by_none_suffix_prefix_fails() {
   assert!((surrounded.run)(&mut tl).is_err());
 }
 
-
 /// A failing parse logs the position and the error it stopped with.
 #[test]
 fn debug_method_failure() {
@@ -133,7 +132,6 @@ fn parse_with_context_error() {
     "msg: {msg}"
   );
 }
-
 
 #[test]
 fn one_or_more_static_multiple() {
@@ -188,13 +186,6 @@ fn separated_parser_as_token_parser() {
   assert!(result.is_ok());
   assert_eq!(result.unwrap(), vec!["foo", "bar", "baz"]);
 }
-
-
-
-
-
-
-
 
 #[test]
 fn tokens_struct_comma() {
@@ -315,7 +306,6 @@ fn tokens_struct_whitespace() {
   assert!((parser.run)(&mut tl).is_ok());
 }
 
-
 #[test]
 fn token_parser_tokens_accessor() {
   let _tokens = TokenParser::<SimpleToken>::tokens();
@@ -385,7 +375,6 @@ fn or_label_optional_when_other_is_optional_label() {
   );
 }
 
-
 #[test]
 fn set_of_incomplete_error_err_rewinds_and_returns_error() {
   // Unreachable through SetOfParsers; called directly with an Err.
@@ -431,9 +420,6 @@ fn flexible_sequence_first_right_err_path() {
 // SetOfParsers::as_token_parser's "incomplete" error is unreachable for the same reason.
 
 // token(): the Err arm is unreachable, as consume_next_token always returns Ok.
-
-
-
 
 #[test]
 fn flexible_sequence_optional_err_with_separator_consumed() {

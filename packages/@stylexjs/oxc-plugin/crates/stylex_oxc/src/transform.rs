@@ -1,5 +1,5 @@
 //! The driver: parse, pass 1 over top-level StyleX declarations, pass 2 over the rest, emit.
-//! APIs live in `api/*`, output in `emit`, parsing in `parse`. Shared by every team. Keep
+//! APIs live in `api/*`, output in `emit`, parsing in `parse`. Keep
 //! changes here small (usually one dispatch line per new API).
 
 use crate::fx::{HashMap, HashSet};
@@ -29,6 +29,11 @@ pub struct Output {
 }
 
 pub fn transform(code: &str, opts: &Opts) -> Res<Output> {
+  crate::fscache::scope(|| transform_file(code, opts))
+}
+
+fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
+  let mut clock = crate::stages::Clock::start();
   if parse::cannot_use_stylex(code, opts) {
     return Ok(Output {
       code: code.to_string(),
@@ -39,6 +44,7 @@ pub fn transform(code: &str, opts: &Opts) -> Res<Output> {
   }
   let allocator = Allocator::default();
   let parsed = parse::parse(&allocator, code, opts)?;
+  clock.lap(crate::stages::PARSE);
   let program = &parsed.ret.program;
   let cx = Cx {
     code: parsed.code,
@@ -59,6 +65,7 @@ pub fn transform(code: &str, opts: &Opts) -> Res<Output> {
     has_create_text: memchr::memmem::find(parsed.code.as_bytes(), b"create").is_some(),
   };
   let scope = build_scope(program, opts);
+  clock.lap(crate::stages::SCOPE);
   let sx_possible = opts
     .sx_prop_name
     .as_ref()
@@ -68,7 +75,8 @@ pub fn transform(code: &str, opts: &Opts) -> Res<Output> {
     && memchr::memmem::find(code.as_bytes(), crate::api::atoms::ATOMS_SOURCE.as_bytes()).is_none()
   {
     if opts.rewrite_aliases {
-      let out = crate::emit::rewrite_only(parsed.code, program, opts, code, parsed.lowered.as_deref());
+      let out =
+        crate::emit::rewrite_only(parsed.code, program, opts, code, parsed.lowered.as_deref());
       return parse::finish(Ok(out), &parsed, code);
     }
     return Ok(Output {
@@ -79,7 +87,9 @@ pub fn transform(code: &str, opts: &Opts) -> Res<Output> {
     });
   }
   // Spans index `parsed.code`, which is lowered text when the file had Flow runtime syntax.
-  parse::finish(cx.run(program, scope), &parsed, code)
+  let out = parse::finish(cx.run(program, scope, &mut clock), &parsed, code);
+  clock.lap(crate::stages::EMIT);
+  out
 }
 
 pub(crate) struct Cx<'c> {
@@ -117,6 +127,7 @@ impl<'c> Cx<'c> {
     mut self,
     program: &'p Program<'a>,
     mut scope: Scope<'p, 'a>,
+    clock: &mut crate::stages::Clock,
   ) -> Res<Output> {
     let mut style_vars: IndexMap<String, StyleVar> = IndexMap::default();
     let file_hash_name = file_name_for_hashing(self.opts);
@@ -136,10 +147,9 @@ impl<'c> Cx<'c> {
             .declaration
             .as_expression()
             .map(|e| e.without_parentheses())
+            && scope.imports.api(&c.callee) == Some("create")
           {
-            if scope.imports.api(&c.callee) == Some("create") {
-              self.create_export_default(&scope, c, stmt_span.start)?;
-            }
+            self.create_export_default(&scope, c, stmt_span.start)?;
           }
           (None, false)
         },
@@ -148,8 +158,32 @@ impl<'c> Cx<'c> {
       let Some(decl) = decl else { continue };
       let single = decl.declarations.len() == 1;
       for v in &decl.declarations {
+        // `const styles = (cov().s[0]++, stylex.create({...}))`, as coverage instrumentation
+        // writes it: Babel evaluates a sequence to its last expression, so `styles` is still the
+        // style object. Only `create` is followed there; the statement itself is never removed.
+        let mut in_sequence = false;
+        let init = match v.init.as_ref().map(|e| e.without_parentheses()) {
+          Some(Expression::SequenceExpression(sq)) => {
+            match sq.expressions.last().map(|e| e.without_parentheses()) {
+              Some(last @ Expression::CallExpression(c))
+                if scope.imports.api(&c.callee) == Some("create") =>
+              {
+                in_sequence = true;
+                Some(last)
+              },
+              _ => None,
+            }
+          },
+          // `stylex.create({...}) as const` (or `satisfies T`): Babel evaluates
+          // through TypeScript wrappers, so props() folds, but it keeps every style.
+          Some(e) if crate::api::create::create_under_ts(e, &scope).is_some() => {
+            in_sequence = true;
+            crate::api::create::create_under_ts(e, &scope)
+          },
+          other => other,
+        };
         let (BindingPattern::BindingIdentifier(id), Some(Expression::CallExpression(c))) =
-          (&v.id, v.init.as_ref().map(|e| e.without_parentheses()))
+          (&v.id, init)
         else {
           continue;
         };
@@ -158,7 +192,11 @@ impl<'c> Cx<'c> {
           continue;
         };
         self.handled.insert(c.span.start);
-        let exported = exported || scope.exported.contains(&name);
+        // Under a Flow cast Babel does not remember the styles, so it never prunes them.
+        // Babel's unused-style pruning does not look through the sequence: all styles stay.
+        let flow_cast =
+          api == "create" && crate::api::create::flow_cast_follows(self.code, c.span.end);
+        let exported = exported || in_sequence || scope.exported.contains(&name) || flow_cast;
         if !exported
           && matches!(
             api.as_str(),
@@ -169,74 +207,86 @@ impl<'c> Cx<'c> {
               | "unstable_defineConstsNested"
           )
         {
-          bail(&err::non_export(&api)).map_err(|e: StxErr| e.or_span((c.span.start, c.span.end)))?;
+          bail(&err::non_export(&api))
+            .map_err(|e: StxErr| e.or_span((c.span.start, c.span.end)))?;
         }
         // host: errors without a span point at the call (keyframes: the declarator), as Babel's do.
         let frame = if api == "keyframes" { v.span } else { c.span };
-        let r: Res<()> = (|| { Ok(match api.as_str() {
-          "create" => self.create_decl(
-            &mut scope,
-            &mut style_vars,
-            c,
-            name,
-            exported,
-            single.then_some(stmt_span),
-            stmt_span.start,
-          )?,
-          "defineVars" => self.define_vars(
-            &mut scope,
-            c,
-            name,
-            stmt_span.start,
-            file_hash_name.as_ref(),
-          )?,
-          "createTheme" => self.create_theme(&mut scope, c, name, stmt_span.start)?,
-          "defineConsts" => self.define_consts(
-            &mut scope,
-            c,
-            name,
-            stmt_span.start,
-            file_hash_name.as_ref(),
-          )?,
-          "defineMarker" => self.define_marker(
-            &mut scope,
-            c,
-            name,
-            stmt_span.start,
-            file_hash_name.as_ref(),
-          )?,
-          "unstable_defineVarsNested" | "unstable_defineConstsNested" => self.define_vars_nested(
-            &mut scope,
-            c,
-            name,
-            stmt_span.start,
-            file_hash_name.as_ref(),
-            &api,
-          )?,
-          "unstable_createThemeNested" => {
-            self.create_theme_nested(&mut scope, c, name, stmt_span.start, &api)?
-          },
-          "positionTry" => self.position_try(&mut scope, c, name, stmt_span.start, &api)?,
-          "viewTransitionClass" => {
-            self.view_transition_class(&mut scope, c, name, stmt_span.start, &api)?
-          },
-          "keyframes" => self.keyframes(&mut scope, c, name, stmt_span.start)?,
-          _ => {},
-        }) })();
+        let r: Res<()> = (|| {
+          let _: () = match api.as_str() {
+            "create" => self.create_decl(
+              &mut scope,
+              &mut style_vars,
+              c,
+              name,
+              exported,
+              (single && !in_sequence).then_some(stmt_span),
+              stmt_span.start,
+              !in_sequence && !flow_cast,
+            )?,
+            "defineVars" => self.define_vars(
+              &mut scope,
+              c,
+              name,
+              stmt_span.start,
+              file_hash_name.as_ref(),
+            )?,
+            "createTheme" => self.create_theme(&mut scope, c, name, stmt_span.start)?,
+            "defineConsts" => self.define_consts(
+              &mut scope,
+              c,
+              name,
+              stmt_span.start,
+              file_hash_name.as_ref(),
+            )?,
+            "defineMarker" => self.define_marker(
+              &mut scope,
+              c,
+              name,
+              stmt_span.start,
+              file_hash_name.as_ref(),
+            )?,
+            "unstable_defineVarsNested" | "unstable_defineConstsNested" => self
+              .define_vars_nested(
+                &mut scope,
+                c,
+                name,
+                stmt_span.start,
+                file_hash_name.as_ref(),
+                &api,
+              )?,
+            "unstable_createThemeNested" => {
+              self.create_theme_nested(&mut scope, c, name, stmt_span.start, &api)?
+            },
+            "positionTry" => self.position_try(&mut scope, c, name, stmt_span.start, &api)?,
+            "viewTransitionClass" => {
+              self.view_transition_class(&mut scope, c, name, stmt_span.start, &api)?
+            },
+            "keyframes" => self.keyframes(&mut scope, c, name, stmt_span.start)?,
+            _ => {},
+          };
+          Ok(())
+        })();
         crate::diagnostics::at_call(frame, r)?;
       }
     }
 
+    clock.lap(crate::stages::PASS1);
     self.atoms_pass(program, &mut scope)?;
     // Pass 2: inline props/attrs/stylex() calls and record remaining style references.
     let mut v2 = Pass2 {
       cx: &mut self,
       scope: &scope,
       style_vars: &style_vars,
+      style_calls: style_vars
+        .values()
+        .map(|sv| (sv.call.start, sv.call.end))
+        .collect(),
       keep: HashMap::default(),
       error: None,
       stmt_start: 0,
       in_bail: 0,
+      in_compiled: 0,
     };
     for stmt in &program.body {
       v2.stmt_start = stmt.span().start;
@@ -251,6 +301,7 @@ impl<'c> Cx<'c> {
       return Err(e);
     }
     let keep = std::mem::take(&mut v2.keep);
+    clock.lap(crate::stages::PASS2);
 
     self.emit_styles(&style_vars, &keep);
     self.finish(program, &scope)
@@ -259,11 +310,22 @@ impl<'c> Cx<'c> {
   pub(crate) fn uid(&mut self, base: &str, taken: &dyn Fn(&str) -> bool) -> String {
     // @babel/traverse `generateUid`: strip leading `_` and trailing digits, then try
     // `_x`, `_x2`..`_x9`, `_x0`, `_x1`, `_x10`, `_x11`...
-    let base = format!("_{}", base.trim_start_matches('_').trim_end_matches(|c: char| c.is_ascii_digit()));
+    let base = format!(
+      "_{}",
+      base
+        .trim_start_matches('_')
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+    );
     let name = |i: u32| match i {
       0 => base.clone(),
       i => {
-        let n = if i >= 11 { i - 1 } else if i >= 9 { i - 9 } else { i + 1 };
+        let n = if i >= 11 {
+          i - 1
+        } else if i >= 9 {
+          i - 9
+        } else {
+          i + 1
+        };
         format!("{base}{n}")
       },
     };
@@ -283,10 +345,16 @@ pub(crate) struct Pass2<'x, 'c, 's, 'p, 'a> {
   pub(crate) cx: &'x mut Cx<'c>,
   pub(crate) scope: &'s Scope<'p, 'a>,
   pub(crate) style_vars: &'s IndexMap<String, StyleVar>,
+  /// The spans of the calls in `style_vars`, to test membership without a scan per call
+  /// (that made many separate `create()` calls quadratic).
+  pub(crate) style_calls: HashSet<(u32, u32)>,
   pub(crate) keep: HashMap<String, Keep>,
   pub(crate) error: Option<StxErr>,
   pub(crate) stmt_start: u32,
   pub(crate) in_bail: u32,
+  /// Inside the arguments of a compiled StyleX call (`Cx::handled`). Babel compiles those
+  /// before its own visitors see the calls inside them.
+  pub(crate) in_compiled: u32,
 }
 
 impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
@@ -321,12 +389,17 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
         | "defineMarker"
         | "create"
         | "createTheme"
-        | "unstable_defineVarsNested" | "unstable_defineConstsNested" | "unstable_createThemeNested" => Some(err::unbound(api)),
+        | "unstable_defineVarsNested"
+        | "unstable_defineConstsNested"
+        | "unstable_createThemeNested" => Some(err::unbound(api)),
         _ => None,
       };
       if let Some(m) = msg {
         if self.error.is_none() {
-          self.error = Some(StxErr { msg: m, span: Some((c.span.start, c.span.end)) });
+          self.error = Some(StxErr {
+            msg: m,
+            span: Some((c.span.start, c.span.end)),
+          });
         }
         return;
       }
@@ -338,8 +411,15 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
     if self.atom_call(c) {
       return;
     }
-    if let Some(api @ ("defineVars" | "defineConsts" | "defineMarker" | "unstable_defineVarsNested" | "unstable_defineConstsNested" | "createTheme" | "unstable_createThemeNested")) =
-      self.scope.imports.api(&c.callee)
+    if let Some(
+      api @ ("defineVars"
+      | "defineConsts"
+      | "defineMarker"
+      | "unstable_defineVarsNested"
+      | "unstable_defineConstsNested"
+      | "createTheme"
+      | "unstable_createThemeNested"),
+    ) = self.scope.imports.api(&c.callee)
       && !self.cx.handled.contains(&c.span.start)
       && self.error.is_none()
     {
@@ -351,10 +431,32 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
     if self.default_marker(c) {
       return;
     }
+    if self.in_compiled == 0
+      && matches!(
+        self.scope.imports.api(&c.callee),
+        Some("props" | "attrs" | "default")
+      )
+      && let Some(span) = c
+        .arguments
+        .iter()
+        .find_map(|a| a.as_expression().and_then(|e| self.marker_with_args(e)))
+    {
+      // Babel's defaultMarker visitor checks the call before props() reads it.
+      if self.error.is_none() {
+        self.error = Some(StxErr {
+          msg: err::arg_len("defaultMarker", 0),
+          span: Some(span),
+        });
+      }
+      return;
+    }
     if self.props_call(c) {
       return;
     }
+    let compiled = self.cx.handled.contains(&c.span.start);
+    self.in_compiled += u32::from(compiled);
     walk::walk_call_expression(self, c);
+    self.in_compiled -= u32::from(compiled);
   }
 
   fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
@@ -365,7 +467,9 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
   }
 
   fn visit_object_expression(&mut self, it: &ObjectExpression<'a>) {
-    if !self.hoist_css_object(it) { walk::walk_object_expression(self, it); }
+    if !self.hoist_css_object(it) {
+      walk::walk_object_expression(self, it);
+    }
   }
 
   fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {

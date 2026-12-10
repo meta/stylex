@@ -50,6 +50,8 @@ pub struct IdentName {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PropName {
   Str(Str),
+  // Mirrors the SWC shape; the tests never build it.
+  #[allow(dead_code)]
   Ident(IdentName),
   Num(Number),
 }
@@ -74,12 +76,16 @@ pub struct ObjectLit {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PropOrSpread {
   Prop(Box<Prop>),
+  // Mirrors the SWC shape; the tests never build it.
+  #[allow(dead_code)]
   Spread(Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Prop {
   KeyValue(KeyValueProp),
+  // Mirrors the SWC shape; the tests never build it.
+  #[allow(dead_code)]
   Shorthand(IdentName),
 }
 

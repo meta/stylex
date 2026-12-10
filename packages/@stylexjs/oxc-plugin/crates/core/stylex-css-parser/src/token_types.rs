@@ -345,7 +345,6 @@ impl TokenList {
     self.current_index >= self.tokens.len()
   }
 
-
   /// Get a slice of tokens from start to end index
   pub fn slice(&mut self, start: usize, end: Option<usize>) -> Vec<SimpleToken> {
     let end = end.unwrap_or(self.current_index);

@@ -141,7 +141,12 @@ fn flip_shadow(value: &str) -> Option<String> {
     })
     .collect::<Vec<_>>()
     .join(",");
-  if rtl != value { Some(rtl) } else { None }
+  // Babel: `rtlVal ? [key, rtlVal] : null`, so an empty flip (`,`) gives no RTL rule either.
+  if rtl != value && !rtl.is_empty() {
+    Some(rtl)
+  } else {
+    None
+  }
 }
 
 fn flip_sign(value: &str) -> String {

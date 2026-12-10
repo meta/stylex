@@ -74,7 +74,7 @@ pub fn utf16_length(s: &str) -> usize {
     return s.len();
   }
 
-  s.encode_utf16().count()
+  crate::lone::units(s).count()
 }
 
 /// Quotes a string exactly as JS `JSON.stringify` does, for diagnostics that match upstream.

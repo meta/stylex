@@ -15,8 +15,8 @@ doctest = false
 [dependencies]
 indexmap.workspace = true
 murmur2.workspace = true
-radix_fmt.workspace = true
 rustc-hash.workspace = true
+ryu-js = "1.0.4"
 serde_json.workspace = true
 xxhash-rust.workspace = true
 

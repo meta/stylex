@@ -1524,12 +1524,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "radix_fmt"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce082a9940a7ace2ad4a8b7d0b1eac6aa378895f18be598230c5f2284ac05426"
-
-[[package]]
 name = "radix_trie"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1940,7 +1934,6 @@ dependencies = [
  "postcss_value_parser",
  "pretty_env_logger",
  "stylex_constants",
- "stylex_css_parser",
  "stylex_enums",
  "stylex_macros",
  "stylex_regex",
@@ -1994,6 +1987,8 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "num-bigint",
+ "num-traits",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -2006,6 +2001,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "stacker",
  "stylex_constants",
  "stylex_css",
  "stylex_css_parser",
@@ -2097,7 +2093,6 @@ dependencies = [
  "serde",
  "serde_json",
  "stylex_macros",
- "stylex_regex",
  "stylex_structures",
  "stylex_utils",
 ]
@@ -2108,8 +2103,8 @@ version = "0.19.2"
 dependencies = [
  "indexmap",
  "murmur2",
- "radix_fmt",
  "rustc-hash",
+ "ryu-js",
  "serde_json",
  "stacker",
  "xxhash-rust",

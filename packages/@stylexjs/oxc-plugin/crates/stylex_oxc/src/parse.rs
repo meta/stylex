@@ -61,6 +61,8 @@ pub struct FlowOptions {
   pub lower_enums: bool,
   /// React 19 target: a `ref` component param is a plain prop (no `React.forwardRef`).
   pub react_19: bool,
+  /// The host parsed the file as a script (`Opts::script`).
+  pub script: bool,
 }
 
 impl FlowOptions {
@@ -75,6 +77,7 @@ impl FlowOptions {
       react_19: p
         .and_then(|p| p.get("reactRuntimeTarget"))
         .is_some_and(|v| v.as_str() == Some("19") || v.as_u64() == Some(19)),
+      script: o.get("script").and_then(J::as_bool).unwrap_or(false),
     }
   }
 }
@@ -138,7 +141,6 @@ fn builtin_flow(src: &str, flow_opts: &FlowOptions) -> Result<FlowText, String> 
       }),
     }),
     Err(e) => Err(e.into_iter().next().unwrap_or_default()),
-
   }
 }
 
@@ -151,16 +153,24 @@ fn flow_hook() -> Option<FlowHook> {
 }
 
 fn is_ts(f: &str) -> bool {
-  [".ts", ".mts", ".cts", ".tsx"].iter().any(|e| f.ends_with(e))
+  [".ts", ".mts", ".cts", ".tsx"]
+    .iter()
+    .any(|e| f.ends_with(e))
 }
 
 pub(crate) fn source_type_for(opts: &Opts) -> SourceType {
   // host: an unnamed file parses by the caller's syntax hint (`input.tsx` for TypeScript).
-  let f = opts.filename.as_deref().or(opts.syntax_hint.as_deref()).unwrap_or("");
+  let f = opts
+    .filename
+    .as_deref()
+    .or(opts.syntax_hint.as_deref())
+    .unwrap_or("");
   if f.ends_with(".ts") || f.ends_with(".mts") || f.ends_with(".cts") {
     SourceType::ts()
   } else if f.ends_with(".tsx") {
     SourceType::tsx()
+  } else if opts.script {
+    SourceType::jsx().with_script(true)
   } else {
     SourceType::jsx().with_module(true)
   }
@@ -271,20 +281,121 @@ pub fn cannot_use_stylex(code: &str, opts: &Opts) -> bool {
   }
   // `sx={...}`, with any whitespace before the `=`.
   if let Some(n) = &opts.sx_prop_name
-    && code.match_indices(n.as_str()).any(|(i, _)| {
-      code[i + n.len()..].trim_start().starts_with('=')
-    })
+    && code
+      .match_indices(n.as_str())
+      .any(|(i, _)| code[i + n.len()..].trim_start().starts_with('='))
   {
     return false;
   }
+  // A source the file could spell with escapes (`'@acme/\bcss'`, `'\u00e9'`) cannot be found
+  // as raw text: such a source never rules the file out.
+  let maybe_in = |p: &str| {
+    code.contains(p)
+      || p
+        .chars()
+        .any(|c| c.is_control() || !c.is_ascii() || matches!(c, '\\' | '\'' | '"'))
+  };
   !opts.import_sources.iter().any(|s| match s {
-    ImportSource::Plain(p) => code.contains(p.as_str()),
-    ImportSource::Named { from, .. } => code.contains(from.as_str()),
+    ImportSource::Plain(p) => maybe_in(p),
+    ImportSource::Named { from, .. } => maybe_in(from),
   })
 }
 
 fn ok(ret: &ParserReturn) -> bool {
   !ret.diagnostics.has_errors() && !ret.fatal_error
+}
+
+/// The offset of a raw `>` or `}` in JSX text that oxc refused. Babel 7 reads them as text.
+fn raw_jsx_text_char(d: &oxc_diagnostics::OxcDiagnostic, text: &str) -> Option<usize> {
+  if !d.message.starts_with("Unexpected token. Did you mean `{'") {
+    return None;
+  }
+  let at = d.labels.first()?.offset() as usize;
+  matches!(text.as_bytes().get(at), Some(b'>' | b'}')).then_some(at)
+}
+
+/// Parses `text` with oxc, accepting a raw `>` or `}` in JSX text as Babel 7 does (oxc, like
+/// TypeScript and Babel 8, refuses them). Each refused character is masked as a text character of
+/// the same width, together with every other `>` and `}` up to the end of the same JSX text (the
+/// next `<` or `{`), and the copy parses again. JSX texts then take their values back from `text`,
+/// and `source_text` is `text`, so spans, values and output are the authored ones. Other errors
+/// are returned as they are. `pragma`: the text may carry a `@flow` comment, which makes oxc report
+/// every failure as "Flow is not supported", so a failed parse is probed once more without it.
+pub(crate) fn parse_lenient<'a>(
+  allocator: &'a Allocator,
+  text: &'a str,
+  st: SourceType,
+  pragma: bool,
+) -> ParserReturn<'a> {
+  let ret = Parser::new(allocator, text, st).parse();
+  if ok(&ret) || !st.is_jsx() || !text.as_bytes().iter().any(|&b| b == b'>' || b == b'}') {
+    return ret;
+  }
+  // With a `@flow` comment oxc reports only "Flow is not supported". The first parse in
+  // `parse_inner` leaves those files to Flow's parser, whose blanked text comes back here.
+  if ret.is_flow_language && !pragma {
+    return ret;
+  }
+  let first =
+    |r: &ParserReturn, t: &str| r.diagnostics.errors().find_map(|d| raw_jsx_text_char(d, t));
+  let mut probe = text.as_bytes().to_vec();
+  if ret.is_flow_language {
+    // Same length: `@flow` becomes `@fl0w`.
+    for (i, _) in text.match_indices("@flow") {
+      probe[i + 4] = b'0';
+    }
+  }
+  let mut scratch = Allocator::default();
+  let mut at = if ret.is_flow_language {
+    // SAFETY: ASCII bytes replaced by ASCII bytes.
+    let p = unsafe { std::str::from_utf8_unchecked(&probe) };
+    first(&Parser::new(&scratch, p, st).parse(), p)
+  } else {
+    first(&ret, text)
+  };
+  if at.is_none() {
+    return ret;
+  }
+  let mut masks: Vec<usize> = vec![];
+  while let Some(start) = at {
+    // The JSX text runs to the next `<` or `{`: every `>` and `}` before it is text too.
+    let mut i = start;
+    while i < probe.len() && probe[i] != b'<' && probe[i] != b'{' {
+      if probe[i] == b'>' || probe[i] == b'}' {
+        probe[i] = b'x';
+        masks.push(i);
+      }
+      i += 1;
+    }
+    scratch.reset();
+    // SAFETY: ASCII bytes replaced by ASCII bytes.
+    let p = unsafe { std::str::from_utf8_unchecked(&probe) };
+    let attempt = Parser::new(&scratch, p, st).parse();
+    if ok(&attempt) {
+      break;
+    }
+    // Stop at any other error. The masked parse reports it, as the original would have.
+    at = first(&attempt, p);
+  }
+  let mut masked = text.as_bytes().to_vec();
+  for m in masks {
+    masked[m] = b'x';
+  }
+  // SAFETY: only ASCII bytes were replaced by an ASCII byte.
+  let masked = unsafe { String::from_utf8_unchecked(masked) };
+  let mut ret = Parser::new(allocator, allocator.alloc_str(&masked), st).parse();
+  use oxc_ast_visit::VisitMut;
+  struct Restore<'a>(&'a str);
+  impl<'a> VisitMut<'a> for Restore<'a> {
+    fn visit_jsx_text(&mut self, it: &mut oxc_ast::ast::JSXText<'a>) {
+      let authored = &self.0[it.span.start as usize..it.span.end as usize];
+      it.value = oxc_str::Str::from(authored);
+      it.raw = Some(oxc_str::Str::from(authored));
+    }
+  }
+  Restore(text).visit_program(&mut ret.program);
+  ret.program.source_text = text;
+  ret
 }
 
 /// The parsed program and the text its spans index.
@@ -336,14 +447,18 @@ fn parse_flow<'a>(
   };
   let st = if ft.tsx {
     SourceType::tsx()
+  } else if flow_opts.script {
+    SourceType::jsx().with_script(true)
   } else {
     SourceType::jsx().with_module(true)
   };
-  let ret = Parser::new(allocator, parse, st).parse();
+  let ret = parse_lenient(allocator, parse, st, true);
   if !ok(&ret) {
     // oxc hides the real error behind "Flow is not supported" when a comment says `@flow`.
     // Parse a copy with the pragma defused (same length) to get the real message.
-    let defused = parse.replace("@flow", "@fl0w").replace("@noflow", "@nofl0w");
+    let defused = parse
+      .replace("@flow", "@fl0w")
+      .replace("@noflow", "@nofl0w");
     let again = Parser::new(allocator, allocator.alloc_str(&defused), st).parse();
     let first = |r: &ParserReturn| r.diagnostics.errors().next().map(|e| e.to_string());
     let early = again
@@ -386,7 +501,8 @@ fn babel_err(code: &str, e: &crate::early::Early) -> StxErr {
   let at = (e.at as usize).min(code.len());
   let before = &code[..at];
   let line = before.matches('\n').count() + 1;
-  let col = before.rsplit('\n').next().unwrap_or("").encode_utf16().count();
+  let col = before.rsplit('\n').next().unwrap_or("");
+  let col = stylex_utils::lone::units(col).count();
   StxErr {
     msg: format!("{} ({line}:{col})", e.msg),
     span: Some((at as u32, at as u32 + 1)),
@@ -400,9 +516,27 @@ pub(crate) fn parse<'a>(
   code: &'a str,
   opts: &Opts,
 ) -> Result<Parsed<'a>, StxErr> {
+  // Nesting past what the parsers' stack holds, and trees past the compiler's nesting budgets,
+  // fail like Babel's own stack overflow, before anything recurses over them (safety).
+  let too_deep = |msg: String, at: (u32, u32)| StxErr {
+    msg,
+    span: Some(at),
+  };
+  crate::limits::scan(code, true)
+    .map_err(|at| too_deep(crate::limits::MESSAGE.to_string(), (at as u32, at as u32)))?;
   let parsed = parse_inner(allocator, code, opts)?;
+  if let Some(e) = crate::nesting::check_long(code, &parsed.ret.program) {
+    let (mut a, mut b) = (e.span.start, e.span.end);
+    if let Some(segs) = &parsed.lowered {
+      (a, b) = (to_original(segs, a), to_original(segs, b));
+    }
+    return Err(too_deep(e.message(), (a, b)));
+  }
   let ts_file = is_ts(opts.filename.as_deref().unwrap_or(""));
-  let mode = crate::early::Mode { hermes: parsed.lowered.is_some(), ts_file };
+  let mode = crate::early::Mode {
+    hermes: parsed.lowered.is_some(),
+    ts_file,
+  };
   if let Some(mut e) = crate::early::scan(&parsed.ret.program, mode, code) {
     if let Some(segs) = &parsed.lowered {
       e.at = to_original(segs, e.at);
@@ -429,7 +563,7 @@ fn parse_inner<'a>(
   // oxc first, even for Flow files. A Flow file oxc parses as plain JS has no type syntax, and
   // it means the same thing to Flow, except `f<T>(x)`, which plain JS reads as `(f < T) > (x)`.
   // That shape goes to Flow. This skips Flow's parser (the slow part) for type-free files.
-  let ret = Parser::new(allocator, code, source_type_for(opts)).parse();
+  let ret = parse_lenient(allocator, code, source_type_for(opts), false);
   if ok(&ret) && !(flow_first && may_have_type_args(code, &ret)) {
     return Ok(Parsed {
       ret,
@@ -447,14 +581,19 @@ fn parse_inner<'a>(
     // The program is still there: a redeclaration at the same place comes first in Babel
     // (`export const a = 1; export const a = 2;` is a redeclaration, not a duplicate export).
     let ts_file = is_ts(filename);
-    let semantic = if ret.fatal_error { None } else { crate::early::scan(&ret.program, crate::early::Mode { hermes: false, ts_file }, code)
+    let semantic = if ret.fatal_error || crate::nesting::check_long(code, &ret.program).is_some() {
+      None
+    } else {
+      crate::early::scan(
+        &ret.program,
+        crate::early::Mode {
+          hermes: false,
+          ts_file,
+        },
+        code,
+      )
     };
-    let e = crate::early::first(
-      [Some(e), semantic]
-        .into_iter()
-        .flatten(),
-    )
-    .unwrap();
+    let e = crate::early::first([Some(e), semantic].into_iter().flatten()).unwrap();
     return Err(babel_err(code, &e));
   }
   if flow_first {
@@ -486,7 +625,7 @@ fn parse_inner<'a>(
   }
   // Without a pragma, TS syntax in a .js file (Babel tests parse those with the TS plugin)
   // goes to the TSX parser before Flow. Annotations parse the same either way.
-  let alt = Parser::new(allocator, code, SourceType::tsx()).parse();
+  let alt = parse_lenient(allocator, code, SourceType::tsx(), false);
   if ok(&alt) {
     return Ok(Parsed {
       ret: alt,
@@ -512,7 +651,11 @@ fn parse_inner<'a>(
   // oxc reports any failure in a file with a `@flow` comment as "Flow is not supported".
   let use_flow = flow_err.is_some() && (flow_first || oxc_msg.contains("Flow is not supported"));
   if !use_flow
-    && let Some(e) = ret.diagnostics.errors().next().and_then(|d| crate::early::from_parse_error(d, code))
+    && let Some(e) = ret
+      .diagnostics
+      .errors()
+      .next()
+      .and_then(|d| crate::early::from_parse_error(d, code))
   {
     return Err(babel_err(code, &e));
   }
@@ -664,19 +807,29 @@ mod early_parity {
   #[test]
   #[ignore]
   fn scan_matches_semantic() {
-    let Ok(list) = std::env::var("EARLY_PARITY") else { return };
+    let Ok(list) = std::env::var("EARLY_PARITY") else {
+      return;
+    };
     let list = std::fs::read_to_string(list).unwrap();
     let (mut files, mut errors, mut differ) = (0, 0, 0);
     for path in list.lines().filter(|l| !l.is_empty()) {
-      let Ok(code) = std::fs::read_to_string(path) else { continue };
+      let Ok(code) = std::fs::read_to_string(path) else {
+        continue;
+      };
       let mut opts = crate::options::Opts::from_json(&serde_json::json!({}));
       opts.filename = Some(path.to_string());
       let allocator = oxc_allocator::Allocator::default();
-      let Ok(parsed) = super::parse_inner(&allocator, &code, &opts) else { continue };
+      let Ok(parsed) = super::parse_inner(&allocator, &code, &opts) else {
+        continue;
+      };
       files += 1;
       let ts_file = super::is_ts(path);
       let hermes = parsed.lowered.is_some();
-      let fast = crate::early::scan(&parsed.ret.program, crate::early::Mode { hermes, ts_file }, &code);
+      let fast = crate::early::scan(
+        &parsed.ret.program,
+        crate::early::Mode { hermes, ts_file },
+        &code,
+      );
       let slow = crate::early::check(&parsed.ret.program, hermes, ts_file);
       if fast.is_some() {
         errors += 1;
@@ -689,4 +842,3 @@ mod early_parity {
     println!("files {files}, scan errors {errors}, differ {differ}");
   }
 }
-

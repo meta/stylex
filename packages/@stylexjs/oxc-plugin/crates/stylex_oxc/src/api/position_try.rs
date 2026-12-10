@@ -70,7 +70,10 @@ impl<'c> Cx<'c> {
       Some(_) => bail(&err::non_style_object(api))?,
       None => bail(&err::non_static(api))?,
     };
-    if style.keys().any(|k| !VALID_PROPERTIES.contains(&k.as_str())) {
+    if style
+      .keys()
+      .any(|k| !VALID_PROPERTIES.contains(&k.as_str()))
+    {
       bail(POSITION_TRY_INVALID_PROPERTY)?;
     }
     let (n, inj) = stylex_position_try(&style, self.opts)?;

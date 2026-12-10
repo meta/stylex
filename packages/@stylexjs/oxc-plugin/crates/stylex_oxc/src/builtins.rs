@@ -6,7 +6,9 @@
 use stylex_utils::number::{is_js_whitespace, parse_js_float, to_js_string};
 
 use crate::diagnostics::{Res, StxErr};
-use crate::value::{Obj, Val, js_order, js_pow, js_str, same_value, strict_eq, to_int32, to_number, to_uint32};
+use crate::value::{
+  Obj, Val, js_order, js_pow, js_str, same_value, strict_eq, to_int32, to_number, to_uint32,
+};
 
 pub type ProxyStr<'x> = &'x dyn Fn(&str, &str) -> String;
 /// Calls a function value (a closure or a host function) with arguments.
@@ -38,20 +40,64 @@ fn check_len(n: f64) -> Res<()> {
   Ok(())
 }
 
+/// Throws V8's `Invalid string length` when `parts` joined would pass V8's longest string, as
+/// Babel's evaluation does, before anything is copied. UTF-16 units never outnumber UTF-8
+/// bytes, so units are counted only past the limit in bytes.
+pub(crate) fn check_joined_len<'s>(parts: impl Iterator<Item = &'s str> + Clone) -> Res<()> {
+  let bytes: usize = parts.clone().map(str::len).sum();
+  if bytes as f64 <= MAX_STRING_LENGTH {
+    return Ok(());
+  }
+  check_len(
+    parts
+      .map(|p| stylex_utils::lone::units(p).count())
+      .sum::<usize>() as f64,
+  )
+}
+
 pub const VALID_CALLEES: [&str; 5] = ["String", "Number", "Math", "Object", "Array"];
 
+/// Whether the host Node has `Math.f16round` (Node 24 does, Node 22 does not). Babel's
+/// allowlist names it, and calling it where it is missing deopts. Set by js/index.js at load.
+static HOST_F16ROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_host_f16round(has: bool) {
+  HOST_F16ROUND.store(has, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn is_valid_callee_method(callee: &str, method: &str) -> bool {
+  if method == "f16round" && !HOST_F16ROUND.load(std::sync::atomic::Ordering::Relaxed) {
+    return false;
+  }
   let list: &[&str] = match callee {
     "String" => &["fromCharCode", "fromCodePoint", "raw"],
-    "Number" => &["isFinite", "isInteger", "isNaN", "isSafeInteger", "parseFloat", "parseInt"],
+    "Number" => &[
+      "isFinite",
+      "isInteger",
+      "isNaN",
+      "isSafeInteger",
+      "parseFloat",
+      "parseInt",
+    ],
     "Math" => &[
-      "abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "clz32", "cos", "cosh",
-      "exp", "expm1", "f16round", "floor", "fround", "hypot", "imul", "log", "log10", "log1p", "log2", "max",
-      "min", "pow", "round", "sign", "sin", "sinh", "sqrt", "tan", "tanh", "trunc",
+      "abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "clz32",
+      "cos", "cosh", "exp", "expm1", "f16round", "floor", "fround", "hypot", "imul", "log",
+      "log10", "log1p", "log2", "max", "min", "pow", "round", "sign", "sin", "sinh", "sqrt", "tan",
+      "tanh", "trunc",
     ],
     "Object" => &[
-      "entries", "fromEntries", "getOwnPropertyNames", "getOwnPropertySymbols", "groupBy", "hasOwn", "is",
-      "isExtensible", "isFrozen", "isSealed", "keys", "values",
+      "entries",
+      "fromEntries",
+      "getOwnPropertyNames",
+      "getOwnPropertySymbols",
+      "groupBy",
+      "hasOwn",
+      "is",
+      "isExtensible",
+      "isFrozen",
+      "isSealed",
+      "keys",
+      "values",
     ],
     "Array" => &["from", "isArray", "of"],
     _ => &[],
@@ -72,18 +118,27 @@ fn to_integer(n: f64) -> f64 {
 }
 
 fn utf16(s: &str) -> Vec<u16> {
-  s.encode_utf16().collect()
+  stylex_utils::lone::units(s).collect()
 }
 
+/// Lone surrogates survive (`stylex_utils::lone`).
 fn from16(u: &[u16]) -> String {
-  String::from_utf16_lossy(u)
+  stylex_utils::lone::from_units(u)
 }
 
 /// A relative index argument (`slice`, `at`) clamped to `0..=len`.
 fn rel_index(v: &Val, len: usize, default: f64) -> usize {
-  let n = if matches!(v, Val::Undefined) { default } else { to_integer(to_number(v)) };
+  let n = if matches!(v, Val::Undefined) {
+    default
+  } else {
+    to_integer(to_number(v))
+  };
   let len_f = len as f64;
-  let r = if n < 0.0 { (len_f + n).max(0.0) } else { n.min(len_f) };
+  let r = if n < 0.0 {
+    (len_f + n).max(0.0)
+  } else {
+    n.min(len_f)
+  };
   r as usize
 }
 
@@ -94,7 +149,11 @@ fn own_entries(v: &Val, what: &str) -> Res<Vec<(String, Val)>> {
       return type_error(format!("Cannot convert undefined or null to object{what}"));
     },
     Val::Obj(o) => o.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-    Val::Arr(a) => a.iter().enumerate().map(|(i, v)| (i.to_string(), v.clone())).collect(),
+    Val::Arr(a) => a
+      .iter()
+      .enumerate()
+      .map(|(i, v)| (i.to_string(), v.clone()))
+      .collect(),
     Val::Str(s) => utf16(s)
       .iter()
       .enumerate()
@@ -127,12 +186,22 @@ fn f16_round(x: f64) -> f64 {
   let q = a / quantum;
   let fl = q.floor();
   let diff = q - fl;
-  let r = if diff > 0.5 || (diff == 0.5 && fl % 2.0 != 0.0) { fl + 1.0 } else { fl };
+  let r = if diff > 0.5 || (diff == 0.5 && fl % 2.0 != 0.0) {
+    fl + 1.0
+  } else {
+    fl
+  };
   (r * quantum).copysign(x)
 }
 
 /// A static method of a `VALID_CALLEES` global, or the global itself (`name == None`).
-pub fn call_static(obj: &str, method: Option<&str>, args: &[Val], call: CallFn, ps: ProxyStr) -> Res<Val> {
+pub fn call_static(
+  obj: &str,
+  method: Option<&str>,
+  args: &[Val],
+  call: CallFn,
+  ps: ProxyStr,
+) -> Res<Val> {
   let Some(method) = method else {
     return Ok(match obj {
       "String" => Val::Str(args.first().map(|v| js_str(v, ps)).unwrap_or_default()),
@@ -158,18 +227,35 @@ pub fn call_static(obj: &str, method: Option<&str>, args: &[Val], call: CallFn, 
       _ => return type_error("func.apply is not a function".into()),
     });
   };
+  // `Object` statics on live host values run in JS (`Object.keys` reads no getter).
+  if obj == "Object"
+    && args
+      .iter()
+      .any(|a| matches!(a, Val::JsObj(..) | Val::JsFn(_)))
+  {
+    let mut req = vec![
+      Val::Str("static".into()),
+      Val::Str(obj.into()),
+      Val::Str(method.into()),
+    ];
+    req.extend(args.iter().cloned());
+    return crate::eval::host_op(&req);
+  }
   let n1 = || num(args, 0);
   let math1 = |f: fn(f64) -> f64| Ok(Val::Num(f(num(args, 0))));
   match (obj, method) {
     ("String", "fromCharCode") => {
-      let units: Vec<u16> = args.iter().map(|a| to_uint32(to_number(a)) as u16).collect();
+      let units: Vec<u16> = args
+        .iter()
+        .map(|a| to_uint32(to_number(a)) as u16)
+        .collect();
       Ok(Val::Str(from16(&units)))
     },
     ("String", "fromCodePoint") => {
       let mut s = String::new();
       for a in args {
         let n = to_number(a);
-        match (n.fract() == 0.0 && (0.0..=1114111.0).contains(&n)).then(|| n as u32) {
+        match (n.fract() == 0.0 && (0.0..=1114111.0).contains(&n)).then_some(n as u32) {
           Some(cp) => match char::from_u32(cp) {
             Some(c) => s.push(c),
             None => s.push_str(&from16(&[cp as u16])),
@@ -179,49 +265,62 @@ pub fn call_static(obj: &str, method: Option<&str>, args: &[Val], call: CallFn, 
       }
       Ok(Val::Str(s))
     },
-    ("Number", "isFinite") => Ok(Val::Bool(matches!(arg(args, 0), Val::Num(n) if n.is_finite()))),
+    ("Number", "isFinite") => Ok(Val::Bool(
+      matches!(arg(args, 0), Val::Num(n) if n.is_finite()),
+    )),
     ("Number", "isNaN") => Ok(Val::Bool(matches!(arg(args, 0), Val::Num(n) if n.is_nan()))),
-    ("Number", "isInteger") => {
-      Ok(Val::Bool(matches!(arg(args, 0), Val::Num(n) if n.is_finite() && n.fract() == 0.0)))
-    },
+    ("Number", "isInteger") => Ok(Val::Bool(
+      matches!(arg(args, 0), Val::Num(n) if n.is_finite() && n.fract() == 0.0),
+    )),
     ("Number", "isSafeInteger") => Ok(Val::Bool(
       matches!(arg(args, 0), Val::Num(n) if n.is_finite() && n.fract() == 0.0 && n.abs() <= 9007199254740991.0),
     )),
-    ("Number", "parseFloat") => {
-      Ok(Val::Num(parse_js_float(&js_str(&arg(args, 0), ps)).unwrap_or(f64::NAN)))
-    },
-    ("Number", "parseInt") => Ok(Val::Num(parse_int(&js_str(&arg(args, 0), ps), &arg(args, 1)))),
+    ("Number", "parseFloat") => Ok(Val::Num(
+      parse_js_float(&js_str(&arg(args, 0), ps)).unwrap_or(f64::NAN),
+    )),
+    ("Number", "parseInt") => Ok(Val::Num(parse_int(
+      &js_str(&arg(args, 0), ps),
+      &arg(args, 1),
+    ))),
     ("Math", "abs") => math1(f64::abs),
-    ("Math", "acos") => math1(f64::acos),
-    ("Math", "acosh") => math1(f64::acosh),
-    ("Math", "asin") => math1(f64::asin),
-    ("Math", "asinh") => math1(f64::asinh),
-    ("Math", "atan") => math1(f64::atan),
-    ("Math", "atanh") => math1(f64::atanh),
-    ("Math", "cbrt") => math1(f64::cbrt),
+    ("Math", "acos") => math1(crate::ieee754::acos),
+    ("Math", "acosh") => math1(crate::ieee754::acosh),
+    ("Math", "asin") => math1(crate::ieee754::asin),
+    ("Math", "asinh") => math1(crate::ieee754::asinh),
+    ("Math", "atan") => math1(crate::ieee754::atan),
+    ("Math", "atanh") => math1(crate::ieee754::atanh),
+    ("Math", "cbrt") => math1(crate::ieee754::cbrt),
     ("Math", "ceil") => math1(f64::ceil),
-    ("Math", "cos") => math1(f64::cos),
-    ("Math", "cosh") => math1(f64::cosh),
-    ("Math", "exp") => math1(f64::exp),
+    ("Math", "cos") => math1(crate::ieee754::cos),
+    ("Math", "cosh") => math1(crate::ieee754::cosh),
+    ("Math", "exp") => math1(crate::ieee754::exp),
     ("Math", "expm1") => math1(f64::exp_m1),
     ("Math", "floor") => math1(f64::floor),
-    ("Math", "log") => math1(f64::ln),
-    ("Math", "log10") => math1(f64::log10),
-    ("Math", "log1p") => math1(f64::ln_1p),
+    ("Math", "log") => math1(crate::ieee754::log),
+    ("Math", "log10") => math1(crate::ieee754::log10),
+    ("Math", "log1p") => math1(crate::ieee754::log1p),
     ("Math", "log2") => math1(f64::log2),
-    ("Math", "sin") => math1(f64::sin),
-    ("Math", "sinh") => math1(f64::sinh),
+    ("Math", "sin") => math1(crate::ieee754::sin),
+    ("Math", "sinh") => math1(crate::ieee754::sinh),
     ("Math", "sqrt") => math1(f64::sqrt),
     ("Math", "tan") => math1(f64::tan),
-    ("Math", "tanh") => math1(f64::tanh),
+    ("Math", "tanh") => math1(crate::ieee754::tanh),
     ("Math", "trunc") => math1(f64::trunc),
     ("Math", "round") => math1(js_round),
     ("Math", "fround") => Ok(Val::Num(f64::from(n1() as f32))),
     ("Math", "f16round") => math1(f16_round),
-    ("Math", "sign") => math1(|x| if x.is_nan() || x == 0.0 { x } else { x.signum() }),
+    ("Math", "sign") => math1(|x| {
+      if x.is_nan() || x == 0.0 {
+        x
+      } else {
+        x.signum()
+      }
+    }),
     ("Math", "clz32") => Ok(Val::Num(f64::from(to_uint32(n1()).leading_zeros()))),
-    ("Math", "imul") => Ok(Val::Num(f64::from(to_int32(n1()).wrapping_mul(to_int32(num(args, 1)))))),
-    ("Math", "atan2") => Ok(Val::Num(num(args, 0).atan2(num(args, 1)))),
+    ("Math", "imul") => Ok(Val::Num(f64::from(
+      to_int32(n1()).wrapping_mul(to_int32(num(args, 1))),
+    ))),
+    ("Math", "atan2") => Ok(Val::Num(crate::ieee754::atan2(num(args, 0), num(args, 1)))),
     ("Math", "pow") => Ok(Val::Num(js_pow(num(args, 0), num(args, 1)))),
     ("Math", "hypot") => {
       let ns: Vec<f64> = args.iter().map(to_number).collect();
@@ -231,11 +330,28 @@ pub fn call_static(obj: &str, method: Option<&str>, args: &[Val], call: CallFn, 
       if ns.iter().any(|n| n.is_nan()) {
         return Ok(Val::Num(f64::NAN));
       }
-      Ok(Val::Num(ns.iter().map(|n| n * n).sum::<f64>().sqrt()))
+      // V8's algorithm: scale by the largest magnitude, then a Kahan-compensated sum of squares.
+      let max = ns.iter().fold(0.0f64, |m, n| m.max(n.abs()));
+      if max == 0.0 {
+        return Ok(Val::Num(0.0));
+      }
+      let (mut sum, mut compensation) = (0.0f64, 0.0f64);
+      for n in &ns {
+        let r = n.abs() / max;
+        let summand = r * r - compensation;
+        let preliminary = sum + summand;
+        compensation = (preliminary - sum) - summand;
+        sum = preliminary;
+      }
+      Ok(Val::Num(sum.sqrt() * max))
     },
     ("Math", "max" | "min") => {
       let max = method == "max";
-      let mut r = if max { f64::NEG_INFINITY } else { f64::INFINITY };
+      let mut r = if max {
+        f64::NEG_INFINITY
+      } else {
+        f64::INFINITY
+      };
       let mut nan = false;
       for a in args {
         let n = to_number(a);
@@ -250,7 +366,10 @@ pub fn call_static(obj: &str, method: Option<&str>, args: &[Val], call: CallFn, 
       Ok(Val::Num(if nan { f64::NAN } else { r }))
     },
     ("Object", "keys" | "getOwnPropertyNames") => {
-      let mut keys: Vec<Val> = own_entries(&arg(args, 0), "")?.into_iter().map(|(k, _)| Val::Str(k)).collect();
+      let mut keys: Vec<Val> = own_entries(&arg(args, 0), "")?
+        .into_iter()
+        .map(|(k, _)| Val::Str(k))
+        .collect();
       if method == "getOwnPropertyNames" {
         match arg(args, 0) {
           Val::Arr(_) | Val::Str(_) => keys.push(Val::Str("length".into())),
@@ -259,12 +378,19 @@ pub fn call_static(obj: &str, method: Option<&str>, args: &[Val], call: CallFn, 
       }
       Ok(Val::Arr(keys.into()))
     },
-    ("Object", "values") => Ok(Val::Arr(own_entries(&arg(args, 0), "")?.into_iter().map(|(_, v)| v).collect::<Vec<_>>().into())),
+    ("Object", "values") => Ok(Val::Arr(
+      own_entries(&arg(args, 0), "")?
+        .into_iter()
+        .map(|(_, v)| v)
+        .collect::<Vec<_>>()
+        .into(),
+    )),
     ("Object", "entries") => Ok(Val::Arr(
       own_entries(&arg(args, 0), "")?
         .into_iter()
         .map(|(k, v)| Val::Arr(vec![Val::Str(k), v].into()))
-        .collect::<Vec<_>>().into(),
+        .collect::<Vec<_>>()
+        .into(),
     )),
     ("Object", "getOwnPropertySymbols") => {
       own_entries(&arg(args, 0), "")?;
@@ -277,9 +403,20 @@ pub fn call_static(obj: &str, method: Option<&str>, args: &[Val], call: CallFn, 
       let mut o = Obj::default();
       for it in std::rc::Rc::unwrap_or_clone(items) {
         let (k, v) = match &it {
-          Val::Arr(kv) => (kv.first().cloned().unwrap_or(Val::Undefined), kv.get(1).cloned().unwrap_or(Val::Undefined)),
-          Val::Obj(m) => (m.get("0").cloned().unwrap_or(Val::Undefined), m.get("1").cloned().unwrap_or(Val::Undefined)),
-          v => return type_error(format!("Iterator value {} is not an entry object", js_str(v, ps))),
+          Val::Arr(kv) => (
+            kv.first().cloned().unwrap_or(Val::Undefined),
+            kv.get(1).cloned().unwrap_or(Val::Undefined),
+          ),
+          Val::Obj(m) => (
+            m.get("0").cloned().unwrap_or(Val::Undefined),
+            m.get("1").cloned().unwrap_or(Val::Undefined),
+          ),
+          v => {
+            return type_error(format!(
+              "Iterator value {} is not an entry object",
+              js_str(v, ps)
+            ));
+          },
         };
         o.insert(js_str(&k, ps), v);
       }
@@ -319,11 +456,21 @@ pub fn call_static(obj: &str, method: Option<&str>, args: &[Val], call: CallFn, 
       let src = arg(args, 0);
       let items = match &src {
         Val::Obj(o) => {
-          let len = o.get("length").map(to_number).map(to_integer).unwrap_or(0.0).max(0.0) as usize;
-          (0..len).map(|i| o.get(&i.to_string()).cloned().unwrap_or(Val::Undefined)).collect()
+          let len = o
+            .get("length")
+            .map(to_number)
+            .map(to_integer)
+            .unwrap_or(0.0)
+            .max(0.0) as usize;
+          (0..len)
+            .map(|i| o.get(&i.to_string()).cloned().unwrap_or(Val::Undefined))
+            .collect()
         },
         Val::Undefined | Val::Null => {
-          return type_error(format!("{} is not iterable (cannot read property Symbol(Symbol.iterator))", js_str(&src, ps)));
+          return type_error(format!(
+            "{} is not iterable (cannot read property Symbol(Symbol.iterator))",
+            js_str(&src, ps)
+          ));
         },
         v => iterate(v, ps).unwrap_or_default(),
       };
@@ -376,18 +523,14 @@ fn parse_int(s: &str, radix: &Val) -> f64 {
     t = &t[2..];
     r = 16;
   }
-  let mut n = 0f64;
-  let mut any = false;
-  for c in t.chars() {
-    match c.to_digit(r as u32) {
-      Some(d) => {
-        n = n * f64::from(r) + f64::from(d);
-        any = true;
-      },
-      None => break,
-    }
+  let end = t
+    .char_indices()
+    .find(|(_, c)| c.to_digit(r as u32).is_none())
+    .map_or(t.len(), |(i, _)| i);
+  if end == 0 {
+    return f64::NAN;
   }
-  if any { sign * n } else { f64::NAN }
+  sign * crate::value::digits_to_f64(&t[..end], r as u32)
 }
 
 /// `Number.prototype.toFixed`.
@@ -433,48 +576,154 @@ fn to_fixed(x: f64, digits: &Val) -> Res<String> {
   Ok(s)
 }
 
+/// `Number.prototype.toString(radix)`: V8's `DoubleToRadixCString`, so fractions get the digits
+/// Node prints (as many as the double's precision, rounded half to even, with carry).
 fn radix_string(x: f64, radix: u32) -> String {
   if radix == 10 || !x.is_finite() {
     return to_js_string(x);
   }
-  let neg = x < 0.0;
-  let mut int = x.abs().trunc();
-  let mut frac = x.abs() - int;
-  let mut digits = vec![];
-  if int == 0.0 {
-    digits.push('0');
-  }
-  while int >= 1.0 {
-    let d = (int % f64::from(radix)) as u32;
-    digits.push(std::char::from_digit(d, radix).unwrap());
-    int = (int / f64::from(radix)).trunc();
-  }
-  digits.reverse();
-  let mut s: String = digits.into_iter().collect();
-  if frac > 0.0 {
-    s.push('.');
-    let mut n = 0;
-    while frac > 0.0 && n < 52 {
-      frac *= f64::from(radix);
-      let d = frac.trunc() as u32;
-      s.push(std::char::from_digit(d, radix).unwrap());
-      frac -= f64::from(d);
-      n += 1;
+  fn next_up(v: f64) -> f64 {
+    if v.is_infinite() {
+      v
+    } else {
+      f64::from_bits(v.to_bits() + 1)
     }
   }
-  if neg { format!("-{s}") } else { s }
+  // `Double(v).Exponent()`: the power of two of the 53-bit significand.
+  fn exponent(v: f64) -> i32 {
+    let biased = ((v.to_bits() >> 52) & 0x7ff) as i32;
+    if biased == 0 { -1074 } else { biased - 1075 }
+  }
+  let digit_char = |d: u32| std::char::from_digit(d, radix).unwrap();
+  let r = f64::from(radix);
+  let neg = x < 0.0;
+  let value = x.abs();
+  let mut integer = value.floor();
+  let mut fraction = value - integer;
+  let mut delta = (0.5 * (next_up(value) - value)).max(next_up(0.0));
+  let mut frac_digits: Vec<u32> = vec![];
+  if fraction >= delta {
+    loop {
+      fraction *= r;
+      delta *= r;
+      let digit = fraction as u32;
+      frac_digits.push(digit);
+      fraction -= f64::from(digit);
+      if (fraction > 0.5 || (fraction == 0.5 && digit & 1 == 1)) && fraction + delta > 1.0 {
+        // Round up, carrying through the digits already written.
+        loop {
+          match frac_digits.pop() {
+            None => {
+              integer += 1.0;
+              break;
+            },
+            Some(d) if d + 1 < radix => {
+              frac_digits.push(d + 1);
+              break;
+            },
+            Some(_) => {},
+          }
+        }
+        break;
+      }
+      if fraction < delta {
+        break;
+      }
+    }
+  }
+  let mut int_digits: Vec<char> = vec![];
+  while exponent(integer / r) > 0 {
+    integer /= r;
+    int_digits.push('0');
+  }
+  loop {
+    let rem = integer % r;
+    int_digits.push(digit_char(rem as u32));
+    integer = (integer - rem) / r;
+    if integer <= 0.0 {
+      break;
+    }
+  }
+  let mut out = String::new();
+  if neg {
+    out.push('-');
+  }
+  out.extend(int_digits.iter().rev());
+  if !frac_digits.is_empty() {
+    out.push('.');
+    out.extend(frac_digits.into_iter().map(digit_char));
+  }
+  out
 }
 
 const STRING_METHODS: &[&str] = &[
-  "at", "charAt", "charCodeAt", "codePointAt", "concat", "endsWith", "includes", "indexOf", "lastIndexOf",
-  "padEnd", "padStart", "repeat", "replace", "replaceAll", "slice", "split", "startsWith", "substr",
-  "substring", "toLowerCase", "toString", "toUpperCase", "toLocaleLowerCase", "toLocaleUpperCase", "trim",
-  "trimEnd", "trimStart", "valueOf",
+  "at",
+  "isWellFormed",
+  "toWellFormed",
+  "charAt",
+  "charCodeAt",
+  "codePointAt",
+  "concat",
+  "endsWith",
+  "includes",
+  "indexOf",
+  "lastIndexOf",
+  "padEnd",
+  "padStart",
+  "repeat",
+  "replace",
+  "replaceAll",
+  "slice",
+  "split",
+  "startsWith",
+  "substr",
+  "substring",
+  "toLowerCase",
+  "toString",
+  "toUpperCase",
+  "toLocaleLowerCase",
+  "toLocaleUpperCase",
+  "trim",
+  "trimEnd",
+  "trimStart",
+  "trimLeft",
+  "normalize",
+  "trimRight",
+  "valueOf",
 ];
 const ARRAY_METHODS: &[&str] = &[
-  "at", "concat", "every", "filter", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap",
-  "forEach", "includes", "indexOf", "join", "lastIndexOf", "map", "reduce", "reduceRight", "reverse", "slice",
-  "some", "toReversed", "toString", "push", "pop", "shift", "unshift", "fill", "sort", "toSorted",
+  "at",
+  "concat",
+  "every",
+  "filter",
+  "find",
+  "findIndex",
+  "findLast",
+  "findLastIndex",
+  "flat",
+  "flatMap",
+  "forEach",
+  "includes",
+  "indexOf",
+  "join",
+  "lastIndexOf",
+  "map",
+  "reduce",
+  "reduceRight",
+  "reverse",
+  "slice",
+  "some",
+  "toReversed",
+  "toSpliced",
+  "with",
+  "toString",
+  "push",
+  "pop",
+  "shift",
+  "unshift",
+  "fill",
+  "sort",
+  "toSorted",
 ];
 const NUMBER_METHODS: &[&str] = &["toFixed", "toString", "valueOf", "toPrecision"];
 const OBJECT_METHODS: &[&str] = &["toString", "valueOf", "hasOwnProperty"];
@@ -482,6 +731,8 @@ const OBJECT_METHODS: &[&str] = &["toString", "valueOf", "hasOwnProperty"];
 /// True when `this[name]` is a built-in method in JS.
 pub fn has_method(this: &Val, name: &str) -> bool {
   match this {
+    // `localeCompare` on ASCII text only: other text needs ICU's collation tables (A24).
+    Val::Str(s) if name == "localeCompare" => s.is_ascii(),
     Val::Str(_) => STRING_METHODS.contains(&name) || OBJECT_METHODS.contains(&name),
     Val::Arr(_) => ARRAY_METHODS.contains(&name) || OBJECT_METHODS.contains(&name),
     Val::Num(_) => NUMBER_METHODS.contains(&name) || OBJECT_METHODS.contains(&name),
@@ -499,6 +750,26 @@ pub fn unbound_number_method(name: &str) -> String {
 
 pub fn call_method(this: &Val, name: &str, args: &[Val], call: CallFn, ps: ProxyStr) -> Res<Val> {
   match this {
+    Val::Str(s) if name == "localeCompare" => {
+      let that = js_str(&arg(args, 0), ps);
+      if !that.is_ascii() || args.len() > 1 {
+        return type_error(
+          "localeCompare() of non-ASCII text or with locales is not supported".into(),
+        );
+      }
+      Ok(Val::Num(f64::from(ascii_locale_compare(s, &that) as i8)))
+    },
+    // `s.replace(pattern, fn)`: Babel calls the function with (match, offset, string).
+    Val::Str(s) if matches!(name, "replace" | "replaceAll") && arg(args, 1).is_fn() => {
+      replace_with_fn(
+        s,
+        name == "replaceAll",
+        &js_str(&arg(args, 0), ps),
+        &arg(args, 1),
+        call,
+        ps,
+      )
+    },
     Val::Str(s) if STRING_METHODS.contains(&name) => string_method(s, name, args, ps),
     Val::Arr(a) if ARRAY_METHODS.contains(&name) => array_method(a, name, args, call, ps),
     Val::Num(n) if NUMBER_METHODS.contains(&name) => number_method(*n, name, args),
@@ -508,7 +779,9 @@ pub fn call_method(this: &Val, name: &str, args: &[Val], call: CallFn, ps: Proxy
       "valueOf" => Ok(this.clone()),
       "hasOwnProperty" => {
         let key = js_str(&arg(args, 0), ps);
-        Ok(Val::Bool(own_entries(this, "")?.iter().any(|(k, _)| *k == key)))
+        Ok(Val::Bool(
+          own_entries(this, "")?.iter().any(|(k, _)| *k == key),
+        ))
       },
       _ => type_error(format!("this.{name} is not a function")),
     },
@@ -531,28 +804,132 @@ fn number_method(n: f64, name: &str, args: &[Val]) -> Res<Val> {
     "toPrecision" => match arg(args, 0) {
       Val::Undefined => to_js_string(n),
       p => {
+        // The spec returns NaN and Infinity before it checks the precision.
         let p = to_integer(to_number(&p));
+        if !n.is_finite() {
+          return Ok(Val::Str(to_js_string(n)));
+        }
         if !(1.0..=100.0).contains(&p) {
           return type_error("toPrecision() argument must be between 1 and 100".into());
         }
-        let p = p as usize;
-        if !n.is_finite() {
-          to_js_string(n)
-        } else {
-          let e = if n == 0.0 { 0 } else { n.abs().log10().floor() as i32 };
-          if e < -6 || e >= p as i32 {
-            let s = format!("{:.*e}", p - 1, n);
-            let (m, ex) = s.split_once('e').unwrap();
-            let ex: i32 = ex.parse().unwrap();
-            format!("{m}e{}{}", if ex < 0 { "-" } else { "+" }, ex.abs())
-          } else {
-            format!("{:.*}", (p as i32 - 1 - e).max(0) as usize, n)
-          }
-        }
+        to_precision(n, p as usize)
       },
     },
     _ => return Ok(Val::Num(n)),
   }))
+}
+
+/// `Number.prototype.toPrecision(p)` per the spec: round the exact decimal value to `p`
+/// significant digits, ties to the larger digit string.
+fn to_precision(x: f64, p: usize) -> String {
+  let neg = x < 0.0;
+  let (digits, e): (Vec<u8>, i32) = if x == 0.0 {
+    (vec![b'0'; p], 0)
+  } else {
+    // Exact expansion: no double needs more than 767 significant digits.
+    let s = format!("{:.1100e}", x.abs());
+    let (m, ex) = s.split_once('e').unwrap();
+    let all: Vec<u8> = m.bytes().filter(u8::is_ascii_digit).collect();
+    let mut d = all[..p].to_vec();
+    let mut e: i32 = ex.parse().unwrap();
+    if all[p] >= b'5' {
+      let mut i = p;
+      loop {
+        if i == 0 {
+          d.insert(0, b'1');
+          d.truncate(p);
+          e += 1;
+          break;
+        }
+        i -= 1;
+        if d[i] == b'9' {
+          d[i] = b'0';
+        } else {
+          d[i] += 1;
+          break;
+        }
+      }
+    }
+    (d, e)
+  };
+  let m = String::from_utf8(digits).unwrap();
+  let body = if e < -6 || e >= p as i32 {
+    let mut s = m[..1].to_string();
+    if p > 1 {
+      s.push('.');
+      s.push_str(&m[1..]);
+    }
+    format!("{s}e{}{}", if e < 0 { '-' } else { '+' }, e.abs())
+  } else if e >= 0 {
+    let k = e as usize + 1;
+    if p > k {
+      format!("{}.{}", &m[..k], &m[k..])
+    } else {
+      m
+    }
+  } else {
+    format!("0.{}{m}", "0".repeat((-(e + 1)) as usize))
+  };
+  if neg { format!("-{body}") } else { body }
+}
+
+/// ICU's root collation (Node's `localeCompare` in en-US) restricted to ASCII: controls are
+/// ignorable; whitespace, punctuation and symbols sort before digits, digits before letters;
+/// letters compare without case first (primary), then lowercase before uppercase (tertiary).
+fn ascii_locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
+  const ORDER: &[u8] =
+    b"\t\n\x0b\x0c\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
+  let weights = |s: &str| -> Vec<(u8, u8)> {
+    s.bytes()
+      .filter_map(|c| {
+        let lower = c.to_ascii_lowercase();
+        let primary = ORDER.iter().position(|&o| o == lower)? as u8;
+        Some((primary, u8::from(c.is_ascii_uppercase())))
+      })
+      .collect()
+  };
+  let (wa, wb) = (weights(a), weights(b));
+  let primary = wa.iter().map(|w| w.0).cmp(wb.iter().map(|w| w.0));
+  primary.then_with(|| wa.iter().map(|w| w.1).cmp(wb.iter().map(|w| w.1)))
+}
+
+fn replace_with_fn(s: &str, all: bool, pat: &str, f: &Val, call: CallFn, ps: ProxyStr) -> Res<Val> {
+  // Byte offsets of the matches: every position for an empty pattern, non-overlapping otherwise.
+  let mut at: Vec<usize> = vec![];
+  if pat.is_empty() {
+    at.extend(s.char_indices().map(|(i, _)| i));
+    at.push(s.len());
+  } else {
+    let mut from = 0;
+    while let Some(i) = s[from..].find(pat) {
+      at.push(from + i);
+      from += i + pat.len();
+      if !all {
+        break;
+      }
+    }
+  }
+  if !all {
+    at.truncate(1);
+  }
+  let mut out = String::new();
+  let mut last = 0;
+  for i in at {
+    out.push_str(&s[last..i]);
+    let offset = s[..i].encode_utf16().count() as f64;
+    let r = call(
+      f,
+      vec![
+        Val::Str(pat.to_string()),
+        Val::Num(offset),
+        Val::Str(s.to_string()),
+      ],
+    )?;
+    out.push_str(&js_str(&r, ps));
+    last = i + pat.len();
+  }
+  out.push_str(&s[last..]);
+  Ok(Val::Str(out))
 }
 
 fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
@@ -564,20 +941,58 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
     "toUpperCase" | "toLocaleUpperCase" => Val::Str(s.to_uppercase()),
     "toLowerCase" | "toLocaleLowerCase" => Val::Str(s.to_lowercase()),
     "trim" => Val::Str(s.trim_matches(is_js_whitespace).to_string()),
-    "trimStart" => Val::Str(s.trim_start_matches(is_js_whitespace).to_string()),
-    "trimEnd" => Val::Str(s.trim_end_matches(is_js_whitespace).to_string()),
+    // Every normalization form leaves ASCII as it is.
+    "normalize" => {
+      let form = match arg(args, 0) {
+        Val::Undefined => "NFC".to_string(),
+        v => js_str(&v, ps),
+      };
+      if !matches!(form.as_str(), "NFC" | "NFD" | "NFKC" | "NFKD") {
+        return Err(thrown(
+          "The normalization form should be one of NFC, NFD, NFKC, NFKD.".into(),
+        ));
+      }
+      // Latin-1 text has no combining marks, so NFC leaves it as it is; other forms and other
+      // text need Unicode's tables (A24).
+      let latin1 = s.chars().all(|c| (c as u32) < 0x100);
+      if !(s.is_ascii() || (latin1 && form == "NFC")) {
+        return type_error("normalize() of non-ASCII text is not supported".into());
+      }
+      Val::Str(s.to_string())
+    },
+    // `trimLeft` and `trimRight` are Annex B aliases of `trimStart` and `trimEnd`.
+    "trimStart" | "trimLeft" => Val::Str(s.trim_start_matches(is_js_whitespace).to_string()),
+    "trimEnd" | "trimRight" => Val::Str(s.trim_end_matches(is_js_whitespace).to_string()),
+    "isWellFormed" => Val::Bool(char::decode_utf16(u.iter().copied()).all(|r| r.is_ok())),
+    "toWellFormed" => Val::Str(
+      char::decode_utf16(u.iter().copied())
+        .map(|r| r.unwrap_or('\u{FFFD}'))
+        .collect(),
+    ),
     "at" => {
       let i = to_integer(num(args, 0));
       let i = if i < 0.0 { len as f64 + i } else { i };
-      if i < 0.0 || i >= len as f64 { Val::Undefined } else { Val::Str(from16(&u[i as usize..i as usize + 1])) }
+      if i < 0.0 || i >= len as f64 {
+        Val::Undefined
+      } else {
+        Val::Str(from16(&u[i as usize..i as usize + 1]))
+      }
     },
     "charAt" => {
       let i = to_integer(num(args, 0));
-      if i < 0.0 || i >= len as f64 { Val::Str(String::new()) } else { Val::Str(from16(&u[i as usize..i as usize + 1])) }
+      if i < 0.0 || i >= len as f64 {
+        Val::Str(String::new())
+      } else {
+        Val::Str(from16(&u[i as usize..i as usize + 1]))
+      }
     },
     "charCodeAt" => {
       let i = to_integer(num(args, 0));
-      if i < 0.0 || i >= len as f64 { Val::Num(f64::NAN) } else { Val::Num(f64::from(u[i as usize])) }
+      if i < 0.0 || i >= len as f64 {
+        Val::Num(f64::NAN)
+      } else {
+        Val::Num(f64::from(u[i as usize]))
+      }
     },
     "codePointAt" => {
       let i = to_integer(num(args, 0));
@@ -593,9 +1008,11 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
       }
     },
     "concat" => {
+      let parts: Vec<String> = args.iter().map(|a| js_str(a, ps)).collect();
+      check_joined_len(std::iter::once(s).chain(parts.iter().map(String::as_str)))?;
       let mut out = s.to_string();
-      for a in args {
-        out.push_str(&js_str(a, ps));
+      for p in &parts {
+        out.push_str(p);
       }
       Val::Str(out)
     },
@@ -606,10 +1023,18 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
       };
       match name {
         "includes" => Val::Bool(find(rel_pos(&arg(args, 1), len)).is_some()),
-        "indexOf" => Val::Num(find(rel_pos(&arg(args, 1), len)).map(|i| i as f64).unwrap_or(-1.0)),
+        "indexOf" => Val::Num(
+          find(rel_pos(&arg(args, 1), len))
+            .map(|i| i as f64)
+            .unwrap_or(-1.0),
+        ),
         "lastIndexOf" => {
           let n = to_number(&arg(args, 1));
-          let start = if n.is_nan() { len } else { to_integer(n).clamp(0.0, len as f64) as usize };
+          let start = if n.is_nan() {
+            len
+          } else {
+            to_integer(n).clamp(0.0, len as f64) as usize
+          };
           let mut best = -1.0;
           for i in 0..=start.min(len) {
             if i + needle.len() <= len && u[i..i + needle.len()] == needle[..] {
@@ -657,7 +1082,10 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
     "repeat" => {
       let n = to_integer(num(args, 0));
       if n < 0.0 || n.is_infinite() {
-        return type_error(format!("Invalid count value: {}", js_str(&arg(args, 0), ps)));
+        return type_error(format!(
+          "Invalid count value: {}",
+          js_str(&arg(args, 0), ps)
+        ));
       }
       check_len(n * len as f64)?;
       Val::Str(s.repeat(n as usize))
@@ -702,7 +1130,11 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
     "slice" => {
       let a = rel_index(&arg(args, 0), len, 0.0);
       let b = rel_index(&arg(args, 1), len, len as f64);
-      Val::Str(if a < b { from16(&u[a..b]) } else { String::new() })
+      Val::Str(if a < b {
+        from16(&u[a..b])
+      } else {
+        String::new()
+      })
     },
     "substring" => {
       let clamp = |v: Val, d: usize| match v {
@@ -721,7 +1153,11 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
         v => to_integer(to_number(&v)),
       };
       let b = (a as f64 + n.max(0.0)).min(len as f64) as usize;
-      Val::Str(if a < b { from16(&u[a..b]) } else { String::new() })
+      Val::Str(if a < b {
+        from16(&u[a..b])
+      } else {
+        String::new()
+      })
     },
     "split" => {
       let lim = match arg(args, 1) {
@@ -729,13 +1165,19 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
         v => to_uint32(to_number(&v)),
       } as usize;
       match arg(args, 0) {
-        Val::Undefined => Val::Arr(if lim == 0 { vec![].into() } else { vec![Val::Str(s.to_string())].into() }),
+        Val::Undefined => Val::Arr(if lim == 0 {
+          vec![].into()
+        } else {
+          vec![Val::Str(s.to_string())].into()
+        }),
         sep => {
           let sep = js_str(&sep, ps);
           let parts: Vec<Val> = if sep.is_empty() {
             u.iter().map(|c| Val::Str(from16(&[*c]))).collect()
           } else {
-            s.split(sep.as_str()).map(|p| Val::Str(p.to_string())).collect()
+            s.split(sep.as_str())
+              .map(|p| Val::Str(p.to_string()))
+              .collect()
           };
           Val::Arr(parts.into_iter().take(lim).collect::<Vec<_>>().into())
         },
@@ -800,16 +1242,32 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
       };
       let parts: Vec<String> = a
         .iter()
-        .map(|e| if matches!(e, Val::Undefined | Val::Null) { String::new() } else { js_str(e, ps) })
+        .map(|e| {
+          if matches!(e, Val::Undefined | Val::Null) {
+            String::new()
+          } else {
+            js_str(e, ps)
+          }
+        })
         .collect();
+      let seps = std::iter::repeat_n(sep.as_str(), parts.len().saturating_sub(1));
+      check_joined_len(parts.iter().map(String::as_str).chain(seps))?;
       Val::Str(parts.join(&sep))
     },
     "at" => {
       let i = to_integer(num(args, 0));
       let i = if i < 0.0 { len as f64 + i } else { i };
-      if i < 0.0 || i >= len as f64 { Val::Undefined } else { a[i as usize].clone() }
+      if i < 0.0 || i >= len as f64 {
+        Val::Undefined
+      } else {
+        a[i as usize].clone()
+      }
     },
-    "includes" => Val::Bool(a[rel_pos(&arg(args, 1), len)..].iter().any(|e| same_value_zero(e, &arg(args, 0)))),
+    "includes" => Val::Bool(
+      a[rel_pos(&arg(args, 1), len)..]
+        .iter()
+        .any(|e| same_value_zero(e, &arg(args, 0))),
+    ),
     "indexOf" => Val::Num(
       a.iter()
         .enumerate()
@@ -829,7 +1287,11 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
     "slice" => {
       let s = rel_index(&arg(args, 0), len, 0.0);
       let e = rel_index(&arg(args, 1), len, len as f64);
-      Val::Arr(if s < e { a[s..e].to_vec().into() } else { vec![].into() })
+      Val::Arr(if s < e {
+        a[s..e].to_vec().into()
+      } else {
+        vec![].into()
+      })
     },
     "concat" => {
       let mut out = a.to_vec();
@@ -842,6 +1304,32 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
       Val::Arr(out.into())
     },
     "reverse" | "toReversed" => Val::Arr(a.iter().rev().cloned().collect::<Vec<_>>().into()),
+    // ES2023 copies, which Babel calls on Node.
+    "toSpliced" => {
+      let start = rel_index(&arg(args, 0), len, 0.0);
+      let skip = match args.len() {
+        0 => 0,
+        1 => len - start,
+        _ => (to_integer(to_number(&args[1])).max(0.0) as usize).min(len - start),
+      };
+      let mut out = a[..start].to_vec();
+      out.extend(args.iter().skip(2).cloned());
+      out.extend(a[start + skip..].iter().cloned());
+      Val::Arr(out.into())
+    },
+    "with" => {
+      let i = to_integer(num(args, 0));
+      let i = if i < 0.0 { len as f64 + i } else { i };
+      if i < 0.0 || i >= len as f64 {
+        return Err(thrown(format!(
+          "Invalid index : {}",
+          js_str(&arg(args, 0), ps)
+        )));
+      }
+      let mut out = a.to_vec();
+      out[i as usize] = arg(args, 1);
+      Val::Arr(out.into())
+    },
     "flat" => {
       let depth = match arg(args, 0) {
         Val::Undefined => 1.0,
@@ -889,7 +1377,16 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
         out.extend(std::iter::repeat_n(Val::Undefined, undef));
         Val::Arr(out.into())
       } else {
-        check_fn(&f)?;
+        if !f.is_fn() {
+          return type_error(format!(
+            "The comparison function must be either a function or undefined: {}",
+            match &f {
+              Val::Obj(_) => "#<Object>".to_string(),
+              Val::Arr(_) => "[object Array]".to_string(),
+              v => js_str(v, ps),
+            }
+          ));
+        }
         // Insertion sort keeps it stable and calls the comparator like V8 does for short arrays.
         for i in 1..out.len() {
           let mut j = i;
@@ -906,10 +1403,14 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
         Val::Arr(out.into())
       }
     },
-    "map" | "forEach" | "filter" | "flatMap" | "some" | "every" | "find" | "findIndex" | "findLast"
-    | "findLastIndex" => {
+    "map" | "forEach" | "filter" | "flatMap" | "some" | "every" | "find" | "findIndex"
+    | "findLast" | "findLastIndex" => {
       check_fn(&f)?;
-      let order: Vec<usize> = if name.starts_with("findLast") { (0..len).rev().collect() } else { (0..len).collect() };
+      let order: Vec<usize> = if name.starts_with("findLast") {
+        (0..len).rev().collect()
+      } else {
+        (0..len).collect()
+      };
       let mut out = vec![];
       for i in order {
         let r = call(&f, vec![a[i].clone(), idx(i), arr()])?;
@@ -941,7 +1442,11 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
     },
     "reduce" | "reduceRight" => {
       check_fn(&f)?;
-      let order: Vec<usize> = if name == "reduceRight" { (0..len).rev().collect() } else { (0..len).collect() };
+      let order: Vec<usize> = if name == "reduceRight" {
+        (0..len).rev().collect()
+      } else {
+        (0..len).collect()
+      };
       let mut it = order.into_iter();
       let mut acc = if args.len() >= 2 {
         args[1].clone()
@@ -972,6 +1477,7 @@ mod tests {
   use super::*;
 
   #[test]
+  #[allow(clippy::approx_constant)]
   fn to_fixed_matches_js() {
     let f = |x: f64, d: f64| to_fixed(x, &Val::Num(d)).unwrap();
     assert_eq!(f(1.005, 2.0), "1.00");
@@ -1007,5 +1513,17 @@ mod tests {
     assert_eq!(radix_string(255.0, 16), "ff");
     assert_eq!(radix_string(-8.0, 2), "-1000");
     assert_eq!(radix_string(0.5, 2), "0.1");
+    assert_eq!(radix_string(0.1, 3), "0.0022002200220022002200220022002201");
+  }
+
+  #[test]
+  fn joined_strings_past_v8s_limit_throw_invalid_string_length() {
+    let half = "x".repeat(268_435_444);
+    assert!(check_joined_len([half.as_str(), half.as_str()].into_iter()).is_ok());
+    let err = check_joined_len([half.as_str(), half.as_str(), "x"].into_iter()).unwrap_err();
+    assert_eq!(err.msg, "Invalid string length");
+    // Past the limit in bytes, but not in UTF-16 units.
+    let wide = "\u{e9}".repeat(200_000_000);
+    assert!(check_joined_len([wide.as_str()].into_iter()).is_ok());
   }
 }

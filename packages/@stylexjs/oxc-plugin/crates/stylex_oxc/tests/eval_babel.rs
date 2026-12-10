@@ -22,8 +22,7 @@ fn line_col(code: &str, loc: &str) -> (u64, u64) {
 #[test]
 fn evaluator_matches_babel() {
   let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eval");
-  let cases: Vec<Value> =
-    serde_json::from_str(
+  let cases: Vec<Value> = serde_json::from_str(
     &std::fs::read_to_string(dir.join("expected.json"))
       .unwrap()
       .replace("{{DIR}}", &dir.to_string_lossy()),
@@ -51,9 +50,12 @@ fn evaluator_matches_babel() {
           Some((m, l)) => (m, Some(line_col(code, l))),
           None => (e.as_str(), None),
         };
-        let want_loc = want["loc"]
-          .get("column")
-          .map(|_| (want["loc"]["line"].as_u64().unwrap(), want["loc"]["column"].as_u64().unwrap()));
+        let want_loc = want["loc"].get("column").map(|_| {
+          (
+            want["loc"]["line"].as_u64().unwrap(),
+            want["loc"]["column"].as_u64().unwrap(),
+          )
+        });
         if let Some(full) = want.get("full").and_then(Value::as_str) {
           // The location is in the message and its code frame.
           (m != full).then(|| format!("error {m:?}, Babel says {full:?}"))
@@ -83,5 +85,10 @@ fn evaluator_matches_babel() {
   if !fixed.is_empty() {
     eprintln!("now matching Babel, remove from known-diffs.txt: {fixed:?}");
   }
-  assert!(failed.is_empty(), "{} cases differ from Babel:\n{}", failed.len(), failed.join("\n"));
+  assert!(
+    failed.is_empty(),
+    "{} cases differ from Babel:\n{}",
+    failed.len(),
+    failed.join("\n")
+  );
 }

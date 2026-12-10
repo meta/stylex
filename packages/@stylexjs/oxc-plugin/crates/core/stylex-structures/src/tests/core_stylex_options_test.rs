@@ -21,10 +21,7 @@ fn core_stylex_options_direct_setters_cover_all_fields() {
   aliases.insert("foo".to_string(), vec!["bar".to_string()]);
 
   let mut env = IndexMap::new();
-  env.insert(
-    "token".to_string(),
-    EnvEntry::Value(Expr::from("value")),
-  );
+  env.insert("token".to_string(), EnvEntry::Value(Expr::from("value")));
 
   let debug_file_path = JSFunction::new(|_| Expr::from("debug-path"));
   let import_sources = vec![

@@ -14,7 +14,6 @@ fn test_css_variable_display() {
   assert_eq!(var.to_string(), "var(--main-color)");
 }
 
-
 #[test]
 fn test_number_or_percentage_display() {
   let num = NumberOrPercentage::Number(Number::new(42.0));
@@ -23,8 +22,6 @@ fn test_number_or_percentage_display() {
   assert_eq!(num.to_string(), "42");
   assert_eq!(pct.to_string(), "50%");
 }
-
-
 
 #[test]
 fn test_css_variable_parser() {

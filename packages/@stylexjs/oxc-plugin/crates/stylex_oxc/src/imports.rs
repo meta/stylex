@@ -220,20 +220,41 @@ pub(crate) fn build_scope<'p, 'a>(program: &'p Program<'a>, opts: &Opts) -> Scop
         };
         if let Some(d) = decl {
           for v in &d.declarations {
-            if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&v.id, &v.init) {
+            // Babel's `readRequires`: `require('<source>')` with exactly one string argument,
+            // where `<source>` is a plain import source or the `from` of a named one.
+            let stylex_require = matches!(&v.init, Some(Expression::CallExpression(c))
+            if matches!(&c.callee, Expression::Identifier(r) if r.name == "require")
+              && c.arguments.len() == 1
+              && matches!(c.arguments[0].as_expression(), Some(Expression::StringLiteral(s))
+                if opts.import_sources.iter().any(|i| match i {
+                  ImportSource::Plain(p) => s.value.as_str() == Some(p.as_str()),
+                  ImportSource::Named { from, .. } => s.value.as_str() == Some(from.as_str()),
+                })));
+            match (&v.id, &v.init) {
               // `const stylex = require('stylex')`
-              if let Expression::CallExpression(c) = init
-                && matches!(&c.callee, Expression::Identifier(r) if r.name == "require")
-                && let Some(Expression::StringLiteral(s)) =
-                  c.arguments.first().and_then(|a| a.as_expression())
-                && opts.import_sources.iter().any(
-                  |i| matches!(i, ImportSource::Plain(p) if s.value.as_str() == Some(p.as_str())),
-                )
-              {
+              (BindingPattern::BindingIdentifier(id), Some(_)) if stylex_require => {
                 imports.ns.insert(id.name.to_string());
-                continue;
-              }
-              consts.insert(id.name.to_string(), init);
+              },
+              // `const { create, props: p } = require('stylex')`: each plain `key: name`
+              // property, like Babel (no defaults, nested patterns or computed keys).
+              (BindingPattern::ObjectPattern(o), Some(_)) if stylex_require => {
+                for prop in &o.properties {
+                  if prop.computed {
+                    continue;
+                  }
+                  if let PropertyKey::StaticIdentifier(key) = &prop.key
+                    && let BindingPattern::BindingIdentifier(local) = &prop.value
+                  {
+                    imports
+                      .named
+                      .insert(local.name.to_string(), key.name.to_string());
+                  }
+                }
+              },
+              (BindingPattern::BindingIdentifier(id), Some(init)) => {
+                consts.insert(id.name.to_string(), init);
+              },
+              _ => {},
             }
           }
         }
@@ -253,6 +274,7 @@ pub(crate) fn build_scope<'p, 'a>(program: &'p Program<'a>, opts: &Opts) -> Scop
     used_imports: Default::default(),
     exported,
     const_cache: Default::default(),
+    dyn_calls: Default::default(),
   }
 }
 
@@ -327,7 +349,13 @@ impl<'p, 'a> Names<'p, 'a> {
     ));
   }
 
-  fn bind_pattern(&mut self, p: &BindingPattern<'a>, kind: BindKind<'p, 'a>, scope: (u32, u32), decl: (u32, u32)) {
+  fn bind_pattern(
+    &mut self,
+    p: &BindingPattern<'a>,
+    kind: BindKind<'p, 'a>,
+    scope: (u32, u32),
+    decl: (u32, u32),
+  ) {
     for id in p.get_binding_identifiers() {
       self.bind(id.name.as_str(), kind, scope, decl);
     }
@@ -350,7 +378,9 @@ impl<'p, 'a> Names<'p, 'a> {
         for p in &o.properties {
           match p {
             AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(i) => {
-              self.writes.push((i.binding.name.as_str(), i.binding.span.start, false));
+              self
+                .writes
+                .push((i.binding.name.as_str(), i.binding.span.start, false));
             },
             AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) => {
               self.write_maybe_default(&p.binding);
@@ -451,7 +481,7 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
     let function = matches!(self.var_kind, Some(VariableDeclarationKind::Var) | None);
     let scope = self.scope(function);
     let kind = match &it.id {
-      BindingPattern::BindingIdentifier(_) => BindKind::Var(it.init.as_ref().map(|e| extend(e))),
+      BindingPattern::BindingIdentifier(_) => BindKind::Var(it.init.as_ref().map(extend)),
       _ => BindKind::Pattern,
     };
     self.bind_pattern(&it.id, kind, scope, span(it.span));
@@ -463,13 +493,23 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
       && let Some(id) = &it.id
     {
       let scope = self.scope(false);
-      self.bind(id.name.as_str(), BindKind::Other("FunctionDeclaration"), scope, span(it.span));
+      self.bind(
+        id.name.as_str(),
+        BindKind::Other("FunctionDeclaration"),
+        scope,
+        span(it.span),
+      );
     }
     self.stack.push((span(it.span), true));
     if !it.is_declaration()
       && let Some(id) = &it.id
     {
-      self.bind(id.name.as_str(), BindKind::Other("FunctionExpression"), span(it.span), span(it.span));
+      self.bind(
+        id.name.as_str(),
+        BindKind::Other("FunctionExpression"),
+        span(it.span),
+        span(it.span),
+      );
     }
     walk::walk_function(self, it, flags);
     self.stack.pop();
@@ -498,7 +538,12 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
       self.bind_pattern(&p.pattern, BindKind::Other(ty), scope, decl);
     }
     if let Some(r) = &it.rest {
-      self.bind_pattern(&r.rest.argument, BindKind::Other("RestElement"), scope, span(r.span));
+      self.bind_pattern(
+        &r.rest.argument,
+        BindKind::Other("RestElement"),
+        scope,
+        span(r.span),
+      );
     }
     walk::walk_formal_parameters(self, it);
   }
@@ -507,9 +552,19 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
     if let Some(id) = &it.id {
       if it.is_declaration() {
         let scope = self.scope(false);
-        self.bind(id.name.as_str(), BindKind::Other("ClassDeclaration"), scope, span(it.span));
+        self.bind(
+          id.name.as_str(),
+          BindKind::Other("ClassDeclaration"),
+          scope,
+          span(it.span),
+        );
       } else {
-        self.bind(id.name.as_str(), BindKind::Other("ClassExpression"), span(it.span), span(it.span));
+        self.bind(
+          id.name.as_str(),
+          BindKind::Other("ClassExpression"),
+          span(it.span),
+          span(it.span),
+        );
       }
     }
     self.stack.push((span(it.span), false));
@@ -562,7 +617,12 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
   fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
     self.stack.push((span(it.span), false));
     if let Some(p) = &it.param {
-      self.bind_pattern(&p.pattern, BindKind::Other("CatchClause"), span(it.span), span(it.span));
+      self.bind_pattern(
+        &p.pattern,
+        BindKind::Other("CatchClause"),
+        span(it.span),
+        span(it.span),
+      );
     }
     walk::walk_catch_clause(self, it);
     self.stack.pop();
@@ -572,7 +632,9 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
     if let Some(specs) = &it.specifiers {
       for sp in specs {
         let (name, kind, s) = match sp {
-          ImportDeclarationSpecifier::ImportSpecifier(s) => (s.local.name.as_str(), BindKind::ImportNamed, s.span),
+          ImportDeclarationSpecifier::ImportSpecifier(s) => {
+            (s.local.name.as_str(), BindKind::ImportNamed, s.span)
+          },
           ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
             (s.local.name.as_str(), BindKind::ImportDefault, s.span)
           },
@@ -588,7 +650,12 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
 
   fn visit_ts_enum_declaration(&mut self, it: &TSEnumDeclaration<'a>) {
     let scope = self.scope(false);
-    self.bind(it.id.name.as_str(), BindKind::Unresolvable, scope, span(it.span));
+    self.bind(
+      it.id.name.as_str(),
+      BindKind::Unresolvable,
+      scope,
+      span(it.span),
+    );
     walk::walk_ts_enum_declaration(self, it);
   }
 
@@ -638,7 +705,10 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
       });
       if matches!(m.object(), Expression::Identifier(o) if o.name == "Object")
         && prop.is_some_and(|p| {
-          matches!(p, "assign" | "defineProperty" | "defineProperties" | "setPrototypeOf")
+          matches!(
+            p,
+            "assign" | "defineProperty" | "defineProperties" | "setPrototypeOf"
+          )
         })
         && let Some(Argument::Identifier(id)) = it.arguments.first()
       {

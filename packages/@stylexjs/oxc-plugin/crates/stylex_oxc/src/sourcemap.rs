@@ -320,7 +320,7 @@ impl<'c> Lowering<'c> {
     let off =
       (crate::parse::to_original(&self.segs, lowered as u32) as usize).min(self.original.len());
     let line = self.starts.partition_point(|&s| s <= off) - 1;
-    let col = self.original[self.starts[line]..off].encode_utf16().count();
+    let col = stylex_utils::lone::units(&self.original[self.starts[line]..off]).count();
     (line as u32, col as u32)
   }
 }

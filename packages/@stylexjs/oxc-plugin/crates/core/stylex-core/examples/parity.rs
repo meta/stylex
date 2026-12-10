@@ -40,8 +40,12 @@ fn normalize(j: &Json) -> Json {
 
 fn options() -> StyleXStateOptions {
   match std::env::args().nth(2).as_deref() {
-    Some("property-specificity") => babel_main_defaults().with_style_resolution(StyleResolution::PropertySpecificity),
-    Some("legacy-expand-shorthands") => babel_main_defaults().with_style_resolution(StyleResolution::LegacyExpandShorthands),
+    Some("property-specificity") => {
+      babel_main_defaults().with_style_resolution(StyleResolution::PropertySpecificity)
+    },
+    Some("legacy-expand-shorthands") => {
+      babel_main_defaults().with_style_resolution(StyleResolution::LegacyExpandShorthands)
+    },
     _ => babel_main_defaults(),
   }
 }
@@ -77,7 +81,9 @@ fn run(kind: &str, arg: &Value) -> Result<(Json, Json), CoreError> {
 }
 
 fn main() {
-  let path = std::env::args().nth(1).unwrap_or_else(|| "parity/oracle.jsonl".into());
+  let path = std::env::args()
+    .nth(1)
+    .unwrap_or_else(|| "parity/oracle.jsonl".into());
   let file = std::fs::File::open(&path).expect("oracle file");
   let (mut pass, mut fail) = (0, 0);
   let mut by_kind: IndexMap<String, (u32, u32)> = IndexMap::new();
@@ -91,7 +97,8 @@ fn main() {
     let ok = match (&got, case.get("error")) {
       (Err(_), Some(_)) => true,
       (Ok((value, rules)), None) => {
-        normalize(value) == normalize(&case["value"]) && normalize(rules) == normalize(&case["rules"])
+        normalize(value) == normalize(&case["value"])
+          && normalize(rules) == normalize(&case["rules"])
       },
       _ => false,
     };
@@ -108,7 +115,11 @@ fn main() {
           println!("  core value {value}\n  babel value {}", case["value"]);
           println!("  core rules {rules}\n  babel rules {}", case["rules"]);
         },
-        Err(e) => println!("  core error {}\n  babel {}", e.message.lines().next().unwrap_or(""), case.get("error").unwrap_or(&case["value"])),
+        Err(e) => println!(
+          "  core error {}\n  babel {}",
+          e.message.lines().next().unwrap_or(""),
+          case.get("error").unwrap_or(&case["value"])
+        ),
       }
     }
   }

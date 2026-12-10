@@ -8,8 +8,8 @@
 //! `eval` returns `Ok(None)` when Babel would deopt. The reason and span are in `deopt`, with
 //! Babel's message text. `Err` is a hard error (Babel throws).
 
-use std::cell::RefCell;
 use crate::fx::{HashMap, HashSet};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -21,8 +21,8 @@ use crate::api::when_markers::{Marker, when_call};
 use crate::builtins::{self, VALID_CALLEES};
 use crate::css::{self, Rule};
 use crate::diagnostics::{Res, StxErr};
-use crate::imports::{BindKind, Bindings};
 pub use crate::imports::Imports;
+use crate::imports::{BindKind, Bindings};
 use crate::options::Opts;
 use crate::value::{
   Obj, Val, is_index_key, js_order, js_pow, js_str, less_than, loose_eq, strict_eq, to_int32,
@@ -34,8 +34,10 @@ use stylex_utils::hash::create_hash;
 // Babel's `evaluation-errors.js`.
 pub const IMPORT_FILE_PARSING_ERROR: &str = "There was error when attempting to parse the imported file.\nPlease ensure that the 'babelrc' file is configured to be able to parse this file.\n";
 pub const IMPORT_FILE_EVAL_ERROR: &str = "There was an error when attempting to evaluate the imported file.\nPlease ensure that the imported file is self-contained and does not rely on dynamic behavior.\n";
-pub const PATH_WITHOUT_NODE: &str = "Unexpected error:\nCould not resolve the code being evaluated.\n";
-pub const UNEXPECTED_MEMBER_LOOKUP: &str = "Unexpected error:\nCould not determine the property being accessed.\n";
+pub const PATH_WITHOUT_NODE: &str =
+  "Unexpected error:\nCould not resolve the code being evaluated.\n";
+pub const UNEXPECTED_MEMBER_LOOKUP: &str =
+  "Unexpected error:\nCould not determine the property being accessed.\n";
 pub const BLOCKED_PROPERTY_ACCESS: &str = "Access to this property is not allowed during compilation.\nAccessing prototype-chain properties such as 'constructor', '__proto__', or 'prototype'\nis blocked to prevent arbitrary code execution.\n";
 pub const IMPORT_PATH_RESOLUTION_ERROR: &str = "Could not resolve the path to the imported file.\nPlease ensure that the theme file has a .stylex.js or .stylex.ts extension and follows the\nrules for defining variables:\n\nhttps://stylexjs.com/docs/learn/theming/defining-variables/#rules-when-defining-variables\n";
 pub const NON_CONSTANT: &str = "Referenced value is not a constant.\n\n";
@@ -71,6 +73,18 @@ pub struct Scope<'p, 'a> {
   /// disabled). Babel's `seen` map makes a constant evaluate once per `evaluate()` call; this
   /// keeps chains of constant objects linear across calls too.
   pub const_cache: RefCell<HashMap<(u32, &'static str, bool), Val>>,
+  /// Compiled dynamic namespaces, for a call in an evaluated position (a props() branch):
+  /// style variable -> namespace -> what Babel's evaluator does with the compiled arrow.
+  pub dyn_calls: HashMap<String, HashMap<String, DynCall>>,
+}
+
+/// What Babel's evaluator does when it calls a compiled dynamic style arrow.
+#[derive(Clone, Debug)]
+pub enum DynCall {
+  /// It throws (a hoisted `_temp` it has no binding for, the unit wrapper call).
+  Throw(&'static str),
+  /// It runs the arrow (its text here) and gets the style array.
+  Run(String),
 }
 
 /// Why evaluation stopped: Babel's `deoptReason` and the span of its `deoptPath`.
@@ -84,6 +98,8 @@ struct Closure<'a> {
   f: *const ArrowFunctionExpression<'a>,
   params: Vec<String>,
   captured: Vec<HashMap<String, Val>>,
+  /// The closure call it was made in (`Eval::activation`).
+  activation: u32,
 }
 
 static EVAL_IDS: AtomicU32 = AtomicU32::new(1);
@@ -102,9 +118,16 @@ pub struct Eval<'s, 'p, 'a> {
   /// Babel's `functions.identifiers`: closure parameters while a closure runs.
   locals: Vec<HashMap<String, Val>>,
   closures: Vec<Closure<'a>>,
+  /// Which closure call is running: 0 outside any, else a fresh number per call. Babel's
+  /// `evaluate()` caches each node's value per call, so an arrow evaluated twice in one call
+  /// is one function, and in two calls two.
+  activation: u32,
+  activations: u32,
   id: u32,
   /// Babel's `disableImports` (props, defineConsts): imported names are not evaluated.
   pub disable_imports: bool,
+  /// defineVars evaluates `stylex.types.color(v)` calls (inside function values a call made).
+  pub types_calls: bool,
   /// Nodes whose evaluation failed in the current Babel `evaluate()` call. Babel's `seen` map
   /// keeps them as "Currently evaluating", so meeting one again deopts with that reason.
   failed: Vec<(u32, u32)>,
@@ -113,10 +136,12 @@ pub struct Eval<'s, 'p, 'a> {
   pub api: &'static str,
 }
 
-fn str_of(s: oxc_str::JSStr) -> String {
-  s.as_str()
-    .map(String::from)
-    .unwrap_or_else(|| s.display().to_string())
+/// A literal's value. Lone surrogates survive (`stylex_utils::lone`).
+pub(crate) fn str_of(s: oxc_str::JSStr) -> String {
+  s.as_str().map(String::from).unwrap_or_else(|| {
+    let units: Vec<u16> = s.encode_utf16().collect();
+    stylex_utils::lone::from_units(&units)
+  })
 }
 
 fn sp(s: oxc_span::Span) -> (u32, u32) {
@@ -174,11 +199,17 @@ fn contains_closure(v: &Val) -> bool {
 /// Parses `path` and evaluates its `export const` declarations, once per file version.
 fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExport>, String> {
   let meta = std::fs::metadata(path).ok();
-  let stamp = (meta.as_ref().and_then(|m| m.modified().ok()), meta.as_ref().map(|m| m.len()).unwrap_or(0));
+  let stamp = (
+    meta.as_ref().and_then(|m| m.modified().ok()),
+    meta.as_ref().map(|m| m.len()).unwrap_or(0),
+  );
   let key = format!(
     "{}|{:?}|{}",
     opts.prefix,
-    opts.module_resolution.as_ref().map(|m| (&m.kind, &m.root_dir, &m.theme_file_extension)),
+    opts
+      .module_resolution
+      .as_ref()
+      .map(|m| (&m.kind, &m.root_dir, &m.theme_file_extension)),
     crate::value::Val::Obj(opts.env.clone()).to_bridge_json()
   );
   let hit = FILE_CACHE.with(|c| {
@@ -203,8 +234,12 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
       let program = &ret.ret.program;
       let scope = crate::imports::build_scope(program, &file_opts);
       for stmt in &program.body {
-        let Statement::ExportDeclaration(e) = stmt else { continue };
-        let Declaration::VariableDeclaration(d) = &e.declaration else { continue };
+        let Statement::ExportDeclaration(e) = stmt else {
+          continue;
+        };
+        let Declaration::VariableDeclaration(d) = &e.declaration else {
+          continue;
+        };
         for v in &d.declarations {
           let (BindingPattern::BindingIdentifier(id), Some(init)) = (&v.id, &v.init) else {
             continue;
@@ -213,7 +248,11 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
           let r = match ev.eval(init) {
             Ok(Some(v)) if !contains_closure(&v) => FileExport::Value(v),
             Ok(Some(_)) => FileExport::Deopt(IMPORT_FILE_EVAL_ERROR.into()),
-            Ok(None) => FileExport::Deopt(ev.deopt.map(|d| d.reason).unwrap_or(IMPORT_FILE_EVAL_ERROR.into())),
+            Ok(None) => FileExport::Deopt(
+              ev.deopt
+                .map(|d| d.reason)
+                .unwrap_or(IMPORT_FILE_EVAL_ERROR.into()),
+            ),
             Err(e) => FileExport::Error(e.msg),
           };
           exports.insert(id.name.to_string(), r);
@@ -244,11 +283,20 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
 fn babel_parse_error(code: &str, e: &StxErr, path: &std::path::Path) -> String {
   // The offset of the first error: the Flow front end reports one, otherwise ask oxc.
   let mut offset = e.span.map(|s| s.0);
-  let mut msg = e.msg.split('\n').next().unwrap_or("").trim_start_matches("oxc parse error: ").to_string();
+  let mut msg = e
+    .msg
+    .split('\n')
+    .next()
+    .unwrap_or("")
+    .trim_start_matches("oxc parse error: ")
+    .to_string();
   // Early errors already end in Babel's ` (line:column)`; it is added again below.
   if e.span.is_some()
     && let Some((m, pos)) = msg.rsplit_once(" (")
-    && pos.strip_suffix(')').is_some_and(|p| p.split(':').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+    && pos.strip_suffix(')').is_some_and(|p| {
+      p.split(':')
+        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
   {
     msg = m.to_string();
   }
@@ -257,7 +305,7 @@ fn babel_parse_error(code: &str, e: &StxErr, path: &std::path::Path) -> String {
     let st = oxc_span::SourceType::from_path(path).unwrap_or_else(|_| oxc_span::SourceType::jsx());
     let ret = oxc_parser::Parser::new(&allocator, code, st).parse();
     if let Some(d) = ret.diagnostics.errors().next() {
-      offset = d.labels.first().map(|l| l.offset() as u32);
+      offset = d.labels.first().map(|l| l.offset());
       msg = d.message.to_string();
     }
   }
@@ -267,8 +315,12 @@ fn babel_parse_error(code: &str, e: &StxErr, path: &std::path::Path) -> String {
   };
   let before = &code[..(off as usize).min(code.len())];
   let line = before.matches('\n').count() + 1;
-  let col = before.rsplit('\n').next().unwrap_or("").encode_utf16().count();
-  format!("unknown: {msg} ({line}:{col})\n\n{}", code_frame(code, line, col))
+  let col = before.rsplit('\n').next().unwrap_or("");
+  let col = stylex_utils::lone::units(col).count();
+  format!(
+    "unknown: {msg} ({line}:{col})\n\n{}",
+    code_frame(code, line, col)
+  )
 }
 
 /// Babel's wording for the oxc parse errors it shares.
@@ -292,7 +344,10 @@ fn babel_parse_message(oxc: &str) -> String {
 /// `@babel/code-frame`'s `codeFrameColumns` for one point, without colors: two lines above, three
 /// below, `>` on the error line and a caret under the column (0-based here).
 pub(crate) fn code_frame(code: &str, line: usize, col: usize) -> String {
-  let lines: Vec<&str> = code.split("\r\n").flat_map(|l| l.split(['\n', '\r', '\u{2028}', '\u{2029}'])).collect();
+  let lines: Vec<&str> = code
+    .split("\r\n")
+    .flat_map(|l| l.split(['\n', '\r', '\u{2028}', '\u{2029}']))
+    .collect();
   let start = line.saturating_sub(3);
   let end = (line + 3).min(lines.len());
   let width = end.to_string().len();
@@ -300,14 +355,21 @@ pub(crate) fn code_frame(code: &str, line: usize, col: usize) -> String {
   for (i, text) in lines.iter().enumerate().take(end).skip(start) {
     let number = i + 1;
     let gutter = format!(" {number:>width$} |");
-    let body = if text.is_empty() { String::new() } else { format!(" {text}") };
+    let body = if text.is_empty() {
+      String::new()
+    } else {
+      format!(" {text}")
+    };
     if number == line {
       let spacing: String = text
         .encode_utf16()
         .take(col)
         .map(|u| if u == u16::from(b'\t') { '\t' } else { ' ' })
         .collect();
-      let blank_gutter: String = gutter.chars().map(|c| if c.is_ascii_digit() { ' ' } else { c }).collect();
+      let blank_gutter: String = gutter
+        .chars()
+        .map(|c| if c.is_ascii_digit() { ' ' } else { c })
+        .collect();
       out.push(format!(">{gutter}{body}\n {blank_gutter} {spacing}^"));
     } else {
       out.push(format!(" {gutter}{body}"));
@@ -384,7 +446,9 @@ fn static_key<'m>(m: &'m MemberExpression) -> Option<std::borrow::Cow<'m, str>> 
         Some(v) => Cow::Borrowed(v),
         None => Cow::Owned(str_of(s.value)),
       }),
-      Expression::NumericLiteral(n) => Some(Cow::Owned(stylex_utils::number::to_js_string(n.value))),
+      Expression::NumericLiteral(n) => {
+        Some(Cow::Owned(stylex_utils::number::to_js_string(n.value)))
+      },
       _ => None,
     },
     _ => None,
@@ -423,8 +487,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       deopt: None,
       locals: vec![],
       closures: vec![],
+      activation: 0,
+      activations: 0,
       id: EVAL_IDS.fetch_add(1, Ordering::Relaxed),
       disable_imports: false,
+      types_calls: false,
       failed: vec![],
       api: "create",
     }
@@ -434,15 +501,23 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   pub fn for_api(scope: &'s Scope<'p, 'a>, opts: &'s Opts, api: &'static str) -> Self {
     let mut ev = Eval::new(scope, opts);
     ev.api = api;
-    ev.disable_imports = matches!(api, "defineConsts" | "unstable_defineConstsNested" | "props" | "attrs" | "default");
+    ev.disable_imports = matches!(
+      api,
+      "defineConsts" | "unstable_defineConstsNested" | "props" | "attrs" | "default"
+    );
     ev
   }
 
   /// Whether Babel's visitor for `self.api` passes `helper` to `evaluate()`.
   fn helper_allowed(&self, helper: &str) -> bool {
     match self.api {
-      "create" => matches!(helper, "firstThatWorks" | "keyframes" | "positionTry" | "defaultMarker" | "unstable_conditional"),
-      "defineVars" | "createTheme" => matches!(helper, "keyframes" | "positionTry" | "unstable_conditional"),
+      "create" => matches!(
+        helper,
+        "firstThatWorks" | "keyframes" | "positionTry" | "defaultMarker" | "unstable_conditional"
+      ),
+      "defineVars" | "createTheme" => {
+        matches!(helper, "keyframes" | "positionTry" | "unstable_conditional")
+      },
       "keyframes" | "positionTry" => helper == "firstThatWorks",
       "viewTransitionClass" => matches!(helper, "firstThatWorks" | "keyframes"),
       "props" | "attrs" | "default" => helper == "defaultMarker",
@@ -493,7 +568,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   fn proxy_hash(&self, file: &str, export: &str) -> String {
-    format!("{}{}", self.opts.prefix, create_hash(&format!("{file}//{export}")))
+    format!(
+      "{}{}",
+      self.opts.prefix,
+      create_hash(&format!("{file}//{export}"))
+    )
   }
 
   fn js_str(&self, v: &Val) -> String {
@@ -530,7 +609,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         .static_name()
         .map(|n| match n.as_str() {
           Some(s) => s.to_string(),
-          None => n.display().to_string(),
+          None => str_of(n.as_js_str()),
         })
         .unwrap_or_default(),
     }
@@ -573,17 +652,21 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       Val::Undefined | Val::Null => {
         return builtins::type_error(format!(
           "Cannot read properties of {} (reading '{key}')",
-          if matches!(obj, Val::Null) { "null" } else { "undefined" }
+          if matches!(obj, Val::Null) {
+            "null"
+          } else {
+            "undefined"
+          }
         ));
       },
       Val::Str(s) => {
         if key == "length" {
-          Val::Num(s.encode_utf16().count() as f64)
+          Val::Num(stylex_utils::lone::units(s).count() as f64)
         } else if is_index_key(key) {
           let i: usize = key.parse().unwrap();
-          let u: Vec<u16> = s.encode_utf16().collect();
-          u.get(i)
-            .map(|c| Val::Str(String::from_utf16_lossy(&[*c])))
+          stylex_utils::lone::units(s)
+            .nth(i)
+            .map(|c| Val::Str(stylex_utils::lone::from_units(&[c])))
             .unwrap_or(Val::Undefined)
         } else {
           Val::Undefined
@@ -593,13 +676,21 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         if key == "length" {
           Val::Num(a.len() as f64)
         } else if is_index_key(key) {
-          a.get(key.parse::<usize>().unwrap()).cloned().unwrap_or(Val::Undefined)
+          a.get(key.parse::<usize>().unwrap())
+            .cloned()
+            .unwrap_or(Val::Undefined)
         } else {
           Val::Undefined
         }
       },
       Val::Obj(o) => o.get(key).cloned().unwrap_or(Val::Undefined),
       Val::VarsProxy(f, e) => self.proxy_get(f, e, key),
+      // Host values are read live, as Babel reads them.
+      Val::JsObj(id, _) | Val::JsFn(id) => host_op(&[
+        Val::Str("get".into()),
+        Val::Num(f64::from(*id)),
+        Val::Str(key.into()),
+      ])?,
       _ => Val::Undefined,
     })
   }
@@ -662,7 +753,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }
     let span = sp(e.span());
     if !self.failed.is_empty() && self.failed.contains(&span) {
-      return self.fail("Currently evaluating", Some(sp(e.without_parentheses().span())));
+      return self.fail(
+        "Currently evaluating",
+        Some(sp(e.without_parentheses().span())),
+      );
     }
     self.depth += 1;
     let r = self.eval_inner(e);
@@ -704,7 +798,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           }
           if let Some(ex) = t.expressions.get(i) {
             match self.eval(ex)? {
-              Some(v) => s.push_str(&self.js_str(&v)),
+              Some(v) => {
+                let v = self.js_str(&v);
+                builtins::check_joined_len([s.as_str(), v.as_str()].into_iter())?;
+                s.push_str(&v);
+              },
               None => return Ok(None),
             }
           }
@@ -784,8 +882,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
                 }
               },
               Some(Val::Str(st)) => {
-                for (i, c) in st.encode_utf16().enumerate() {
-                  out.insert(i.to_string(), Val::Str(String::from_utf16_lossy(&[c])));
+                for (i, c) in stylex_utils::lone::units(&st).enumerate() {
+                  out.insert(
+                    i.to_string(),
+                    Val::Str(stylex_utils::lone::from_units(&[c])),
+                  );
                 }
               },
               Some(_) => {},
@@ -810,11 +911,22 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           .collect();
         match params {
           Some(params) if f.get_expression().is_some() && f.params.rest.is_none() => {
+            // One arrow is one function within a call (`same(a, a)` is true, see
+            // `activation`). Looks back a few closures only.
+            let ptr = &**f as *const _;
+            let n = self.closures.len();
+            if let Some(i) = (n.saturating_sub(32)..n).rev().find(|&i| {
+              std::ptr::eq(self.closures[i].f, ptr)
+                && self.closures[i].activation == self.activation
+            }) {
+              return Ok(Some(Val::Closure(self.id, i as u32)));
+            }
             let idx = self.closures.len() as u32;
             self.closures.push(Closure {
               f: &**f as *const _,
               params,
               captured: self.locals.clone(),
+              activation: self.activation,
             });
             Val::Closure(self.id, idx)
           },
@@ -841,7 +953,13 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         return Ok(Some(v.clone()));
       }
     }
-    if self.scope.imports.named.get(name).is_some_and(|n| n == "env") {
+    if self
+      .scope
+      .imports
+      .named
+      .get(name)
+      .is_some_and(|n| n == "env")
+    {
       return Ok(Some(self.env_obj()));
     }
     if self.scope.imports.ns.contains(name) {
@@ -921,7 +1039,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           && let Ok(Some(v)) = &r
           && !contains_closure(v)
         {
-          self.scope.const_cache.borrow_mut().insert(cache_key, v.clone());
+          self
+            .scope
+            .const_cache
+            .borrow_mut()
+            .insert(cache_key, v.clone());
         }
         r
       },
@@ -952,7 +1074,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       return Some(Resolved::Value(name.to_string()));
     }
     let ret = match b.kind {
-      BindKind::ImportNamed | BindKind::ImportDefault | BindKind::ImportNamespace | BindKind::Unresolvable => {
+      BindKind::ImportNamed
+      | BindKind::ImportDefault
+      | BindKind::ImportNamespace
+      | BindKind::Unresolvable => {
         return None;
       },
       BindKind::Var(Some(init)) => {
@@ -983,7 +1108,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   /// Babel's `resolve()` on an expression: `_resolve(path) || path`.
-  fn resolve_expr(&self, e: &'p Expression<'a>, visited: &mut Vec<(u32, u32, u8)>) -> Resolved<'p, 'a> {
+  fn resolve_expr(
+    &self,
+    e: &'p Expression<'a>,
+    visited: &mut Vec<(u32, u32, u8)>,
+  ) -> Resolved<'p, 'a> {
     let inner = e.without_parentheses();
     if let Expression::Identifier(id) = inner {
       if self.locals.iter().any(|f| f.contains_key(id.name.as_str())) {
@@ -1002,7 +1131,13 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   /// A named import under `experimental_crossFileParsing`: the other file's `export const`.
-  fn import_file(&mut self, local: &str, path: &PathBuf, export: &str, decl: (u32, u32)) -> Res<Option<Val>> {
+  fn import_file(
+    &mut self,
+    local: &str,
+    path: &PathBuf,
+    export: &str,
+    decl: (u32, u32),
+  ) -> Res<Option<Val>> {
     if FILES_IN_PROGRESS.with(|f| f.borrow().contains(path)) {
       return self.fail(IMPORT_FILE_EVAL_ERROR, Some(decl));
     }
@@ -1085,8 +1220,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       if let Val::VarsProxy(f, e) = &cur
         && static_levels >= 2
       {
-        let parts: Vec<std::borrow::Cow<str>> =
-          chain[..static_levels].iter().map(|l| static_key(l).unwrap()).collect();
+        let parts: Vec<std::borrow::Cow<str>> = chain[..static_levels]
+          .iter()
+          .map(|l| static_key(l).unwrap())
+          .collect();
         cur = self.proxy_get(f, e, &parts.join("."));
         start = static_levels;
       }
@@ -1119,7 +1256,9 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     if u.operator == UnaryOperator::Typeof
       && matches!(
         u.argument.without_parentheses(),
-        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) | Expression::ClassExpression(_)
+        Expression::ArrowFunctionExpression(_)
+          | Expression::FunctionExpression(_)
+          | Expression::ClassExpression(_)
       )
     {
       return Ok(Some(Val::Str("function".into())));
@@ -1132,7 +1271,9 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       UnaryOperator::LogicalNot => Val::Bool(!v.truthy()),
       UnaryOperator::UnaryPlus => Val::Num(to_number(&to_primitive(&v, &ps))),
       UnaryOperator::UnaryNegation => Val::Num(-to_number(&to_primitive(&v, &ps))),
-      UnaryOperator::BitwiseNot => Val::Num(f64::from(!to_int32(to_number(&to_primitive(&v, &ps))))),
+      UnaryOperator::BitwiseNot => {
+        Val::Num(f64::from(!to_int32(to_number(&to_primitive(&v, &ps)))))
+      },
       UnaryOperator::Typeof => Val::Str(v.type_of().into()),
       UnaryOperator::Void => Val::Undefined,
       UnaryOperator::Delete => return self.fail(unsupported_operator("delete"), Some(sp(u.span))),
@@ -1154,7 +1295,9 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         let (pl, pr) = (to_primitive(&l, &ps), to_primitive(&r, &ps));
         if matches!(pl, Val::Str(_)) || matches!(pr, Val::Str(_)) {
           let mut s = js_str(&pl, &ps);
-          s.push_str(&js_str(&pr, &ps));
+          let r = js_str(&pr, &ps);
+          builtins::check_joined_len([s.as_str(), r.as_str()].into_iter())?;
+          s.push_str(&r);
           Val::Str(s)
         } else {
           Val::Num(to_number(&pl) + to_number(&pr))
@@ -1165,28 +1308,40 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       B::Division => Val::Num(num(&l) / num(&r)),
       B::Remainder => {
         let (x, y) = (num(&l), num(&r));
-        Val::Num(if y.is_infinite() && x.is_finite() { x } else { x % y })
+        Val::Num(if y.is_infinite() && x.is_finite() {
+          x
+        } else {
+          x % y
+        })
       },
       B::Exponential => Val::Num(js_pow(num(&l), num(&r))),
       B::LessThan => Val::Bool(less_than(&l, &r, &ps) == Some(true)),
       B::GreaterThan => Val::Bool(less_than(&r, &l, &ps) == Some(true)),
       B::LessEqualThan => Val::Bool(less_than(&r, &l, &ps) == Some(false)),
       B::GreaterEqualThan => Val::Bool(less_than(&l, &r, &ps) == Some(false)),
-      B::Equality => Val::Bool(loose_eq(&l, &r, &ps)),
+      // Two objects or arrays compare by identity: one evaluated value read twice shares its
+      // `Rc` (`a === a` in `[2].map((v, i, a) => a === a)`).
+      B::Equality => Val::Bool(same_object(&l, &r).unwrap_or_else(|| loose_eq(&l, &r, &ps))),
       // Babel's evaluator implements `!=` as `!==`.
-      B::Inequality | B::StrictInequality => Val::Bool(!strict_eq(&l, &r)),
-      B::StrictEquality => Val::Bool(strict_eq(&l, &r)),
+      B::Inequality | B::StrictInequality => {
+        Val::Bool(!same_object(&l, &r).unwrap_or_else(|| strict_eq(&l, &r)))
+      },
+      B::StrictEquality => Val::Bool(same_object(&l, &r).unwrap_or_else(|| strict_eq(&l, &r))),
       B::BitwiseOR => Val::Num(f64::from(to_int32(num(&l)) | to_int32(num(&r)))),
       B::BitwiseAnd => Val::Num(f64::from(to_int32(num(&l)) & to_int32(num(&r)))),
       B::BitwiseXOR => Val::Num(f64::from(to_int32(num(&l)) ^ to_int32(num(&r)))),
-      B::ShiftLeft => Val::Num(f64::from(to_int32(num(&l)).wrapping_shl(to_uint32(num(&r)) & 31))),
+      B::ShiftLeft => Val::Num(f64::from(
+        to_int32(num(&l)).wrapping_shl(to_uint32(num(&r)) & 31),
+      )),
       B::ShiftRight => Val::Num(f64::from(to_int32(num(&l)) >> (to_uint32(num(&r)) & 31))),
       B::ShiftRightZeroFill => Val::Num(f64::from(to_uint32(num(&l)) >> (to_uint32(num(&r)) & 31))),
       B::In => {
         let key = js_str(&l, &ps);
         match &r {
           Val::Obj(o) => Val::Bool(o.contains_key(&key)),
-          Val::Arr(a) => Val::Bool(key == "length" || (is_index_key(&key) && key.parse::<usize>().unwrap() < a.len())),
+          Val::Arr(a) => Val::Bool(
+            key == "length" || (is_index_key(&key) && key.parse::<usize>().unwrap() < a.len()),
+          ),
           Val::VarsProxy(..) | Val::JsFn(_) | Val::Closure(..) => Val::Bool(false),
           v => {
             return builtins::type_error(format!(
@@ -1212,17 +1367,27 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     let (left, ld) = self.sub_eval(&l.left)?;
     let (right, rd) = self.sub_eval(&l.right)?;
     let decided = match (&left, l.operator) {
-      (Some(lv), LogicalOperator::Or) if lv.truthy() || right.is_some() => {
-        Some(if lv.truthy() { lv.clone() } else { right.clone().unwrap() })
-      },
+      (Some(lv), LogicalOperator::Or) if lv.truthy() || right.is_some() => Some(if lv.truthy() {
+        lv.clone()
+      } else {
+        right.clone().unwrap()
+      }),
       (Some(lv), LogicalOperator::And) if !lv.truthy() || right.is_some() => {
-        Some(if !lv.truthy() { lv.clone() } else { right.clone().unwrap() })
+        Some(if !lv.truthy() {
+          lv.clone()
+        } else {
+          right.clone().unwrap()
+        })
       },
       (Some(lv), LogicalOperator::Coalesce) => {
         let nullish = matches!(lv, Val::Null | Val::Undefined);
         // `!!(left ?? rightConfident)`: a falsy non-nullish left fails, as in Babel.
         if (nullish && right.is_some()) || (!nullish && lv.truthy()) {
-          Some(if nullish { right.clone().unwrap() } else { lv.clone() })
+          Some(if nullish {
+            right.clone().unwrap()
+          } else {
+            lv.clone()
+          })
         } else {
           None
         }
@@ -1264,6 +1429,22 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
 
   /// Calls a function value. Closures run their body as a fresh Babel `evaluate()`, which
   /// throws its deopt reason as an error.
+  /// The parameter count of a closure this evaluator made, if `f` is one.
+  pub(crate) fn closure_arity(&self, f: &Val) -> Option<usize> {
+    match f {
+      Val::Closure(owner, idx) if *owner == self.id => {
+        Some(self.closures[*idx as usize].params.len())
+      },
+      _ => None,
+    }
+  }
+
+  /// Calls a closure this evaluator made with no arguments (defineVars function values that a
+  /// call returned, `make('red')` with `make = (c) => ({accent: () => c})`).
+  pub(crate) fn call_no_args(&mut self, f: &Val) -> Res<Val> {
+    self.call_value(f, vec![])
+  }
+
   fn call_value(&mut self, f: &Val, args: Vec<Val>) -> Res<Val> {
     match f {
       Val::Closure(owner, idx) if *owner == self.id => {
@@ -1284,22 +1465,33 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         let saved_failed = std::mem::take(&mut self.failed);
         let saved_deopt = self.deopt.take();
         let saved_resolving = std::mem::take(&mut self.resolving);
+        self.activations += 1;
+        let saved_activation = std::mem::replace(&mut self.activation, self.activations);
         let r = self.eval(body);
+        self.activation = saved_activation;
         self.locals = saved_locals;
         self.failed = saved_failed;
         self.resolving = saved_resolving;
         let d = std::mem::replace(&mut self.deopt, saved_deopt);
         match r? {
           Some(v) => Ok(v),
-          None => Err(builtins::thrown(d.map(|d| d.reason).unwrap_or(NON_CONSTANT.into()))),
+          None => Err(builtins::thrown(
+            d.map(|d| d.reason).unwrap_or(NON_CONSTANT.into()),
+          )),
         }
       },
-      Val::JsFn(id) => match call_js(*id, &args) {
-        Some(Ok(v)) => Ok(v),
-        Some(Err(msg)) => Err(builtins::thrown(msg)),
-        None => Err(builtins::thrown(
-          "stylex.env functions need the host bridge (see INTERFACES.md)".into(),
-        )),
+      Val::JsFn(id) => {
+        let id = *id;
+        // The callback may call this evaluator's closures (`call_closure`).
+        let me: *mut Self = self;
+        let _live = Live::push(self.id, me.cast());
+        match call_js(id, &args) {
+          Some(Ok(v)) => Ok(v),
+          Some(Err(msg)) => Err(builtins::thrown(msg)),
+          None => Err(builtins::thrown(
+            "stylex.env functions need the host bridge (see INTERFACES.md)".into(),
+          )),
+        }
       },
       Val::Obj(o) if matches!(o.get("fn"), Some(Val::JsFn(_) | Val::Closure(..))) => {
         let inner = o.get("fn").cloned().unwrap();
@@ -1398,8 +1590,50 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       },
       _ => {},
     }
+    if self.types_calls
+      && let Some(name) = crate::api::vars::types_callee(&c.callee, self.scope)
+    {
+      let Some(arg) = c.arguments.first().and_then(|a| a.as_expression()) else {
+        return self.unsupported_call(c);
+      };
+      let Some(v) = self.eval(arg)? else {
+        return Ok(None);
+      };
+      return match crate::api::vars::make_type(name, &v) {
+        Some(t) => Ok(Some(t)),
+        None => self.unsupported_call(c),
+      };
+    }
     let callee = c.callee.without_parentheses();
     let pos = c.span.start;
+    // `styles.dyn(x)` evaluated (inside a props() branch, say): Babel calls the compiled arrow.
+    // Its body throws on a hoisted `_temp` or the unit wrapper; otherwise it gives the style
+    // array (class objects and the inline variables).
+    if let Some(m) = callee.as_member_expression()
+      && let Expression::Identifier(o) = m.object().without_parentheses()
+      && let Some(prop) = m
+        .static_property_name()
+        .and_then(|n| n.as_str().map(String::from))
+      && let Some(call) = self
+        .scope
+        .dyn_calls
+        .get(o.name.as_str())
+        .and_then(|ns| ns.get(&prop))
+        .cloned()
+      && self
+        .scope
+        .bindings
+        .lookup(o.name.as_str(), o.span.start)
+        .is_some_and(|b| b.scope == (0, u32::MAX))
+    {
+      let Some(args) = self.eval_args(&c.arguments)? else {
+        return Ok(None);
+      };
+      return match call {
+        DynCall::Throw(msg) => Err(builtins::thrown(msg.to_string())),
+        DynCall::Run(text) => run_compiled_arrow(&text, args, self.opts),
+      };
+    }
     // What Babel's `func` and `context` end up as.
     enum Func {
       Value(Val),
@@ -1510,7 +1744,9 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       Func::Global(g) => self.builtin_static(g, None, args)?,
       Func::Static(g, m) => self.builtin_static(g, Some(&m), args)?,
       Func::Method(this, m) => self.builtin_method(&this, &m, args)?,
-      Func::UnboundNumberMethod(m) => return builtins::type_error(builtins::unbound_number_method(&m)),
+      Func::UnboundNumberMethod(m) => {
+        return builtins::type_error(builtins::unbound_number_method(&m));
+      },
     };
     Ok(Some(v))
   }
@@ -1545,10 +1781,107 @@ pub fn with_js_caller<R>(caller: &JsCaller<'_>, f: impl FnOnce() -> R) -> R {
   f()
 }
 
+thread_local! {
+  /// Evaluators waiting on a JS callback, innermost last, by id.
+  static LIVE: RefCell<Vec<(u32, *mut ())>> = const { RefCell::new(Vec::new()) };
+}
+
+struct Live;
+
+impl Live {
+  fn push(id: u32, eval: *mut ()) -> Live {
+    LIVE.with(|l| l.borrow_mut().push((id, eval)));
+    Live
+  }
+}
+
+impl Drop for Live {
+  fn drop(&mut self) {
+    LIVE.with(|l| l.borrow_mut().pop());
+  }
+}
+
+/// Runs closure `idx` of evaluator `owner` with `args`: a JS callback called a function from
+/// the compiled file. Its evaluator is waiting on that callback, up the stack.
+pub fn call_closure(owner: u32, idx: u32, args: Vec<Val>) -> Result<Val, String> {
+  let Some(ptr) = LIVE.with(|l| {
+    l.borrow()
+      .iter()
+      .rev()
+      .find(|(id, _)| *id == owner)
+      .map(|&(_, p)| p)
+  }) else {
+    return Err("A function from a StyleX file can only be called while the file compiles.".into());
+  };
+  // SAFETY: the evaluator is suspended in `call_value`, waiting on the callback that runs
+  // this, and touches nothing of its own until the callback returns. Only lifetimes change.
+  let eval = unsafe { &mut *ptr.cast::<Eval<'static, 'static, 'static>>() };
+  eval
+    .call_value(&Val::Closure(owner, idx), args)
+    .map_err(|e| e.msg)
+}
+
+/// The id js/index.js reads as a request on a host value, not a function to call.
+pub const HOST_OP: u32 = u32::MAX;
+
+/// A request on host values (`Val::JsObj`, `Val::JsFn`), answered by js/index.js:
+/// `["get", id, key]` reads a property, `["static", "Object", name, ...args]` calls an
+/// `Object` static with the live values, `["string", id]` gives `String(value)`.
+pub fn host_op(args: &[Val]) -> Res<Val> {
+  match call_js(HOST_OP, args) {
+    Some(Ok(v)) => Ok(v),
+    Some(Err(msg)) => Err(builtins::thrown(msg)),
+    None => Err(builtins::thrown(
+      "host values need the host bridge (see INTERFACES.md)".into(),
+    )),
+  }
+}
+
+/// `String(value)` for a host value.
+pub fn host_string(id: u32) -> String {
+  match host_op(&[Val::Str("string".into()), Val::Num(f64::from(id))]) {
+    Ok(Val::Str(s)) => s,
+    _ => "[object Object]".into(),
+  }
+}
+
 /// Calls JS function `id`. `None` when no caller is installed (no Node host, or the options hold
 /// no functions).
 pub fn call_js(id: u32, args: &[Val]) -> Option<Result<Val, String>> {
   let ptr = JS_CALLER.with(std::cell::Cell::get)?;
   // SAFETY: see `with_js_caller`.
   Some(unsafe { (*ptr)(id, args) })
+}
+
+/// Identity of two evaluated objects or arrays; `None` unless both are one of those.
+fn same_object(l: &Val, r: &Val) -> Option<bool> {
+  match (l, r) {
+    (Val::Arr(x), Val::Arr(y)) => Some(std::rc::Rc::ptr_eq(x, y)),
+    (Val::Obj(x), Val::Obj(y)) => Some(std::rc::Rc::ptr_eq(x, y)),
+    _ => None,
+  }
+}
+
+/// Runs a compiled dynamic style arrow (`(v) => [v !== undefined && {...}, {...}]`) on evaluated
+/// arguments, as Babel's evaluator does when a props() branch calls it.
+fn run_compiled_arrow(text: &str, args: Vec<Val>, opts: &Opts) -> Res<Option<Val>> {
+  let allocator = oxc_allocator::Allocator::default();
+  let src = format!("const __f = {text};");
+  let ret = oxc_parser::Parser::new(&allocator, &src, oxc_span::SourceType::mjs()).parse();
+  if ret.diagnostics.errors().next().is_some() {
+    return Ok(None);
+  }
+  let program = ret.program;
+  let Some(Statement::VariableDeclaration(d)) = program.body.first() else {
+    return Ok(None);
+  };
+  let Some(init) = d.declarations.first().and_then(|d| d.init.as_ref()) else {
+    return Ok(None);
+  };
+  let scope = crate::imports::build_scope(&program, opts);
+  let mut ev = Eval::new(&scope, opts);
+  let Some(f) = ev.eval(init)? else {
+    return Ok(None);
+  };
+  ev.call_value(&f, args).map(Some)
 }

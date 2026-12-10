@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 use crate::fx::IndexMap;
 pub(crate) use stylex_css::css::common::{
-  generate_css_rule, get_number_suffix, normalize_css_property_value,
+  CssDecls, generate_css_decls, get_number_suffix, normalize_css_property_value,
 };
 pub(crate) use stylex_css::css::{generate_ltr::generate_ltr, generate_rtl::generate_rtl};
 use stylex_css::order::structures::{
@@ -46,6 +46,20 @@ pub struct Injectable {
 }
 
 pub type Rule = (String, Injectable);
+
+/// Rules in the order of a JS object keyed by their names (`Object.entries`): integer-like names
+/// first, in numeric order. With an empty classNamePrefix a class or constant name can be one.
+pub(crate) fn js_order_rules(rules: Vec<Rule>) -> Vec<Rule> {
+  if !rules.iter().any(|(k, _)| crate::value::is_index_key(k)) {
+    return rules;
+  }
+  let (mut idx, rest): (Vec<Rule>, Vec<Rule>) = rules
+    .into_iter()
+    .partition(|(k, _)| crate::value::is_index_key(k));
+  idx.sort_by_key(|(k, _)| k.parse::<u64>().unwrap_or(u64::MAX));
+  idx.extend(rest);
+  idx
+}
 
 // ---------------------------------------------------------------- shorthand expansion
 
@@ -93,20 +107,63 @@ pub(crate) fn expand(key: &str, value: &Val, opts: &Opts) -> Res<Vec<(String, Va
   if matches!(value, Val::Arr(_)) {
     bail("Cannot use fallbacks for shorthands. Use the expansion instead.")?;
   }
+  // Babel's legacy expansions destructure `splitValue(value)`, which is `[]` for blank text, so
+  // `const [top, right = top, ...]` leaves every longhand `undefined` (not `null`): each still
+  // becomes a rule, with an empty value.
+  // splitValue drops postcss-value-parser's space and div nodes (`,`, `/`, `:`), so text of only
+  // those splits to nothing.
+  let splits_to_nothing = |s: &str| {
+    s.chars()
+      .all(|c| stylex_utils::number::is_js_whitespace(c) || matches!(c, ',' | '/' | ':'))
+  };
+  // Only the legacy expansions that destructure `splitValue(rawValue)`; the others pass the
+  // raw text on.
+  const SPLIT: [&str; 22] = [
+    "borderColor",
+    "borderStyle",
+    "borderWidth",
+    "borderRadius",
+    "containIntrinsicSize",
+    "inset",
+    "insetInline",
+    "insetBlock",
+    "gap",
+    "listStyle",
+    "margin",
+    "marginHorizontal",
+    "marginVertical",
+    "overflow",
+    "padding",
+    "paddingHorizontal",
+    "paddingVertical",
+    "gridGap",
+    "marginBlock",
+    "marginInline",
+    "paddingBlock",
+    "paddingInline",
+  ];
+  let empty = opts.style_resolution == StyleResolution::LegacyExpandShorthands
+    && SPLIT.contains(&key)
+    && matches!(value, Val::Str(s) if splits_to_nothing(s));
   match f(val_to_raw(value)) {
-    Ok(pairs) => Ok(
-      pairs
-        .into_iter()
-        .map(|OrderPair(k, v)| {
-          let v = match v {
-            None => Val::Null,
-            Some(TRawValue::Number(n)) => Val::Num(n),
-            Some(TRawValue::String(s)) => Val::Str(s),
-          };
-          (k.into_owned(), v)
-        })
-        .collect(),
-    ),
+    Ok(pairs) => {
+      let all_missing = empty && pairs.iter().all(|OrderPair(_, v)| v.is_none());
+      Ok(
+        pairs
+          .into_iter()
+          .map(|OrderPair(k, v)| {
+            let v = match v {
+              None if all_missing => Val::Undefined,
+              None => Val::Null,
+              Some(TRawValue::String(s)) if empty && splits_to_nothing(&s) => Val::Undefined,
+              Some(TRawValue::Number(n)) => Val::Num(n),
+              Some(TRawValue::String(s)) => Val::Str(s),
+            };
+            (k.into_owned(), v)
+          })
+          .collect(),
+      )
+    },
     Err(e) => match opts.validation_mode {
       PropertyValidationMode::Throw => bail(&e),
       // host: Babel's warn mode is `console.warn(`[stylex] ${message}`)`.
@@ -134,12 +191,13 @@ pub enum PreRule {
 
 pub type Computed = Option<(String, Injectable, Vec<String>)>;
 
-type CachedRule = Option<(String, Injectable)>;
+/// A cached rule without its class name prefix: `None` for a rule that compiles to nothing.
+type CachedRule = Option<std::rc::Rc<Prepared>>;
 
-/// The options `convert_style_to_class_name` reads (the prefix and the CSS generation flags).
+/// The options the prefix-free part of a rule reads (the CSS generation flags). The class name
+/// prefix is not here: it is added when the rule is finished, so a new prefix still hits.
 #[derive(PartialEq, Clone)]
 struct RuleOpts {
-  prefix: String,
   resolution: StyleResolution,
   flip: bool,
   polyfill: bool,
@@ -150,7 +208,6 @@ impl RuleOpts {
   fn of(opts: &Opts) -> RuleOpts {
     let c = &opts.css.core;
     RuleOpts {
-      prefix: opts.prefix.clone(),
       resolution: c.style_resolution.clone(),
       flip: c.enable_legacy_value_flipping,
       polyfill: c.enable_logical_styles_polyfill,
@@ -159,40 +216,59 @@ impl RuleOpts {
   }
   fn matches(&self, opts: &Opts) -> bool {
     let c = &opts.css.core;
-    self.prefix == opts.prefix
-      && self.resolution == c.style_resolution
+    self.resolution == c.style_resolution
       && self.flip == c.enable_legacy_value_flipping
       && self.polyfill == c.enable_logical_styles_polyfill
       && self.rem == c.enable_font_size_px_to_rem
   }
 }
 
+/// Option sets kept at once. A build that alternates between a few (dev and prod, two plugins)
+/// keeps each one's rules.
+const RULE_SLOTS: usize = 4;
+/// Rules kept per option set before it starts over.
+const RULE_CAP: usize = 1 << 16;
+
 thread_local! {
-  /// `convert_style_to_class_name` results across files, for the options in the key. Real
-  /// apps and big files repeat (property, value, conditions) a lot.
-  static RULES: std::cell::RefCell<(Option<RuleOpts>, crate::fx::HashMap<String, CachedRule>)> =
+  /// Prefix-free rules across files, per option set, most recently used first. Real apps and
+  /// big files repeat (property, value, conditions) a lot.
+  static RULES: std::cell::RefCell<Vec<(RuleOpts, crate::fx::HashMap<String, CachedRule>)>> =
     Default::default();
 }
 
 fn rule_cache_get(opts: &Opts, key: &str) -> Option<CachedRule> {
   RULES.with(|r| {
     let mut r = r.borrow_mut();
-    if !r.0.as_ref().is_some_and(|o| o.matches(opts)) {
-      r.0 = Some(RuleOpts::of(opts));
-      r.1.clear();
-      return None;
+    let i = r.iter().position(|(o, _)| o.matches(opts))?;
+    if i > 0 {
+      let slot = r.remove(i);
+      r.insert(0, slot);
     }
-    r.1.get(key).cloned()
+    r[0].1.get(key).cloned()
   })
 }
 
-fn rule_cache_put(key: String, rule: CachedRule) {
+fn rule_cache_put(opts: &Opts, key: String, rule: CachedRule) {
   RULES.with(|r| {
     let mut r = r.borrow_mut();
-    if r.1.len() >= 1 << 16 {
-      r.1.clear();
+    match r.iter().position(|(o, _)| o.matches(opts)) {
+      Some(0) => {},
+      Some(i) => {
+        let slot = r.remove(i);
+        r.insert(0, slot);
+      },
+      None => {
+        if r.len() >= RULE_SLOTS {
+          r.pop();
+        }
+        r.insert(0, (RuleOpts::of(opts), Default::default()));
+      },
     }
-    r.1.insert(key, rule);
+    let map = &mut r[0].1;
+    if map.len() >= RULE_CAP {
+      map.clear();
+    }
+    map.insert(key, rule);
   })
 }
 
@@ -270,7 +346,11 @@ impl PreRule {
   pub fn compiled(&self, opts: &Opts) -> Res<Vec<Computed>> {
     let mut out = vec![];
     self.compile_into(opts, true, &mut out)?;
-    Ok(if out.is_empty() { vec![None] } else { out.into_iter().map(Some).collect() })
+    Ok(if out.is_empty() {
+      vec![None]
+    } else {
+      out.into_iter().map(Some).collect()
+    })
   }
 
   /// Pushes each compiled rule (class name, injectable, key path) onto `out`; a null rule pushes
@@ -317,23 +397,26 @@ impl PreRule {
             push_key_part(&mut key, p);
           }
         }
-        let rule = match rule_cache_get(opts, &key) {
+        let prepared = match rule_cache_get(opts, &key) {
           Some(r) => r,
           None => {
-            let r = convert_style_to_class_name(
-              property,
-              value,
-              &mut pseudos,
-              &mut at_rules,
-              &mut const_rules,
-              opts,
-            )?;
-            rule_cache_put(key, r.clone());
+            let r = prepare_rule(property, value, &pseudos, &at_rules, &const_rules, opts)?
+              .map(std::rc::Rc::new);
+            rule_cache_put(opts, key, r.clone());
             r
           },
         };
-        if let Some((c, i)) = rule {
-          out.push((c, i, if want_paths { key_path.clone() } else { Vec::new() }));
+        if let Some(p) = prepared {
+          let (c, i) = p.finish(&opts.prefix, &mut pseudos, &mut at_rules, &mut const_rules);
+          out.push((
+            c,
+            i,
+            if want_paths {
+              key_path.clone()
+            } else {
+              Vec::new()
+            },
+          ));
         }
       },
       PreRule::Set(rules) => {
@@ -360,6 +443,10 @@ fn is_simple(v: &Val) -> bool {
 
 /// `validateNamespace` from `basic-validation.js`.
 pub fn validate_namespace(ns: &Obj, conditions: &mut Vec<String>) -> Res<()> {
+  // Babel's isPlainObject is `obj.constructor === Object`: an own `constructor` key fails it.
+  if ns.contains_key("constructor") {
+    bail("A StyleX namespace must be an object.")?;
+  }
   for (key, val) in ns {
     match val {
       v if is_simple(v) => {},
@@ -368,6 +455,7 @@ pub fn validate_namespace(ns: &Obj, conditions: &mut Vec<String>) -> Res<()> {
           bail(crate::diagnostics::ILLEGAL_PROP_ARRAY_VALUE)?;
         }
       },
+      Val::Obj(inner) if inner.contains_key("constructor") => bail(ILLEGAL_PROP_VALUE)?,
       Val::Obj(inner) => {
         if key.starts_with('@') || key.starts_with(':') || key.starts_with('[') {
           if conditions.iter().any(|c| c == key) {
@@ -486,8 +574,18 @@ fn flatten_entry(
   flattened: &mut Vec<(String, PreRule)>,
 ) -> Res<()> {
   {
+    // Babel's `key.slice(4, -1)`, in UTF-16 units: the key may hold `var(--x)` anywhere and end
+    // in a multi-byte character.
+    let sliced;
     let key: &str = if is_var_key(raw_key) {
-      &raw_key[4..raw_key.len() - 1]
+      if raw_key.is_ascii() {
+        &raw_key[4..raw_key.len() - 1]
+      } else {
+        // is_var_key guarantees at least `var(--x)`, so there are more than five units.
+        let units: Vec<u16> = raw_key.encode_utf16().collect();
+        sliced = String::from_utf16_lossy(&units[4..units.len() - 1]);
+        &sliced
+      }
     } else {
       raw_key
     };
@@ -645,7 +743,7 @@ pub(crate) fn variable_fallbacks(values: &[String], first_var: usize) -> Res<Vec
   let vars: Vec<String> = values[first_var..=last_var].iter().rev().cloned().collect();
   let after = &values[last_var + 1..];
   if !vars.iter().all(|v| is_css_var(v)) {
-    bail("Fallback values for CSS variables must be contiguous.")?;
+    bail("All variables passed to firstThatWorks() must be contiguous.")?;
   }
   let vars: Vec<String> = vars.iter().map(|v| v[4..v.len() - 1].to_string()).collect();
   let mut result = vec![];
@@ -670,6 +768,57 @@ pub fn convert_style_to_class_name(
   const_rules: &mut [String],
   opts: &Opts,
 ) -> Res<Option<(String, Injectable)>> {
+  Ok(
+    prepare_rule(key, raw, pseudos, at_rules, const_rules, opts)?
+      .map(|p| p.finish(&opts.prefix, pseudos, at_rules, const_rules)),
+  )
+}
+
+/// A rule before the class name prefix: the hash and the declarations. Everything here depends
+/// only on the style and the CSS flags in `RuleOpts`, so it is cached across option sets that
+/// differ in `classNamePrefix` (or anything else the rule does not read).
+#[derive(Debug)]
+pub struct Prepared {
+  hash: String,
+  decls: CssDecls,
+}
+
+impl Prepared {
+  /// The class name (`prefix` + hash) and its rule.
+  pub fn finish(
+    &self,
+    prefix: &str,
+    pseudos: &mut [String],
+    at_rules: &mut [String],
+    const_rules: &mut [String],
+  ) -> (String, Injectable) {
+    let mut class_name = String::with_capacity(prefix.len() + self.hash.len());
+    class_name.push_str(prefix);
+    class_name.push_str(&self.hash);
+    let rule = self
+      .decls
+      .clone()
+      .into_rule(&class_name, pseudos, at_rules, const_rules);
+    (
+      class_name,
+      Injectable {
+        ltr: rule.ltr,
+        rtl: rule.rtl,
+        priority: rule.priority.unwrap_or(0.0),
+        ..Default::default()
+      },
+    )
+  }
+}
+
+fn prepare_rule(
+  key: &str,
+  raw: &Val,
+  pseudos: &[String],
+  at_rules: &[String],
+  const_rules: &[String],
+  opts: &Opts,
+) -> Res<Option<Prepared>> {
   let dashed: Cow<str> = if key.starts_with("--") {
     Cow::Borrowed(key)
   } else {
@@ -681,8 +830,27 @@ pub fn convert_style_to_class_name(
     let mut combined: Vec<String> = at_rules.to_vec();
     combined.extend(const_rules.iter().cloned());
     let s = sort_pseudos(pseudos).join("") + &sort_at_rules(&combined).join("");
-    if s.is_empty() { Cow::Borrowed("null") } else { Cow::Owned(s) }
+    if s.is_empty() {
+      Cow::Borrowed("null")
+    } else {
+      Cow::Owned(s)
+    }
   };
+  // An `undefined` longhand (a legacy expansion of an empty shorthand): Babel hashes the text
+  // `undefined` and prints the declaration with no value.
+  if matches!(raw, Val::Undefined) {
+    return Ok(Some(Prepared {
+      hash: create_hash(&format!("<>{dashed}undefined{modifier}")),
+      decls: generate_css_decls(
+        &dashed,
+        &[String::new()],
+        pseudos,
+        at_rules,
+        const_rules,
+        &opts.css,
+      ),
+    }));
+  }
   let value: Vec<String> = match raw {
     Val::Arr(vs) => {
       let mut values = vec![];
@@ -715,28 +883,10 @@ pub fn convert_style_to_class_name(
     to_hash.push_str(v);
   }
   to_hash.push_str(&modifier);
-  let hash = create_hash(&to_hash);
-  let mut class_name = String::with_capacity(opts.prefix.len() + hash.len());
-  class_name.push_str(&opts.prefix);
-  class_name.push_str(&hash);
-  let rule = generate_css_rule(
-    &class_name,
-    &dashed,
-    &value,
-    pseudos,
-    at_rules,
-    const_rules,
-    &opts.css,
-  );
-  Ok(Some((
-    class_name,
-    Injectable {
-      ltr: rule.ltr,
-      rtl: rule.rtl,
-      priority: rule.priority.unwrap_or(0.0),
-      ..Default::default()
-    },
-  )))
+  Ok(Some(Prepared {
+    hash: create_hash(&to_hash),
+    decls: generate_css_decls(&dashed, &value, pseudos, at_rules, const_rules, &opts.css),
+  }))
 }
 
 // ---------------------------------------------------------------- stylex.create types
@@ -923,6 +1073,47 @@ mod tests {
     r.compiled(opts).unwrap()[0].as_ref().unwrap().0.clone()
   }
 
+  /// Cached rules are prefix-free: a new `classNamePrefix` reuses them and still gives the rule
+  /// a fresh compile gives.
+  #[test]
+  fn rule_cache_hits_across_prefixes() {
+    let x = Opts::from_json(&serde_json::json!({ "classNamePrefix": "x" }));
+    let y = Opts::from_json(&serde_json::json!({ "classNamePrefix": "yy" }));
+    let rules = [
+      rule(
+        "color",
+        Val::Str("red".into()),
+        &["color", ":hover", "@media (min-width: 10px)"],
+      ),
+      rule("marginInlineStart", Val::Num(4.0), &["marginInlineStart"]),
+      rule(
+        "width",
+        Val::Arr(vec![Val::Str("1px".into()), Val::Str("var(--a)".into())].into()),
+        &["width"],
+      ),
+    ];
+    let all = |o: &Opts| {
+      rules
+        .iter()
+        .map(|r| r.compiled(o).unwrap())
+        .collect::<Vec<_>>()
+    };
+    RULES.with(|r| r.borrow_mut().clear());
+    let x1 = all(&x);
+    let y_cached = all(&y);
+    assert_eq!(
+      RULES.with(|r| r.borrow().len()),
+      1,
+      "one slot serves both prefixes"
+    );
+    RULES.with(|r| r.borrow_mut().clear());
+    let y_fresh = all(&y);
+    assert_eq!(y_cached, y_fresh);
+    assert_ne!(x1, y_fresh);
+    assert!(y_fresh[0][0].as_ref().unwrap().0.starts_with("yy"));
+    assert!(y_fresh[0][0].as_ref().unwrap().1.ltr.contains(".yy"));
+  }
+
   /// The rule cache key must not let separator characters in a value impersonate conditions.
   #[test]
   fn rule_cache_keys_do_not_collide_through_separators() {
@@ -933,15 +1124,23 @@ mod tests {
     let a = class_of(&plain, &opts);
     let b = class_of(&hover, &opts);
     assert_ne!(a, b);
-    let arr1 = rule("color", Val::Arr(vec![Val::Str("a\u{3}sb".into())].into()), &["color"]);
-    let arr2 = rule("color", Val::Arr(vec![Val::Str("a".into()), Val::Str("b".into())].into()), &["color"]);
+    let arr1 = rule(
+      "color",
+      Val::Arr(vec![Val::Str("a\u{3}sb".into())].into()),
+      &["color"],
+    );
+    let arr2 = rule(
+      "color",
+      Val::Arr(vec![Val::Str("a".into()), Val::Str("b".into())].into()),
+      &["color"],
+    );
     let c = class_of(&arr1, &opts);
     let d = class_of(&arr2, &opts);
     assert_ne!(c, d);
     // Fresh compiles (no cache) agree with the cached ones.
-    RULES.with(|r| r.borrow_mut().1.clear());
+    RULES.with(|r| r.borrow_mut().clear());
     assert_eq!(class_of(&hover, &opts), b);
-    RULES.with(|r| r.borrow_mut().1.clear());
+    RULES.with(|r| r.borrow_mut().clear());
     assert_eq!(class_of(&arr2, &opts), d);
   }
 }

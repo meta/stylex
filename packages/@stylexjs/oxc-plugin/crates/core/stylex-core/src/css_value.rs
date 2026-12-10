@@ -37,7 +37,11 @@ use crate::StyleXCore;
 pub(crate) type CorePreRuleValue = PreRuleValue<Value>;
 
 /// Converts a CSS value in JS to the final CSS string value.
-pub(crate) fn transform_value(key: &str, raw_value: &TRawValue, options: &StyleXStateOptions) -> String {
+pub(crate) fn transform_value(
+  key: &str,
+  raw_value: &TRawValue,
+  options: &StyleXStateOptions,
+) -> String {
   let value = match raw_value.as_number() {
     Some(number) => {
       let mut value = to_js_string(round_f64(number, 4));
@@ -126,7 +130,9 @@ pub(crate) fn flat_map_expanded_shorthands(
     StyleResolution::LegacyExpandShorthands => {
       LegacyExpandShorthandsOrder::get_expansion_fn(key.as_ref())
     },
-    StyleResolution::PropertySpecificity => PropertySpecificityOrder::get_expansion_fn(key.as_ref()),
+    StyleResolution::PropertySpecificity => {
+      PropertySpecificityOrder::get_expansion_fn(key.as_ref())
+    },
   };
 
   if let Some(expansion_fn) = expansion_fn {
@@ -278,9 +284,13 @@ pub(crate) fn preprocess_object_properties(
 ) -> IndexMap<String, TRawValue> {
   let mut map = IndexMap::new();
   for (key, value) in style {
-    for OrderPair(property, value) in
-      flat_map_expanded_shorthands((Cow::Borrowed(key.as_str()), PreRuleValue::Expr(value.clone())), options)
-    {
+    for OrderPair(property, value) in flat_map_expanded_shorthands(
+      (
+        Cow::Borrowed(key.as_str()),
+        PreRuleValue::Expr(value.clone()),
+      ),
+      options,
+    ) {
       if let Some(value) = value {
         map.insert(property.into_owned(), value);
       }
@@ -302,7 +312,10 @@ impl StyleXCore {
       let value = self.transform_value_cached(mapped_key.as_str(), value);
       map.insert(mapped_key, value);
     }
-    map.into_iter().map(|(key, value)| Pair { key, value }).collect()
+    map
+      .into_iter()
+      .map(|(key, value)| Pair { key, value })
+      .collect()
   }
 
   /// `obj_transform_values_then_map_keys`: transform under the authored key, then map it.
@@ -316,6 +329,9 @@ impl StyleXCore {
       let transformed = self.transform_value_cached(key, value);
       map.insert(mapper(key), transformed);
     }
-    map.into_iter().map(|(key, value)| Pair { key, value }).collect()
+    map
+      .into_iter()
+      .map(|(key, value)| Pair { key, value })
+      .collect()
   }
 }

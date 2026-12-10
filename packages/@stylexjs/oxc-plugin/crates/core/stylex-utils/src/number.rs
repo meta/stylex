@@ -116,45 +116,11 @@ pub fn write_js_number(out: &mut impl fmt::Write, value: f64) -> fmt::Result {
     return Ok(());
   }
 
-  if value < 0.0 {
-    out.write_char('-')?;
-  }
-
-  // ECMA-262 `Number::toString`: the value is `s × 10^(n - k)`, where `k` is the digit count.
-  let (s, n) = shortest_digits_and_exponent(value.abs());
-  let k = s.len() as i32;
-
-  if k <= n && n <= 21 {
-    out.write_str(&s)?;
-    for _ in 0..(n - k) {
-      out.write_char('0')?;
-    }
-  } else if 0 < n && n <= 21 {
-    let (integral, fractional) = s.split_at(n as usize);
-    out.write_str(integral)?;
-    out.write_char('.')?;
-    out.write_str(fractional)?;
-  } else if -6 < n && n <= 0 {
-    out.write_str("0.")?;
-    for _ in 0..(-n) {
-      out.write_char('0')?;
-    }
-    out.write_str(&s)?;
-  } else {
-    let (first, rest) = s.split_at(1);
-    out.write_str(first)?;
-    if !rest.is_empty() {
-      out.write_char('.')?;
-      out.write_str(rest)?;
-    }
-    out.write_char('e')?;
-    out.write_char(if n >= 1 { '+' } else { '-' })?;
-    write!(out, "{}", (n - 1).abs())?;
-  }
-
-  Ok(())
+  // ECMA-262 `Number::toString`. Of two equally short spellings equally near the value, it
+  // takes the even one (107481655713812.125 is "107481655713812.12"), which Rust's `{:e}` does
+  // not. ryu-js follows the spec.
+  out.write_str(ryu_js::Buffer::new().format_finite(value))
 }
-
 
 /// Renders an `f64` exactly as JS `String(Number)` does.
 pub fn to_js_string(value: f64) -> String {
@@ -164,37 +130,4 @@ pub fn to_js_string(value: f64) -> String {
   let _ = write_js_number(&mut result, value);
 
   result
-}
-
-/// Splits a finite, positive `f64` into ECMA-262's shortest digits `s` and exponent `n`.
-/// Rust's `LowerExp` picks the same shortest digits as JS, so this re-reads `d.ddde±x`.
-fn shortest_digits_and_exponent(value: f64) -> (String, i32) {
-  let formatted = format!("{:e}", value);
-
-  let mut digits = String::with_capacity(17);
-  let mut exponent = 0i32;
-  let mut exponent_is_negative = false;
-  let mut in_exponent = false;
-
-  for ch in formatted.chars() {
-    match ch {
-      'e' => in_exponent = true,
-      '.' => {},
-      '-' => exponent_is_negative = true,
-      // A non-digit reads as zero in release builds rather than panicking.
-      _ if in_exponent => {
-        debug_assert!(ch.is_ascii_digit());
-
-        exponent = exponent * 10 + ch.to_digit(10).unwrap_or(0) as i32;
-      },
-      _ => digits.push(ch),
-    }
-  }
-
-  if exponent_is_negative {
-    exponent = -exponent;
-  }
-
-  // ECMA's `n` is one past the exponent of the leading digit.
-  (digits, exponent + 1)
 }

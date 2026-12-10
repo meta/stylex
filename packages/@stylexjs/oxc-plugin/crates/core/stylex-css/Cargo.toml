@@ -16,7 +16,6 @@ doctest = false
 log.workspace = true
 postcss_value_parser = { path = "../postcss-value-parser" }
 stylex_constants = { path = "../stylex-constants" }
-stylex_css_parser = { path = "../stylex-css-parser" }
 stylex_enums = { path = "../stylex-enums" }
 stylex_macros = { path = "../stylex-macros" }
 stylex_regex = { path = "../stylex-regex" }

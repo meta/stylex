@@ -1,7 +1,9 @@
 use super::*;
 
 // Was swc_core; see mini_swc_ast.rs.
-use crate::at_queries::media_query_transform::mini_swc_ast::{Wtf8Atom, DUMMY_SP, Expr, KeyValueProp, Lit, Number, ObjectLit, Prop, PropName, PropOrSpread, Str};
+use crate::at_queries::media_query_transform::mini_swc_ast::{
+  DUMMY_SP, Expr, KeyValueProp, Lit, Number, ObjectLit, Prop, PropName, PropOrSpread, Str, Wtf8Atom,
+};
 
 fn str_kv(key: &str, value: &str) -> KeyValueProp {
   KeyValueProp {

@@ -573,5 +573,8 @@ const styles = stylex.create({ hidden: { borderInlineEndWidth: tokens.radius } }
   let out = code_of(&compile(code, opts));
   assert!(out.contains(r#"import "./tokens.stylex";"#), "{out}");
   assert!(!out.contains("tokens.stylex.js"), "{out}");
-  assert!(out.contains(r#"import { tokens } from "./tokens.stylex";"#), "{out}");
+  assert!(
+    out.contains(r#"import { tokens } from "./tokens.stylex";"#),
+    "{out}"
+  );
 }

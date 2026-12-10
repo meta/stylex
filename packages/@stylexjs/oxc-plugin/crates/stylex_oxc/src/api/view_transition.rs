@@ -21,10 +21,14 @@ pub fn stylex_view_transition_class(styles: &Obj, opts: &Opts) -> Res<(String, I
     let style = match style {
       Val::Obj(o) => o,
       Val::Str(s) => {
-        chars = s
-          .encode_utf16()
+        chars = stylex_utils::lone::units(s)
           .enumerate()
-          .map(|(i, u)| (i.to_string(), Val::Str(String::from_utf16_lossy(&[u]))))
+          .map(|(i, u)| {
+            (
+              i.to_string(),
+              Val::Str(stylex_utils::lone::from_units(&[u])),
+            )
+          })
           .collect();
         &chars
       },

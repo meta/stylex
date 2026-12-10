@@ -71,7 +71,10 @@ pub fn props(args: &[PropsArg]) -> Object {
     .iter()
     .map(|arg| match arg {
       PropsArg::Style(obj) => Arg(Some(
-        obj.iter().map(|(k, v)| (k.clone(), StyleqVal(v.clone()))).collect(),
+        obj
+          .iter()
+          .map(|(k, v)| (k.clone(), StyleqVal(v.clone())))
+          .collect(),
       )),
       PropsArg::Nullish => Arg(None),
     })
@@ -93,7 +96,10 @@ pub fn props(args: &[PropsArg]) -> Object {
     );
   }
   if !result.data_style_src.is_empty() {
-    out.insert("data-style-src".into(), Value::String(result.data_style_src));
+    out.insert(
+      "data-style-src".into(),
+      Value::String(result.data_style_src),
+    );
   }
   out
 }

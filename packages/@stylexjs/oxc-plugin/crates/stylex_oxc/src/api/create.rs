@@ -35,6 +35,7 @@ impl Created {
   /// Moves `compiled` into its value form (`compiled_ns_to_val` per namespace, without copying the
   /// strings) and
   /// returns a shared handle to it.
+  #[allow(clippy::wrong_self_convention)]
   pub(crate) fn into_val(&mut self) -> Val {
     let compiled = std::mem::take(&mut self.compiled);
     let mut outer = Obj::with_capacity_and_hasher(compiled.len(), Default::default());
@@ -48,7 +49,11 @@ impl Created {
       }
       o.insert(
         "$$css".into(),
-        self.tags.get(&ns).map(|t| Val::Str(t.clone())).unwrap_or(Val::Bool(true)),
+        self
+          .tags
+          .get(&ns)
+          .map(|t| Val::Str(t.clone()))
+          .unwrap_or(Val::Bool(true)),
       );
       outer.insert(ns, Val::Obj(o.into()));
     }
@@ -231,9 +236,26 @@ impl<'c> Cx<'c> {
     exported: bool,
     stmt: Option<Span>,
     stmt_start: u32,
+    named: bool,
   ) -> Res<()> {
-    let mut created = self.compile_create(scope, c, stmt_start, Some(&name))?;
+    // `named`: the call is the declarator's init. Under a sequence or a TypeScript wrapper Babel
+    // does not see the variable, so dev class names leave it out.
+    let mut created = self.compile_create(scope, c, stmt_start, named.then_some(name.as_str()))?;
     self.register(std::mem::take(&mut created.rules), stmt_start);
+    let calls: HashMap<String, crate::eval::DynCall> = created
+      .dyn_text
+      .iter()
+      .map(|(ns, text)| {
+        let call = match dyn_call_error(text) {
+          Some(m) => crate::eval::DynCall::Throw(m),
+          None => crate::eval::DynCall::Run(text.clone()),
+        };
+        (ns.clone(), call)
+      })
+      .collect();
+    if !calls.is_empty() {
+      scope.dyn_calls.insert(name.clone(), calls);
+    }
     scope.values.insert(name.clone(), created.into_val());
     // In a declaration with several declarators, an unused create removes only its own.
     let stmt = stmt.or_else(|| declarator_removal(self.code, &name, c.span));
@@ -244,6 +266,7 @@ impl<'c> Cx<'c> {
         stmt,
         call: c.span,
         created,
+        named,
       },
     );
     Ok(())
@@ -272,6 +295,10 @@ impl<'c> Cx<'c> {
     stmt_start: u32,
     var_name: Option<&str>,
   ) -> Res<Created> {
+    // Babel names dev classes after the variable only when the call is the declarator's init.
+    // Under a Flow cast (`(create(...): T)`, `create(...) as T`), which blanking hides from oxc,
+    // the parent is the cast and the name is left out.
+    let var_name = var_name.filter(|_| !flow_cast_follows(self.code, c.span.end));
     // A single spread argument passes the count check, then is not an object.
     if c.arguments.len() == 1 && matches!(c.arguments[0], Argument::SpreadElement(_)) {
       bail(&err::non_style_object("create"))?;
@@ -288,16 +315,16 @@ impl<'c> Cx<'c> {
       bail(err::NO_OBJECT_SPREADS)?;
     }
     let mut ev = Eval::new(scope, self.opts);
-    let Some((namespaces, fns)) = dynamic::evaluate_create_arg(&mut ev, arg, self.code)? else {
+    let Some((namespaces, fns)) =
+      dynamic::evaluate_create_arg(&mut ev, arg, self.code, self.original, self.lowered)?
+    else {
       return Err(ev.error_or(&err::non_static("create")));
     };
     // host: Babel's styleXCreateSet throws plain errors (no code frame).
     let (mut compiled, injected, class_paths) =
-      crate::diagnostics::plain(stylex_create_set_with(
-        &namespaces,
-        self.opts,
-        &|ns| fns.contains_key(ns),
-      ))?;
+      crate::diagnostics::plain(stylex_create_set_with(&namespaces, self.opts, &|ns| {
+        fns.contains_key(ns)
+      }))?;
     let mut rules = std::mem::take(&mut ev.side);
     // Dynamic styles look rules up by class name; static ones never do.
     let mut all_injected = if fns.is_empty() {
@@ -324,7 +351,10 @@ impl<'c> Cx<'c> {
         {
           let line = self.code[..p.span.start as usize].matches('\n').count() + 1;
           if !short.is_empty() {
-            tags.insert(k.display().to_string(), format!("{short}:{line}"));
+            tags.insert(
+              crate::eval::str_of(k.as_js_str()),
+              format!("{short}:{line}"),
+            );
           }
         }
       }
@@ -341,6 +371,21 @@ impl<'c> Cx<'c> {
           tags.remove(ns);
         } else {
           out.extend(std::mem::take(comp));
+        }
+        // JS objects enumerate integer-like keys first, ahead of the dev class name.
+        if out.keys().any(|k| crate::value::is_index_key(k)) {
+          let mut idx: Vec<(u64, String, Option<String>)> = vec![];
+          let mut rest = Compiled::default();
+          for (k, v) in out {
+            if crate::value::is_index_key(&k) {
+              idx.push((k.parse().unwrap_or(u64::MAX), k, v));
+            } else {
+              rest.insert(k, v);
+            }
+          }
+          idx.sort_by_key(|(n, _, _)| *n);
+          out = idx.into_iter().map(|(_, k, v)| (k, v)).collect();
+          out.extend(rest);
         }
         *comp = out;
       }
@@ -390,6 +435,9 @@ impl<'c> Cx<'c> {
       }
       dyn_text.insert(ns.clone(), text);
     }
+    // Babel injects `Object.entries(injectedStyles)`: integer-like keys (class names with an
+    // empty classNamePrefix, `1648374`) come first, in numeric order.
+    let rules = js_order_rules(rules);
     Ok(Created {
       compiled,
       rules,
@@ -434,10 +482,37 @@ impl<'c> Cx<'c> {
     match (decl, stmt) {
       (Some(d), _) => {
         for decl in &d.declarations {
-          if let (BindingPattern::BindingIdentifier(_), Some(Expression::CallExpression(c))) =
-            (&decl.id, decl.init.as_ref().map(|e| e.without_parentheses()))
-            && scope.imports.api(&c.callee).is_some()
+          if let (BindingPattern::BindingIdentifier(_), Some(Expression::CallExpression(c))) = (
+            &decl.id,
+            decl.init.as_ref().map(|e| e.without_parentheses()),
+          ) && scope.imports.api(&c.callee).is_some()
           {
+            for a in &c.arguments {
+              v.visit_argument(a);
+            }
+            continue;
+          }
+          // `create({...}) as const`: pass 1 compiles the create (transform.rs).
+          if let Some(Expression::CallExpression(c)) =
+            decl.init.as_ref().and_then(|e| create_under_ts(e, scope))
+            && matches!(decl.id, BindingPattern::BindingIdentifier(_))
+          {
+            for a in &c.arguments {
+              v.visit_argument(a);
+            }
+            continue;
+          }
+          // `(cov().s[0]++, create({...}))`: pass 1 compiles the create (transform.rs).
+          if let Some(Expression::SequenceExpression(sq)) =
+            decl.init.as_ref().map(|e| e.without_parentheses())
+            && let Some(Expression::CallExpression(c)) =
+              sq.expressions.last().map(|e| e.without_parentheses())
+            && scope.imports.api(&c.callee) == Some("create")
+            && matches!(decl.id, BindingPattern::BindingIdentifier(_))
+          {
+            for e in &sq.expressions[..sq.expressions.len() - 1] {
+              v.visit_expression(e);
+            }
             for a in &c.arguments {
               v.visit_argument(a);
             }
@@ -567,7 +642,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     if let (BindingPattern::BindingIdentifier(_), Some(Expression::CallExpression(c))) =
       (&d.id, d.init.as_ref().map(|e| e.without_parentheses()))
       && self.scope.imports.api(&c.callee) == Some("create")
-      && !self.style_vars.values().any(|sv| sv.call == c.span)
+      && !self.style_calls.contains(&(c.span.start, c.span.end))
     {
       return self.cx.handled.contains(&c.span.start);
     }
@@ -578,6 +653,67 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   pub(crate) fn skip_compiled_create(&self, c: &CallExpression<'a>) -> bool {
     self.cx.handled.contains(&c.span.start)
       && self.scope.imports.api(&c.callee) == Some("create")
-      && !self.style_vars.values().any(|sv| sv.call == c.span)
+      && !self.style_calls.contains(&(c.span.start, c.span.end))
   }
+}
+
+/// What Babel's evaluator throws when it runs a compiled dynamic style arrow (`(v) => [...]`): the
+/// first element reads a hoisted `_temp` it has no binding for, or an inline value calls the unit
+/// wrapper `(val => ...)(v)`, a call it cannot make. `None` when the body evaluates.
+fn dyn_call_error(text: &str) -> Option<&'static str> {
+  let body = text.split_once("=> [")?.1.trim_start();
+  if body.starts_with("_temp") {
+    return Some("Referenced constant is not defined.");
+  }
+  if text.contains("(val =>") {
+    return Some("Unsupported expression: CallExpression");
+  }
+  None
+}
+
+/// The `create` call under TypeScript wrappers Babel evaluates through (`as`, `satisfies`; not
+/// `!` or `<T>`) and parentheses,
+/// when `e` is such a wrapper (not the bare call).
+pub(crate) fn create_under_ts<'b, 'a>(
+  e: &'b Expression<'a>,
+  scope: &Scope<'_, 'a>,
+) -> Option<&'b Expression<'a>> {
+  let mut cur = e;
+  let mut wrapped = false;
+  loop {
+    cur = match cur {
+      Expression::TSAsExpression(x) => &x.expression,
+      Expression::TSSatisfiesExpression(x) => &x.expression,
+      Expression::ParenthesizedExpression(x) => {
+        cur = &x.expression;
+        continue;
+      },
+      _ => break,
+    };
+    wrapped = true;
+  }
+  match cur {
+    Expression::CallExpression(c) if wrapped && scope.imports.api(&c.callee) == Some("create") => {
+      Some(cur)
+    },
+    _ => None,
+  }
+}
+
+/// Whether the source after `end` (past whitespace and closing parentheses) starts a Flow type
+/// cast: `: T)` or `as T`. hermes-parser drops `as const` in Babel mode, so that is no cast.
+pub(crate) fn flow_cast_follows(code: &str, end: u32) -> bool {
+  let rest = code
+    .get(end as usize..)
+    .unwrap_or("")
+    .trim_start_matches(|c: char| c.is_whitespace() || c == ')');
+  let ident = |s: &str| s.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
+  if rest.starts_with(':') {
+    return true;
+  }
+  let Some(ty) = rest.strip_prefix("as").filter(|t| !ident(t)) else {
+    return false;
+  };
+  let ty = ty.trim_start();
+  !(ty.starts_with("const") && !ident(&ty[5..]))
 }

@@ -209,10 +209,7 @@ mod test_token_parser {
   }
 
   #[cfg(test)]
-  mod sequence_parsers_basic {
-    
-
-  }
+  mod sequence_parsers_basic {}
 
   #[cfg(test)]
   mod optional_combinator {}

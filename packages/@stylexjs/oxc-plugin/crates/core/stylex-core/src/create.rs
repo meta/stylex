@@ -8,7 +8,9 @@ use indexmap::{IndexMap, IndexSet};
 use rustc_hash::FxHashSet;
 use stylex_constants::constants::{
   length_units::LENGTH_UNITS,
-  messages::{ILLEGAL_PROP_ARRAY_VALUE, ILLEGAL_PROP_VALUE, INVALID_MEDIA_QUERY_SYNTAX, non_static_value},
+  messages::{
+    ILLEGAL_PROP_ARRAY_VALUE, ILLEGAL_PROP_VALUE, INVALID_MEDIA_QUERY_SYNTAX, non_static_value,
+  },
   time_units::get_time_units,
 };
 use stylex_css::css::common::get_number_suffix;
@@ -20,7 +22,9 @@ use stylex_css::utils::{
 use stylex_css_parser::at_queries::media_query_transform::last_media_query_wins_transform_value;
 use stylex_macros::stylex_panic;
 use stylex_regex::regex::CSS_VAR_REFERENCE;
-use stylex_structures::{order_pair::OrderPair, pre_rule_value::PreRuleValue, raw_value::TRawValue};
+use stylex_structures::{
+  order_pair::OrderPair, pre_rule_value::PreRuleValue, raw_value::TRawValue,
+};
 use stylex_types::structures::injectable_style::InjectableStyle;
 use stylex_utils::hash::create_hash;
 use stylex_value::{Object, OpaqueId, Value};
@@ -129,7 +133,13 @@ fn normalize_key_path(key_path: Vec<String>, key: &str, property: &str) -> Vec<S
   if key_path.iter().any(|step| step == key) {
     key_path
       .into_iter()
-      .map(|step| if step == key { property.to_string() } else { step })
+      .map(|step| {
+        if step == key {
+          property.to_string()
+        } else {
+          step
+        }
+      })
       .collect()
   } else {
     let mut new_key_path = key_path;
@@ -177,7 +187,10 @@ fn insert_shifting(
   flattened.insert(property.to_string(), pre_rule);
 }
 
-pub(crate) fn flatten_raw_style_object(core: &StyleXCore, style: &Object) -> IndexMap<String, PreRules> {
+pub(crate) fn flatten_raw_style_object(
+  core: &StyleXCore,
+  style: &Object,
+) -> IndexMap<String, PreRules> {
   let processed: Object = if core.options.enable_media_query_order {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       last_media_query_wins_transform_value(style)
@@ -276,7 +289,11 @@ fn flatten_recording_order(
             let rule = match pre_rule {
               Some(pair_value) => {
                 let path = normalize_key_path(key_path.to_vec(), &css_property_key, &property);
-                PreRules::Styles(StylesPreRule::new(&property, PreRuleValue::Raw(pair_value.clone()), path))
+                PreRules::Styles(StylesPreRule::new(
+                  &property,
+                  PreRuleValue::Raw(pair_value.clone()),
+                  path,
+                ))
               },
               None => PreRules::Null,
             };
@@ -319,10 +336,16 @@ fn flatten_recording_order(
           }
           for (property, by_condition) in equivalent_pairs {
             let rules: Vec<PreRules> = by_condition.into_values().collect();
-            insert_shifting(&mut flattened, &mut first_order, &property, PreRules::create_set(rules));
+            insert_shifting(
+              &mut flattened,
+              &mut first_order,
+              &property,
+              PreRules::create_set(rules),
+            );
           }
         } else {
-          let inner: Vec<(String, Value)> = obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+          let inner: Vec<(String, Value)> =
+            obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
           let mut path = key_path.to_vec();
           path.push(key.clone());
           let mut first_properties = IndexSet::new();
@@ -331,7 +354,11 @@ fn flatten_recording_order(
             core,
             &inner,
             &path,
-            if recording { Some(&mut first_properties) } else { None },
+            if recording {
+              Some(&mut first_properties)
+            } else {
+              None
+            },
           );
           let ordered: Vec<(String, PreRules)> = if recording {
             first_properties

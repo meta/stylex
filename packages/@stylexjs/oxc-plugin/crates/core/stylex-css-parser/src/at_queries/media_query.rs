@@ -375,7 +375,9 @@ impl MediaQuery {
           format!("({}: {})", pair.key, to_js_string(*n))
         },
       },
-      MediaQueryRule::Not(not_rule) if is_top_level && super::media_types::is_leading_not(queries) => {
+      MediaQueryRule::Not(not_rule)
+        if is_top_level && super::media_types::is_leading_not(queries) =>
+      {
         format!(
           "not {}",
           MediaQuery::format_queries(not_rule.rule.as_ref(), false)
@@ -481,7 +483,6 @@ impl MediaQuery {
       "media_query_parser",
     )
   }
-
 }
 
 /// Maximum media query nesting depth; see [`stylex_utils::nesting::MAX_NESTING_DEPTH`].
@@ -1906,9 +1907,9 @@ fn parse_and_list(tokens: &mut TokenList) -> Result<AndList, CssParseError> {
         && first.not
       {
         first.not = false;
-        return MediaQueryRule::Not(MediaNotRule::new(MediaQueryRule::And(
-          MediaAndRules::new(rules),
-        )));
+        return MediaQueryRule::Not(MediaNotRule::new(MediaQueryRule::And(MediaAndRules::new(
+          rules,
+        ))));
       }
       MediaQueryRule::And(MediaAndRules::new(rules))
     }),

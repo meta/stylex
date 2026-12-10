@@ -563,8 +563,8 @@ fn read_comment_map(
 ) -> Option<InputMap> {
   let body = |c: &oxc_ast::Comment| -> &str {
     let t = &code[c.span.start as usize..c.span.end as usize];
-    if t.starts_with("//") {
-      &t[2..]
+    if let Some(rest) = t.strip_prefix("//") {
+      rest
     } else {
       t.get(2..t.len().saturating_sub(2)).unwrap_or("")
     }
@@ -654,10 +654,13 @@ pub(crate) fn print_create(
             if k == "$$css" {
               return c.css_orig.get(ns).map(|orig| (k.as_str(), orig.as_deref()));
             }
-            Some((k.as_str(), match v {
-              Val::Str(s) => Some(s.as_str()),
-              _ => None,
-            }))
+            Some((
+              k.as_str(),
+              match v {
+                Val::Str(s) => Some(s.as_str()),
+                _ => None,
+              },
+            ))
           })
           .collect();
         (ns.as_str(), entries)
@@ -666,14 +669,27 @@ pub(crate) fn print_create(
     _ => c
       .compiled
       .iter()
-      .map(|(ns, comp)| (ns.as_str(), comp.iter().map(|(k, v)| (k.as_str(), v.as_deref())).collect()))
+      .map(|(ns, comp)| {
+        (
+          ns.as_str(),
+          comp
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_deref()))
+            .collect(),
+        )
+      })
       .collect(),
   };
   // Room for every entry up front: the text grows by many small pushes otherwise.
   let cap: usize = namespaces
     .iter()
     .map(|(ns, comp)| {
-      ns.len() + 24 + comp.iter().map(|(k, v)| k.len() + v.map_or(4, |v| v.len() + 2) + 4).sum::<usize>()
+      ns.len()
+        + 24
+        + comp
+          .iter()
+          .map(|(k, v)| k.len() + v.map_or(4, |v| v.len() + 2) + 4)
+          .sum::<usize>()
     })
     .sum();
   let mut s = String::with_capacity(cap + 4);
@@ -757,6 +773,8 @@ pub(crate) struct StyleVar {
   pub(crate) stmt: Option<Span>,
   pub(crate) call: Span,
   pub(crate) created: Created,
+  /// The call is the declarator's init, so Babel's `styleMap` has it (by name, in any scope).
+  pub(crate) named: bool,
 }
 
 #[derive(Default)]
@@ -781,11 +799,14 @@ impl Keep {
   }
 }
 
+/// Stands for the runtime injection variable until `finish` names it.
+const INJECT_VAR: &str = "\u{1}inject\u{1}";
+
 impl<'c> Cx<'c> {
   pub(crate) fn register(&mut self, rules: Vec<Rule>, stmt_start: u32) {
     for (cls, inj) in rules {
       if self.opts.runtime_injection.is_some() {
-        let mut s = format!("_inject2({{\n  ltr: {}", js_string(&inj.ltr));
+        let mut s = format!("{INJECT_VAR}({{\n  ltr: {}", js_string(&inj.ltr));
         if let Some(r) = &inj.rtl {
           s.push_str(&format!(",\n  rtl: {}", js_string(r)));
         }
@@ -819,14 +840,36 @@ impl<'c> Cx<'c> {
   ) {
     for (name, sv) in style_vars {
       let k = keep.get(name);
-      if !sv.exported && k.is_none() {
-        if let Some(stmt) = sv.stmt {
-          let start = stmt.start;
-          let inject = self.injects.remove(&start).unwrap_or_default();
-          let pre = self.pre_hoists.remove(&start).unwrap_or_default();
-          self.edits.replace(stmt, pre + &inject);
-          continue;
+      if !sv.exported
+        && k.is_none()
+        && let Some(stmt) = sv.stmt
+      {
+        let start = stmt.start;
+        let inject = self.injects.remove(&start).unwrap_or_default();
+        let pre = self.pre_hoists.remove(&start).unwrap_or_default();
+        let text = pre + &inject;
+        // A statement alone on its lines goes with its line break, so no blank line is left
+        // where Babel's removal leaves none.
+        let mut span = stmt;
+        if text.is_empty() {
+          let (s, e) = (stmt.start as usize, stmt.end as usize);
+          let indent = self.code[..s].len() - self.code[..s].trim_end_matches([' ', '\t']).len();
+          let line_start = s - indent;
+          let rest = self.code[e..].split('\n').next().unwrap_or("");
+          if (line_start == 0 || self.code.as_bytes()[line_start - 1] == b'\n')
+            && rest.trim_matches([' ', '\t', '\r']).is_empty()
+            && self.code.len() > e + rest.len()
+            // Keep the line when the next line could continue the previous statement (ASI).
+            && !matches!(
+              next_token_char(&self.code[e + rest.len() + 1..]),
+              Some('(' | '[' | '`' | '+' | '-' | '/')
+            )
+          {
+            span = Span::new(line_start as u32, (e + rest.len() + 1) as u32);
+          }
         }
+        self.edits.replace(span, text);
+        continue;
       }
       let text = if sv.exported || k.is_some_and(|k| k.all) {
         print_create(&sv.created, None)
@@ -877,23 +920,40 @@ impl<'c> Cx<'c> {
       edits.insert(at, text);
     }
     let mut header = String::new();
+    let mut var_at = None;
     if any_inject {
-      let ri = self.opts.runtime_injection.as_ref().unwrap();
-      header = match &ri.as_ {
-        Some(a) => format!(
-          "import {{ {a} as _inject }} from {};\nvar _inject2 = _inject;\n",
-          js_string(&ri.from)
-        ),
-        None => format!(
-          "import _inject from {};\nvar _inject2 = _inject;\n",
-          js_string(&ri.from)
-        ),
-      };
+      let ri = self.opts.runtime_injection.clone().unwrap();
+      // Babel's generateUid for the import (hint `inject`) and then for the variable (hint: the
+      // imported name, or `inject`): `_inject` and `_inject2` unless the file has them.
+      let taken = |n: &str| scope.declared.contains(n) || scope.consts.contains_key(n);
+      let imp = self.uid("inject", &taken);
+      let var = self.uid(ri.as_.as_deref().unwrap_or("inject"), &taken);
+      for (_, _, text) in edits.list.iter_mut() {
+        if text.contains(INJECT_VAR) {
+          *text = text.replace(INJECT_VAR, &var);
+        }
+      }
+      match merge_inject_import(program, self.code, &ri.from, ri.as_.as_deref(), &imp) {
+        // Babel's addDefault/addNamed added the specifier to the file's first value import of
+        // that module; the variable follows the import its loop stops at.
+        Some((spec_edit, var_after)) => {
+          edits.list.push(spec_edit);
+          edits.insert(var_after, format!("\nvar {var} = {imp};"));
+        },
+        None => {
+          header = match &ri.as_ {
+            Some(a) => format!("import {{ {a} as {imp} }} from {};\n", js_string(&ri.from)),
+            None => format!("import {imp} from {};\n", js_string(&ri.from)),
+          };
+          var_at = Some(header.len());
+          header.push_str(&format!("var {var} = {imp};\n"));
+        },
+      }
     }
     // Babel's block hoisting keeps an sx import added after the inject import between it and
-    // `var _inject2` (surface tracks the order in `atoms.sx_after_inject`).
+    // the inject variable (surface tracks the order in `atoms.sx_after_inject`).
     let sx = std::mem::take(&mut self.header);
-    match header.find("var _inject2") {
+    match var_at {
       Some(i) if self.atoms.sx_after_inject => header.insert_str(i, &sx),
       _ => header.push_str(&sx),
     }
@@ -918,6 +978,105 @@ impl<'c> Cx<'c> {
       map,
       generated,
     })
+  }
+}
+
+/// The first character of the next token: whitespace and comments skipped.
+fn next_token_char(mut s: &str) -> Option<char> {
+  loop {
+    s = s.trim_start();
+    if let Some(rest) = s.strip_prefix("//") {
+      s = rest.split_once('\n').map_or("", |(_, r)| r);
+    } else if let Some(rest) = s.strip_prefix("/*") {
+      s = rest.split_once("*/").map_or("", |(_, r)| r);
+    } else {
+      return s.chars().next();
+    }
+  }
+}
+
+/// `@babel/helper-module-imports` merges an added import into the file's first value import
+/// when that one has the same source and no namespace specifier. Returns the edit that adds the
+/// specifier and where the `var _inject2 = _inject;` line goes: after the import holding the new
+/// local as a default (or named) specifier, else after the last import (stylex's loop).
+fn merge_inject_import(
+  program: &Program,
+  code: &str,
+  from: &str,
+  as_: Option<&str>,
+  imp: &str,
+) -> Option<((u32, u32, String), u32)> {
+  let first = program.body.iter().find_map(|s| match s {
+    Statement::ImportDeclaration(d) if d.import_kind.is_value() => Some(d),
+    _ => None,
+  })?;
+  if first.source.value.as_str() != Some(from) {
+    return None;
+  }
+  let specs: &[ImportDeclarationSpecifier] =
+    first.specifiers.as_ref().map_or(&[], |v| v.as_slice());
+  let is_ns = |s: &ImportDeclarationSpecifier| {
+    matches!(s, ImportDeclarationSpecifier::ImportNamespaceSpecifier(_))
+  };
+  if (specs.len() == 1 && is_ns(&specs[0])) || (specs.len() == 2 && is_ns(&specs[1])) {
+    return None;
+  }
+  let last_import_end = program
+    .body
+    .iter()
+    .filter_map(|s| match s {
+      Statement::ImportDeclaration(d) => Some(d.span.end),
+      _ => None,
+    })
+    .next_back()?;
+  let src = &code[first.source.span.start as usize..first.source.span.end as usize];
+  // The braces as written: Flow `type`/`typeof` specifiers are blanked for oxc but are still
+  // specifiers to Babel.
+  let head = &code[first.span.start as usize..first.source.span.start as usize];
+  let braces = head.find('{').zip(head.rfind('}')).map(|(o, c)| {
+    let inner = &head[o + 1..c];
+    (
+      first.span.start + o as u32,
+      first.span.start + c as u32,
+      !inner.trim().is_empty() && !inner.trim().ends_with(','),
+      !inner.trim().is_empty(),
+    )
+  });
+  let has_default = matches!(
+    specs.first(),
+    Some(ImportDeclarationSpecifier::ImportDefaultSpecifier(_))
+  );
+  if specs.is_empty() && braces.is_none_or(|(_, _, _, nonempty)| !nonempty) {
+    let text = match as_ {
+      Some(a) => format!("import {{ {a} as {imp} }} from {src};"),
+      None => format!("import {imp} from {src};"),
+    };
+    return Some(((first.span.start, first.span.end, text), first.span.end));
+  }
+  // Appends a named specifier inside the braces, or adds braces after the default.
+  let push_named = |spec: String| match braces {
+    Some((_, close, needs_comma, _)) => (
+      close,
+      close,
+      if needs_comma {
+        format!(", {spec} ")
+      } else {
+        format!(" {spec} ")
+      },
+    ),
+    None => {
+      let end = specs[0].span().end;
+      (end, end, format!(", {{ {spec} }}"))
+    },
+  };
+  match as_ {
+    Some(a) => Some((push_named(format!("{a} as {imp}")), first.span.end)),
+    None if has_default => Some((push_named(format!("default as {imp}")), last_import_end)),
+    // `import { a } from 'x'` becomes `import _inject, { a } from 'x'`.
+    None => {
+      let (open, ..) = braces?;
+      Some(((open, open, format!("{imp}, ")), first.span.end))
+    },
   }
 }
 

@@ -28,7 +28,6 @@ once_cell = { version = "1.21.4" }
 path-clean = { version = "1.0.1" }
 phf = { version = "0.14.0" }
 pretty_env_logger = "0.5.0"
-radix_fmt = { version = "1.0.0" }
 regex = "1.11.1"
 rustc-hash = "2.1.2"
 serde = { version = "1.0.228", features = ["derive"] }
@@ -63,6 +62,9 @@ inefficient_to_string = "warn"
 manual_string_new = "warn"
 needless_collect = "warn"
 redundant_clone = "warn"
+# Style lints the code base does not follow.
+too_many_arguments = "allow"
+type_complexity = "allow"
 
 [profile.release]
 opt-level = 3

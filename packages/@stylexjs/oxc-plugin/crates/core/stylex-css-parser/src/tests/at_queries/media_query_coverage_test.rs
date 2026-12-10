@@ -115,10 +115,6 @@ fn parser_no_at_prefix_parses_just_query() {
   assert_eq!(parsed("screen").to_string(), "@media screen");
 }
 
-
-
-
-
 #[test]
 fn validate_media_query_syntax_error_path() {
   let result = validate_media_query("@media (badtoken: [])");

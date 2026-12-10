@@ -53,6 +53,7 @@ pub(crate) fn check(program: &Program<'_>, hermes: bool, ts_file: bool) -> Optio
     return None;
   }
   let ts = ts_file;
+  let sloppy = is_sloppy_script(program);
   first(
     ret
       .diagnostics
@@ -61,8 +62,29 @@ pub(crate) fn check(program: &Program<'_>, hermes: bool, ts_file: bool) -> Optio
       .chain(escape)
       // Babel's TypeScript plugin does not check duplicate constructors (overloads).
       .filter(|e| !(ts && e.msg == "Duplicate constructor in the same class."))
-      .filter(|e| !(hermes && hermes_skips(e, text))),
+      .filter(|e| !(hermes && hermes_skips(e, text)))
+      .filter(|e| !(sloppy && strict_only(e))),
   )
+}
+
+/// Errors only strict code raises (a script without a `'use strict'` directive is sloppy).
+fn strict_only(e: &Early) -> bool {
+  e.msg.ends_with(" in strict mode.")
+    || e.msg == "Legacy octal literals are not allowed in strict mode."
+    || e.msg == "The only valid numeric escape in strict mode is '\\0'."
+    || [
+      "implements",
+      "interface",
+      "package",
+      "private",
+      "protected",
+      "public",
+      "static",
+      "let",
+      "yield",
+    ]
+    .iter()
+    .any(|w| e.msg == format!("Unexpected reserved word '{w}'."))
 }
 
 /// Early errors hermes-parser does not raise (it applies no strict-mode or module checks).
@@ -664,11 +686,22 @@ pub(crate) fn scan<'a>(program: &Program<'a>, mode: Mode, original: &'a str) -> 
   };
   s.visit_program(program);
   let text = program.source_text;
+  let sloppy = is_sloppy_script(program);
   first(
     s.errors
       .into_iter()
-      .filter(|e| !(mode.hermes && hermes_skips(e, text))),
+      .filter(|e| !(mode.hermes && hermes_skips(e, text)))
+      .filter(|e| !(sloppy && strict_only(e))),
   )
+}
+
+/// A script (the host parsed it as one) is sloppy unless it says `'use strict'`.
+fn is_sloppy_script(program: &Program<'_>) -> bool {
+  program.source_type.is_script()
+    && !program
+      .directives
+      .iter()
+      .any(|d| d.directive.as_str() == "use strict")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

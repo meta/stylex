@@ -392,7 +392,6 @@ impl<T: Clone + Debug + 'static> TokenParser<T> {
     err_opt.map_or(result, Err)
   }
 
-
   /// Parser that always succeeds with the given value.
   pub fn always(value: T) -> TokenParser<T> {
     let label = always_make_label(std::any::type_name::<T>(), &format!("{:?}", value));
@@ -410,7 +409,6 @@ impl<T: Clone + Debug + 'static> TokenParser<T> {
       "Never",
     )
   }
-
 
   /// Try multiple parsers in order.
   pub fn one_of(parsers: Vec<TokenParser<T>>) -> TokenParser<T> {
@@ -457,7 +455,6 @@ impl<T: Clone + Debug + 'static> TokenParser<T> {
       "sequence",
     )
   }
-
 
   /// Sequence of required (`Left`) and optional (`Right`) parsers with separators.
   pub fn flexible_sequence_separated_by<U: Clone + Debug + 'static, S: Clone + Debug + 'static>(
@@ -545,7 +542,6 @@ impl<T: Clone + Debug + 'static> TokenParser<T> {
       "flexibleSequenceSeparatedBy",
     )
   }
-
 
   /// Parse zero or more occurrences.
   pub fn zero_or_more(parser: TokenParser<T>) -> TokenParser<Vec<T>> {
@@ -1274,7 +1270,6 @@ impl Tokens {
   pub fn whitespace() -> TokenParser<SimpleToken> {
     TokenParser::<SimpleToken>::token(SimpleToken::Whitespace, Some("Whitespace"))
   }
-
 }
 
 impl<T: Clone + Debug + 'static> TokenParser<T> {

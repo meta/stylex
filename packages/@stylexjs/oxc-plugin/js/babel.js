@@ -13,8 +13,8 @@
 // case, StyleX first or alone, costs no extra parse or print.
 const { createRequire } = require('node:module');
 const nodePath = require('node:path');
-const { createCompiler, processStylexRules } = require('./index.js');
-const { PREFIX } = require('./validate.js');
+const { processStylexRules, transformInBabel, HostThrow } = require('./index.js');
+const { PREFIX } = require('./options.js');
 
 let deps;
 // Where the running @babel/core lives. Babel calls this plugin, so its core is already loaded:
@@ -413,14 +413,19 @@ function stylexOxsPlugin(api, rawOptions) {
           // file.opts.generatorOpts, so set it there too.
           const wantMap = Boolean(file.opts.sourceMaps) && code === file.code;
           // Babel reads the plugin options for every file, so changes made in place count.
-          // createCompiler finds the cached compiler for options with these contents.
+          // The compiler cache finds the compiler for options with these contents.
           const options = { ...(state.opts ?? rawOptions ?? {}), __oxsJsxFoldMarker: true };
-          const c = createCompiler(wantMap ? { ...options, sourceMaps: true } : options);
+          // A file Babel parsed as a script (sourceType 'script', or 'unambiguous' without
+          // import/export) allows legacy octal literals and `with`: parse it as a script too.
+          if (path.node.sourceType === 'script') options.__oxsScript = true;
+          const compilerOptions = wantMap ? { ...options, sourceMaps: true } : options;
           let result;
           try {
             const input = wantMap && file.inputMap != null ? file.inputMap.toObject() : undefined;
-            result = c.transform(code, file.opts.filename, (file.opts.parserOpts || {}).plugins, input);
+            result = transformInBabel(compilerOptions, code, file.opts.filename, (file.opts.parserOpts || {}).plugins, input);
           } catch (error) {
+            // A callback's throw goes out as thrown. Babel adds the file name.
+            if (error instanceof HostThrow) throw error.value;
             throw code === file.code ? toBabelError(error, file) : errorOnReprint(error, file, path.node, code);
           }
           for (const line of result.errors) logError(line);

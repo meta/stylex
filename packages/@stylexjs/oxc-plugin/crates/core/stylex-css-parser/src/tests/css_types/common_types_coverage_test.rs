@@ -20,9 +20,6 @@ fn ident_to_keyword_wildcard_arm_panics() {
 
 // ── Specific-keyword parsers (initial / unset / revert) ──
 
-
-
-
 // ── CssVariable::extract_ident_string ──
 
 #[test]

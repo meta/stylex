@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 /// `compareStrings`: UTF-16 code unit order.
 #[inline]
 pub fn compare_strings(a: &str, b: &str) -> Ordering {
-  a.encode_utf16().cmp(b.encode_utf16())
+  stylex_utils::lone::units(a).cmp(stylex_utils::lone::units(b))
 }
 
 /// `compareStringsWithDefaultFirst`: `default` first, then UTF-16 code unit order.
@@ -49,10 +49,22 @@ mod tests {
 
   #[test]
   fn default_first_is_a_total_order() {
-    assert_eq!(compare_strings_with_default_first("default", "default"), Ordering::Equal);
-    assert_eq!(compare_strings_with_default_first("default", "@media"), Ordering::Less);
-    assert_eq!(compare_strings_with_default_first("@media", "default"), Ordering::Greater);
-    assert_eq!(compare_strings_with_default_first("@media", "@supports"), Ordering::Less);
+    assert_eq!(
+      compare_strings_with_default_first("default", "default"),
+      Ordering::Equal
+    );
+    assert_eq!(
+      compare_strings_with_default_first("default", "@media"),
+      Ordering::Less
+    );
+    assert_eq!(
+      compare_strings_with_default_first("@media", "default"),
+      Ordering::Greater
+    );
+    assert_eq!(
+      compare_strings_with_default_first("@media", "@supports"),
+      Ordering::Less
+    );
   }
 
   #[test]

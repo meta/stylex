@@ -113,9 +113,44 @@ impl<'c> Cx<'c> {
 }
 
 impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
+  /// The span of a `defaultMarker(...)` call with arguments in `e`, as props() arguments nest
+  /// them (arrays, conditionals, logical operators).
+  pub(crate) fn marker_with_args(&self, e: &Expression<'a>) -> Option<(u32, u32)> {
+    match e.without_parentheses() {
+      Expression::CallExpression(c)
+        if self.scope.imports.api(&c.callee) == Some("defaultMarker")
+          && !c.arguments.is_empty() =>
+      {
+        Some((c.span.start, c.span.end))
+      },
+      Expression::ArrayExpression(a) => a
+        .elements
+        .iter()
+        .find_map(|el| el.as_expression().and_then(|e| self.marker_with_args(e))),
+      Expression::ConditionalExpression(c) => self
+        .marker_with_args(&c.consequent)
+        .or_else(|| self.marker_with_args(&c.alternate)),
+      Expression::LogicalExpression(l) => self
+        .marker_with_args(&l.left)
+        .or_else(|| self.marker_with_args(&l.right)),
+      _ => None,
+    }
+  }
+
   /// `stylex.defaultMarker()` inlined. Returns true when handled.
   pub(crate) fn default_marker(&mut self, c: &CallExpression<'a>) -> bool {
     if self.scope.imports.api(&c.callee) == Some("defaultMarker") {
+      // Babel's visitor: `defaultMarker() should have 0 arguments.` with a frame at the call.
+      // Calls inside a compiled call are evaluated there first, without the check.
+      if !c.arguments.is_empty() && self.in_compiled == 0 {
+        if self.error.is_none() {
+          self.error = Some(crate::diagnostics::StxErr {
+            msg: crate::diagnostics::arg_len("defaultMarker", 0),
+            span: Some((c.span.start, c.span.end)),
+          });
+        }
+        return true;
+      }
       let mut ev = Eval::new(self.scope, self.cx.opts);
       if let Ok(Some(v)) = ev.eval_call(c) {
         let mut t = String::new();

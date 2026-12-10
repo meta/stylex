@@ -16,6 +16,8 @@ mimalloc = ["dep:mimalloc"]
 flow = ["dep:flow_blank"]
 
 [dependencies]
+num-bigint = "0.5.1"
+num-traits = "0.2.19"
 oxc_allocator.workspace = true
 oxc_parser.workspace = true
 oxc_ast.workspace = true
@@ -31,6 +33,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"
 # SIMD substring search over whole files (transform.rs). Already in the tree through regex.
 memchr = "2"
+# The JS stack check before a transform (compiler_thread.rs).
+stacker.workspace = true
 # SIMD UTF-16 to UTF-8 for the input code at the napi boundary (host.rs utf8_of).
 encoding_rs = "0.8"
 napi.workspace = true
@@ -45,7 +49,10 @@ stylex_constants = { path = "../core/stylex-constants" }
 stylex_stylesheet = { path = "../core/stylex-stylesheet" }
 stylex_enums = { path = "../core/stylex-enums" }
 flow_blank = { path = "../flow_blank", optional = true }
-mimalloc = { version = "0.1", default-features = false, optional = true }
+# mimalloc v2: v3 frees its main thread data when the thread that loaded the addon exits, which
+# crashes a later worker (#2008 Cargo.toml). local_dynamic_tls keeps the addon off the static TLS
+# block, so a second copy can load in the same process (what swc_malloc sets on Linux).
+mimalloc = { version = "0.1", default-features = false, features = ["v2", "local_dynamic_tls"], optional = true }
 
 [dev-dependencies]
 # Tests link the rlib without Node. noop turns the napi glue off for test builds only.
