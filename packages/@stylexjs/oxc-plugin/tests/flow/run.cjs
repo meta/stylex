@@ -83,11 +83,11 @@ function files(corpus) {
     case 'hermes':
       return walk(path.join(__dirname, 'hermes'), (f) => f.endsWith('.js')).sort();
     case 'stylex':
-      return walk(path.join(SM, 'packages'), (f) => /\/src\//.test(f) && f.endsWith('.js'))
+      return walk(path.join(SM, 'packages'), (f) => /[\\/]src[\\/]/.test(f) && f.endsWith('.js'))
         .filter((f) => /@(no)?flow\b/.test(fs.readFileSync(f, 'utf8').slice(0, 4000)))
         .sort();
     case 'react':
-      return !REACT ? [] : walk(path.join(REACT, 'packages'), (f) => /\/packages\/[^/]+\/src\//.test(f) && f.endsWith('.js')).sort();
+      return !REACT ? [] : walk(path.join(REACT, 'packages'), (f) => /[\\/]packages[\\/][^/\\]+[\\/]src[\\/]/.test(f) && f.endsWith('.js')).sort();
     default:
       // `dir=<path>`: every .js file under a directory (local corpora that are not checked in).
       if (corpus.startsWith('dir=')) return walk(path.resolve(corpus.slice(4)), (f) => f.endsWith('.js')).sort();

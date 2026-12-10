@@ -8,7 +8,7 @@ function out(compile, code, env) {
     const r = compile(H + code, { env });
     return { rules: r.metadata.stylex.map((x) => x[1].ltr) };
   } catch (e) {
-    return { threw: String(e && e.message).split('\n')[0].replace(/^[^:]*\.js: /, '') };
+    return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
   }
 }
 

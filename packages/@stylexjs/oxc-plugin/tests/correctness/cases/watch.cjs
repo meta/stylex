@@ -24,7 +24,7 @@ function css(compile, code, opts) {
   try {
     return compile(code, opts).metadata.stylex.map((r) => r[1].ltr).join(' ');
   } catch (e) {
-    return `threw: ${String(e.message).split('\n')[0].replace(/^[^:]*: /, '')}`;
+    return `threw: ${String(e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*: /, '')}`;
   }
 }
 const commonJS = (root, file, extra = {}) => ({

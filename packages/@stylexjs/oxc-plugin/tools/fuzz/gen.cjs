@@ -1,5 +1,8 @@
 'use strict';
 
+// A string as it appears inside a JSON string literal (a Windows root has backslashes).
+const jsonText = (s) => JSON.stringify(s).slice(1, -1);
+
 // Random but realistic StyleX programs.
 //
 // gen(seed, caseIndex) returns a *spec*: a plain JSON tree describing one
@@ -920,7 +923,7 @@ function applyMutation(spec, lines, R) {
 function render(spec, env) {
   const root = env.root;
   if (spec.kind === 'corpus') {
-    const options = JSON.parse(JSON.stringify({ ...spec.baseOptions, ...spec.options }).replace(/<ROOT>/g, root));
+    const options = JSON.parse(JSON.stringify({ ...spec.baseOptions, ...spec.options }).replace(/<ROOT>/g, () => jsonText(root)));
     return { code: spec.code, filename: spec.filename ?? undefined, options, parserPlugins: spec.parserPlugins, sourceType: spec.sourceType, processConfig: spec.processConfig };
   }
   const R = renderer(spec);
@@ -1079,7 +1082,7 @@ function render(spec, env) {
   // Babel cannot parse a shebang after a BOM, so a BOM only goes on files without one
   for (const d of spec.decor || []) if (d === 'bom' && !(spec.decor || []).includes('shebang')) code = `\uFEFF${code}`;
 
-  const options = JSON.parse(JSON.stringify(spec.options).replace(/<ROOT>/g, root));
+  const options = JSON.parse(JSON.stringify(spec.options).replace(/<ROOT>/g, () => jsonText(root)));
   if (spec.envFns && options.env) {
     options.env.space = (n) => `${n * 4}px`;
     options.env.mix = (a, b, p) => `color-mix(in srgb, ${a} ${p}%, ${b})`;

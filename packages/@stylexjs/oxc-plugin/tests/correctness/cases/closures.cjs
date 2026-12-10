@@ -8,7 +8,7 @@ function out(compile, code, opts = {}) {
     const r = compile(code, opts);
     return { rules: r.metadata.stylex.map((x) => x[1].ltr) };
   } catch (e) {
-    return { threw: String(e && e.message).split('\n')[0].replace(/^[^:]*\.js: /, '') };
+    return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
   }
 }
 
@@ -94,7 +94,7 @@ module.exports = {
       });
       return 'compiled';
     } catch (e) {
-      return { same: e === boom, message: String(e.message).replace(/^[^:]*\.js: /, '') };
+      return { same: e === boom, message: String(e.message).replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
     }
   },
   'arrow-env-throw-caught-by-callback'(compile) {

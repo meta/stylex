@@ -12,7 +12,7 @@ function out(compile, code, opts = {}) {
     const strings = (r.code.match(/"[^"\n]*"|'[^'\n]*'/g) || []).map((s) => s.slice(1, -1)).filter((s) => !s.includes('@stylexjs'));
     return { rules: r.metadata.stylex.map((x) => [x[0], x[1].ltr, x[2]]), strings };
   } catch (e) {
-    return { threw: String(e && e.message).split('\n')[0].replace(/^[^:]*\.js: /, '') };
+    return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
   }
 }
 

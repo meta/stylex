@@ -34,6 +34,37 @@ function transform(fixture) {
   }
 }
 
+// The Babel plugin on this machine, as its conformance adapter runs it. The recordings come
+// from Linux: on Windows, hashes of `path.relative` names (`fixtures\x.stylex.js`) differ, for
+// Babel too. Where Babel here disagrees with a recording, oxs is held to what Babel does here.
+function transformWithBabel(fixture) {
+  const babel = require(require.resolve('@babel/core', { paths: [REPO] }));
+  const mod = require(path.join(REPO, 'packages/@stylexjs/babel-plugin/lib/index.js'));
+  const plugin = mod.default ?? mod;
+  const warnings = [];
+  const errors = [];
+  const format = (args) => args.map((v) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2))).join(' ');
+  const [warn, error] = [console.warn, console.error];
+  console.warn = (...a) => warnings.push(format(a));
+  console.error = (...a) => errors.push(format(a));
+  try {
+    const r = babel.transformFileSync(fixture.entryPath, {
+      babelrc: false,
+      configFile: false,
+      filename: fixture.entryPath,
+      parserOpts: { plugins: [...fixture.syntax] },
+      plugins: [[plugin, fixture.pluginOptions]],
+    });
+    const metadata = r.metadata?.stylex ?? [];
+    return { status: 'ok', js: r.code, metadata, css: plugin.processStylexRules(metadata, fixture.processOptions), warnings, errors };
+  } catch (e) {
+    return { status: 'error', error: { message: e instanceof Error ? e.message : String(e) }, warnings, errors };
+  } finally {
+    console.warn = warn;
+    console.error = error;
+  }
+}
+
 const results = [];
 for (const name of conf.getFixtureNames()) {
   const fixture = conf.loadFixture(name);
@@ -41,9 +72,16 @@ for (const name of conf.getFixtureNames()) {
   let why = '';
   try {
     const actual = conf.normalizeResult(fixture, transform(fixture), '@stylexjs/babel-plugin');
-    const expected = conf.readExpected(name, fixture);
+    let expected = conf.readExpected(name, fixture);
     const a = JSON.stringify(conf.exactPart(actual));
-    const b = JSON.stringify(conf.exactPart(expected));
+    let b = JSON.stringify(conf.exactPart(expected));
+    if (a !== b) {
+      const here = conf.normalizeResult(fixture, transformWithBabel(fixture), '@stylexjs/babel-plugin');
+      if (JSON.stringify(conf.exactPart(here)) !== b) {
+        expected = here;
+        b = JSON.stringify(conf.exactPart(here));
+      }
+    }
     if (a !== b) why = 'exact part differs (status, metadata, css or diagnostics)';
     else if (expected.status === 'ok' && !conf.isJsEquivalent(conf.jsPart(expected), conf.jsPart(actual), fixture.syntax))
       why = 'js differs';

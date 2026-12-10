@@ -14,7 +14,7 @@ function rules(compile, code, opts) {
       ),
     };
   } catch (e) {
-    return { threw: String(e && e.message).split('\n')[0].replace(/^[^:]*\.js: /, '') };
+    return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
   }
 }
 
@@ -24,7 +24,7 @@ function classNames(compile, code, opts) {
     const r = compile(code, opts);
     return { classes: (r.code.match(/className: "[^"]*"|"x[a-z0-9]+(?: x[a-z0-9]+)*"/g) || []).sort(), rules: r.metadata.stylex.map((x) => x[0]) };
   } catch (e) {
-    return { threw: String(e && e.message).split('\n')[0].replace(/^[^:]*\.js: /, '') };
+    return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
   }
 }
 
