@@ -23,7 +23,8 @@
     "test": "node scripts/test.cjs",
     "test:parity": "node scripts/parity.cjs",
     "fuzz": "node tools/fuzz/run.cjs --candidate js/index.js",
-    "perf": "node tools/perf/run.cjs --compilers candidate,babel"
+    "perf": "node tools/perf/run.cjs --compilers candidate,babel",
+    "bench": "node tools/bench/run.cjs"
   },
   "peerDependencies": {
     "@babel/core": "^7.26.8"
