@@ -11,7 +11,7 @@
 mod exact;
 mod fdlibm;
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 const PLAIN: u8 = 0;
 const FUSED: u8 = 1;
@@ -51,13 +51,6 @@ fn pick(results: &[f64]) -> u8 {
     .into_iter()
     .find(|&v| same(&variant_answers(v)))
     .unwrap_or(ROUNDED)
-}
-
-/// Whether `results` (`Math.pow` on `PROBES`) come from fdlibm compiled with fused
-/// multiply-adds: a Node built that way contracts the other fdlibm functions too.
-#[cfg(test)]
-pub(crate) fn is_fused_build(results: &[f64]) -> bool {
-  pick(results) == FUSED
 }
 
 /// Picks the host's build from its `Math.pow` results on `PROBES`. Returns the build.
@@ -103,10 +96,25 @@ fn pow_as(variant: u8, x: f64, y: f64) -> f64 {
   }
 }
 
+static VIA_HOST: AtomicBool = AtomicBool::new(false);
+
+/// Folds `**` with the host Node's own `Math.pow` (js/index.js) instead of a port. js/index.js
+/// turns it on where no port is exact: a `pow` none of the known ones (`ROUNDED`), and Windows,
+/// where node.exe links its C runtime statically and its `pow` can differ from the one this
+/// addon loads.
+pub fn set_via_host(on: bool) {
+  VIA_HOST.store(on, Ordering::Relaxed);
+}
+
 /// `Math.pow(x, y)` and `x ** y` as the host computes them.
 pub fn js_pow(x: f64, y: f64) -> f64 {
   if y.is_nan() || (x.abs() == 1.0 && y.is_infinite()) {
     return f64::NAN;
+  }
+  if VIA_HOST.load(Ordering::Relaxed)
+    && let Some(r) = crate::builtins::host_math("pow", &[x, y])
+  {
+    return r;
   }
   pow_as(VARIANT.load(Ordering::Relaxed), x, y)
 }
@@ -196,6 +204,11 @@ mod tests {
       variant, ROUNDED,
       "this Node's pow is none of the known ones"
     );
+    if variant == HOST && cfg!(windows) {
+      // node.exe links its C runtime statically, so its `pow` need not be the one this process
+      // loads. js/index.js folds `**` with Node's own Math.pow there (`set_via_host`).
+      return;
+    }
     let bad: Vec<String> = inputs
       .iter()
       .zip(&node)

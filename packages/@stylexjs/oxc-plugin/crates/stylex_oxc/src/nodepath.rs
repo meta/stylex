@@ -543,10 +543,111 @@ pub(crate) fn strip_verbatim(p: &str) -> String {
   p.to_string()
 }
 
-/// `fs.realpathSync(p)`: the canonical path, without a verbatim prefix. `None` when it fails.
+/// What `realpath_with` learns of one path: `None` when it does not exist, `Some(None)` when it
+/// is not a link, `Some(Some(target))` for a symlink (or a Windows junction) and its target.
+pub(crate) type Probe<'a> = &'a dyn Fn(&str) -> Option<Option<String>>;
+
+fn fs_probe(p: &str) -> Option<Option<String>> {
+  let meta = std::fs::symlink_metadata(p).ok()?;
+  if !meta.file_type().is_symlink() {
+    return Some(None);
+  }
+  // Node stats the link first: a dangling one fails.
+  std::fs::metadata(p).ok()?;
+  let target = std::fs::read_link(p).ok()?;
+  Some(Some(strip_verbatim(&target.to_string_lossy())))
+}
+
+/// `fs.realpathSync(p)` as Node's JavaScript implementation computes it, the one Babel's
+/// `moduleResolve` calls: `path.resolve(p)`, then each component in turn, a symlink (or a
+/// junction) replaced by its target. Other components stay as written, so Windows short names
+/// (`RUNNER~1`) and letter case are kept, where `std::fs::canonicalize` expands and normalizes
+/// them. `None` when a component is missing.
 pub(crate) fn realpath(p: &Path) -> Option<PathBuf> {
-  let real = std::fs::canonicalize(p).ok()?;
-  Some(PathBuf::from(strip_verbatim(&real.to_string_lossy())))
+  realpath_with(HOST, &cwd(), &p.to_string_lossy(), &fs_probe).map(PathBuf::from)
+}
+
+/// Node's `splitRoot`: the root of a resolved path, with its separators.
+fn split_root(win: Win, p: &str) -> String {
+  let b = p.as_bytes();
+  let is_sep = |c: u8| c == b'/' || (win.0 && c == b'\\');
+  let mut i = 0;
+  if win.0 {
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+      i = 2;
+    } else if b.len() >= 2 && is_sep(b[0]) && is_sep(b[1]) {
+      // `\\server\share`
+      let mut j = 2;
+      let start = j;
+      while j < b.len() && !is_sep(b[j]) {
+        j += 1;
+      }
+      if j > start && j < b.len() {
+        let k = j + 1;
+        let mut e = k;
+        while e < b.len() && !is_sep(b[e]) {
+          e += 1;
+        }
+        if e > k {
+          i = e;
+        }
+      }
+    }
+  }
+  while i < b.len() && is_sep(b[i]) {
+    i += 1;
+  }
+  p[..i].to_string()
+}
+
+pub(crate) fn realpath_with(win: Win, cwd: &str, p: &str, probe: Probe<'_>) -> Option<String> {
+  let mut p = resolve(win, cwd, &[p]);
+  let mut known_hard: Vec<String> = vec![];
+  let mut current = split_root(win, &p);
+  let mut base = current.clone();
+  let mut pos = current.len();
+  if win.0 {
+    probe(&base)?;
+    known_hard.push(base.clone());
+  }
+  let mut hops = 0;
+  while pos < p.len() {
+    let next = p[pos..].find(|c| win.is_sep(c)).map(|i| pos + i);
+    let previous = current.clone();
+    match next {
+      None => {
+        current.push_str(&p[pos..]);
+        base = format!("{previous}{}", &p[pos..]);
+        pos = p.len();
+      },
+      Some(r) => {
+        current.push_str(&p[pos..=r]);
+        base = format!("{previous}{}", &p[pos..r]);
+        pos = r + 1;
+      },
+    }
+    if known_hard.contains(&base) {
+      continue;
+    }
+    let Some(target) = probe(&base)? else {
+      known_hard.push(base.clone());
+      continue;
+    };
+    hops += 1;
+    if hops > 64 {
+      return None;
+    }
+    let resolved_link = resolve(win, cwd, &[&previous, &target]);
+    p = resolve(win, cwd, &[&resolved_link, &p[pos..]]);
+    current = split_root(win, &p);
+    base = current.clone();
+    pos = current.len();
+    if win.0 && !known_hard.contains(&base) {
+      probe(&base)?;
+      known_hard.push(base.clone());
+    }
+  }
+  Some(p)
 }
 
 #[cfg(test)]
@@ -611,6 +712,74 @@ mod tests {
     assert_eq!(dirname(W, r"\\s\sh\x"), r"\\s\sh\");
     assert!(is_absolute(W, r"C:\x") && is_absolute(W, "/x") && !is_absolute(W, "C:x"));
     assert_eq!(split_sep(W, "/src/app/main.js"), vec!["/src/app/main.js"]);
+  }
+
+  #[test]
+  fn realpath_walks_links_like_node() {
+    // A Windows runner: the temp dir under a short name, a junction to a real directory.
+    let links: &[(&str, Option<&str>)] = &[
+      (r"C:\", None),
+      (r"C:\Users", None),
+      (r"C:\Users\RUNNER~1", None),
+      (r"C:\Users\RUNNER~1\Temp", None),
+      (r"C:\Users\RUNNER~1\Temp\p", None),
+      (
+        r"C:\Users\RUNNER~1\Temp\p\link",
+        Some(r"C:\Users\RUNNER~1\Temp\p\real"),
+      ),
+      (r"C:\Users\RUNNER~1\Temp\p\rel", Some(r"real")),
+      (r"C:\Users\RUNNER~1\Temp\p\real", None),
+      (r"C:\Users\RUNNER~1\Temp\p\real\lib", None),
+      (r"C:\Users\RUNNER~1\Temp\p\real\lib\t.js", None),
+    ];
+    let probe = |s: &str| {
+      links
+        .iter()
+        .find(|(p, _)| p.eq_ignore_ascii_case(s))
+        .map(|(_, t)| t.map(String::from))
+    };
+    let cwd = r"D:\a";
+    let real = r"C:\Users\RUNNER~1\Temp\p\real\lib\t.js";
+    assert_eq!(
+      realpath_with(W, cwd, r"C:\Users\RUNNER~1\Temp\p\link\lib\t.js", &probe).as_deref(),
+      Some(real)
+    );
+    assert_eq!(
+      realpath_with(W, cwd, "C:/Users/RUNNER~1/Temp/p/rel/lib/t.js", &probe).as_deref(),
+      Some(real)
+    );
+    assert_eq!(
+      realpath_with(W, cwd, r"C:\Users\RUNNER~1\Temp\p\real\missing.js", &probe),
+      None
+    );
+    assert_eq!(split_root(W, r"\\srv\share\x"), r"\\srv\share\");
+    assert_eq!(split_root(W, r"C:\x"), r"C:\");
+    assert_eq!(split_root(P, "/x"), "/");
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn realpath_matches_node_on_this_machine() {
+    let d = std::env::temp_dir().join(format!("oxs-realpath-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("real/lib")).unwrap();
+    std::fs::write(d.join("real/lib/t.js"), "").unwrap();
+    std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
+    std::os::unix::fs::symlink("real", d.join("rel")).unwrap();
+    let want = std::fs::canonicalize(d.join("real/lib/t.js")).unwrap();
+    for via in ["link/lib/t.js", "rel/lib/t.js", "real/lib/t.js"] {
+      let got = realpath(&std::fs::canonicalize(&d).unwrap().join(via)).unwrap();
+      assert_eq!(got, want, "{via}");
+    }
+    // Node resolves `..` before it reads links: `link/..` is the directory holding `link`.
+    let got = realpath(
+      &std::fs::canonicalize(&d)
+        .unwrap()
+        .join("link/../real/lib/t.js"),
+    );
+    assert_eq!(got.unwrap(), want);
+    assert_eq!(realpath(&d.join("real/missing.js")), None);
+    let _ = std::fs::remove_dir_all(&d);
   }
 
   #[test]

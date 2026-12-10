@@ -19,6 +19,18 @@ fn line_col(code: &str, loc: &str) -> (u64, u64) {
   (it.next().unwrap_or(0), it.next().unwrap_or(0))
 }
 
+/// Whether the options name a file in a directory below its rootDir.
+fn hashes_a_relative_path(options: &Value) -> bool {
+  let root = options["unstable_moduleResolution"]["rootDir"].as_str();
+  let file = options["filename"].as_str();
+  match (root, file) {
+    (Some(root), Some(file)) => file
+      .strip_prefix(root)
+      .is_some_and(|rest| rest.trim_start_matches(['/', '\\']).contains(['/', '\\'])),
+    _ => false,
+  }
+}
+
 #[test]
 fn evaluator_matches_babel() {
   let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eval");
@@ -39,10 +51,10 @@ fn evaluator_matches_babel() {
     if c["jsOnly"].as_bool() == Some(true) {
       continue;
     }
-    // Babel hashes vars by `path.relative(rootDir, file)`, which has `\` on Windows, so the
-    // hashes recorded on Linux are not Babel's there. The JS suites compare those cases
-    // against Babel on each OS.
-    if cfg!(windows) && c["options"].to_string().contains(dir_json) {
+    // Babel hashes vars and consts by `path.relative(rootDir, file)`, which has `\` on
+    // Windows, so for a file below its rootDir the hashes recorded on Linux are not Babel's
+    // there. The JS suites compare those cases against Babel on each OS.
+    if cfg!(windows) && hashes_a_relative_path(&c["options"]) {
       continue;
     }
     let id = c["id"].as_str().unwrap();

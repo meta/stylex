@@ -19,14 +19,36 @@ const native = require(ADDON);
 function addon() {
   return native;
 }
-// Folded `**` rounds as this Node's Math.pow does (crates/stylex_oxc/src/pow).
+// Folding computes as this Node does (crates/stylex_oxc/src/pow, builtins.rs). `**` uses the
+// port of the `pow` this Node runs, or asks this Node where no port is exact: a `pow` none of
+// the known ones, and Windows, where node.exe links its own C runtime. Math functions use V8's
+// fdlibm ports unless this Node was built with fused multiply-adds (macOS arm64), and then ask
+// this Node too. Built-ins this Node lacks (String.prototype.isWellFormed on Node 18,
+// Math.f16round before Node 24) deopt, as Babel's evaluation does here.
+let HOST_FOLDS = false;
 {
+  // OXS_FOLD_WITH_NODE=1 asks Node for every fold it can (tests use it to run the Windows and
+  // macOS paths anywhere).
+  const force = process.env.OXS_FOLD_WITH_NODE === '1';
   const p = native.powProbes();
   const results = [];
   for (let i = 0; i < p.length; i += 2) results.push(Math.pow(p[i], p[i + 1]));
-  native.setPowResults(results);
-  // Babel's evaluation calls Math.f16round only where Node has it.
-  native.setHostMath(typeof Math.f16round === 'function');
+  const variant = native.setPowResults(results);
+  // 2: none of the known pows; 3: the C library's (Node 24's --use-std-math-pow).
+  const powViaHost = force || variant === 2 || (variant === 3 && process.platform === 'win32');
+  native.setPowViaHost(powViaHost);
+  const m = native.mathProbes();
+  const mathResults = [];
+  for (let i = 0; i < m.length; i += 3) mathResults.push(Math[m[i]](m[i + 1], m[i + 2]));
+  const mathViaHost = force || !native.mathResultsMatch(mathResults);
+  native.setMathViaHost(mathViaHost);
+  HOST_FOLDS = powViaHost || mathViaHost;
+  const missing = native.builtinNames().filter((name) => {
+    let v = globalThis;
+    for (const part of name.split('.')) v = v == null ? undefined : v[part];
+    return typeof v !== 'function';
+  });
+  native.setMissingBuiltins(missing);
 }
 
 // Code frames in errors are colored by @babel/code-frame's rule: picocolors' check, made once
@@ -128,6 +150,8 @@ function makeCallJs(fns, state) {
         return [String(target(args[1])), undefined];
       case 'static':
         return [Object[args[2]](...args.slice(3)), undefined];
+      case 'math':
+        return [Math[args[1]](...args.slice(2)), undefined];
     }
     throw new Error(`unknown host request ${args[0]}`);
   };
@@ -246,7 +270,7 @@ function build(options) {
     errors,
     host,
     fns,
-    callJs: fns.length > 0 ? makeCallJs(fns, host) : undefined,
+    callJs: fns.length > 0 || HOST_FOLDS ? makeCallJs(fns, host) : undefined,
   };
 }
 
@@ -396,7 +420,7 @@ function keyed(opts) {
         errors: base.errors,
         host,
         fns: base.fns,
-        callJs: base.fns.length > 0 ? makeCallJs(base.fns, host) : undefined,
+        callJs: base.fns.length > 0 || HOST_FOLDS ? makeCallJs(base.fns, host) : undefined,
       };
     } else {
       entry = build(opts);
@@ -504,7 +528,9 @@ function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows
   try {
     out = entry.compiler.transform(
       code,
-      filename == null ? undefined : String(filename),
+      // @babel/core resolves the file name against the working directory before plugins see
+      // it (`D:\app\src\a.js` for `D:/app/src/a.js` on Windows, absolute for a relative one).
+      filename == null ? undefined : typeof filename === 'string' ? path.resolve(filename) : String(filename),
       entry.callJs,
       filename == null ? syntaxHint : undefined,
       inputMapText(inputSourceMap),

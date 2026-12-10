@@ -1472,34 +1472,32 @@ mod tests {
     let Some(out) = crate::node_check::run(&script, &lines) else {
       return;
     };
-    // A Node compiled with fused multiply-adds (as GCC builds it; FAILURES.md A29) rounds the
-    // last digit differently now and then. Its fdlibm `pow` gives it away.
-    let probes: Vec<String> = crate::pow::PROBES
+    // A Node compiled with fused multiply-adds (its macOS arm64 build, or a GCC build with FMA)
+    // rounds the last digit differently now and then. js/index.js sees that on
+    // `builtins::MATH_PROBES` and folds Math calls with that Node instead of these ports.
+    let probes: Vec<String> = crate::builtins::MATH_PROBES
       .iter()
-      .map(|&(x, y)| {
+      .map(|&(f, x, y)| {
         format!(
-          "{} {}",
+          "{f} {} {}",
           crate::node_check::hex(x),
           crate::node_check::hex(y)
         )
       })
       .collect();
-    let pow_script = format!(
-      "{}for (const l of lines) {{ const [x, y] = l.split(' ').map(unhex); console.log(hex(Math.pow(x, y))); }}",
+    let probe_script = format!(
+      "{}for (const l of lines) {{ const [f, x, y] = l.split(' '); console.log(hex(Math[f](unhex(x), unhex(y)))); }}",
       crate::node_check::JS_HEX
     );
-    let fused = crate::node_check::run(&pow_script, &probes).is_some_and(|r| {
-      crate::pow::is_fused_build(
+    let via_host = crate::node_check::run(&probe_script, &probes).is_some_and(|r| {
+      !crate::builtins::math_results_match(
         &r.iter()
           .map(|l| crate::node_check::unhex(l))
           .collect::<Vec<_>>(),
       )
     });
-    let differs = |ours: f64, want: f64| {
-      ours.to_bits() != want.to_bits()
-        && !(ours.is_nan() && want.is_nan())
-        && !(fused && ours.to_bits().abs_diff(want.to_bits()) == 1)
-    };
+    let differs =
+      |ours: f64, want: f64| ours.to_bits() != want.to_bits() && !(ours.is_nan() && want.is_nan());
     let mut bad: Vec<String> = vec![];
     for (x, line) in inputs.iter().zip(&out) {
       let got: Vec<f64> = line.split(' ').map(crate::node_check::unhex).collect();
@@ -1518,9 +1516,17 @@ mod tests {
         ));
       }
     }
+    if via_host {
+      // The probes caught this build, so folding asks Node and these differences never show.
+      eprintln!(
+        "this Node is a fused build: {} of its answers differ from the ports",
+        bad.len()
+      );
+      return;
+    }
     assert!(
       bad.is_empty(),
-      "{} differ from Node:\n{}",
+      "{} differ from Node, and MATH_PROBES did not catch it:\n{}",
       bad.len(),
       bad[..bad.len().min(30)].join("\n")
     );

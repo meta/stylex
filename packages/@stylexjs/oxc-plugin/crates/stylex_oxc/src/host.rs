@@ -564,10 +564,43 @@ impl Drop for Compiler {
   }
 }
 
-/// Which host builtins exist (`builtins::set_host_f16round`). js/index.js calls it at load.
-#[napi(js_name = "setHostMath")]
-pub fn set_host_math(f16round: bool) {
-  crate::builtins::set_host_f16round(f16round);
+/// Every built-in the evaluator may call (`String.prototype.isWellFormed`, `Math.f16round`,
+/// ...). js/index.js reports the ones its Node lacks with `setMissingBuiltins` at load.
+#[napi(js_name = "builtinNames")]
+pub fn builtin_names() -> Vec<String> {
+  crate::builtins::builtin_names()
+}
+
+#[napi(js_name = "setMissingBuiltins")]
+pub fn set_missing_builtins(names: Vec<String>) {
+  crate::builtins::set_missing_builtins(names);
+}
+
+/// The `Math` calls js/index.js runs at load, flat: name, x, y, name, x, y, ...
+#[napi(js_name = "mathProbes")]
+pub fn math_probes() -> Vec<Value> {
+  crate::builtins::MATH_PROBES
+    .iter()
+    .flat_map(|&(f, x, y)| [json!(f), json!(x), json!(y)])
+    .collect()
+}
+
+/// Whether this Node's answers on `mathProbes` are the fdlibm ports' answers.
+#[napi(js_name = "mathResultsMatch")]
+pub fn math_results_match(results: Vec<f64>) -> bool {
+  crate::builtins::math_results_match(&results)
+}
+
+/// Whether Math calls fold with this Node (`builtins::host_math`).
+#[napi(js_name = "setMathViaHost")]
+pub fn set_math_via_host(on: bool) {
+  crate::builtins::set_math_via_host(on);
+}
+
+/// Whether `**` folds with this Node's own `Math.pow` (`pow::set_via_host`).
+#[napi(js_name = "setPowViaHost")]
+pub fn set_pow_via_host(on: bool) {
+  crate::pow::set_via_host(on);
 }
 
 /// Whether code frames in errors are colored (`code_frame::set_colors`). js/index.js calls it

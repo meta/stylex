@@ -57,19 +57,55 @@ pub(crate) fn check_joined_len<'s>(parts: impl Iterator<Item = &'s str> + Clone)
 
 pub const VALID_CALLEES: [&str; 5] = ["String", "Number", "Math", "Object", "Array"];
 
-/// Whether the host Node has `Math.f16round` (Node 24 does, Node 22 does not). Babel's
-/// allowlist names it, and calling it where it is missing deopts. Set by js/index.js at load.
-static HOST_F16ROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Built-ins the host Node lacks, as `String.prototype.isWellFormed` or `Math.f16round`
+/// (Node 18 has no `isWellFormed`, Node 22 no `f16round`). Babel evaluates in that Node, and a
+/// call to a missing method deopts. js/index.js sets it at load from `builtin_names`.
+static MISSING: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+static ANY_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub fn set_host_f16round(has: bool) {
-  HOST_F16ROUND.store(has, std::sync::atomic::Ordering::Relaxed);
+pub fn set_missing_builtins(names: Vec<String>) {
+  ANY_MISSING.store(!names.is_empty(), std::sync::atomic::Ordering::Relaxed);
+  *MISSING.write().unwrap() = names;
 }
 
-pub fn is_valid_callee_method(callee: &str, method: &str) -> bool {
-  if method == "f16round" && !HOST_F16ROUND.load(std::sync::atomic::Ordering::Relaxed) {
-    return false;
+/// Whether the host has `owner.name` (`owner` is `Math`, `String.prototype`, ...).
+fn host_has(owner: &str, name: &str) -> bool {
+  !ANY_MISSING.load(std::sync::atomic::Ordering::Relaxed)
+    || !is_listed(&MISSING.read().unwrap(), owner, name)
+}
+
+fn is_listed(missing: &[String], owner: &str, name: &str) -> bool {
+  missing.iter().any(|m| {
+    m.len() == owner.len() + 1 + name.len()
+      && m.starts_with(owner)
+      && m.as_bytes()[owner.len()] == b'.'
+      && m.ends_with(name)
+  })
+}
+
+/// Every built-in the evaluator may call, named as `builtin_names` gives them to js/index.js.
+pub fn builtin_names() -> Vec<String> {
+  let mut out = vec![];
+  for callee in VALID_CALLEES {
+    out.extend(
+      callee_methods(callee)
+        .iter()
+        .map(|m| format!("{callee}.{m}")),
+    );
   }
-  let list: &[&str] = match callee {
+  for (owner, list) in [
+    ("String.prototype", STRING_METHODS),
+    ("Array.prototype", ARRAY_METHODS),
+    ("Number.prototype", NUMBER_METHODS),
+    ("Object.prototype", OBJECT_METHODS),
+  ] {
+    out.extend(list.iter().map(|m| format!("{owner}.{m}")));
+  }
+  out
+}
+
+fn callee_methods(callee: &str) -> &'static [&'static str] {
+  match callee {
     "String" => &["fromCharCode", "fromCodePoint", "raw"],
     "Number" => &[
       "isFinite",
@@ -101,8 +137,90 @@ pub fn is_valid_callee_method(callee: &str, method: &str) -> bool {
     ],
     "Array" => &["from", "isArray", "of"],
     _ => &[],
-  };
-  list.contains(&method)
+  }
+}
+
+/// The `Math` functions V8 computes with its fdlibm ports (`crate::ieee754`). Their last digit
+/// depends on how the host Node was compiled: Node's macOS arm64 build contracts multiplies and
+/// adds into fused ones, and so does a GCC build with FMA. js/index.js runs `MATH_PROBES` at
+/// load (`set_math_results`), and when the ports give other answers, folding asks that Node.
+pub const HOST_MATH_FNS: [&str; 20] = [
+  "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "cos", "cosh", "exp",
+  "expm1", "log", "log10", "log1p", "log2", "sin", "sinh", "tan", "tanh",
+];
+
+static MATH_VIA_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Inputs where fused builds of V8's fdlibm round differently from plain ones (seen on macOS
+/// arm64 and on a GCC build with FMA contraction).
+pub const MATH_PROBES: [(&str, f64, f64); 11] = [
+  ("cos", 432.4793961414104, 0.0),
+  ("tan", -0.5405037078377901, 0.0),
+  ("asin", -0.4894529483520671, 0.0),
+  ("log1p", 0.5047234789070592, 0.0),
+  ("exp", 5.8900132567797385, 0.0),
+  ("sin", 351.10156314498477, 0.0),
+  ("log10", 4.709829090357662, 0.0),
+  ("asinh", -0.3036814240308989, 0.0),
+  ("expm1", 0.999999842921702, 0.0),
+  ("cosh", 5.8900132567797385, 0.0),
+  ("tan", 0.9999995766312844, 0.0),
+];
+
+/// What the ports give on `MATH_PROBES`.
+fn port_math(name: &str, x: f64, y: f64) -> f64 {
+  use crate::ieee754 as m;
+  match name {
+    "acos" => m::acos(x),
+    "acosh" => m::acosh(x),
+    "asin" => m::asin(x),
+    "asinh" => m::asinh(x),
+    "atan" => m::atan(x),
+    "atan2" => m::atan2(x, y),
+    "atanh" => m::atanh(x),
+    "cbrt" => m::cbrt(x),
+    "cos" => m::cos(x),
+    "cosh" => m::cosh(x),
+    "exp" => m::exp(x),
+    "expm1" => m::expm1(x),
+    "log" => m::log(x),
+    "log10" => m::log10(x),
+    "log1p" => m::log1p(x),
+    "log2" => m::log2(x),
+    "sin" => m::sin(x),
+    "sinh" => m::sinh(x),
+    "tan" => m::tan(x),
+    "tanh" => m::tanh(x),
+    _ => f64::NAN,
+  }
+}
+
+/// Whether `results` (the host's answers on `MATH_PROBES`) are the ports' answers.
+pub fn math_results_match(results: &[f64]) -> bool {
+  results.len() == MATH_PROBES.len()
+    && MATH_PROBES
+      .iter()
+      .zip(results)
+      .all(|(&(f, x, y), r)| port_math(f, x, y).to_bits() == r.to_bits())
+}
+
+/// Whether Math calls fold with the host Node (`host_math`) instead of the ports.
+pub fn set_math_via_host(on: bool) {
+  MATH_VIA_HOST.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `Math[name](...args)` in the host Node (js/index.js), `None` without one.
+pub fn host_math(name: &str, args: &[f64]) -> Option<f64> {
+  let mut req = vec![Val::Str("math".into()), Val::Str(name.into())];
+  req.extend(args.iter().map(|&n| Val::Num(n)));
+  match crate::eval::call_js(crate::eval::HOST_OP, &req)? {
+    Ok(Val::Num(n)) => Some(n),
+    _ => None,
+  }
+}
+
+pub fn is_valid_callee_method(callee: &str, method: &str) -> bool {
+  callee_methods(callee).contains(&method) && host_has(callee, method)
 }
 
 fn arg(args: &[Val], i: usize) -> Val {
@@ -241,6 +359,16 @@ pub fn call_static(
     ];
     req.extend(args.iter().cloned());
     return crate::eval::host_op(&req);
+  }
+  if obj == "Math"
+    && HOST_MATH_FNS.contains(&method)
+    && MATH_VIA_HOST.load(std::sync::atomic::Ordering::Relaxed)
+  {
+    let arity = if method == "atan2" { 2 } else { 1 };
+    let nums: Vec<f64> = (0..arity).map(|i| num(args, i)).collect();
+    if let Some(n) = host_math(method, &nums) {
+      return Ok(Val::Num(n));
+    }
   }
   let n1 = || num(args, 0);
   let math1 = |f: fn(f64) -> f64| Ok(Val::Num(f(num(args, 0))));
@@ -734,8 +862,14 @@ pub fn has_method(this: &Val, name: &str) -> bool {
   match this {
     // `localeCompare` on ASCII text only: other text needs ICU's collation tables (A24).
     Val::Str(s) if name == "localeCompare" => s.is_ascii(),
-    Val::Str(_) => STRING_METHODS.contains(&name) || OBJECT_METHODS.contains(&name),
-    Val::Arr(_) => ARRAY_METHODS.contains(&name) || OBJECT_METHODS.contains(&name),
+    Val::Str(_) => {
+      (STRING_METHODS.contains(&name) && host_has("String.prototype", name))
+        || OBJECT_METHODS.contains(&name)
+    },
+    Val::Arr(_) => {
+      (ARRAY_METHODS.contains(&name) && host_has("Array.prototype", name))
+        || OBJECT_METHODS.contains(&name)
+    },
     Val::Num(_) => NUMBER_METHODS.contains(&name) || OBJECT_METHODS.contains(&name),
     Val::Bool(_) => matches!(name, "toString" | "valueOf" | "hasOwnProperty"),
     Val::Obj(o) => !o.contains_key(name) && OBJECT_METHODS.contains(&name),
@@ -1476,6 +1610,29 @@ fn same_value_zero(a: &Val, b: &Val) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn missing_builtins_are_named_like_js() {
+    let names = builtin_names();
+    for n in [
+      "String.prototype.isWellFormed",
+      "Array.prototype.toSorted",
+      "Object.groupBy",
+      "Math.f16round",
+      "Math.sin",
+    ] {
+      assert!(names.iter().any(|m| m == n), "{n}");
+    }
+    let missing = vec![
+      "String.prototype.isWellFormed".to_string(),
+      "Math.f16round".to_string(),
+    ];
+    assert!(is_listed(&missing, "String.prototype", "isWellFormed"));
+    assert!(is_listed(&missing, "Math", "f16round"));
+    assert!(!is_listed(&missing, "String.prototype", "toWellFormed"));
+    assert!(!is_listed(&missing, "Array.prototype", "isWellFormed"));
+    assert!(!is_listed(&missing, "Math", "f16"));
+  }
 
   #[test]
   #[allow(clippy::approx_constant)]
