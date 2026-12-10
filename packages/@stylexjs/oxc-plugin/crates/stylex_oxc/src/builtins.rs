@@ -181,8 +181,9 @@ fn f16_round(x: f64) -> f64 {
     return f64::INFINITY.copysign(x);
   }
   // Round to an 11-bit significand (10 explicit bits), ties to even, with subnormals below 2^-14.
-  let e = a.log2().floor().max(-14.0);
-  let quantum = 2f64.powi(e as i32 - 10);
+  // The binary exponent, from the bits: a host `log2` can round up just below a power of two.
+  let e = (((a.to_bits() >> 52) & 0x7ff) as i32 - 1023).max(-14);
+  let quantum = 2f64.powi(e - 10);
   let q = a / quantum;
   let fl = q.floor();
   let diff = q - fl;
@@ -294,16 +295,16 @@ pub fn call_static(
     ("Math", "cos") => math1(crate::ieee754::cos),
     ("Math", "cosh") => math1(crate::ieee754::cosh),
     ("Math", "exp") => math1(crate::ieee754::exp),
-    ("Math", "expm1") => math1(f64::exp_m1),
+    ("Math", "expm1") => math1(crate::ieee754::expm1),
     ("Math", "floor") => math1(f64::floor),
     ("Math", "log") => math1(crate::ieee754::log),
     ("Math", "log10") => math1(crate::ieee754::log10),
     ("Math", "log1p") => math1(crate::ieee754::log1p),
-    ("Math", "log2") => math1(f64::log2),
+    ("Math", "log2") => math1(crate::ieee754::log2),
     ("Math", "sin") => math1(crate::ieee754::sin),
     ("Math", "sinh") => math1(crate::ieee754::sinh),
     ("Math", "sqrt") => math1(f64::sqrt),
-    ("Math", "tan") => math1(f64::tan),
+    ("Math", "tan") => math1(crate::ieee754::tan),
     ("Math", "tanh") => math1(crate::ieee754::tanh),
     ("Math", "trunc") => math1(f64::trunc),
     ("Math", "round") => math1(js_round),

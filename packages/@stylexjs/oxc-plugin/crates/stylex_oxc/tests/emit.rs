@@ -15,11 +15,48 @@ fn code_of(out: &Value) -> String {
   out["code"].as_str().unwrap().to_string()
 }
 
+/// A fresh directory, named by its real path as bundlers name files (macOS's temp dir is under
+/// `/var`, a symlink to `/private/var`; Windows' canonical form is verbatim, `\\?\C:\`).
 fn temp_dir(name: &str) -> std::path::PathBuf {
   let d = std::env::temp_dir().join(format!("oxs-emit-{name}-{}", std::process::id()));
   let _ = std::fs::remove_dir_all(&d);
   std::fs::create_dir_all(&d).unwrap();
-  d
+  let real = std::fs::canonicalize(&d).unwrap();
+  let text = real.to_string_lossy();
+  std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
+}
+
+/// A file named through a symlinked directory. Babel resolves the import to its real path
+/// (`fs.realpathSync`, from `moduleResolve`) and relativizes it from the file's name as given,
+/// so a relative import climbs out to the real directory, and an absolute alias, which Babel
+/// does not resolve, stays under the link. oxs does the same (tests/correctness, `symlinks`).
+#[cfg(unix)]
+#[test]
+fn rewrite_aliases_through_a_symlinked_directory() {
+  let d = temp_dir("symlink");
+  std::fs::create_dir_all(d.join("real/src")).unwrap();
+  std::fs::create_dir_all(d.join("real/lib")).unwrap();
+  std::fs::write(d.join("real/lib/colors.stylex.js"), "export const c = 1;").unwrap();
+  std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
+  let code = "import { c } from '../lib/colors.stylex.js';\nimport { d } from '@lib/colors.stylex';\nexport { c, d };\n";
+  let compile_as = |file: &std::path::Path| {
+    code_of(&compile(
+      code,
+      json!({
+        "rewriteAliases": true,
+        "filename": file.to_str().unwrap(),
+        "aliases": { "@lib/*": format!("{}/link/lib/*", d.display()) },
+      }),
+    ))
+  };
+  assert_eq!(
+    compile_as(&d.join("link/src/a.js")),
+    "import { c } from \"../../real/lib/colors.stylex\";\nimport { d } from \"../lib/colors.stylex\";\nexport { c, d };\n"
+  );
+  assert_eq!(
+    compile_as(&d.join("real/src/a.js")),
+    "import { c } from \"../lib/colors.stylex\";\nimport { d } from \"../../link/lib/colors.stylex\";\nexport { c, d };\n"
+  );
 }
 
 #[test]

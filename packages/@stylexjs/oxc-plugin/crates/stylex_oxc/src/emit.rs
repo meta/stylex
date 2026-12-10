@@ -2,7 +2,7 @@
 //! elimination, and the final splice. Owner: emit.
 
 use crate::fx::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::fx::IndexMap;
 use oxc_ast::AstKind;
@@ -15,7 +15,7 @@ use crate::css::Rule;
 use crate::diagnostics::Res;
 use crate::eval::Scope;
 use crate::options::Opts;
-use crate::resolve::{EXTENSIONS, matches_file_suffix, normalize, relative};
+use crate::resolve::{EXTENSIONS, matches_file_suffix};
 use crate::sourcemap::{FxMap, InputMap, MapWriter, SourceInfo};
 use crate::transform::{Cx, Output, Pass2};
 use crate::value::{Val, js_key, js_string, to_js};
@@ -1165,24 +1165,15 @@ pub(crate) fn rewrite_stylex_imports(
   rewritten
 }
 
-fn absolute(p: &Path) -> PathBuf {
-  if p.is_absolute() {
-    normalize(p)
-  } else {
-    normalize(&std::env::current_dir().unwrap_or_default().join(p))
-  }
-}
-
-/// `getRelativePath`: posix relative path from the file's directory, with a `./` prefix
-/// unless it already starts with a dot.
+/// `getRelativePath` on this OS (`resolve::import_path`). `to` is a resolved file, a real path
+/// like Babel's (`fs.realpathSync`); `from_file` stays as the caller named it, as in Babel.
 fn relative_import_path(from_file: &str, to: &Path) -> String {
-  let from = absolute(Path::new(from_file));
-  let rel = relative(from.parent().unwrap_or(Path::new("/")), &absolute(to));
-  if rel.starts_with('.') {
-    rel
-  } else {
-    format!("./{rel}")
-  }
+  crate::resolve::import_path(
+    crate::nodepath::HOST,
+    &crate::nodepath::cwd(),
+    from_file,
+    &to.to_string_lossy(),
+  )
 }
 
 /// Where Babel's unshifted imports land in the spliced text. Babel prints them first in the

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::nodepath::{self, HOST};
 use crate::options::Opts;
 
 pub(crate) const EXTENSIONS: [&str; 6] = [".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs"];
@@ -47,28 +48,31 @@ fn package_name_in(dir: &Path) -> Option<(String, PathBuf)> {
   }
 }
 
-/// `path.relative` with `/` separators, as Babel writes import paths (`toPosixPath`).
-pub(crate) fn relative(from_dir: &Path, to: &Path) -> String {
-  relative_with(from_dir, to, "/")
+/// Babel's `getRelativePath(from, to)`: `path.relative(path.parse(from).dir, to)` with `/`
+/// separators and a `./` prefix unless it starts with a dot. `to` may come from
+/// `std::fs::canonicalize` (verbatim on Windows); Babel's comes from `fs.realpathSync`.
+pub(crate) fn import_path(win: nodepath::Win, cwd: &str, from_file: &str, to: &str) -> String {
+  let dir = nodepath::dirname(win, from_file);
+  let to = nodepath::strip_verbatim(to);
+  let rel = nodepath::split_sep(win, &nodepath::relative(win, cwd, &dir, &to)).join("/");
+  if rel.starts_with('.') {
+    rel
+  } else {
+    format!("./{rel}")
+  }
 }
 
 /// `path.relative` with the platform separator (`path.sep`), as Babel writes canonical file paths
-/// (the input of defineVars hashes) and debug file names: `\` on Windows.
+/// (the input of defineVars hashes) and debug file names: `\` on Windows. Node's own algorithm,
+/// so paths on one drive compare without case on Windows and POSIX-style paths resolve against
+/// the working directory's drive, as Babel's do.
 pub(crate) fn relative_native(from_dir: &Path, to: &Path) -> String {
-  relative_with(from_dir, to, std::path::MAIN_SEPARATOR_STR)
-}
-
-fn relative_with(from_dir: &Path, to: &Path, sep: &str) -> String {
-  let f: Vec<_> = from_dir.components().collect();
-  let t: Vec<_> = to.components().collect();
-  let common = f.iter().zip(&t).take_while(|(a, b)| a == b).count();
-  let mut parts: Vec<String> = vec!["..".into(); f.len() - common];
-  parts.extend(
-    t[common..]
-      .iter()
-      .map(|c| c.as_os_str().to_string_lossy().into_owned()),
-  );
-  parts.join(sep)
+  nodepath::relative(
+    HOST,
+    &nodepath::cwd(),
+    &from_dir.to_string_lossy(),
+    &to.to_string_lossy(),
+  )
 }
 
 pub(crate) fn canonical_file_path(file: &Path, opts: &Opts) -> String {
@@ -275,10 +279,9 @@ fn short_filename_uncached(abs: &str, opts: &Opts, cwd: &Path) -> String {
     {
       return relative_native(Path::new(root), p);
     }
-    let parts: Vec<String> = p
-      .components()
-      .map(|c| c.as_os_str().to_string_lossy().into_owned())
-      .collect();
+    // `split(path.sep).slice(-2).join('/')`.
+    let text = p.to_string_lossy();
+    let parts = nodepath::split_sep(HOST, &text);
     parts[parts.len().saturating_sub(2)..].join("/")
   };
   let cwd_pkg = package_name_and_path(cwd);
@@ -417,12 +420,13 @@ fn exists(p: &Path) -> bool {
   fscache::probe(p, Mode::Exists).kind != Kind::Missing
 }
 
+/// `path.resolve(p)`.
 pub(crate) fn absolutize(p: &Path) -> PathBuf {
-  if p.is_absolute() {
-    normalize(p)
-  } else {
-    normalize(&std::env::current_dir().unwrap_or_default().join(p))
-  }
+  PathBuf::from(nodepath::resolve(
+    HOST,
+    &nodepath::cwd(),
+    &[&p.to_string_lossy()],
+  ))
 }
 
 /// Babel's `getPackagePrefix`: the path segment after the first `node_modules`, split on `path.sep`.
@@ -541,7 +545,7 @@ fn file_path_resolver_uncached(
         }
         continue;
       }
-      if Path::new(&p).is_absolute() {
+      if nodepath::is_absolute(HOST, &p) {
         if let Some(c) = possible_file_paths(&p)
           .into_iter()
           .find(|c| exists(Path::new(c)))
@@ -624,7 +628,7 @@ fn finalize(p: PathBuf) -> Option<PathBuf> {
   if !is_file(&p) {
     return None;
   }
-  Some(std::fs::canonicalize(&p).unwrap_or(p))
+  Some(nodepath::realpath(&p).unwrap_or(p))
 }
 
 /// `moduleResolve(specifier, pathToFileURL(base))`, `None` where it throws.
@@ -1004,7 +1008,7 @@ mod tests {
     let d = std::env::temp_dir().join(format!("oxs-resolve-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    std::fs::canonicalize(d).unwrap()
+    nodepath::realpath(&d).unwrap()
   }
 
   #[test]
@@ -1108,15 +1112,82 @@ mod tests {
       Some("pkg")
     );
     assert_eq!(node_modules_package("/app/src/a.js", '/'), None);
-    let rel = relative_with(
-      Path::new("/r/pkg"),
-      Path::new("/r/pkg/src/t.stylex.js"),
-      "\\",
+    let rel = nodepath::relative(
+      nodepath::Win(true),
+      r"D:\a",
+      "/r/pkg",
+      "/r/pkg/src/t.stylex.js",
     );
     assert_eq!(rel, "src\\t.stylex.js");
     assert_eq!(
       relative_native(Path::new("/r/pkg"), Path::new("/r/pkg/src/t.stylex.js")),
       format!("src{}t.stylex.js", std::path::MAIN_SEPARATOR)
+    );
+  }
+
+  /// Windows paths, on any OS: what the CI run on windows-latest printed, and Babel's answers.
+  #[test]
+  fn windows_paths_relativize_like_babel() {
+    let w = nodepath::Win(true);
+    let cwd = r"D:\a\stylex\stylex\packages\@stylexjs\oxc-plugin";
+    // A verbatim canonical path (`\\?\D:\...`) from a plain file name: `./tokens.stylex.js`,
+    // not `../../../../../../../../../\\?\D:/\/a/...`.
+    let fixture = r"D:\a\stylex\stylex\packages\compiler-conformance\fixtures\strip";
+    assert_eq!(
+      import_path(
+        w,
+        cwd,
+        &format!(r"{fixture}\input.js"),
+        &format!(r"\\?\{fixture}\tokens.stylex.js")
+      ),
+      "./tokens.stylex.js"
+    );
+    assert_eq!(
+      import_path(
+        w,
+        cwd,
+        r"C:\Users\me\app\src\a.js",
+        r"\\?\C:\Users\me\app\lib\c.stylex.js"
+      ),
+      "../lib/c.stylex.js"
+    );
+    // Forward slashes and a different drive-letter case, as tools pass them.
+    assert_eq!(
+      import_path(
+        w,
+        cwd,
+        "c:/Users/me/app/src/a.js",
+        r"C:\Users\me\app\src\theme\t.stylex.ts"
+      ),
+      "./theme/t.stylex.ts"
+    );
+    // Another drive: the absolute path, with `/` separators and Babel's `./` in front.
+    assert_eq!(
+      import_path(w, cwd, r"C:\app\a.js", r"E:\lib\c.js"),
+      "./E:/lib/c.js"
+    );
+    // Debug names under a POSIX-style rootDir (the Babel suite's `/src/app`) on Windows, where
+    // Babel's file name has been resolved to `D:\src\app\main.js`.
+    assert_eq!(
+      nodepath::relative(w, cwd, "/src/app", r"D:\src\app\main.js"),
+      "main.js"
+    );
+    assert_eq!(
+      nodepath::relative(w, cwd, "/src/app", r"D:\src\app\components\main.js"),
+      r"components\main.js"
+    );
+    // `getShortPath` without a rootDir: the last two `path.sep` pieces.
+    let parts = nodepath::split_sep(w, r"D:\app\node_modules\pkg\src\a.js");
+    assert_eq!(parts[parts.len() - 2..].join("/"), "src/a.js");
+    // POSIX keeps its own answers.
+    let p = nodepath::Win(false);
+    assert_eq!(
+      import_path(p, "/cwd", "/app/src/a.js", "/app/lib/c.stylex.js"),
+      "../lib/c.stylex.js"
+    );
+    assert_eq!(
+      import_path(p, "/cwd", "/app/src/a.js", "/app/src/t.stylex.js"),
+      "./t.stylex.js"
     );
   }
 

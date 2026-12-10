@@ -319,7 +319,7 @@ fn babel_parse_error(code: &str, e: &StxErr, path: &std::path::Path) -> String {
   let col = stylex_utils::lone::units(col).count();
   format!(
     "unknown: {msg} ({line}:{col})\n\n{}",
-    code_frame(code, line, col)
+    crate::code_frame::code_frame(code, line, col)
   )
 }
 
@@ -339,43 +339,6 @@ fn babel_parse_message(oxc: &str) -> String {
     "Unterminated regular expression" => "Unterminated regular expression.".into(),
     _ => oxc.to_string(),
   }
-}
-
-/// `@babel/code-frame`'s `codeFrameColumns` for one point, without colors: two lines above, three
-/// below, `>` on the error line and a caret under the column (0-based here).
-pub(crate) fn code_frame(code: &str, line: usize, col: usize) -> String {
-  let lines: Vec<&str> = code
-    .split("\r\n")
-    .flat_map(|l| l.split(['\n', '\r', '\u{2028}', '\u{2029}']))
-    .collect();
-  let start = line.saturating_sub(3);
-  let end = (line + 3).min(lines.len());
-  let width = end.to_string().len();
-  let mut out = vec![];
-  for (i, text) in lines.iter().enumerate().take(end).skip(start) {
-    let number = i + 1;
-    let gutter = format!(" {number:>width$} |");
-    let body = if text.is_empty() {
-      String::new()
-    } else {
-      format!(" {text}")
-    };
-    if number == line {
-      let spacing: String = text
-        .encode_utf16()
-        .take(col)
-        .map(|u| if u == u16::from(b'\t') { '\t' } else { ' ' })
-        .collect();
-      let blank_gutter: String = gutter
-        .chars()
-        .map(|c| if c.is_ascii_digit() { ' ' } else { c })
-        .collect();
-      out.push(format!(">{gutter}{body}\n {blank_gutter} {spacing}^"));
-    } else {
-      out.push(format!(" {gutter}{body}"));
-    }
-  }
-  out.join("\n")
 }
 
 // ---- Babel node type names ------------------------------------------------------------------

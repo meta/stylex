@@ -22,12 +22,11 @@ fn line_col(code: &str, loc: &str) -> (u64, u64) {
 #[test]
 fn evaluator_matches_babel() {
   let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eval");
-  let cases: Vec<Value> = serde_json::from_str(
-    &std::fs::read_to_string(dir.join("expected.json"))
-      .unwrap()
-      .replace("{{DIR}}", &dir.to_string_lossy()),
-  )
-  .unwrap();
+  let text = std::fs::read_to_string(dir.join("expected.json")).unwrap();
+  // The directory goes inside JSON strings: escape it (a Windows path has backslashes).
+  let dir_json = serde_json::to_string(&dir.to_string_lossy()).unwrap();
+  let dir_json = &dir_json[1..dir_json.len() - 1];
+  let cases: Vec<Value> = serde_json::from_str(&text.replace("{{DIR}}", dir_json)).unwrap();
   let known: Vec<String> = std::fs::read_to_string(dir.join("known-diffs.txt"))
     .unwrap_or_default()
     .lines()
@@ -38,6 +37,12 @@ fn evaluator_matches_babel() {
   let mut fixed = vec![];
   for c in &cases {
     if c["jsOnly"].as_bool() == Some(true) {
+      continue;
+    }
+    // Babel hashes vars by `path.relative(rootDir, file)`, which has `\` on Windows, so the
+    // hashes recorded on Linux are not Babel's there. The JS suites compare those cases
+    // against Babel on each OS.
+    if cfg!(windows) && c["options"].to_string().contains(dir_json) {
       continue;
     }
     let id = c["id"].as_str().unwrap();

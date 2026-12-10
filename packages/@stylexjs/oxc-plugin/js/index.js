@@ -29,6 +29,28 @@ function addon() {
   native.setHostMath(typeof Math.f16round === 'function');
 }
 
+// Code frames in errors are colored by @babel/code-frame's rule: picocolors' check, made once
+// when the module loads (NO_COLOR or --no-color turn it off; FORCE_COLOR, --color, Windows, a
+// TTY stdout or CI turn it on), unless FORCE_COLOR is "0" or "false" when the frame is made.
+const PICOCOLORS_SUPPORTED = (() => {
+  const p = process || {};
+  const argv = p.argv || [];
+  const env = p.env || {};
+  return (
+    !(!!env.NO_COLOR || argv.includes('--no-color')) &&
+    (!!env.FORCE_COLOR || argv.includes('--color') || p.platform === 'win32' || ((p.stdout || {}).isTTY && env.TERM !== 'dumb') || !!env.CI)
+  );
+})();
+let codeFrameColors = null;
+function syncCodeFrameColors() {
+  const force = process.env.FORCE_COLOR;
+  const on = force === '0' || force === 'false' ? false : PICOCOLORS_SUPPORTED;
+  if (on !== codeFrameColors) {
+    codeFrameColors = on;
+    native.setCodeFrameColors(on);
+  }
+}
+
 // Keys the harness adds to the plugin options. Real callers never pass them.
 const HARNESS_KEYS = ['__sourceType', '__parserPlugins', '__harness'];
 // Per-file data never keys a compiler.
@@ -478,6 +500,7 @@ function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows
   const host = entry.host;
   const saved = host.thrown;
   host.thrown = NO_THROW;
+  syncCodeFrameColors();
   try {
     out = entry.compiler.transform(
       code,

@@ -570,6 +570,13 @@ pub fn set_host_math(f16round: bool) {
   crate::builtins::set_host_f16round(f16round);
 }
 
+/// Whether code frames in errors are colored (`code_frame::set_colors`). js/index.js calls it
+/// before a transform when Babel's rule gives a different answer than before.
+#[napi(js_name = "setCodeFrameColors")]
+pub fn set_code_frame_colors(on: bool) {
+  crate::code_frame::set_colors(on);
+}
+
 /// Runs a function from the compiled file that a JS callback calls (`eval::call_closure`).
 /// `args` and the result are bridge JSON. `call_js` serves the env functions it calls.
 #[napi(js_name = "callClosure")]
