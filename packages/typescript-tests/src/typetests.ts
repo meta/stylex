@@ -377,3 +377,67 @@ const layoutStyles = stylex.create({ base: { margin: '8px' } });
 const opacityStyle = stylex.create({ foo: { opacity: 0 } });
 // @ts-expect-error — opacity is not in the constraint
 opacityStyle.foo satisfies StyleXStyles<{ margin?: string }>;
+
+/**
+ * CONDITIONAL STYLES (attribute selectors & conditional-only objects)
+ */
+const conditionalStyles = stylex.create({
+  attrSelector: {
+    flexDirection: {
+      default: 'column',
+      '[data-active]': 'row',
+    },
+  },
+  withoutDefault: {
+    flexDirection: {
+      '@media (min-width: 768px)': 'row',
+      ':hover': 'column',
+    },
+  },
+  nestedWithoutDefault: {
+    color: {
+      '@media (min-width: 768px)': {
+        ':hover': 'blue',
+      },
+    },
+  },
+  pseudoElementConditional: {
+    '::before': {
+      flexDirection: {
+        default: 'column',
+        ':hover': 'row',
+      },
+    },
+  },
+});
+
+conditionalStyles.attrSelector satisfies StaticStyles<{
+  flexDirection: 'column' | 'row';
+}>;
+// @ts-expect-error - 'row' is also a possible value via '[data-active]'
+conditionalStyles.attrSelector satisfies StaticStyles<{
+  flexDirection: 'column';
+}>;
+
+conditionalStyles.withoutDefault satisfies StaticStyles<{
+  flexDirection: 'row' | 'column';
+}>;
+// @ts-expect-error - 'column' is also a possible value via ':hover'
+conditionalStyles.withoutDefault satisfies StaticStyles<{
+  flexDirection: 'row';
+}>;
+
+conditionalStyles.nestedWithoutDefault satisfies StaticStyles<{
+  color: 'blue';
+}>;
+// @ts-expect-error - 'blue' is not assignable to 'red'
+conditionalStyles.nestedWithoutDefault satisfies StaticStyles<{
+  color: 'red';
+}>;
+
+stylex.props(
+  conditionalStyles.attrSelector,
+  conditionalStyles.withoutDefault,
+  conditionalStyles.nestedWithoutDefault,
+  conditionalStyles.pseudoElementConditional,
+);
