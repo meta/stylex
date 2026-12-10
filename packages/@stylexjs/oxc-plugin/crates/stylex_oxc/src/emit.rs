@@ -1231,15 +1231,31 @@ pub(crate) fn rewrite_only(
   }
 }
 
-/// A JSX attribute value. JSX strings have no escapes and decode HTML entities, so values with
-/// `"`, `&`, `\` or control characters go in an expression container.
+/// A JSX attribute value as Babel prints the string literal the StyleX plugin puts there: a
+/// JS string literal (`js_string`), escapes and all, though JSX strings have no escapes. So a
+/// Windows debug path `src\a.js` comes out as `"src\\a.js"`, and `é` as `"\xE9"`, as in Babel.
 pub(crate) fn jsx_attr(s: &str) -> String {
-  if s
-    .chars()
-    .any(|c| matches!(c, '"' | '&' | '\\' | '{' | '}' | '<' | '>') || c.is_control())
-  {
-    format!("{{{}}}", js_string(s))
-  } else {
-    format!("\"{s}\"")
+  js_string(s)
+}
+
+#[cfg(test)]
+mod jsx_attr_tests {
+  use super::jsx_attr;
+
+  #[test]
+  fn jsx_attributes_print_like_babel() {
+    // Babel's output for these values (@babel/generator prints the plugin's StringLiteral).
+    assert_eq!(jsx_attr("app:src/a.js:2"), r#""app:src/a.js:2""#);
+    assert_eq!(
+      jsx_attr(r"app:src\components\a.js:2"),
+      r#""app:src\\components\\a.js:2""#
+    );
+    assert_eq!(jsx_attr("a\"b"), r#""a\"b""#);
+    assert_eq!(jsx_attr("a&b{c}<d>"), r#""a&b{c}<d>""#);
+    assert_eq!(jsx_attr("é😀"), r#""\xE9\uD83D\uDE00""#);
+    assert_eq!(
+      jsx_attr("tab\tline\nnul\0x\u{2028}"),
+      r#""tab\tline\nnul\0x\u2028""#
+    );
   }
 }
