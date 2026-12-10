@@ -1073,6 +1073,9 @@ eslintTester.run('stylex-valid-styles', rule.default, {
           foo: {
             outlineOffset: 2,
           },
+          calc: {
+            outlineOffset: 'calc(-1rem / 16)',
+          },
         });
       `,
     },
@@ -2806,10 +2809,11 @@ revert`,
             columnGap: "10",
             lineHeight: "10",
             outlineWidth: "10",
+            outlineOffset: "10",
           },
         });
       `,
-      errors: Array(31).fill({}),
+      errors: Array(32).fill({}),
     },
     {
       code: `
