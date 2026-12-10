@@ -13,9 +13,9 @@ name = "flow_blank"
 path = "src/main.rs"
 
 [dependencies]
-# Flow's Rust parser (facebook/flow, MIT), not on crates.io yet. It still needs
-# RUSTC_BOOTSTRAP=flow_parser, which scripts/build.cjs sets.
-flow_parser = { git = "https://github.com/facebook/flow", rev = "040f4188a1df8d7b4c91ac4998848a47dc702ed4" }
+# Flow's Rust parser (facebook/flow, MIT), not on crates.io yet. Builds on stable Rust since
+# flow dropped `#![feature(never_type)]` (0079fba28f).
+flow_parser = { git = "https://github.com/facebook/flow", rev = "8347447596419ca63823082b8c54862da68e910a" }
 oxc_allocator.workspace = true
 oxc_parser.workspace = true
 oxc_ast.workspace = true

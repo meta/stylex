@@ -94,9 +94,8 @@ In priority order. 1 to 3 unblock a crates.io release of open-source StyleX.
    project. A name like `flow-parser-rs`, versioned with the npm `flow-parser` release (0.342.x
    style), would let us depend on it normally and see breaking changes. A git dependency works
    today but cannot ship in a crates.io release and clones the whole Flow repo (341 MB).
-2. **Drop `#![feature(never_type)]`.** `!` is stable since Rust 1.100, so the attribute is the
-   only thing that needs `RUSTC_BOOTSTRAP=flow_parser` (it only warns on 1.100). Use
-   `std::convert::Infallible` if older compilers matter.
+2. **Stable Rust.** Done. flow removed `#![feature(never_type)]` in 0079fba28f, so the parser
+   builds on stable with no `RUSTC_BOOTSTRAP`.
 3. **Trim dependencies.** Depend on `smol_str` directly instead of `flow_data_structure_wrapper`
    (most of the extra crates come from `im`, `rayon` and `rpds`). Move `regex` to the
    `parse_test262` binary that uses it. Put `serde`, `serde_json` and the ESTree translator

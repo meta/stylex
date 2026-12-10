@@ -110,7 +110,7 @@ fn collect_vars_by_at_rules(
         "default".to_string()
       } else {
         let mut keys = at_rules.to_vec();
-        keys.sort_unstable();
+        stylex_css::utils::compare_strings::sort_strings(&mut keys);
         keys.join(SPLIT_TOKEN)
       };
       collection
@@ -252,13 +252,7 @@ pub(crate) fn create_theme(
   let var_group_hash = var_group_hash.to_owned();
 
   let mut sorted: Vec<(&String, &Value)> = overrides.iter().collect();
-  sorted.sort_unstable_by(|(left, _), (right, _)| {
-    if left.is_ascii() && right.is_ascii() {
-      left.as_bytes().cmp(right.as_bytes())
-    } else {
-      left.encode_utf16().cmp(right.encode_utf16())
-    }
-  });
+  sorted.sort_by(|(left, _), (right, _)| stylex_css::utils::compare_strings::compare_strings(left, right));
 
   let mut typed = Injectables::new();
   let mut by_at_rule: IndexMap<String, Vec<String>> = IndexMap::new();
@@ -287,14 +281,8 @@ pub(crate) fn create_theme(
     );
   }
 
-  by_at_rule.sort_unstable_by(|left, _, right, _| {
-    if left == "default" {
-      Ordering::Less
-    } else if right == "default" {
-      Ordering::Greater
-    } else {
-      left.cmp(right)
-    }
+  by_at_rule.sort_by(|left, _, right, _| {
+    stylex_css::utils::compare_strings::compare_strings_with_default_first(left, right)
   });
 
   let decls: Vec<(String, String)> = by_at_rule

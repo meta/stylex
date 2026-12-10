@@ -11,6 +11,7 @@ use crate::options::Opts;
 use crate::transform::Cx;
 use crate::value::{Obj, Val, to_js};
 use stylex_utils::hash::create_hash;
+use stylex_css::utils::compare_strings::{compare_strings_with_default_first, sort_strings};
 
 pub(crate) const SPLIT: &str = "__$$__";
 
@@ -28,7 +29,7 @@ pub(crate) fn collect_vars_by_at_rule(
         "default".to_string()
       } else {
         let mut s = at_rules.to_vec();
-        s.sort();
+        sort_strings(&mut s);
         s.join(SPLIT)
       };
       coll
@@ -142,7 +143,7 @@ pub fn stylex_create_theme(
     bail("Can only override variables theme created with defineVars().")?
   };
   let mut keys: Vec<&String> = overrides.keys().collect();
-  keys.sort();
+  sort_strings(&mut keys);
   let mut by_at: IndexMap<String, Vec<String>> = IndexMap::default();
   for key in keys {
     let Some(Val::Str(var_ref)) = theme_vars.get(key) else {
@@ -159,15 +160,7 @@ pub fn stylex_create_theme(
     collect_vars_by_at_rule(key, nh, v, &mut by_at, &[])?;
   }
   let mut ats: Vec<String> = by_at.keys().cloned().collect();
-  ats.sort_by(|a, b| {
-    if a == "default" {
-      std::cmp::Ordering::Less
-    } else if b == "default" {
-      std::cmp::Ordering::Greater
-    } else {
-      a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b))
-    }
-  });
+  ats.sort_by(|a, b| compare_strings_with_default_first(a, b));
   let for_hash: String = ats
     .iter()
     .map(|a| wrap_with_at_rules(&by_at[a].join(""), a))

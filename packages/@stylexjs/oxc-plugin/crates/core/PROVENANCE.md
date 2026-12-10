@@ -119,8 +119,8 @@ Diagnostics (`stylex-diagnostics`, `stylex-macros`)
   renders the frame.
 
 Manifests
-- SWC core 81 / parser 45; `boa_engine` removed; added `icu_collator`,
-  `smallvec`, `stacker`, `xxhash-rust`.
+- SWC core 81 / parser 45; `boa_engine` removed; added `smallvec`,
+  `stacker`, `xxhash-rust`. Rule order compares UTF-16 code units (#2066), so no ICU collator.
 
 ## Performance-only changes
 

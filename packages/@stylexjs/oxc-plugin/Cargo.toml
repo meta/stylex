@@ -21,7 +21,6 @@ cssparser = { version = "0.38.0" }
 ctor = "1.0.7"
 derive_more = { version = "2.1.1", features = ["display"] }
 fancy-regex = "0.19.0"
-icu_collator = { version = "2.3.1", features = ["unstable"] }
 indexmap = { version = "2.14.0", features = ["serde"] }
 log = "0.4.32"
 murmur2 = { version = "0.1.0" }

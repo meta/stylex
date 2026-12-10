@@ -12,8 +12,6 @@ crate-type = ["rlib"]
 doctest = false
 
 [dependencies]
-icu_collator.workspace = true
-icu_locale_core = "2.3.0"
 indexmap.workspace = true
 regex.workspace = true
 serde.workspace = true

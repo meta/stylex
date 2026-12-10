@@ -7,8 +7,7 @@
 
 'use strict';
 
-// Runs cargo in this package. Flow's parser (crates/flow_blank's flow_parser dependency) still
-// has a `#![feature]` line, so RUSTC_BOOTSTRAP is allowed for that one crate only.
+// Runs cargo in this package. Everything builds on stable Rust.
 
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -20,7 +19,6 @@ function cargo(args, extraEnv = {}) {
     cwd: root,
     env: {
       ...process.env,
-      RUSTC_BOOTSTRAP: 'flow_parser',
       // Deeply nested core tests need more than the default 2 MiB test thread stack.
       RUST_MIN_STACK: process.env.RUST_MIN_STACK || String(16 * 1024 * 1024),
       ...extraEnv,

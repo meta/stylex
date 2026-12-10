@@ -34,7 +34,7 @@ upstream benches, which were never vendored).
 | 17 | manifests | `swc_core` (css-parser, enums, structures, utils), `swc_ecma_parser` (utils), `stylex_ast` (structures) | dropped |
 
 `stylex-stylesheet` is #2008's `src/stylesheet` moved into a crate (`mod.rs` became `lib.rs`).
-It needed `ryu-js` and `icu_locale_core`, which the root crate supplied.
+It needed `ryu-js`, which the root crate supplied.
 
 ## Tests
 

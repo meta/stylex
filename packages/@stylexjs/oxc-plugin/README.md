@@ -56,8 +56,7 @@ speed numbers come from.
 Flow files are detected like Babel's Flow plugin does it. Their types are blanked with Flow's
 own Rust parser, and `component`, `hook`, `match` and records are lowered the way
 hermes-parser does. See [FLOW.md](FLOW.md). The parser comes from facebook/flow as a git
-dependency, because it is not on crates.io yet. Flow's parser still uses a nightly feature line,
-so `scripts/build.cjs` sets `RUSTC_BOOTSTRAP=flow_parser` for that one crate.
+dependency, because it is not on crates.io yet. It builds on stable Rust.
 
 ## Layout
 

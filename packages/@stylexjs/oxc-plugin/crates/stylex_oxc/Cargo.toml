@@ -12,8 +12,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["mimalloc", "flow"]
 # The addon's global allocator. Most of a transform is small allocations (host).
 mimalloc = ["dep:mimalloc"]
-# The Flow front end through crates/flow_blank (needs RUSTC_BOOTSTRAP=flow_parser until
-# flow_parser drops #![feature(never_type)]). On by default, like the Babel setups StyleX ships.
+# The Flow front end through crates/flow_blank. On by default, like the Babel setups StyleX ships.
 flow = ["dep:flow_blank"]
 
 [dependencies]

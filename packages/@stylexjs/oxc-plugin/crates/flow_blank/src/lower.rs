@@ -715,7 +715,7 @@ impl<'s> Blanker<'s> {
             return;
         }
         let mut t = self.src.as_bytes()[start as usize..end as usize].to_vec();
-        let mut blank = |l: &Loc, t: &mut Vec<u8>| {
+        let blank = |l: &Loc, t: &mut Vec<u8>| {
             let (s, e) = (self.start(l).saturating_sub(start) as usize, (self.end(l).saturating_sub(start) as usize).min(t.len()));
             for c in &mut t[s..e] {
                 if *c != b'\n' && *c != b'\r' {

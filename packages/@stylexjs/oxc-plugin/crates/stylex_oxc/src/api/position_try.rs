@@ -31,7 +31,7 @@ pub fn stylex_position_try(style: &Obj, opts: &Opts) -> Res<(String, Injectable)
       m.insert(k, v);
     }
     let mut keys: Vec<&String> = m.keys().collect();
-    keys.sort();
+    stylex_css::utils::compare_strings::sort_strings(&mut keys);
     keys.iter().map(|k| format!("{k}:{};", m[*k])).collect()
   };
   let ltr_s = build(ltr_pairs);
