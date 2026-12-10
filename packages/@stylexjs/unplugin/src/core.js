@@ -60,18 +60,44 @@ export function pickCssAssetFromRollupBundle(bundle, choose) {
   return best || assets[0];
 }
 
+// Unresolved `defineConsts` computed keys appear as `var(--hash){...}` until
+// their defining module is transformed and `processStylexRules` substitutes them.
+const UNRESOLVED_CONST_BLOCK_RE = /var\(--[^)]+\)\s*\{/;
+
 function processCollectedRulesToCSS(rules, options) {
   if (!rules || rules.length === 0) return '';
   const collectedCSS = stylexBabelPlugin.processStylexRules(rules, {
     useLayers: options.useCSSLayers ?? false,
     enableLTRRTLComments: options?.enableLTRRTLComments,
   });
-  const { code } = lightningTransform({
-    ...resolveLightningcssOptions(options),
-    filename: 'stylex.css',
-    code: Buffer.from(collectedCSS),
-  });
-  return code.toString();
+  const resolvedOptions = resolveLightningcssOptions(options);
+  try {
+    const { code } = lightningTransform({
+      ...resolvedOptions,
+      filename: 'stylex.css',
+      code: Buffer.from(collectedCSS),
+    });
+    return code.toString();
+  } catch (err) {
+    // In dev mode, consumer modules can be transformed before the `defineConsts`
+    // files they reference, leaving unresolved `var(--hash){...}` blocks in the
+    // collected CSS until those files are processed and HMR refreshes CSS (#1497).
+    // Recover valid rules instead of crashing the dev CSS response.
+    if (
+      options?.allowErrorRecovery &&
+      resolvedOptions.errorRecovery !== false &&
+      UNRESOLVED_CONST_BLOCK_RE.test(collectedCSS)
+    ) {
+      const { code } = lightningTransform({
+        ...resolvedOptions,
+        errorRecovery: true,
+        filename: 'stylex.css',
+        code: Buffer.from(collectedCSS),
+      });
+      return code.toString();
+    }
+    throw err;
+  }
 }
 
 // Precedence, lowest first:
@@ -400,7 +426,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     if ('minify' in next) bundlerCss.minify = next.minify;
   }
 
-  function collectCss() {
+  function collectCss(collectOptions) {
     const merged = new Map();
     if (devPersistToDisk) {
       try {
@@ -422,6 +448,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       bundlerLightningcssOptions: bundlerCss.lightningcss,
       minify: bundlerCss.minify,
       enableLTRRTLComments: stylexOptions?.enableLTRRTLComments,
+      allowErrorRecovery: Boolean(collectOptions?.dev ?? dev),
     });
   }
 

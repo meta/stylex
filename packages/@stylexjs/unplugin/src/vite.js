@@ -100,7 +100,7 @@ function attachViteHooks(plugin) {
           res.statusCode = 200;
           res.setHeader('Content-Type', 'text/css');
           res.setHeader('Cache-Control', 'no-store');
-          const css = plugin.__stylexCollectCss?.();
+          const css = plugin.__stylexCollectCss?.({ dev: true });
           res.end(css || '');
           return;
         }
