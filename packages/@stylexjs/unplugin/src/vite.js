@@ -135,17 +135,19 @@ function attachViteHooks(plugin) {
       }
     },
     resolveId(id) {
-      if (devMode === 'full' && id.includes('virtual:stylex:runtime'))
-        return id;
-      if (devMode === 'css-only' && id.includes('virtual:stylex:css-only'))
-        return id;
+      if (devMode === 'full' && id === 'virtual:stylex:runtime') {
+        return '\0virtual:stylex:runtime';
+      }
+      if (devMode === 'css-only' && id === 'virtual:stylex:css-only') {
+        return '\0virtual:stylex:css-only';
+      }
       return null;
     },
     load(id) {
-      if (devMode === 'full' && id.includes('virtual:stylex:runtime')) {
+      if (devMode === 'full' && id === '\0virtual:stylex:runtime') {
         return VIRTUAL_STYLEX_RUNTIME_SCRIPT;
       }
-      if (devMode === 'css-only' && id.includes('virtual:stylex:css-only')) {
+      if (devMode === 'css-only' && id === '\0virtual:stylex:css-only') {
         return VIRTUAL_STYLEX_CSS_ONLY_SCRIPT;
       }
       return null;
