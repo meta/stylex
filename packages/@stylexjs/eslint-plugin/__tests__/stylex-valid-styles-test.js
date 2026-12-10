@@ -759,6 +759,46 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         fontWeight: red,
       },
     })`,
+    // CSS variables in zIndex and in template literals
+    `
+    import * as stylex from '@stylexjs/stylex';
+    stylex.create({
+      default: {
+        zIndex: 'var(--layer)',
+      },
+      fallback: {
+        zIndex: 'var(--layer, auto)',
+      },
+      conditional: {
+        zIndex: {
+          default: 0,
+          ':hover': 'var(--layer, 1)',
+        },
+      },
+    })`,
+    `
+    import * as stylex from '@stylexjs/stylex';
+    const layer = '--layer';
+    const fallback = 10;
+    stylex.create({
+      static: {
+        zIndex: \`var(--layer, 100)\`,
+      },
+      constant: {
+        zIndex: \`var(\${layer}, auto)\`,
+      },
+      constantFallback: {
+        zIndex: \`var(\${layer}, \${fallback})\`,
+      },
+    })`,
+    `
+    import * as stylex from '@stylexjs/stylex';
+    const weight = '--weight';
+    stylex.create({
+      default: {
+        fontWeight: \`var(\${weight}, 400)\`,
+      },
+    })`,
     // test for field-sizing
     `
     import * as stylex from '@stylexjs/stylex';
@@ -1183,6 +1223,46 @@ eslintTester.run('stylex-valid-styles', rule.default, {
     },
   ],
   invalid: [
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const layer = '--layer';
+        const styles = stylex.create({
+          keyword: {
+            zIndex: 'front',
+          },
+          unnamedVariable: {
+            zIndex: 'var(layer)',
+          },
+          unclosedVariable: {
+            zIndex: 'var(--layer',
+          },
+          otherFunction: {
+            zIndex: \`other(\${layer})\`,
+          },
+          unresolvedExpression: {
+            zIndex: \`var(\${getLayer()})\`,
+          },
+        });
+      `,
+      errors: [
+        {
+          message: /^zIndex value must be one of:\n/,
+        },
+        {
+          message: /^zIndex value must be one of:\n/,
+        },
+        {
+          message: /^zIndex value must be one of:\n/,
+        },
+        {
+          message: /^zIndex value must be one of:\n/,
+        },
+        {
+          message: /^zIndex value must be one of:\n/,
+        },
+      ],
+    },
     {
       code: `
         import * as stylex from '@stylexjs/stylex';
