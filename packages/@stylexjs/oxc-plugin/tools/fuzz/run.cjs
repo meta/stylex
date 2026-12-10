@@ -390,7 +390,9 @@ async function main() {
     '',
   ];
   fs.writeFileSync(path.join(out, 'summary.md'), md.join('\n'));
-  console.log(md.slice(0, 22).join('\n'));
+  // The overview and the first distinct failures, so a CI log shows what differed.
+  const table = md.indexOf('## Distinct failures');
+  console.log(md.slice(0, table >= 0 ? table + 4 + Math.min(summary.failures.length, 15) : 22).join('\n'));
   console.log(`out: ${out}`);
 }
 

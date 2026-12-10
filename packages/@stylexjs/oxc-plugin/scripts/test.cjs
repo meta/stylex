@@ -64,6 +64,7 @@ steps.push(
   ['js: flow option', () => node(['js/test/flow-option.cjs'])],
   ['js: Babel pipeline', () => node(['js/test/babel-pipeline.cjs'])],
   ['js: options parity', () => node(['js/test/options-parity.cjs'])],
+  ['js: folds with Node', () => node(['js/test/host-folds.cjs'])],
   [
     'fuzzer vs the Babel plugin',
     () => {
