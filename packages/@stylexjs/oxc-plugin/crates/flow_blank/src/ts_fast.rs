@@ -7,8 +7,9 @@
 //! result must equal `prepare_flow_parser`'s byte for byte; `flow_blank fastcheck` and
 //! tests/flow check that over the corpora.
 //!
-//! Anything that is not plain shared syntax returns `None` and the caller uses Flow's parser:
-//! a TS parse error (every Flow-only construct: `?T`, `{| |}`, `(x: T)` casts, `opaque`,
+//! Flow maybe types (`: ?T`) and empty type args (`T<>`) are read with the `?` or `<>` as spaces.
+//! Anything else that is not plain shared syntax returns `None` and the caller uses Flow's parser:
+//! a TS parse error (every other Flow-only construct: `{| |}`, `(x: T)` casts, `opaque`,
 //! `import typeof`, object type spreads, variance, `component`, `hook`, `match`, Flow enums), any
 //! TS-only construct (enums, namespaces, `declare`, decorators, modifiers, `satisfies`, `!`,
 //! `keyof` and other type operators, mapped, conditional and template types, predicates, ...),
@@ -33,11 +34,29 @@ pub fn fast_prepare(src: &str) -> Option<Prepared> {
     // Skip the TS parse when the text already shows Flow-only syntax. Only a shortcut: a hit in
     // a comment or string just sends the file to Flow's parser.
     const FLOW_ONLY: [&str; 4] = ["opaque type", "import typeof", "%checks", "{|"];
-    if FLOW_ONLY.iter().any(|p| src.contains(p)) {
+    if FLOW_ONLY.iter().any(|p| src.contains(p)) || has_flow_declaration(src) {
         return None;
     }
+    // Flow maybe types (`: ?T`) and empty type args (`StyleXStyles<>`) are the most common syntax
+    // TS rejects. Their `?` or `<>` is read as spaces: TS then sees `: T`, whose span the blanking
+    // covers, so they are blanked with it. Output is copied from `src`. A look-alike in a string,
+    // comment, regex literal or JSX is not blanked, and then the file goes to Flow's parser.
+    let mut maybes = maybe_type_marks(src);
+    maybes.extend(empty_type_args(src));
+    let masked;
+    let text = if maybes.is_empty() {
+        src
+    } else {
+        let mut t = src.as_bytes().to_vec();
+        for &i in &maybes {
+            t[i] = b' ';
+        }
+        // SAFETY: ASCII bytes replaced by ASCII spaces.
+        masked = unsafe { String::from_utf8_unchecked(t) };
+        masked.as_str()
+    };
     let alloc = Allocator::default();
-    let ret = Parser::new(&alloc, src, SourceType::tsx().with_module(true)).parse();
+    let ret = Parser::new(&alloc, text, SourceType::tsx().with_module(true)).parse();
     if ret.diagnostics.has_errors() || ret.fatal_error {
         return None;
     }
@@ -54,6 +73,9 @@ pub fn fast_prepare(src: &str) -> Option<Prepared> {
     if !out.internal.is_empty() || !out.unsupported.is_empty() {
         return None;
     }
+    if maybes.iter().any(|&i| out.code.as_bytes()[i] != b' ') {
+        return None;
+    }
     Some(Prepared {
         parse: out.code,
         splice: None,
@@ -63,6 +85,54 @@ pub fn fast_prepare(src: &str) -> Option<Prepared> {
         ts_enums: false,
         type_refs: refs.names.into_iter().collect(),
     })
+}
+
+/// A line that starts a Flow-only declaration: `component`, `hook`, `enum`, `record` or `declare`,
+/// maybe after `export` or `export default`. Most product Flow files declare a component, and the TS parse
+/// would read up to it before failing. Only a shortcut: a hit inside a template literal or comment
+/// just sends the file to Flow's parser.
+fn has_flow_declaration(src: &str) -> bool {
+    src.lines().any(|line| {
+        let mut l = line.trim_start();
+        for p in ["export ", "default "] {
+            l = l.strip_prefix(p).map_or(l, str::trim_start);
+        }
+        ["component ", "hook ", "enum ", "record ", "declare "].iter().any(|k| l.starts_with(k))
+    })
+}
+
+/// Flow's empty type args (`StyleXStyles<>`), which TS rejects: `<>` right after a name. JSX
+/// fragments follow `(`, `=`, `>` or a keyword such as `return`; if one is hit anyway it is not
+/// blanked and the file goes to Flow's parser.
+fn empty_type_args(src: &str) -> Vec<usize> {
+    let b = src.as_bytes();
+    let mut out = vec![];
+    for (i, w) in b.windows(2).enumerate() {
+        if w == b"<>" && i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'$')) {
+            out.push(i);
+            out.push(i + 1);
+        }
+    }
+    out
+}
+
+/// The `?` of each Flow maybe type (`: ?T`, `<?T>`, `(?T)`, `, ?T`): a `?` right after `:`, `<`,
+/// `(` or `,` and before a type. No JavaScript or TypeScript code has that shape, only strings,
+/// comments and regex literals can.
+fn maybe_type_marks(src: &str) -> Vec<usize> {
+    let b = src.as_bytes();
+    memchr_iter(b'?', b)
+        .filter(|&i| {
+            let before = b[..i].iter().rev().find(|c| !c.is_ascii_whitespace());
+            let after = b[i + 1..].iter().find(|c| !c.is_ascii_whitespace());
+            matches!(before, Some(b':' | b'<' | b'(' | b','))
+                && matches!(after, Some(c) if c.is_ascii_alphabetic() || matches!(c, b'_' | b'$' | b'(' | b'{' | b'['))
+        })
+        .collect()
+}
+
+fn memchr_iter(needle: u8, hay: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    hay.iter().enumerate().filter(move |(_, c)| **c == needle).map(|(i, _)| i)
 }
 
 struct Fast<'s> {
@@ -443,10 +513,10 @@ impl<'a, 's> Visit<'a> for Fast<'s> {
         if it.r#abstract || it.declare || !it.decorators.is_empty() {
             return self.fail();
         }
-        if let (Some(first), Some(last)) = (it.implements.first(), it.implements.last()) {
-            if let Some(s) = self.kw(first.span.start, "implements") {
-                self.b.blank(s, last.span.end);
-            }
+        if let (Some(first), Some(last)) = (it.implements.first(), it.implements.last())
+            && let Some(s) = self.kw(first.span.start, "implements")
+        {
+            self.b.blank(s, last.span.end);
         }
         walk::walk_class(self, it);
     }
@@ -714,8 +784,20 @@ fn is_named_ref(t: &TSType<'_>, names: &[&str]) -> bool {
 
 /// Type names Flow parses as keywords, not identifiers.
 const FLOW_KEYWORD_TYPES: &[&str] = &[
-    "any", "mixed", "empty", "bool", "boolean", "number", "string", "void", "null", "symbol", "bigint",
-    "never", "unknown", "undefined",
+    "any",
+    "mixed",
+    "empty",
+    "bool",
+    "boolean",
+    "number",
+    "string",
+    "void",
+    "null",
+    "symbol",
+    "bigint",
+    "never",
+    "unknown",
+    "undefined",
 ];
 
 /// Flow keyword types, which Flow does not accept as declared or referenced type names.

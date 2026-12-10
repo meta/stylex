@@ -223,12 +223,18 @@ fn main() {
                             shown += 1;
                             let a: std::collections::BTreeSet<_> = s.type_refs.iter().collect();
                             let b: std::collections::BTreeSet<_> = f.type_refs.iter().collect();
-                            println!("REFS {path}: flow-only {:?} fast-only {:?}", a.difference(&b).collect::<Vec<_>>(), b.difference(&a).collect::<Vec<_>>());
+                            println!(
+                                "REFS {path}: flow-only {:?} fast-only {:?}",
+                                a.difference(&b).collect::<Vec<_>>(),
+                                b.difference(&a).collect::<Vec<_>>()
+                            );
                         }
                     }
                 }
             }
-            println!("{{\"files\":{n},\"fast\":{fast},\"text_same\":{same},\"refs_same\":{refs_same},\"flow_errors\":{slow_err}}}");
+            println!(
+                "{{\"files\":{n},\"fast\":{fast},\"text_same\":{same},\"refs_same\":{refs_same},\"flow_errors\":{slow_err}}}"
+            );
             if same != fast || refs_same != fast || slow_err != 0 {
                 std::process::exit(1);
             }
@@ -332,15 +338,12 @@ fn corpus(list: &str, outdir: &str) {
 }
 
 fn bench(list: &str, iters: usize) {
+    // Keep only files that go through the whole pipeline.
     let files: Vec<String> = std::fs::read_to_string(list)
         .unwrap()
         .lines()
         .filter(|l| !l.is_empty())
         .map(|p| std::fs::read_to_string(p).unwrap())
-        .collect();
-    // Keep only files that go through the whole pipeline.
-    let files: Vec<String> = files
-        .into_iter()
         .filter(|s| {
             let (_, errs) = flow_parse(s);
             if !errs.is_empty() {

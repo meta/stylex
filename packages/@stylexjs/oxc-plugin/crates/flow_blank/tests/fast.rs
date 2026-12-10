@@ -5,7 +5,8 @@ use flow_blank::{Options, fast_prepare, prepare_flow_parser};
 
 fn same_as_flow(src: &str) -> bool {
     let Some(f) = fast_prepare(src) else { return false };
-    let s = prepare_flow_parser(src, Options::default()).unwrap_or_else(|e| panic!("Flow rejects what the fast path took: {e:?}\n{src}"));
+    let s = prepare_flow_parser(src, Options::default())
+        .unwrap_or_else(|e| panic!("Flow rejects what the fast path took: {e:?}\n{src}"));
     assert!(s.splice.is_none(), "{src}");
     assert_eq!(f.parse, s.parse, "blanked text differs for\n{src}");
     assert_eq!(f.type_refs, s.type_refs, "type names differ for\n{src}");
@@ -28,6 +29,27 @@ fn shared_syntax_takes_the_fast_path_and_matches_flow() {
         }
     }
     assert_eq!(fast, 3, "three of four cases are shared syntax");
+}
+
+#[test]
+fn maybe_types_and_empty_type_args_take_the_fast_path() {
+    for c in [
+        "// @flow\nfunction f(x: ?number, y?: ?Array<?string>): ?{a: ?T} { return null; }\n",
+        "// @flow\ntype P = {xstyle?: StyleXStyles<>, a: ?Foo};\nconst s: Map<?string, ?number> = new Map();\n",
+        "// @flow\nconst e = <>{a}</>;\nfunction g(x: ?number): React.Node { return <><b /></>; }\n",
+    ] {
+        assert!(same_as_flow(c), "fast path declined\n{c}");
+    }
+    // The same text in a string, a regex literal or a fragment right after a keyword is masked too,
+    // but not blanked, so the fast path declines and Flow's parser runs.
+    for c in [
+        "// @flow\nconst a = 'x: ?y';\n",
+        "// @flow\nconst r = /a(?b)/;\n",
+        "// @flow\nconst a = 'Foo<>';\n",
+        "// @flow\nfunction f(x: ?T) { return<></>; }\n",
+    ] {
+        assert!(fast_prepare(c).is_none(), "fast path took\n{c}");
+    }
 }
 
 #[test]

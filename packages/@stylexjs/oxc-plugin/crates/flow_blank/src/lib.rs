@@ -14,15 +14,15 @@ use std::convert::Infallible;
 
 mod lower;
 mod ts_fast;
-pub use ts_fast::fast_prepare;
 pub use lower::{OffsetMap, Seg};
+pub use ts_fast::fast_prepare;
 
+use flow_parser::ParseOptions;
 use flow_parser::ast;
 use flow_parser::ast::statement::StatementInner as S;
 use flow_parser::ast_visitor::{self, AstVisitor, TypeParamsContext};
 use flow_parser::loc::{Loc, Position};
 use flow_parser::parse_error::ParseError;
-use flow_parser::ParseOptions;
 
 /// Byte-offset index for Flow `Position`s. Flow lines are 1-based and break on
 /// `\r\n`, `\r`, `\n`, U+2028 and U+2029. Columns are 0-based UTF-8 byte
@@ -180,10 +180,90 @@ pub fn prepare_with(src: &str, opts: Options) -> Result<Prepared, Vec<String>> {
     prepare_flow_parser(src, opts)
 }
 
+/// Babel 7 and hermes-parser read a raw `>` or `}` in JSX text as text. Flow's parser refuses
+/// `}` (and, in some positions, `>`). The JSX text a refused character starts runs to the next `<`
+/// or `{`, so every `>` and `}` up to there is masked as `x` (same width) and the source parses
+/// again, once per such text. Returns the masked source and the masked offsets, or `None` when
+/// the first error is not one of these.
+fn mask_raw_jsx_text(
+    src: &str,
+    errors: &[(Loc, ParseError)],
+) -> Option<(String, Vec<usize>, ast::Program<Loc, Loc>, Vec<(Loc, ParseError)>)> {
+    let idx = LineIndex::new(src);
+    let refused = |errors: &[(Loc, ParseError)], text: &[u8]| -> Option<usize> {
+        let (l, e) = errors.first()?;
+        let at = idx.offset(l.start) as usize;
+        (e.to_string().contains("Did you mean `{'") && matches!(text.get(at), Some(b'>' | b'}'))).then_some(at)
+    };
+    let mut text = src.as_bytes().to_vec();
+    let mut at = refused(errors, &text)?;
+    let mut masks = vec![];
+    loop {
+        let mut i = at;
+        while i < text.len() && text[i] != b'<' && text[i] != b'{' {
+            if matches!(text[i], b'>' | b'}') {
+                text[i] = b'x';
+                masks.push(i);
+            }
+            i += 1;
+        }
+        // ASCII bytes replaced by an ASCII byte: still UTF-8, and line starts are unchanged, so
+        // `idx` still maps positions.
+        let masked = String::from_utf8(text.clone()).ok()?;
+        let (program, errors) = flow_parse(&masked);
+        match refused(&errors, &text) {
+            Some(next) if !masks.contains(&next) => at = next,
+            _ => return Some((masked, masks, program, errors)),
+        }
+    }
+}
+
+/// Puts the authored `>` and `}` back at `masks` (source offsets) in the prepared texts.
+fn unmask(p: &mut Prepared, src: &str, masks: &[usize]) -> Result<(), Vec<String>> {
+    let mut put = |out: usize, orig: usize| {
+        let b = src.as_bytes()[orig];
+        for t in [Some(&mut p.parse), p.splice.as_mut()].into_iter().flatten() {
+            if t.as_bytes().get(out) == Some(&b'x') {
+                // SAFETY: an ASCII byte replaced by an ASCII byte.
+                unsafe { t.as_bytes_mut()[out] = b };
+            }
+        }
+    };
+    match &p.map {
+        None => masks.iter().for_each(|&m| put(m, m)),
+        Some(map) => {
+            for &m in masks {
+                let mut found = false;
+                for s in
+                    map.segs.iter().filter(|s| !s.generated && (s.orig as usize) <= m && m < (s.orig + s.len) as usize)
+                {
+                    put(s.out as usize + (m - s.orig as usize), m);
+                    found = true;
+                }
+                if !found {
+                    return Err(vec![format!(
+                        "{m}:a raw `{}` in JSX text moved by lowering",
+                        src.as_bytes()[m] as char
+                    )]);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `prepare_with` through Flow's parser only.
 pub fn prepare_flow_parser(src: &str, opts: Options) -> Result<Prepared, Vec<String>> {
     let opts = Options { keep_type_import_sources: true, ..opts };
     let (program, errors) = flow_parse(src);
+    if !errors.is_empty()
+        && let Some((masked, masks, program, errors)) = mask_raw_jsx_text(src, &errors)
+        && errors.is_empty()
+    {
+        let mut p = prepare_parsed(&masked, &program, opts)?;
+        unmask(&mut p, src, &masks)?;
+        return Ok(p);
+    }
     if !errors.is_empty() {
         let idx = LineIndex::new(src);
         return Err(errors
@@ -198,11 +278,15 @@ pub fn prepare_flow_parser(src: &str, opts: Options) -> Result<Prepared, Vec<Str
             })
             .collect());
     }
+    prepare_parsed(src, &program, opts)
+}
+
+fn prepare_parsed(src: &str, program: &ast::Program<Loc, Loc>, opts: Options) -> Result<Prepared, Vec<String>> {
     let mut b = Blanker::new(src);
     b.opts = opts;
-    let Ok(()) = b.program(&program);
+    let Ok(()) = b.program(program);
     let mut refs = lower::TypeRefs::default();
-    let Ok(()) = refs.program(&program);
+    let Ok(()) = refs.program(program);
     let type_refs: Vec<String> = refs.names.into_iter().collect();
     if !b.errors.is_empty() {
         return Err(std::mem::take(&mut b.errors));
@@ -212,7 +296,15 @@ pub fn prepare_flow_parser(src: &str, opts: Options) -> Result<Prepared, Vec<Str
     let out = b.finish();
     let unsupported: Vec<_> = out.unsupported.into_iter().filter(|(k, _)| !LOWERED.contains(k)).collect();
     if plans.is_empty() {
-        return Ok(Prepared { parse: out.code, splice: None, map: None, unsupported, internal: out.internal, ts_enums, type_refs });
+        return Ok(Prepared {
+            parse: out.code,
+            splice: None,
+            map: None,
+            unsupported,
+            internal: out.internal,
+            ts_enums,
+            type_refs,
+        });
     }
     let only_stand_ins = plans.iter().all(|p| matches!(p.pieces.as_slice(), [lower::Piece::ParseOnly(_)]));
     plans.sort_by_key(|p| (p.start, p.end > p.start, std::cmp::Reverse(p.end)));
@@ -323,9 +415,9 @@ impl<'s> Blanker<'s> {
                 continue;
             }
             if i + 1 < b.len() && b[i] == b'/' && b[i + 1] == b'*' {
-                match self.src[i + 2..].find("*/") {
-                    Some(k) => i = i + 2 + k + 2,
-                    None => return None,
+                {
+                    let k = self.src[i + 2..].find("*/")?;
+                    i = i + 2 + k + 2
                 }
                 continue;
             }
@@ -349,9 +441,29 @@ impl<'s> Blanker<'s> {
             let c = self.src.as_bytes()[at];
             let rest = &self.src[at..];
             let word_in = rest.starts_with("instanceof")
-                || (rest.starts_with("in") && !rest[2..].starts_with(|ch: char| ch.is_alphanumeric() || ch == '_' || ch == '$'));
+                || (rest.starts_with("in")
+                    && !rest[2..].starts_with(|ch: char| ch.is_alphanumeric() || ch == '_' || ch == '$'));
             if word_in
-                || matches!(c, b'(' | b'[' | b'`' | b'+' | b'-' | b'/' | b'<' | b'.' | b',' | b'*' | b'%' | b'=' | b'?' | b'&' | b'|' | b'^' | b'>' | b'!')
+                || matches!(
+                    c,
+                    b'(' | b'['
+                        | b'`'
+                        | b'+'
+                        | b'-'
+                        | b'/'
+                        | b'<'
+                        | b'.'
+                        | b','
+                        | b'*'
+                        | b'%'
+                        | b'='
+                        | b'?'
+                        | b'&'
+                        | b'|'
+                        | b'^'
+                        | b'>'
+                        | b'!'
+                )
             {
                 // Over-inserting only creates an EmptyStatement.
                 self.inserts.push((s, b';'));
@@ -445,11 +557,7 @@ impl<'s> Blanker<'s> {
         while i > 0 && (b[i - 1] as char).is_ascii_whitespace() {
             i -= 1;
         }
-        if i >= kw.len() && &self.src[i - kw.len()..i] == kw {
-            Some((i - kw.len()) as u32)
-        } else {
-            None
-        }
+        if i >= kw.len() && &self.src[i - kw.len()..i] == kw { Some((i - kw.len()) as u32) } else { None }
     }
 
     fn finish(mut self) -> BlankOutput {
@@ -463,7 +571,11 @@ impl<'s> Blanker<'s> {
                 let c = out[i];
                 if c == b'\n' || c == b'\r' {
                     i += 1;
-                } else if c == 0xE2 && i + 2 < out.len() && out[i + 1] == 0x80 && (out[i + 2] == 0xA8 || out[i + 2] == 0xA9) {
+                } else if c == 0xE2
+                    && i + 2 < out.len()
+                    && out[i + 1] == 0x80
+                    && (out[i + 2] == 0xA8 || out[i + 2] == 0xA9)
+                {
                     i += 3; // keep U+2028 / U+2029, they are JS line terminators
                 } else {
                     // Blanks every byte, including continuation bytes of
@@ -532,17 +644,17 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
                 return Ok(());
             }
             S::ExportNamedDeclaration { loc, inner } => {
-                if let Some(d) = &inner.declaration {
-                    if let S::ComponentDeclaration { .. } = &**d {
-                        self.pending_export = Some((self.start(loc), self.end(loc), false));
-                    }
+                if let Some(d) = &inner.declaration
+                    && let S::ComponentDeclaration { .. } = &**d
+                {
+                    self.pending_export = Some((self.start(loc), self.end(loc), false));
                 }
             }
             S::ExportDefaultDeclaration { loc, inner } => {
-                if let ast::statement::export_default_declaration::Declaration::Declaration(d) = &inner.declaration {
-                    if let S::ComponentDeclaration { .. } | S::EnumDeclaration { .. } = &**d {
-                        self.pending_export = Some((self.start(loc), self.end(loc), true));
-                    }
+                if let ast::statement::export_default_declaration::Declaration::Declaration(d) = &inner.declaration
+                    && let S::ComponentDeclaration { .. } | S::EnumDeclaration { .. } = &**d
+                {
+                    self.pending_export = Some((self.start(loc), self.end(loc), true));
                 }
             }
             S::RecordDeclaration { loc, inner } => {
@@ -605,11 +717,11 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
             self.blank_stmt(loc);
             return Ok(());
         }
-        if let Some(d) = &decl.declaration {
-            if is_type_only_stmt(d) {
-                self.blank_stmt(loc);
-                return Ok(());
-            }
+        if let Some(d) = &decl.declaration
+            && is_type_only_stmt(d)
+        {
+            self.blank_stmt(loc);
+            return Ok(());
         }
         if let Some(Specifier::ExportSpecifiers(specs)) = &decl.specifiers {
             let items: Vec<(u32, u32, bool)> = specs
@@ -646,10 +758,7 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
         self.blank_loc(&targs.loc);
         Ok(())
     }
-    fn type_guard_annotation(
-        &mut self,
-        annot: &'ast ast::types::TypeGuardAnnotation<Loc, Loc>,
-    ) -> Result<(), E> {
+    fn type_guard_annotation(&mut self, annot: &'ast ast::types::TypeGuardAnnotation<Loc, Loc>) -> Result<(), E> {
         self.blank_loc(&annot.loc);
         Ok(())
     }
@@ -666,11 +775,7 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
         Ok(())
     }
 
-    fn as_expression(
-        &mut self,
-        _loc: &'ast Loc,
-        expr: &'ast ast::expression::AsExpression<Loc, Loc>,
-    ) -> Result<(), E> {
+    fn as_expression(&mut self, _loc: &'ast Loc, expr: &'ast ast::expression::AsExpression<Loc, Loc>) -> Result<(), E> {
         const KW: &str = "as";
         self.expression(&expr.expression)?;
         let (a, e) = self.unparen(self.start(&expr.annot.loc), self.end(&expr.annot.loc));
@@ -696,11 +801,7 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
         }
         Ok(())
     }
-    fn ts_satisfies(
-        &mut self,
-        _loc: &'ast Loc,
-        expr: &'ast ast::expression::TSSatisfies<Loc, Loc>,
-    ) -> Result<(), E> {
+    fn ts_satisfies(&mut self, _loc: &'ast Loc, expr: &'ast ast::expression::TSSatisfies<Loc, Loc>) -> Result<(), E> {
         const KW: &str = "satisfies";
         self.expression(&expr.expression)?;
         let a = self.start(&expr.annot.loc);
@@ -747,11 +848,11 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
                     // `x` + `[...]` (a member access). Put a `;` where the annotation was.
                     if let AnnotationOrHint::Available(a) = &p.annot {
                         let e = self.end(&p.loc) as usize;
-                        if let Some(at) = self.next_significant(e) {
-                            if matches!(self.src.as_bytes()[at], b'[' | b'(' | b'*') {
-                                let s = self.start(&a.loc);
-                                self.inserts.push((s, b';'));
-                            }
+                        if let Some(at) = self.next_significant(e)
+                            && matches!(self.src.as_bytes()[at], b'[' | b'(' | b'*')
+                        {
+                            let s = self.start(&a.loc);
+                            self.inserts.push((s, b';'));
                         }
                     }
                 }
@@ -915,11 +1016,7 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
         self.expression(&m.arg)
     }
 
-    fn match_statement(
-        &mut self,
-        loc: &'ast Loc,
-        m: &'ast ast::statement::MatchStatement<Loc, Loc>,
-    ) -> Result<(), E> {
+    fn match_statement(&mut self, loc: &'ast Loc, m: &'ast ast::statement::MatchStatement<Loc, Loc>) -> Result<(), E> {
         self.unsupported("match", loc);
         let kept = self.plan_match_statement(loc, m);
         self.expression(&m.arg)?;

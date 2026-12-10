@@ -44,11 +44,7 @@ fn check(src: &str) -> flow_blank::Prepared {
     for (i, (a, b)) in p.parse.bytes().zip(splice.bytes()).enumerate() {
         assert_eq!(a == b'\n', b == b'\n', "line break differs at byte {i}");
     }
-    assert_eq!(
-        p.parse.matches('\n').count(),
-        src.matches('\n').count(),
-        "lowering changed the line count"
-    );
+    assert_eq!(p.parse.matches('\n').count(), src.matches('\n').count(), "lowering changed the line count");
     let alloc = Allocator::default();
     let st = if p.ts_enums { SourceType::tsx() } else { SourceType::jsx().with_module(true) };
     let ret = Parser::new(&alloc, &p.parse, st).parse();
@@ -84,7 +80,9 @@ fn corpus_fixtures_lower() {
 
 #[test]
 fn enums_only_need_no_map() {
-    let p = check("// @flow\nenum E {A, B}\nexport enum F of string {X = 'x'}\nenum G {A, ...}\nenum Proof of boolean {A = true}\nexport default enum Q {X}\nE.A;\n");
+    let p = check(
+        "// @flow\nenum E {A, B}\nexport enum F of string {X = 'x'}\nenum G {A, ...}\nenum Proof of boolean {A = true}\nexport default enum Q {X}\nE.A;\n",
+    );
     assert!(p.ts_enums);
     assert!(p.parse.contains("enum Proof            {A = true}"), "{}", p.parse);
     assert!(p.splice.is_none() && p.map.is_none());

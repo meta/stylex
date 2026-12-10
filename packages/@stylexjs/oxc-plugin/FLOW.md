@@ -46,9 +46,21 @@ was smaller than adapting it.
 - Flow corpus (`node tests/flow/run.cjs all`), oxs against the Babel plugin behind
   `babel-plugin-syntax-hermes-parser`, comparing errors, metadata, CSS and normalized code:
   - synthetic fixtures with every construct, in three option sets (defaults, dev + debug, and
-    React 19 with enum lowering): 24 of 24 runs identical.
-  - StyleX's own Flow sources: 271 of 271 identical.
+    React 19 with enum lowering): 30 of 30 runs identical. They include a raw `>` and `}` in JSX
+    text, which Babel 7 and hermes-parser read as text (oxc and Flow's parser refuse them, so
+    oxs masks them and parses again), and `create()` under a Flow cast.
+  - hermes-parser's runtime-syntax test samples (`tests/flow/hermes`, `run.cjs hermes`): the 127
+    code samples of facebook/flow `packages/flow-parser/__tests__` for components, hooks,
+    `match`, enums, records and `renders` types, plus 16 more forms (typed `for...of`,
+    `declare export`, `renders?`, `renders*`, `ref` params, enums of each type). Each with a
+    StyleX import, so oxs parses it, in the three option sets: 426 of 429 runs agree (387
+    identical, 39 rejected by both). The 3 left are one sample, `declare export default
+    component Bar();`, which hermes-parser prints as `declare export default var Bar: any;`, text
+    no parser reads back, so the outputs cannot be compared. oxs keeps the declaration.
+  - StyleX's own Flow sources: 260 of 260 identical.
   - React `packages/*/src`: 1,415 of 1,415 identical.
+  - A private corpus of 4,000 Flow files from a large product codebase (`tests/private/run.cjs`,
+    counts only): 4,000 of 4,000 identical in prod and in dev options.
 - Lowering vs hermes-parser (`tests/flow/fuzz-lower.cjs`): 4,000 random `match`, `component`
   and `hook` programs, 2,885 identical after normalization, 0 different, 1,115 rejected by both.
   2,000 more with records: 1,645 identical, 0 different, 355 rejected by both.
@@ -58,6 +70,11 @@ was smaller than adapting it.
 - Cost on non-Flow files: none measured. 696 Babel-suite inputs take 16.7 ms (best of 30,
   three runs) with the Flow front end and 16.9 to 17.4 ms in a build without it (pinned, same
   allocator). The only added work is a scan of the leading comments.
+- Fast path coverage now reads maybe types and empty type args with the `?` or `<>` masked:
+  StyleX's Flow sources 126 to 151 of 260, private corpus 84 to 131 of 4,000 (most of
+  its files declare a `component`, which only Flow's parser reads). Files with a Flow-only declaration
+  line skip the TS attempt. On 1,000 private corpus files oxs is 5 to 7% faster per file than before
+  (geomean of interleaved per-file medians, three rounds, unpinned).
 - Fast path equivalence: 134 of 270 StyleX Flow files, 1,075 of 1,415 React files and all 696
   suite inputs take it, and all of them blank byte for byte like Flow's parser, with the same
   type names. 240,000 random type-syntax files (fuzz-types, 80 seeds): 51,849 took it, all
@@ -110,9 +127,18 @@ In priority order. 1 to 3 unblock a crates.io release of open-source StyleX.
 6. **If the runtime-syntax lowering is published**, make it a small crate (no `flow_common` or
    `flow_server_utils`) that builds on stable, and have it return edits or a source map. We
    would still need our own edit-based lowering unless it keeps untouched code in place.
-7. **Longer term, parse speed.** Flow's parser is about 10x slower than oxc on the same text.
-   Profiles show malloc/free near 16% and dropping the AST near 25% of parse time (every node is
-   an `Arc`). An arena, or fewer `Arc`s, would make Flow files nearly as cheap as plain JS.
+7. **Parse speed.** Flow's parser is about 10x slower than oxc on the same text, and it is most
+   of the cost of a typical product Flow file (about 0.42 of 0.64 ms per file). facebook/stylex PR #2008
+   vendored the parser and made it faster without changing its output: identifier characters
+   through a 256-entry table and ASCII blanks skipped in one loop, keywords matched once on the
+   identifier packed into a `u128`, runs of plain JSX, attribute and template text read at once,
+   comments skipped with `memchr`, a `ParseOptions::attach_comments` option (off, nodes carry no
+   comments and no trailing-comment pass rewrites them), no empty `Arc` per node for absent
+   comments, and `hashbrown` sets for parameter names and labels. Merged onto the commit we pin,
+   its own digest tests still pass, and Flow's parser alone went from 0.425 to 0.35 ms per corpus
+   file (18%). We would take these upstream, `attach_comments` first: we read only
+   `Program::all_comments`. Dropping the AST is still about a fifth of the time (every node is an
+   `Arc`). An arena, or fewer `Arc`s, would make Flow files nearly as cheap as plain JS.
 
 ## Known gaps
 

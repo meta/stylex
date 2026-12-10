@@ -76,6 +76,8 @@ function type(d = 0) {
   if (r < 0.8) return `typeof ${pick(['styles', 'x', 'Foo.bar'])}`;
   if (r < 0.83) return `${pick(NAMES)}['${pick(['a', 'b'])}']`;
   if (r < 0.86) return `(${type(d + 1)})`;
+  // Maybe types and empty type args, which the fast path reads with the `?` or `<>` masked.
+  if (r < 0.9) return chance(0.6) ? `?${NL() === ' ' ? '' : ' '}${type(d + 1)}` : `${pick(['StyleXStyles', 'Foo', 'Props'])}<>`;
   // Flow-only and TS-only types.
   return pick(['?Foo', '$Keys<typeof styles>', '*', 'keyof Foo', 'unknown', 'never', 'undefined', 'object', '`a${string}`', 'Foo extends Bar ? 1 : 2', '{[K in Foo]: 1}', 'readonly string[]', '$ReadOnly<{a: 1}>', 'Class<Foo>', 'interface {a: 1}']);
 }
@@ -136,6 +138,9 @@ function expr(d = 0) {
     () => `x satisfies Foo`,
     () => `a < b > (c)`,
     () => `function <T>(x: T): T { return x; }`,
+    // Text that looks like a maybe type or empty type args, and a fragment after a keyword.
+    () => pick([`'a: ?b'`, '`x, ?y ${1}`', `/a(?b)/`, `'Foo<>'`, `/* f(?T) */ x`]),
+    () => pick(['<></>', '<>{x}</>', `(<>a</>)`]),
   ])();
 }
 

@@ -18,7 +18,18 @@ fn all_types_blank_cleanly() {
     assert_layout(&src, &out.code);
     assert!(out.unsupported.is_empty(), "{:?}", out.unsupported);
     assert!(out.internal.is_empty(), "{:?}", out.internal);
-    for gone in ["import type", "import typeof", "opaque", "interface", "declare", "implements", "as string", "as const", "%checks", "<T>"] {
+    for gone in [
+        "import type",
+        "import typeof",
+        "opaque",
+        "interface",
+        "declare",
+        "implements",
+        "as string",
+        "as const",
+        "%checks",
+        "<T>",
+    ] {
         assert!(!out.code.contains(gone), "`{gone}` left in output");
     }
 }

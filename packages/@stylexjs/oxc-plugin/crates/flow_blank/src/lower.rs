@@ -62,11 +62,7 @@ impl OffsetMap {
             return out;
         }
         let s = self.segs[i - 1];
-        if s.generated {
-            s.orig
-        } else {
-            s.orig + (out - s.out).min(s.len)
-        }
+        if s.generated { s.orig } else { s.orig + (out - s.out).min(s.len) }
     }
 }
 
@@ -257,9 +253,7 @@ fn tests_of(root: &str, c: &Cond, out: &mut Vec<String>) {
         }
         Cond::Object(k) => {
             let x = key_expr(root, k);
-            out.push(format!(
-                "(typeof {x} === \"object\" && {x} !== null || typeof {x} === \"function\")"
-            ));
+            out.push(format!("(typeof {x} === \"object\" && {x} !== null || typeof {x} === \"function\")"));
         }
         Cond::InstanceOf(k, ctor) => out.push(format!("{} instanceof {ctor}", key_expr(root, k))),
         Cond::PropExists(k, name) => out.push(format!("{} in {}", js_string(name), key_expr(root, k))),
@@ -339,17 +333,19 @@ impl<'s> Blanker<'s> {
         self.errors.push(msg);
     }
 
+    /// hermes-parser's `checkBindingKind`: match bindings are `const` or `let`.
+    fn check_kind(&mut self, kind: &'static str) -> &'static str {
+        if kind == "var" {
+            self.lower_error("'var' bindings are not allowed. Use 'const' or 'let'.".into());
+        }
+        kind
+    }
+
     fn member_pattern_text(&self, m: &ast::match_pattern::MemberPattern<Loc, Loc>) -> String {
         self.text(&m.loc).to_string()
     }
 
-    fn analyze(
-        &mut self,
-        p: &MP<Loc, Loc>,
-        key: Vec<KeyPart>,
-        conds: &mut Vec<Cond>,
-        binds: &mut Vec<Binding>,
-    ) {
+    fn analyze(&mut self, p: &MP<Loc, Loc>, key: Vec<KeyPart>, conds: &mut Vec<Cond>, binds: &mut Vec<Binding>) {
         use ast::match_pattern::as_pattern::Target;
         match p {
             MP::WildcardPattern { .. } => {}
@@ -375,7 +371,8 @@ impl<'s> Blanker<'s> {
             }
             MP::MemberPattern { inner, .. } => conds.push(Cond::Eq(key, self.member_pattern_text(inner))),
             MP::BindingPattern { inner, .. } => {
-                binds.push(Binding::Id { key, kind: kind_str(inner.kind), id: inner.id.name.to_string() })
+                let kind = self.check_kind(kind_str(inner.kind));
+                binds.push(Binding::Id { key, kind, id: inner.id.name.to_string() })
             }
             MP::AsPattern { inner, .. } => {
                 if matches!(inner.pattern, MP::BindingPattern { .. }) {
@@ -386,6 +383,7 @@ impl<'s> Blanker<'s> {
                     Target::Identifier(i) => (i.name.to_string(), "const"),
                     Target::Binding { pattern, .. } => (pattern.id.name.to_string(), kind_str(pattern.kind)),
                 };
+                let kind = self.check_kind(kind);
                 binds.push(Binding::Id { key, kind, id });
             }
             MP::ArrayPattern { inner, .. } => {
@@ -398,9 +396,10 @@ impl<'s> Blanker<'s> {
                 if let Some(r) = &inner.rest
                     && let Some((_, b)) = &r.argument
                 {
+                    let kind = self.check_kind(kind_str(b.kind));
                     binds.push(Binding::ArrayRest {
                         key,
-                        kind: kind_str(b.kind),
+                        kind,
                         id: b.id.name.to_string(),
                         exclude: inner.elements.len(),
                     });
@@ -450,6 +449,7 @@ impl<'s> Blanker<'s> {
     ) {
         use ast::match_pattern::object_pattern::{Key, Property};
         let mut excluded = vec![];
+        let mut seen: Vec<String> = vec![];
         for prop in obj.properties.iter() {
             let Property::Valid { property, .. } = prop else {
                 self.lower_error("invalid shorthand in match object pattern".into());
@@ -461,6 +461,10 @@ impl<'s> Blanker<'s> {
                 Key::NumberLiteral((_, n)) => (KeyPart::Lit(n.raw.to_string()), js_number(n.value, &n.raw)),
                 Key::BigIntLiteral((_, b)) => (KeyPart::Lit(b.raw.to_string()), b.raw.to_string()),
             };
+            if seen.contains(&name) {
+                self.lower_error(format!("Duplicate property name '{name}' in match object pattern."));
+            }
+            seen.push(name.clone());
             excluded.push(part.clone());
             if needs_prop_exists(&property.pattern) {
                 conds.push(Cond::PropExists(key.clone(), name));
@@ -472,12 +476,8 @@ impl<'s> Blanker<'s> {
         if let Some(r) = &obj.rest
             && let Some((_, b)) = &r.argument
         {
-            binds.push(Binding::ObjectRest {
-                key,
-                kind: kind_str(b.kind),
-                id: b.id.name.to_string(),
-                exclude: excluded,
-            });
+            let kind = self.check_kind(kind_str(b.kind));
+            binds.push(Binding::ObjectRest { key, kind, id: b.id.name.to_string(), exclude: excluded });
         }
     }
 
@@ -544,7 +544,14 @@ impl<'s> Blanker<'s> {
                 let ok = match &inner.property {
                     MProp::PropertyIdentifier(_) => true,
                     MProp::PropertyPrivateName(_) => true,
-                    MProp::PropertyExpression(p) => matches!(&**p, X::StringLiteral { .. } | X::NumberLiteral { .. } | X::BigIntLiteral { .. } | X::BooleanLiteral { .. } | X::NullLiteral { .. }),
+                    MProp::PropertyExpression(p) => matches!(
+                        &**p,
+                        X::StringLiteral { .. }
+                            | X::NumberLiteral { .. }
+                            | X::BigIntLiteral { .. }
+                            | X::BooleanLiteral { .. }
+                            | X::NullLiteral { .. }
+                    ),
                 };
                 ok && Self::is_simple(&inner.object)
             }
@@ -555,8 +562,8 @@ impl<'s> Blanker<'s> {
     /// Returns how many cases survive (cases after a catch-all are dropped, as in hermes).
     pub(crate) fn plan_match_expression(&mut self, loc: &Loc, m: &ast::expression::MatchExpression<Loc, Loc>) -> usize {
         let (start, end) = (self.start(loc), self.end(loc));
-        let (has_bindings, has_wildcard, mut cases) =
-            self.analyze_cases(&m.cases, |b, body: &ast::expression::Expression<Loc, Loc>| {
+        let (has_bindings, has_wildcard, mut cases) = self
+            .analyze_cases(&m.cases, |b, body: &ast::expression::Expression<Loc, Loc>| {
                 (b.start(body.loc()), b.end(body.loc()))
             });
         let kept = cases.len();
@@ -686,10 +693,7 @@ impl<'s> Blanker<'s> {
             }
             pieces.push(Piece::Gen(t, c.body.0));
             pieces.push(Piece::Copy(c.body.0, c.body.1));
-            pieces.push(Piece::Gen(
-                format!(" break {label}; }}{}", if guarded { " } " } else { " " }),
-                c.body.1,
-            ));
+            pieces.push(Piece::Gen(format!(" break {label}; }}{}", if guarded { " } " } else { " " }), c.body.1));
         }
         if !has_wildcard {
             pieces.push(Piece::Gen(format!("throw Error({} + {root}); ", js_string(FALLTHROUGH)), end));
@@ -716,7 +720,10 @@ impl<'s> Blanker<'s> {
         }
         let mut t = self.src.as_bytes()[start as usize..end as usize].to_vec();
         let blank = |l: &Loc, t: &mut Vec<u8>| {
-            let (s, e) = (self.start(l).saturating_sub(start) as usize, (self.end(l).saturating_sub(start) as usize).min(t.len()));
+            let (s, e) = (
+                self.start(l).saturating_sub(start) as usize,
+                (self.end(l).saturating_sub(start) as usize).min(t.len()),
+            );
             for c in &mut t[s..e] {
                 if *c != b'\n' && *c != b'\r' {
                     *c = b' ';
@@ -752,7 +759,11 @@ impl<'s> Blanker<'s> {
                     .map(|&c| if c == b'\n' || c == b'\r' { c } else { b' ' })
                     .collect();
                 pre.extend_from_slice(&t);
-                pre.extend(self.src.as_bytes()[end as usize..e2 as usize].iter().map(|&c| if c == b'\n' || c == b'\r' { c } else { b' ' }));
+                pre.extend(
+                    self.src.as_bytes()[end as usize..e2 as usize]
+                        .iter()
+                        .map(|&c| if c == b'\n' || c == b'\r' { c } else { b' ' }),
+                );
                 t = pre;
                 (s, e2)
             }
@@ -966,11 +977,7 @@ impl<'s> Blanker<'s> {
             ParamName::Identifier(i) => i.name.to_string(),
             ParamName::StringLiteral((_, s)) => s.value.to_string(),
         };
-        let ref_param = if self.opts.react_19 {
-            None
-        } else {
-            c.params.params.iter().find(|p| param_name(p) == "ref")
-        };
+        let ref_param = if self.opts.react_19 { None } else { c.params.params.iter().find(|p| param_name(p) == "ref") };
         let with_ref = ref_param.is_some();
         let (plan_start, plan_end) = match export {
             Some((s, e, _)) if with_ref => (s, e),
@@ -1228,19 +1235,55 @@ impl<'ast, 'n> flow_parser::ast_visitor::AstVisitor<'ast, Loc, Loc, &'ast Loc, (
 fn is_reserved_word(n: &str) -> bool {
     matches!(
         n,
-        "await" | "break" | "case" | "catch" | "class" | "const" | "continue" | "debugger" | "default" | "delete"
-            | "do" | "else" | "enum" | "export" | "extends" | "false" | "finally" | "for" | "function" | "if"
-            | "import" | "in" | "instanceof" | "new" | "null" | "return" | "super" | "switch" | "this" | "throw"
-            | "true" | "try" | "typeof" | "var" | "void" | "while" | "with" | "yield"
+        "await"
+            | "break"
+            | "case"
+            | "catch"
+            | "class"
+            | "const"
+            | "continue"
+            | "debugger"
+            | "default"
+            | "delete"
+            | "do"
+            | "else"
+            | "enum"
+            | "export"
+            | "extends"
+            | "false"
+            | "finally"
+            | "for"
+            | "function"
+            | "if"
+            | "import"
+            | "in"
+            | "instanceof"
+            | "new"
+            | "null"
+            | "return"
+            | "super"
+            | "switch"
+            | "this"
+            | "throw"
+            | "true"
+            | "try"
+            | "typeof"
+            | "var"
+            | "void"
+            | "while"
+            | "with"
+            | "yield"
     )
 }
 
 fn needs_prop_exists(p: &MP<Loc, Loc>) -> bool {
     match p {
-        MP::WildcardPattern { .. } | MP::BindingPattern { .. } | MP::IdentifierPattern { .. } | MP::MemberPattern { .. } => true,
+        MP::WildcardPattern { .. }
+        | MP::BindingPattern { .. }
+        | MP::IdentifierPattern { .. }
+        | MP::MemberPattern { .. } => true,
         MP::AsPattern { inner, .. } => needs_prop_exists(&inner.pattern),
         MP::OrPattern { inner, .. } => inner.patterns.iter().any(needs_prop_exists),
         _ => false,
     }
 }
-

@@ -18,6 +18,9 @@
 //   fixtures  tests/flow/fixtures/*.js, synthetic StyleX files with every Flow construct.
 //             Each runs three times (defaults, dev + debug, and hermes' React 19 target with
 //             enum lowering). Every run must match.
+//   hermes    tests/flow/hermes/**/*.js: hermes-parser's runtime-syntax test samples
+//             (upstream/, see extract.cjs) and more runtime-syntax forms (extra/), with a StyleX
+//             import. Three runs each, like the fixtures. Differences are reported, not fatal.
 //   stylex    packages/**/src/**/*.js with a @flow pragma.
 //   react     $REACT_SRC/packages/*/src/**/*.js, a facebook/react checkout.
 //   dir=<p>   every .js file under <p>.
@@ -77,6 +80,8 @@ function files(corpus) {
   switch (corpus) {
     case 'fixtures':
       return walk(path.join(__dirname, 'fixtures'), (f) => f.endsWith('.js')).sort();
+    case 'hermes':
+      return walk(path.join(__dirname, 'hermes'), (f) => f.endsWith('.js')).sort();
     case 'stylex':
       return walk(path.join(SM, 'packages'), (f) => /\/src\//.test(f) && f.endsWith('.js'))
         .filter((f) => /@(no)?flow\b/.test(fs.readFileSync(f, 'utf8').slice(0, 4000)))
@@ -210,7 +215,7 @@ let fixtureFailures = 0;
 for (const corpus of corpora) {
   const list = files(corpus);
   const runs =
-    corpus === 'fixtures'
+    corpus === 'fixtures' || corpus === 'hermes'
       ? [
           {},
           {dev: true, debug: true},
