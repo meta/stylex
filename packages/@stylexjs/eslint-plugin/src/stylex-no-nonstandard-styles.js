@@ -34,6 +34,7 @@ import isStylexResolvedVarsToken from './rules/isStylexResolvedVarsToken';
 import isCSSVariable from './rules/isCSSVariable';
 import evaluate from './utils/evaluate';
 import resolveKey from './utils/resolveKey';
+import getSourceCode from './utils/getSourceCode';
 import {
   CSSProperties,
   convertToStandardProperties,
@@ -180,7 +181,7 @@ const stylexNoNonstandardStyles = {
             : key.type === 'Identifier'
               ? !style.computed
                 ? key.name
-                : resolveKey(key, variables)
+                : resolveKey(key, variables, getSourceCode(context))
               : null;
         if (isStylexResolvedVarsToken(key, stylexResolvedVarsTokenImports)) {
           return;
@@ -218,9 +219,11 @@ const stylexNoNonstandardStyles = {
         return;
       }
       if (style.computed && styleKey.type !== 'Literal') {
-        const val = evaluate(styleKey, variables);
+        const val = evaluate(styleKey, variables, getSourceCode(context));
         if (val != null && val !== 'ARG') {
           styleKey = val;
+        } else {
+          return;
         }
       }
       const key =

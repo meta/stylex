@@ -41,7 +41,6 @@ import isStylexResolvedVarsToken from './rules/isStylexResolvedVarsToken';
 import isStylexEnvMember from './rules/isStylexEnvMember';
 import isCSSVariable from './rules/isCSSVariable';
 import evaluate from './utils/evaluate';
-import resolveKey from './utils/resolveKey';
 import formatPropertiesWithNodeIndentation from './utils/formatPropertiesWithNodeIndentation';
 import getSourceCode from './utils/getSourceCode';
 import {
@@ -671,7 +670,7 @@ const stylexValidStyles = {
               message: 'You cannot nest styles more than one level deep',
             } as Rule.ReportDescriptor);
           }
-          const key = style.key;
+          let key: Expression | PrivateIdentifier = style.key;
           if (key.type === 'PrivateIdentifier') {
             return context.report({
               node: key,
@@ -679,14 +678,6 @@ const stylexValidStyles = {
               message: 'Private properties are not allowed in stylex',
             } as Rule.ReportDescriptor);
           }
-          const keyName =
-            key.type === 'Literal'
-              ? key.value
-              : key.type === 'Identifier'
-                ? !style.computed
-                  ? key.name
-                  : resolveKey(key, variables)
-                : null;
           if (isStylexResolvedVarsToken(key, stylexResolvedVarsTokenImports)) {
             return undefined;
           }
@@ -700,6 +691,23 @@ const stylexValidStyles = {
               ),
             );
           }
+          if (style.computed && key.type !== 'Literal') {
+            const resolved = evaluate(key, variables, getSourceCode(context));
+            if (resolved == null || resolved === 'ARG') {
+              return context.report({
+                node: style.key,
+                loc: style.key.loc,
+                message: 'Keys must be strings',
+              } as Rule.ReportDescriptor);
+            }
+            key = resolved;
+          }
+          const keyName =
+            key.type === 'Literal'
+              ? key.value
+              : key.type === 'Identifier'
+                ? key.name
+                : null;
           if (
             typeof keyName !== 'string' ||
             (key.type !== 'Literal' && key.type !== 'Identifier')
@@ -780,7 +788,7 @@ const stylexValidStyles = {
           styleXEnvImports,
         );
         let isStylexWhenCall = false;
-        if (style.computed && styleKey.type !== 'Literal') {
+        if (style.computed && styleKey.type !== 'Literal' && !isStylexEnvKey) {
           if (
             styleKey.type === 'CallExpression' &&
             styleKey.callee.type === 'MemberExpression'
@@ -798,24 +806,26 @@ const stylexValidStyles = {
               (calleeObject.type === 'Identifier' &&
                 styleXWhenImports.has(calleeObject.name) &&
                 calleeProperty.type === 'Identifier');
-
-            if (!isStylexWhenCall) {
-              const val = evaluate(styleKey, variables);
-              if (val == null) {
-                return context.report({
-                  node: style.key,
-                  loc: style.key.loc,
-                  message: 'Computed key cannot be resolved.',
-                } as Rule.ReportDescriptor);
-              } else if (val === 'ARG') {
-                return context.report({
-                  node: style.key,
-                  loc: style.key.loc,
-                  message: 'Computed key cannot depend on function argument',
-                } as Rule.ReportDescriptor);
-              } else {
-                styleKey = val;
-              }
+          }
+          if (!isStylexWhenCall) {
+            const val = evaluate(styleKey, variables, getSourceCode(context));
+            if (val == null) {
+              return context.report({
+                node: style.key,
+                loc: style.key.loc,
+                message:
+                  styleKey.type === 'MemberExpression'
+                    ? 'All keys in a stylex object must be static literal values.'
+                    : 'Computed key cannot be resolved.',
+              } as Rule.ReportDescriptor);
+            } else if (val === 'ARG') {
+              return context.report({
+                node: style.key,
+                loc: style.key.loc,
+                message: 'Computed key cannot depend on function argument',
+              } as Rule.ReportDescriptor);
+            } else {
+              styleKey = val;
             }
           }
         }
