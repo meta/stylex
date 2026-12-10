@@ -1065,6 +1065,18 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         });
       `,
     },
+    // tokens nested inside firstThatWorks, ternaries and logical expressions
+    `
+    import * as stylex from '@stylexjs/stylex';
+    import { tokens } from './tokens.stylex';
+    stylex.create({
+      default: (condition) => ({
+        position: stylex.firstThatWorks(tokens.position, 'fixed'),
+        display: condition ? tokens.display : 'none',
+        visibility: tokens.visibility || 'hidden',
+      }),
+    });
+    `,
     // bare numbers for px-related properties
     `
       import * as stylex from '@stylexjs/stylex';
@@ -1097,6 +1109,9 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         const styles = stylex.create({
           foo: {
             outlineOffset: 2,
+          },
+          calc: {
+            outlineOffset: 'calc(-1rem / 16)',
           },
         });
       `,
@@ -2831,10 +2846,11 @@ revert`,
             columnGap: "10",
             lineHeight: "10",
             outlineWidth: "10",
+            outlineOffset: "10",
           },
         });
       `,
-      errors: Array(31).fill({}),
+      errors: Array(32).fill({}),
     },
     {
       code: `
@@ -3191,6 +3207,33 @@ revert`,
         },
         {
           message: 'Keys must be strings',
+        },
+      ],
+    },
+    // values next to a token are still validated
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        import { tokens } from './tokens.stylex';
+        stylex.create({
+          default: (condition) => ({
+            position: condition ? tokens.position : 'invalid-value',
+          }),
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
+null
+initial
+inherit
+unset
+revert`,
         },
       ],
     },
