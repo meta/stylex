@@ -240,6 +240,31 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     }
   });
 
+  test('finds .postcssrc.json and .postcssrc.js as Next does', () => {
+    const plugins = { '@stylexjs/postcss-plugin': { compiler: 'rust' } };
+    process.chdir(cwd);
+    fs.writeFileSync(
+      path.join(cwd, '.postcssrc.json'),
+      JSON.stringify({ plugins }),
+    );
+    const loaderOptions = (config) =>
+      config.webpack({ module: { rules: [] } }, { dev: false }).module.rules[0]
+        .use[0].options;
+    expect(loaderOptions(withStylex({}))).toEqual({
+      dev: false,
+      compiler: 'rust',
+    });
+    fs.rmSync(path.join(cwd, '.postcssrc.json'));
+    fs.writeFileSync(
+      path.join(cwd, '.postcssrc.js'),
+      `module.exports = ${JSON.stringify({ plugins })};`,
+    );
+    expect(loaderOptions(withStylex({}))).toEqual({
+      dev: false,
+      compiler: 'rust',
+    });
+  });
+
   test('needs a StyleX entry with compiler set', () => {
     writePostcssConfig({ include: ['*.tsx'] });
     expect(() => withStylex({})).toThrow("compiler: 'babel' or 'rust'");

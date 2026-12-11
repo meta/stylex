@@ -15,8 +15,11 @@ const {
 
 const ASYNC_CONFIG_ERRORS = ['ERR_REQUIRE_ASYNC_MODULE', 'ERR_REQUIRE_ESM'];
 const PLUGIN_NAME = '@stylexjs/postcss-plugin';
+// Next's names, in Next's order.
 const CONFIG_FILES = [
+  '.postcssrc.json',
   'postcss.config.json',
+  '.postcssrc.js',
   'postcss.config.js',
   'postcss.config.mjs',
   'postcss.config.cjs',
