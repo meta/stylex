@@ -22,6 +22,20 @@ const eslintTester = new ESLintTester({
 
 eslintTester.run('stylex-valid-styles', rule.default, {
   valid: [
+    // issue #1618 — compound and functional pseudo-classes
+    `
+      import * as stylex from "@stylexjs/stylex";
+
+      const styles = stylex.create({
+        button: {
+          backgroundColor: {
+            default: "red",
+            ":active:not(:disabled)": "blue",
+            ":hover:not(:disabled)": { default: null, "@media (any-hover: hover) and (any-pointer: fine)": "blue" },
+          },
+        },
+      });
+    `,
     // issue #1701 — numeric values are valid for grid line properties
     `
       import * as stylex from '@stylexjs/stylex';
@@ -1520,6 +1534,135 @@ revert`,
         {
           message:
             'Nested styles can only be used for the pseudo selectors in the stylex allowlist and for @media queries',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        stylex.create({
+          button: {
+            backgroundColor: {
+              default: 'transparent',
+              ':hover:focs': {
+                default: 'blue',
+                '@media (prefers-color-scheme: dark)': 'navy',
+              },
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            'Invalid Pseudo class or At Rule used for conditional style value',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        stylex.create({
+          button: {
+            backgroundColor: {
+              default: 'transparent',
+              ':hover:not(:disabld)': {
+                default: 'blue',
+                '@media (prefers-color-scheme: dark)': 'navy',
+              },
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            'Invalid Pseudo class or At Rule used for conditional style value',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        stylex.create({
+          button: {
+            backgroundColor: {
+              default: 'transparent',
+              ':hover:not()': {
+                default: 'blue',
+                '@media (prefers-color-scheme: dark)': 'navy',
+              },
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            'Invalid Pseudo class or At Rule used for conditional style value',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        stylex.create({
+          button: {
+            backgroundColor: {
+              default: 'transparent',
+              ':hover:not(:disabled': {
+                default: 'blue',
+                '@media (prefers-color-scheme: dark)': 'navy',
+              },
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            'Invalid Pseudo class or At Rule used for conditional style value',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        stylex.create({
+          button: {
+            ':hover:not(:focs)': {
+              opacity: 1,
+            },
+          },
+        });
+      `,
+      options: [{ allowOuterPseudoAndMedia: true }],
+      errors: [
+        {
+          message:
+            'Nested styles can only be used for the pseudo selectors in the stylex allowlist and for @media queries',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        stylex.create({
+          button: {
+            backgroundColor: {
+              default: 'transparent',
+              '@unknown (min-width: 600px)': {
+                default: 'blue',
+                ':hover': 'navy',
+              },
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            'Invalid Pseudo class or At Rule used for conditional style value',
         },
       ],
     },
