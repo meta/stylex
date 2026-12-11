@@ -110,7 +110,9 @@ Then add `@stylex;` to your global CSS file. `withStylex` reads the options from
 your PostCSS config and adds `@stylexjs/postcss-plugin/loader` for webpack and
 Turbopack. The loader compiles only the files that import StyleX, so SWC still
 compiles the rest of the app. Pass the options as a second argument to override
-them. For Turbopack they must be plain data.
+them. For Turbopack they must be plain data. `withStylex` also takes a Next
+config function, and returns a config function when it gets one or when the
+PostCSS config can only be imported (ESM with top-level await).
 
 ## Plugin Options
 
@@ -211,6 +213,7 @@ StyleX sources.
 ## Debugging auto-discovery
 
 Set `STYLEX_POSTCSS_DEBUG=1` to print resolved plugin inputs, including:
+
 - resolved `importSources` and where they came from
 - final `include` and `exclude` globs
 - discovered dependency directories
