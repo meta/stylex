@@ -2377,6 +2377,55 @@ const styles = stylex.create({
         },
       ],
     },
+    // issue #2103 — a non-computed key that shares a name with a .stylex import
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        import { display } from './tokens.stylex';
+        const styles = stylex.create({
+          root: { display: 'flexy' },
+        });
+      `,
+      errors: [
+        {
+          message: /^display value must be one of:\n/,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        import { display } from './tokens.stylex';
+        const styles = stylex.create({
+          root: {
+            display: {
+              default: 'flexy',
+              ':hover': 'block',
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: /^display value must be one of:\n/,
+        },
+      ],
+    },
+    {
+      filename: 'tokens.stylex.js',
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        export const display = stylex.defineConsts({ block: 'block' });
+        export const styles = stylex.create({
+          root: { display: 'flexy' },
+        });
+      `,
+      errors: [
+        {
+          message: /^display value must be one of:\n/,
+        },
+      ],
+    },
   ],
 });
 
