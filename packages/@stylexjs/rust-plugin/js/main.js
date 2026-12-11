@@ -582,7 +582,8 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
     map: null,
     metadata: { stylex: parseRules(out.rules, out.tagged) },
     warnings: out.warnings,
-    errors: entry.errors,
+    // A copy: the compiler's list outlives this file.
+    errors: entry.errors.slice(),
   };
   if (mapText != null) {
     let parsed;
@@ -628,7 +629,7 @@ function createCompiler(options = {}) {
   return {
     // Babel's option diagnostics for the options as they are now.
     get errors() {
-      return entryFor(options).errors;
+      return entryFor(options).errors.slice();
     },
     transform: (code, filename, plugins, inputSourceMap) => transformWith(options, code, filename, plugins, inputSourceMap, true),
   };

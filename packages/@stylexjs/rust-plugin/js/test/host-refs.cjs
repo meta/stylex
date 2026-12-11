@@ -5,7 +5,7 @@
 // transform's callbacks add must not outlive it.
 //   node --expose-gc js/test/host-refs.cjs     (from any directory)
 const assert = require('node:assert');
-const { transformSync } = require('../index.js');
+const { transformSync, createCompiler } = require('../index.js');
 
 const css = (src, options) =>
   transformSync(src, { filename: '/app/a.js', ...options })
@@ -13,6 +13,17 @@ const css = (src, options) =>
     .join(' ');
 const read = (expr) =>
   `import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({ a: { color: ${expr} } });\n`;
+
+// A result's option diagnostics belong to it: changing them does not change the next file's.
+{
+  const options = { filename: '/app/a.js', dev: 'yes' };
+  const first = transformSync(read("'red'"), options);
+  assert.strictEqual(first.errors.length, 1);
+  first.errors.length = 0;
+  assert.strictEqual(transformSync(read("'red'"), { ...options }).errors.length, 1);
+  createCompiler({ dev: 'yes' }).errors.push('changed');
+  assert.strictEqual(transformSync(read("'red'"), { ...options }).errors.length, 1);
+}
 
 // Two Maps with the same keys and different values, as the only difference: the cache sees
 // them as different options, through the recent-options fast path and through the cache key.
