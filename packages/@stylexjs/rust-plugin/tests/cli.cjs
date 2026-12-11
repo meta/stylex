@@ -287,6 +287,30 @@ test("collected rules go through the Rust compiler's processStylexRules", async 
   }
 });
 
+test('the project babel.config is looked up once per working directory', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stylex-cli-project-'));
+  const previous = process.cwd();
+  try {
+    fs.writeFileSync(path.join(project, 'package.json'), '{"private":true}');
+    fs.mkdirSync(path.join(project, 'node_modules/@stylexjs'), { recursive: true });
+    fs.symlinkSync(path.resolve(__dirname, '..'), path.join(project, 'node_modules/@stylexjs/rust-plugin'), 'junction');
+    process.chdir(project);
+    const direct = spy('transformSync');
+    try {
+      await compile('rust', { 'a.js': basic });
+      // Babel would see this config from now on. The CLI keeps its first answer.
+      fs.writeFileSync(path.join(project, 'babel.config.js'), 'module.exports = {};');
+      await compile('rust', { 'b.js': basic });
+      assert.equal(direct.count, 2, 'both files took the direct path');
+    } finally {
+      direct.restore();
+    }
+  } finally {
+    process.chdir(previous);
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
 test('an invalid compiler value throws a TypeError', async () => {
   for (const value of ['swc', null, 1]) {
     await assert.rejects(compile(value, files), {
