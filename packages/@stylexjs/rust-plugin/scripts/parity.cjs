@@ -278,6 +278,9 @@ const minMocked = only ? 1 : 33;
 // Test files that never load the plugin (its internal utilities) pass on both sides regardless.
 const viaOxc = [...oxc].filter(([key, o]) => o.status === 'passed' && mocked.has(path.join(repo, key.split(' > ')[0]))).length;
 console.log(`js/babel.js stood in for the plugin in ${mocked.size} test files (${viaOxc} passing tests); Babel's own run failed ${babelFailed}`);
-const vacuous = babelFailed > 0 || bothPassed !== babelPassed.length || mocked.size < minMocked || (!only && babelPassed.length < 1000);
+// Babel's own suite fails some path tests on Windows (31 of 1109 at 0.19.2). Those fail on both
+// sides, and the rest must pass.
+const allowedFailures = process.platform === 'win32' ? Math.floor(babel.size / 20) : 0;
+const vacuous = babelFailed > allowedFailures || bothPassed !== babelPassed.length || mocked.size < minMocked || (!only && babelPassed.length < 1000);
 process.exitCode = differences.length === 0 && !vacuous ? 0 : 1;
 }
