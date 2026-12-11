@@ -92,7 +92,7 @@ module.exports = {
   plugins: {
     '@stylexjs/postcss-plugin': {
       compiler: 'babel', // or 'rust' with @stylexjs/rust-plugin installed
-      include: ['app/**/*.{js,jsx,ts,tsx}'],
+      include: ['app/**/*.{js,jsx,ts,tsx}', 'components/**/*.{js,jsx,ts,tsx}'],
       unstable_moduleResolution: { type: 'commonJS' },
     },
   },
