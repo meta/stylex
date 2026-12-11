@@ -182,6 +182,64 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     });
   });
 
+  // Evaluates the webpack and Turbopack conditions withStylex writes.
+  function matches(condition, file) {
+    if (condition instanceof RegExp) return condition.test(file);
+    if (condition === 'foreign') return /(^|\/)node_modules\//.test(file);
+    if (typeof condition === 'string') return condition === 'production';
+    const { and = [], all = [], any, not, path: pathCondition } = condition;
+    return (
+      [...and, ...all].every((c) => matches(c, file)) &&
+      (any == null || any.some((c) => matches(c, file))) &&
+      (not == null || ![].concat(not).some((c) => matches(c, file))) &&
+      (pathCondition == null || matches(pathCondition, file))
+    );
+  }
+
+  test('runs the loader on StyleX dependencies and transpilePackages', () => {
+    const writeJSON = (file, json) => {
+      fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+      fs.writeFileSync(path.join(cwd, file), JSON.stringify(json));
+    };
+    // A dependency that ships StyleX source, found the way the PostCSS
+    // plugin finds them.
+    writeJSON('package.json', {
+      dependencies: { 'stylex-lib': '1.0.0', react: '1.0.0' },
+    });
+    writeJSON('node_modules/stylex-lib/package.json', {
+      name: 'stylex-lib',
+      dependencies: { '@stylexjs/stylex': '0.19.2' },
+    });
+    writeJSON('node_modules/react/package.json', { name: 'react' });
+    process.chdir(cwd);
+    const config = withStylex(
+      { transpilePackages: ['@acme/ui'] },
+      { compiler: 'babel' },
+    );
+    const [rule] = config.webpack({ module: { rules: [] } }, { dev: false })
+      .module.rules;
+    const [, prodRule] =
+      config.turbopack.rules['*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'];
+    const compiled = (file) => [
+      !matches(rule.exclude, path.join(cwd, file)),
+      matches(prodRule.condition, file),
+    ];
+    for (const file of [
+      'app/page.tsx',
+      'node_modules/stylex-lib/src/Button.js',
+      'node_modules/.pnpm/stylex-lib@1.0.0/node_modules/stylex-lib/index.js',
+      'node_modules/@acme/ui/index.js',
+    ]) {
+      expect([file, ...compiled(file)]).toEqual([file, true, true]);
+    }
+    for (const file of [
+      'node_modules/react/index.js',
+      'node_modules/stylex-lib-other/index.js',
+    ]) {
+      expect([file, ...compiled(file)]).toEqual([file, false, false]);
+    }
+  });
+
   test('needs a StyleX entry with compiler set', () => {
     writePostcssConfig({ include: ['*.tsx'] });
     expect(() => withStylex({})).toThrow("compiler: 'babel' or 'rust'");

@@ -8,6 +8,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const url = require('node:url');
+const {
+  DEFAULT_IMPORT_SOURCES,
+  discoverStylexPackageDirectories,
+} = require('./discovery');
 
 const ASYNC_CONFIG_ERRORS = ['ERR_REQUIRE_ASYNC_MODULE', 'ERR_REQUIRE_ESM'];
 const PLUGIN_NAME = '@stylexjs/postcss-plugin';
@@ -97,11 +101,35 @@ function withStylex(nextConfig = {}, stylexOptions) {
     );
 }
 
+// Matches files in node_modules that the loader still compiles: StyleX
+// dependencies found the way the PostCSS plugin finds them, and
+// transpilePackages. They can ship StyleX source.
+function stylexPackagesPath(nextConfig, options) {
+  const names = discoverStylexPackageDirectories({
+    cwd: options.cwd ?? process.cwd(),
+    importSources: options.importSources ?? DEFAULT_IMPORT_SOURCES,
+  }).map(
+    (dir) =>
+      JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).name,
+  );
+  const packages = [
+    ...new Set([...names, ...(nextConfig.transpilePackages ?? [])]),
+  ];
+  if (packages.length === 0) return null;
+  const pattern = packages
+    .map((name) =>
+      name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('/', '[\\\\/]'),
+    )
+    .join('|');
+  return new RegExp(`(?:^|[\\\\/])node_modules[\\\\/](?:${pattern})[\\\\/]`);
+}
+
 function addLoader(nextConfig, options) {
   const loader = (dev) => ({
     loader: require.resolve('./loader'),
     options: { dev, ...options },
   });
+  const packagesPath = stylexPackagesPath(nextConfig, options);
   const rules = nextConfig.turbopack?.rules ?? {};
   const glob = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
   return {
@@ -109,7 +137,10 @@ function addLoader(nextConfig, options) {
     webpack(config, context) {
       config.module.rules.push({
         test: /\.[cm]?[jt]sx?$/,
-        exclude: /node_modules/,
+        exclude:
+          packagesPath == null
+            ? /node_modules/
+            : { and: [/node_modules/], not: [packagesPath] },
         enforce: 'pre',
         use: [loader(context.dev)],
       });
@@ -122,7 +153,12 @@ function addLoader(nextConfig, options) {
         [glob]: [
           ...[true, false].map((dev) => ({
             condition: {
-              all: [{ not: 'foreign' }, dev ? 'development' : 'production'],
+              all: [
+                packagesPath == null
+                  ? { not: 'foreign' }
+                  : { any: [{ not: 'foreign' }, { path: packagesPath }] },
+                dev ? 'development' : 'production',
+              ],
             },
             loaders: [loader(dev)],
           })),
