@@ -35,8 +35,10 @@ let status;
 if (target != null) {
   const zig = argv.includes('--zig');
   const glibc = zig && target.endsWith('-linux-gnu') ? '.2.17' : '';
-  // musl links the C runtime statically by default, which rules out a cdylib.
-  const env = target.endsWith('-musl') ? { RUSTFLAGS: [process.env.RUSTFLAGS, '-Ctarget-feature=-crt-static'].filter(Boolean).join(' ') } : {};
+  // musl links the C runtime statically by default, which rules out a cdylib. MSVC links it
+  // dynamically by default, which needs the Visual C++ Redistributable on the user's machine.
+  const crt = target.endsWith('-musl') ? '-crt-static' : target.endsWith('-msvc') ? '+crt-static' : null;
+  const env = crt != null ? { RUSTFLAGS: [process.env.RUSTFLAGS, `-Ctarget-feature=${crt}`].filter(Boolean).join(' ') } : {};
   const args = ['rustc', '--profile', 'addon', '--locked', '-p', 'stylex_oxc', '--target', target + glibc, '--crate-type', 'cdylib'];
   status = cargo(args, env, zig ? 'cargo-zigbuild' : 'cargo');
 } else if (lto) {
