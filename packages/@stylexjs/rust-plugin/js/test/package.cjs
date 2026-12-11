@@ -13,14 +13,15 @@ const root = path.resolve(__dirname, '../..');
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', shell: process.platform === 'win32', ...options });
-  return { status: result.status, out: `${result.stdout}${result.stderr}` };
+  return { status: result.status, stdout: result.stdout, out: `${result.stdout}${result.stderr}` };
 }
 
 // The published files: the JS runtime and the notices, no tests, crates, tools or addon (the
 // platform packages carry it).
 const pack = run('npm', ['pack', '--dry-run', '--json', '--ignore-scripts']);
 assert.strictEqual(pack.status, 0, pack.out);
-const files = JSON.parse(pack.out.slice(pack.out.indexOf('[')))[0]
+// npm can print warnings (unknown env config in CI) around the JSON, so read stdout only.
+const files = JSON.parse(pack.stdout.slice(pack.stdout.indexOf('['), pack.stdout.lastIndexOf(']') + 1))[0]
   .files.map((f) => f.path)
   .sort();
 assert.deepStrictEqual(files, [
