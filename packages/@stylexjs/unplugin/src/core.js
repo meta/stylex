@@ -284,7 +284,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     dev = process.env.NODE_ENV === 'development' ||
       process.env.BABEL_ENV === 'development',
     unstable_moduleResolution = { type: 'commonJS', rootDir: process.cwd() },
-    babelConfig: { plugins = [], presets = [] } = {},
+    babelConfig: { plugins = [], presets = [], configFile } = {},
     importSources = BUILT_IN_IMPORT_SOURCES,
     useCSSLayers = false,
     lightningcssOptions,
@@ -403,6 +403,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     }
     const result = await transformAsync(inputCode, {
       babelrc: false,
+      ...(configFile !== undefined && { configFile }),
       filename,
       presets,
       plugins: [
@@ -428,9 +429,12 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
   // Whether Babel finds a project babel.config for this file. The Babel path
   // above applies it, so the direct Rust path can only run without one. A file
   // the config ignores (null) also takes the Babel path, which skips it.
+  // `babelConfig.configFile: false` turns the project config off for both.
   async function hasProjectBabelConfig(filename, caller) {
+    if (configFile === false) return false;
     const partial = await loadPartialConfigAsync({
       babelrc: false,
+      ...(configFile !== undefined && { configFile }),
       filename,
       caller,
     });
