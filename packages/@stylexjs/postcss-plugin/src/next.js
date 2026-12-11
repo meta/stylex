@@ -127,10 +127,25 @@ function stylexPackagesPath(nextConfig, options) {
   return new RegExp(`(?:^|[\\\\/])node_modules[\\\\/](?:${pattern})[\\\\/]`);
 }
 
+// Drops undefined values (an unset `process.env` variable, say), which mean
+// the same as a missing key. Turbopack rejects loader options that JSON
+// changes.
+function withoutUndefined(value) {
+  if (Array.isArray(value)) return value.map(withoutUndefined);
+  if (value == null || Object.getPrototypeOf(value) !== Object.prototype) {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .map(([key, item]) => [key, withoutUndefined(item)]),
+  );
+}
+
 function addLoader(nextConfig, options) {
   const loader = (dev) => ({
     loader: require.resolve('./loader'),
-    options: { dev, ...options },
+    options: { dev, ...withoutUndefined(options) },
   });
   const packagesPath = stylexPackagesPath(nextConfig, options);
   const rules = nextConfig.turbopack?.rules ?? {};
