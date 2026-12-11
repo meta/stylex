@@ -9,11 +9,25 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'packages/@stylexjs/rust-plugin/**'
+      # The references the package test compares against: the Babel plugin and what it bundles,
+      # and the golden fixtures.
+      - 'packages/@stylexjs/babel-plugin/**'
+      - 'packages/@stylexjs/shared/**'
+      - 'packages/@stylexjs/stylex/**'
+      - 'packages/style-value-parser/**'
+      - 'packages/compiler-conformance/**'
       - '.github/workflows/rust-compiler.yml'
   push:
     branches: ['feat/stylex-rust-port']
     paths:
       - 'packages/@stylexjs/rust-plugin/**'
+      # The references the package test compares against: the Babel plugin and what it bundles,
+      # and the golden fixtures.
+      - 'packages/@stylexjs/babel-plugin/**'
+      - 'packages/@stylexjs/shared/**'
+      - 'packages/@stylexjs/stylex/**'
+      - 'packages/style-value-parser/**'
+      - 'packages/compiler-conformance/**'
       - '.github/workflows/rust-compiler.yml'
 
 permissions:
@@ -36,6 +50,9 @@ jobs:
         shell: bash
     env:
       CARGO_TERM_COLOR: always
+      # The build and test scripts exit 0 without doing anything in a workspace-wide run
+      # (scripts/cargo.cjs). This job always means them.
+      STYLEX_RUST_PLUGIN: '1'
       MANIFEST: packages/@stylexjs/rust-plugin/Cargo.toml
     steps:
       # Keep sources byte-identical to the repository (rustfmt, the golden fixtures and the license
