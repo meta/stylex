@@ -243,6 +243,22 @@ export async function transformFile(
       inputFilePath,
       styleXOptions,
     );
+    const parse = (text: string) =>
+      babel.parseSync(text, {
+        babelrc: false,
+        configFile: false,
+        filename: inputFilePath,
+        sourceType: 'module',
+      });
+    try {
+      parse(code);
+    } catch (error) {
+      // Without presets Babel cannot parse TypeScript, Flow or JSX, so the
+      // Babel path fails. Fail the same way, at the source position, rather
+      // than write that syntax to a .js file.
+      parse(source);
+      throw error;
+    }
     // Imports load in source order wherever they are, so the CSS import still
     // comes after the file's other imports, as on the Babel path.
     const css = `import ${JSON.stringify(relativeImport)};\n`;
