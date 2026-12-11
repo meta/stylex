@@ -115,12 +115,36 @@ function runBabel(code, file, options) {
   });
 }
 
-function checkMap(map, code) {
-  if (map == null) return null;
+const {decode} = req('@jridgewell/sourcemap-codec');
+// A changed file has a map that carries the original file, and no named segment lands a few
+// columns off its name in the original line (an off-by-one). Code that lowered syntax generates
+// (`component C` as a forwardRef wrapper) maps to its construct, so names that are not near the
+// mapped column are not judged; at least one named segment must hit its name exactly.
+function checkMap(map, code, out) {
+  if (map == null) return out === code ? null : 'no source map';
   if (map.sourcesContent && map.sourcesContent[0] != null && map.sourcesContent[0] !== code) {
     return 'map sourcesContent is not the original file';
   }
-  return null;
+  const lines = code.split('\n');
+  let named = 0;
+  let hits = 0;
+  for (const segments of decode(map.mappings)) {
+    for (const [, , line, column, index] of segments) {
+      if (index == null) continue;
+      const name = map.names[index];
+      named++;
+      if (lines[line].startsWith(name, column)) {
+        hits++;
+        continue;
+      }
+      for (let d = 1; d <= 3; d++) {
+        if (lines[line].startsWith(name, column - d) || lines[line].startsWith(name, column + d)) {
+          return `map puts ${name} at ${line + 1}:${column}, ${d} off`;
+        }
+      }
+    }
+  }
+  return named > 0 && hits === 0 ? 'no named map segment points at its name' : null;
 }
 
 // The same file as plain JS: hermes lowers runtime syntax, types are stripped, lines are kept.
@@ -150,7 +174,7 @@ function compareCode(code, file, options, control) {
     bErr = String(e.message).split('\n')[0];
   }
   try {
-    o = oxs.transformSync(code, {...options, filename: file});
+    o = oxs.transformSync(code, {...options, filename: file, sourceMaps: true});
   } catch (e) {
     oErr = String(e.message).split('\n')[0];
   }
@@ -179,7 +203,7 @@ function compareCode(code, file, options, control) {
   } catch (e) {
     problems.push('normalize: ' + String(e.message).split('\n')[0]);
   }
-  const mapProblem = checkMap(o.map, code);
+  const mapProblem = checkMap(o.map, code, o.code);
   if (mapProblem) problems.push(mapProblem);
   if (problems.length && control) {
     let c;
