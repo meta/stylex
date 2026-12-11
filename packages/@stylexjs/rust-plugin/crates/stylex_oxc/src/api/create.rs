@@ -107,6 +107,11 @@ thread_local! {
 
 /// The minified key for a flattened style key (`enableMinifiedKeys`).
 fn minified_key(key: &str, debug: bool) -> String {
+  // Not cached with lone surrogates on: the same text hashes differently then (css.rs).
+  if stylex_css::utils::lone::is_on() {
+    let kh = format!("k{}", create_short_hash(&format!("<>{key}")));
+    return if debug { format!("{key}-{kh}") } else { kh };
+  }
   KEY_HASHES.with(|m| {
     let mut m = m.borrow_mut();
     if m.len() > 8192 {

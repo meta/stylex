@@ -246,6 +246,11 @@ thread_local! {
 }
 
 fn rule_cache_get(opts: &Opts, key: &str) -> Option<CachedRule> {
+  // With lone surrogates on, U+10F800.. stand for them and hash as one unit
+  // (`stylex_css::utils::lone`): the same text hashes differently, so it is not cached.
+  if stylex_css::utils::lone::is_on() {
+    return None;
+  }
   RULES.with(|r| {
     let mut r = r.borrow_mut();
     let i = r.iter().position(|(o, _)| o.matches(opts))?;
@@ -258,6 +263,9 @@ fn rule_cache_get(opts: &Opts, key: &str) -> Option<CachedRule> {
 }
 
 fn rule_cache_put(opts: &Opts, key: String, rule: CachedRule) {
+  if stylex_css::utils::lone::is_on() {
+    return;
+  }
   RULES.with(|r| {
     let mut r = r.borrow_mut();
     match r.iter().position(|(o, _)| o.matches(opts)) {

@@ -73,4 +73,13 @@ module.exports = {
     }
   },
 
+  // A file with a lone surrogate, then files with the character that stands for it inside the
+  // compiler (U+10F800): cached rules and keys from one must not serve the other.
+  'lone-surrogate-then-u10f800'(compile) {
+    const file = (text) => H + `export const s = stylex.create({a: {fontFamily: '${text}', ['colo${text}']: 'red'}});\n`;
+    return ['a\uD800', 'a\u{10F800}', 'a\uD800'].map((t) => {
+      const r = compile(file(t));
+      return [css(r), r.code.match(/k[A-Za-z0-9]+(?=:)/g)];
+    });
+  },
 };
