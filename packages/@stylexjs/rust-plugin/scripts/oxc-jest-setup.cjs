@@ -18,6 +18,8 @@ require('./unfocus-jest-setup.cjs');
 const babelPluginRoot = path.resolve(__dirname, '../../babel-plugin');
 
 function plugin() {
+  // Proof for scripts/parity.cjs that this test file got js/babel.js.
+  if (process.env.STYLEX_PARITY_MOCK_LOG) require('node:fs').appendFileSync(process.env.STYLEX_PARITY_MOCK_LOG, `${expect.getState().testPath}\n`);
   const oxc = require('../js/babel.js');
   oxc.default = oxc;
   return oxc;

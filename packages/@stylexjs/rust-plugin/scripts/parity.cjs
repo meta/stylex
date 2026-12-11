@@ -105,6 +105,9 @@ function babelKey() {
 }
 
 const REPO_TOKEN = '<REPO>';
+// The oxc run's Jest setup lists each test file that loaded js/babel.js in place of the plugin.
+const mockLog = path.join(output, 'oxc.mocked.txt');
+fs.rmSync(mockLog, { force: true });
 
 function run(engine) {
   let cached = null;
@@ -150,7 +153,7 @@ function run(engine) {
       '--json',
       `--outputFile=${results}`,
     ],
-    { cwd: babelRoot, env: process.env, stdio: ['ignore', 'ignore', 'pipe'] },
+    { cwd: babelRoot, env: { ...process.env, STYLEX_PARITY_MOCK_LOG: engine === 'oxc' ? mockLog : '' }, stdio: ['ignore', 'ignore', 'pipe'] },
   );
   let stderr = '';
   child.stderr.on('data', (d) => {
@@ -267,5 +270,14 @@ if (jsonOut) {
     ),
   );
 }
-process.exitCode = differences.length === 0 ? 0 : 1;
+// Both runs agreeing proves nothing when they ran the same plugin, or failed the same way: every
+// test the Babel plugin runs must pass on both sides, and the oxc run must have used js/babel.js.
+const mocked = new Set(fs.existsSync(mockLog) ? fs.readFileSync(mockLog, 'utf8').split('\n').filter(Boolean) : []);
+const babelFailed = [...babel.values()].filter((o) => o.status !== 'passed' && o.status !== 'pending').length;
+const minMocked = only ? 1 : 33;
+// Test files that never load the plugin (its internal utilities) pass on both sides regardless.
+const viaOxc = [...oxc].filter(([key, o]) => o.status === 'passed' && mocked.has(path.join(repo, key.split(' > ')[0]))).length;
+console.log(`js/babel.js stood in for the plugin in ${mocked.size} test files (${viaOxc} passing tests); Babel's own run failed ${babelFailed}`);
+const vacuous = babelFailed > 0 || bothPassed !== babelPassed.length || mocked.size < minMocked || (!only && babelPassed.length < 1000);
+process.exitCode = differences.length === 0 && !vacuous ? 0 : 1;
 }
