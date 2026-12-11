@@ -18,8 +18,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-process.env.NO_COLOR = '1';
-
 const ROOT = path.resolve(__dirname, '../..');
 const SM = process.env.STYLEX_MAIN || path.resolve(__dirname, '../../../../..');
 const babel = require(require.resolve('@babel/core', {paths: [SM]}));
@@ -40,10 +38,15 @@ const forms = {
   lower: {pre: '// @flow\n' + IMP + "const __m = match (1) { 1 => 'a', _ => 'b' };\n", file: '/t/x.js', hermes: true},
 };
 // Babel names the file as path.resolve gives it (`D:\t\x.js` on Windows).
-const strip = (m) => String(m).replace(/^(?:[A-Za-z]:)?[\\/]t[\\/]x\.(js|ts): /, '').split('\n')[0];
+// Babel colors its code frames when CI or the terminal asks for color (a colored frame keeps
+// trailing spaces). Colors are not output: they are taken off here, instead of forcing NO_COLOR,
+// so the test runs in the environment it is given, CI included.
+const plain = (m) => String(m).replace(/\u001b\[[0-9;]*m/g, '').replace(/[ \t]+$/gm, '');
+const strip = (m) => plain(m).replace(/^(?:[A-Za-z]:)?[\\/]t[\\/]x\.(js|ts): /, '').split('\n')[0];
 const tally = {};
 const unexpected = [];
 const known = [];
+const knownSeen = new Set();
 const ok = []; // stable ids of cases where oxs matches Babel
 for (const [form, f] of Object.entries(forms)) {
   for (const [id, snippet] of cases) {
@@ -76,6 +79,7 @@ for (const [form, f] of Object.entries(forms)) {
     tally[`${form} ${k}`] = (tally[`${form} ${k}`] || 0) + 1;
     if (!same) {
       const line = `${form.padEnd(6)} ${id.padEnd(28)} babel: ${b} @${bLoc}\n${' '.repeat(36)}oxs:   ${o} @${oLoc}`;
+      if (KNOWN.has(`${form} ${id}`)) knownSeen.add(`${form} ${id}`);
       (KNOWN.has(`${form} ${id}`) ? known : unexpected).push(line);
     }
   }
@@ -113,12 +117,12 @@ for (const [form, f] of Object.entries(forms)) {
     try {
       babel.transformSync(code, {filename: main, babelrc: false, configFile: false, plugins: [[plugin, opts]]});
     } catch (e) {
-      b = String(e.message).replace(main + ': ', '');
+      b = plain(e.message).replace(main + ': ', '');
     }
     try {
       oxs.transformSync(code, {...opts, filename: main});
     } catch (e) {
-      o = String(e.message);
+      o = plain(e.message);
     }
     const k = where(b) === where(o) ? 'same' : 'diff';
     if (k === 'same') ok.push(`early > cross ${id}`);
@@ -132,6 +136,8 @@ if (process.argv.includes('--json')) {
   fs.writeFileSync(process.argv[process.argv.indexOf('--json') + 1], JSON.stringify({tally, ok}, null, 2));
 }
 if (process.argv.includes('--show') && known.length) console.log('known:\n' + known.join('\n'));
+// A KNOWN entry that matches again must leave the list, so the list cannot hide new differences.
+for (const id of KNOWN) if (!knownSeen.has(id)) unexpected.push(`${id}: now matches Babel, remove it from KNOWN`);
 if (unexpected.length) {
   console.log('unexpected:\n' + unexpected.join('\n'));
   process.exit(1);
