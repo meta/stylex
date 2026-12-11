@@ -112,7 +112,48 @@ const packages = workspaces.flatMap((workspace) => [
   workspace,
 ]);
 
+// A workspace that ships prebuilt binaries (scripts/npm-packages.cjs) is unusable without its
+// platform packages. Refuse to publish it unless every one was generated for this version, has
+// its binary, and is listed in the workspace's optionalDependencies.
+function missingPlatformPackages({ directory, packageJson }) {
+  const script = path.join(directory, 'scripts/npm-packages.cjs');
+  if (packageJson.private || !fs.existsSync(script)) return [];
+  const deps = packageJson.optionalDependencies || {};
+  return Object.keys(require(script).PLATFORMS)
+    .map((platform) => `${packageJson.name}-${platform}`)
+    .filter((name) => {
+      const dir = path.join(
+        directory,
+        'npm',
+        name.slice(packageJson.name.length + 1),
+      );
+      const manifest = path.join(dir, 'package.json');
+      if (
+        !fs.existsSync(manifest) ||
+        !fs.existsSync(path.join(dir, 'stylex_oxc.node'))
+      )
+        return true;
+      const { version } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      return version !== packageJson.version || deps[name] !== version;
+    });
+}
+
 if (publish) {
+  const unbuilt = workspaces
+    .map((workspace) => [
+      workspace.packageJson.name,
+      missingPlatformPackages(workspace),
+    ])
+    .filter(([, missing]) => missing.length > 0);
+  if (unbuilt.length > 0) {
+    unbuilt.forEach(([name, missing]) => {
+      console.error(
+        `Refusing to publish: ${name} needs its platform packages (${missing.join(', ')}). ` +
+          'Build the addons and run its scripts/npm-packages.cjs first, as the publish workflow does.',
+      );
+    });
+    process.exit(1);
+  }
   const mismatched = packages.filter(
     ({ packageJson }) =>
       !packageJson.private && packageJson.version !== pkgVersion,

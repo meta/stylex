@@ -56,7 +56,7 @@ function main() {
       version: pkg.version,
       description: `The ${target} binary for ${pkg.name}.`,
       main: 'stylex_oxc.node',
-      files: ['stylex_oxc.node'],
+      files: ['stylex_oxc.node', 'THIRD_PARTY_NOTICES.md'],
       os: [os],
       cpu: [cpu],
       ...(libc != null && { libc: [libc] }),
@@ -66,6 +66,8 @@ function main() {
     };
     fs.writeFileSync(path.join(out, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     fs.copyFileSync(path.join(dir, `addon-${platform}`, 'stylex_oxc.node'), path.join(out, 'stylex_oxc.node'));
+    // The binary contains the Rust dependencies, so each package carries their notices.
+    fs.copyFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), path.join(out, 'THIRD_PARTY_NOTICES.md'));
     console.log(`npm/${platform}: ${manifest.name}@${manifest.version}`);
   }
   pkg.optionalDependencies = Object.fromEntries(Object.keys(PLATFORMS).map((p) => [`${pkg.name}-${p}`, pkg.version]));
@@ -73,4 +75,6 @@ function main() {
   console.log(`package.json: ${Object.keys(PLATFORMS).length} optionalDependencies at ${pkg.version}`);
 }
 
-main();
+module.exports = { PLATFORMS };
+
+if (require.main === module) main();
