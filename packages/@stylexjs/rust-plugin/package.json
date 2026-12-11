@@ -1,13 +1,18 @@
 {
   "name": "@stylexjs/rust-plugin",
   "version": "0.19.2",
-  "private": true,
   "description": "StyleX compiler on oxc, with a Babel plugin drop-in.",
   "main": "js/index.js",
   "exports": {
     ".": "./js/index.js",
     "./babel": "./js/babel.js"
   },
+  "files": [
+    "js/*.js",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE_PROVENANCE.json"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",

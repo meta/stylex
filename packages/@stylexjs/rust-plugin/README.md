@@ -3,6 +3,15 @@
 A StyleX compiler written in Rust on [oxc](https://oxc.rs). It takes the same options and
 produces the same output as `@stylexjs/babel-plugin`.
 
+## Install
+
+```sh
+npm install --save-dev @stylexjs/rust-plugin
+```
+
+Prebuilt binaries cover macOS, Linux (glibc and musl) and Windows on x64 and arm64. You don't
+need Rust to use it.
+
 ## Usage
 
 Use it in place of `@stylexjs/babel-plugin` in your Babel config:

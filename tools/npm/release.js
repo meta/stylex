@@ -98,8 +98,22 @@ if (workspaces.length === 0) {
   process.exit(1);
 }
 
+// Workspaces, each after its per-platform packages with prebuilt binaries: npm/<platform>, filled
+// at release time (packages/@stylexjs/rust-plugin/scripts/npm-packages.cjs). Those are not
+// workspaces, and publish right before the workspace that depends on them.
+const packages = workspaces.flatMap((workspace) => [
+  ...glob
+    .sync(path.join(workspace.directory, 'npm/*/package.json'))
+    .map((p) => ({
+      directory: path.dirname(p),
+      packageJson: JSON.parse(fs.readFileSync(p, 'utf8')),
+      parent: workspace.packageJson.name,
+    })),
+  workspace,
+]);
+
 if (publish) {
-  const mismatched = workspaces.filter(
+  const mismatched = packages.filter(
     ({ packageJson }) =>
       !packageJson.private && packageJson.version !== pkgVersion,
   );
@@ -187,10 +201,19 @@ if (publish) {
   }
   // publish public packages
   const failed = [];
-  workspaces.forEach(({ directory, packageJson }) => {
+  // Workspaces whose platform packages failed, which would install without a binary.
+  const missingPlatforms = new Set();
+  packages.forEach(({ directory, packageJson, parent }) => {
     if (!packageJson.private) {
       const version = packageJson.version;
       const packageName = packageJson.name;
+      if (missingPlatforms.has(packageName)) {
+        console.error(
+          `Skipping ${packageName}@${version} because a platform package failed to publish.`,
+        );
+        failed.push(`${packageName}@${version}`);
+        return;
+      }
       try {
         // Check if the version has already been published
         execFileSync(
@@ -217,6 +240,9 @@ if (publish) {
             `Failed to publish ${packageName}@${version} — skipping. ${publishError.message}`,
           );
           failed.push(`${packageName}@${version}`);
+          if (parent != null) {
+            missingPlatforms.add(parent);
+          }
         }
       }
     }
