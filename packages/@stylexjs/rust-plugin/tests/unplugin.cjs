@@ -231,6 +231,41 @@ test('the Babel plugin path runs when a project babel.config applies', async () 
   }
 });
 
+test('configFile: false keeps the direct path with a project babel.config', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stylex-unplugin-'));
+  const previous = process.cwd();
+  try {
+    fs.writeFileSync(path.join(project, 'package.json'), '{"private":true}');
+    fs.mkdirSync(path.join(project, 'node_modules/@stylexjs'), { recursive: true });
+    fs.symlinkSync(path.resolve(__dirname, '..'), path.join(project, 'node_modules/@stylexjs/rust-plugin'), 'junction');
+    fs.writeFileSync(
+      path.join(project, 'babel.config.js'),
+      `module.exports = { plugins: [({ types: t }) => ({ visitor: { Program: {
+        exit(p) { p.pushContainer('body', t.expressionStatement(t.stringLiteral('project config'))); },
+      } } })] };`,
+    );
+    process.chdir(project);
+    const id = path.join(project, 'src/component.js');
+    const babelConfig = { configFile: false };
+    const expected = await compile('babel', basic, id, { babelConfig });
+    const direct = spy('transformSync');
+    let actual;
+    try {
+      actual = await compile('rust', basic, id, { babelConfig });
+    } finally {
+      direct.restore();
+    }
+    assert.equal(direct.count, 1, 'the direct path');
+    assert.ok(!expected.result.code.includes('"project config"'));
+    assert.ok(!actual.result.code.includes('"project config"'));
+    assert.equal(actual.css, expected.css);
+    assert.deepEqual(actual.rules, expected.rules);
+  } finally {
+    process.chdir(previous);
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
 test('a syntax error is reported as the Babel path reports it', async () => {
   for (const [code, id] of [
     ["import * as stylex from '@stylexjs/stylex';\nconst = 1;", '/virtual/bad.js'],
