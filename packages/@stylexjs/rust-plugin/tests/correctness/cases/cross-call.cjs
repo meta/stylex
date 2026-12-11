@@ -1,6 +1,10 @@
 // State that outlives one transform: the compiler cache, cached file reads and option objects
 // reused or changed between files. Each case compiles more than once in one process.
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 const css = (r) => r.metadata.stylex.map((x) => x[1].ltr).join(' ');
 function tryCss(compile, code, opts) {
@@ -44,4 +48,29 @@ module.exports = {
     seen.push(tryCss(compile, code, { env }));
     return seen;
   },
+
+  // An imported file fixed with an edit of the same size, its modification time kept (a
+  // checkout or copy that preserves times, or two writes within the clock's resolution).
+  'imported-file-same-size-edit'(compile) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'oxs-cross-call-')));
+    try {
+      fs.writeFileSync(path.join(root, 'package.json'), '{"name":"p"}');
+      const file = path.join(root, 'b.stylex.js');
+      const bad = "export const c = 'red' +; \n";
+      const good = "export const c = 'red';   \n";
+      const when = new Date(Date.now() - 60_000);
+      const code = H + "import {c} from './b.stylex.js';\nexport const s = stylex.create({a: {color: c}});\n";
+      const opts = { filename: path.join(root, 'a.js'), unstable_moduleResolution: { type: 'experimental_crossFileParsing', rootDir: root } };
+      const seen = [];
+      for (const text of [bad, good]) {
+        fs.writeFileSync(file, text);
+        fs.utimesSync(file, when, when);
+        seen.push(tryCss(compile, code, opts));
+      }
+      return seen;
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+
 };

@@ -179,7 +179,7 @@ enum FileExport {
 }
 
 struct FileEntry {
-  stamp: (Option<std::time::SystemTime>, u64),
+  stamp: crate::fscache::Stamp,
   key: String,
   exports: HashMap<String, FileExport>,
   parse_error: Option<String>,
@@ -218,11 +218,8 @@ fn contains_closure(v: &Val) -> bool {
 
 /// Parses `path` and evaluates its `export const` declarations, once per file version.
 fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExport>, String> {
-  let meta = std::fs::metadata(path).ok();
-  let stamp = (
-    meta.as_ref().and_then(|m| m.modified().ok()),
-    meta.as_ref().map(|m| m.len()).unwrap_or(0),
-  );
+  // Size, change times and inode, taken before the read (fscache).
+  let stamp = crate::fscache::probe(path, crate::fscache::Mode::Content);
   let key = format!(
     "{}|{:?}|{}",
     opts.css.class_name_prefix,
@@ -282,17 +279,20 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
       None
     },
   };
-  FILE_CACHE.with(|c| {
-    c.borrow_mut().insert(
-      path.clone(),
-      FileEntry {
-        stamp,
-        key,
-        exports: exports.clone(),
-        parse_error: parse_error.clone(),
-      },
-    )
-  });
+  // A file changed within the timestamp resolution can change again and keep its stamp.
+  if !stamp.is_racy() {
+    FILE_CACHE.with(|c| {
+      c.borrow_mut().insert(
+        path.clone(),
+        FileEntry {
+          stamp,
+          key,
+          exports: exports.clone(),
+          parse_error: parse_error.clone(),
+        },
+      )
+    });
+  }
   match parse_error {
     Some(m) => Err(m),
     None => Ok(exports),
