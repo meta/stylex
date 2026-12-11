@@ -82,6 +82,10 @@ default: `[]`
 
 example: `[['@stylexjs/open-props', { ignore: ['src'] }]]`
 
+#### `--compiler`
+
+`babel` (default) or `rust`. `rust` compiles with `@stylexjs/rust-plugin`, which must be installed in the project.
+
 #### `--config`
 
 path of a .json (or .json5) config file
