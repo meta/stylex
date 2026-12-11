@@ -300,15 +300,22 @@ export async function transformFile(
   return [code, styleXRules];
 }
 
-// Whether Babel finds a project babel.config for this file. The Babel path
-// applies it, so the direct Rust path can only run without one. A file the
-// config ignores (null) also takes the Babel path.
-async function hasProjectBabelConfig(filename: string): Promise<boolean> {
-  const partial = await babel.loadPartialConfigAsync({
-    babelrc: false,
-    filename,
-  });
-  return partial == null || partial.config != null;
+// Whether Babel finds a project babel.config. The Babel path applies it, so
+// the direct Rust path can only run without one. With `babelrc: false` the
+// answer is the same for every file in a working directory (a file the config
+// ignores gives null, and also has a config), so it is looked up once per
+// working directory.
+const projectBabelConfigs: Map<string, Promise<boolean>> = new Map();
+function hasProjectBabelConfig(filename: string): Promise<boolean> {
+  const cwd = process.cwd();
+  let found = projectBabelConfigs.get(cwd);
+  if (found == null) {
+    found = babel
+      .loadPartialConfigAsync({ babelrc: false, filename })
+      .then((partial) => partial == null || partial.config != null);
+    projectBabelConfigs.set(cwd, found);
+  }
+  return found;
 }
 
 // The Rust compiler's direct API, with the options the Babel path passes.
