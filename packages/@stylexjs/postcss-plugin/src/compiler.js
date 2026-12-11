@@ -20,6 +20,8 @@ const PLUGIN_KEYS = [
 ];
 
 // Compiles StyleX with the PostCSS plugin's options when `compiler` is set.
+// The PostCSS plugin and the loader both use it, so the class names in the JS
+// match the collected CSS.
 module.exports = function createCompiler(pluginOptions) {
   const {
     compiler = 'babel',

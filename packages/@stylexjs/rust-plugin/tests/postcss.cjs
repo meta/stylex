@@ -7,9 +7,8 @@
 
 'use strict';
 
-// @stylexjs/postcss-plugin with `compiler: 'rust'`: the direct path, the Babel plugin path when
-// other Babel plugins or a project babel.config apply, and Flow `.js` files without a pragma.
-// The CSS must match `compiler: 'babel'`.
+// @stylexjs/postcss-plugin with `compiler: 'rust'`, and its loader for Next (webpack and
+// Turbopack). The CSS and class names must match `compiler: 'babel'`.
 //   node tests/postcss.cjs
 
 const { test, before, after } = require('node:test');
@@ -18,8 +17,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const postcss = require('postcss');
+const { runLoaders } = require('loader-runner');
 
 const createPlugin = require('../../postcss-plugin/src/plugin');
+const loaderPath = require.resolve('../../postcss-plugin/src/loader');
+const loader = require(loaderPath);
 // The same module the plugin loads from the project.
 const rust = require('../js/index.js');
 
@@ -53,6 +55,7 @@ export default function App(props: Props) {
   return <div {...stylex.props(styles.root)} />;
 }
 `,
+  'plain.ts': 'export const answer: number = 42;\n',
 };
 
 let project;
@@ -94,6 +97,8 @@ async function collectWithSpy(options) {
   }
 }
 
+const classNames = (code) => [...new Set(code.match(/\bx[0-9a-z]{5,9}\b/g))].sort();
+
 for (const dev of [false, true]) {
   test(`compiler: 'rust' collects the same CSS as compiler: 'babel' (dev: ${dev})`, async () => {
     const options = { ...stylexOptions, dev };
@@ -133,3 +138,82 @@ test('the Babel plugin path runs with other Babel plugins, and configFile: false
   assert.equal(withPlugin.direct, 0);
   assert.equal(withPlugin.css, await collectCSS({ compiler: 'babel', ...stylexOptions }));
 });
+
+// webpack's loader runner, with the `getOptions` webpack adds to it.
+function webpackLoader(file, options) {
+  return new Promise((resolve, reject) => {
+    runLoaders(
+      {
+        resource: path.join(project, file),
+        loaders: [{ loader: loaderPath, options }],
+        context: {
+          getOptions() {
+            return this.query;
+          },
+        },
+        readResource: fs.readFile,
+      },
+      (error, result) => (error ? reject(error) : resolve({ code: String(result.result[0]), map: result.result[1] })),
+    );
+  });
+}
+
+// The parts of the loader API Turbopack implements.
+function turbopackLoader(file, options) {
+  let output;
+  loader.call(
+    {
+      getOptions: () => options,
+      resourcePath: path.join(project, file),
+      callback(error, code, map) {
+        if (error) throw error;
+        output = { code, map };
+      },
+    },
+    files[file],
+  );
+  return output;
+}
+
+for (const [name, run] of [
+  ['webpack', webpackLoader],
+  ['Turbopack', turbopackLoader],
+]) {
+  test(`the loader compiles StyleX files with transformSync (${name})`, async () => {
+    const options = { compiler: 'rust', ...stylexOptions, dev: false };
+    const css = await collectCSS(options);
+    for (const file of ['Button.tsx', 'App.js']) {
+      const direct = spy('transformSync');
+      let output;
+      try {
+        output = await run(file, options);
+      } finally {
+        direct.restore();
+      }
+      assert.equal(direct.count, 1);
+      const expected = rust.transformSync(files[file], {
+        ...options,
+        filename: path.join(project, file),
+        flow: file.endsWith('.js') ? 'detect' : false,
+      });
+      assert.equal(output.code, expected.code);
+      assert.equal(output.map.version, 3);
+      assert.ok(output.map.mappings.length > 0);
+      const names = classNames(output.code);
+      assert.ok(names.length > 0);
+      for (const className of names) assert.ok(css.includes(`.${className}`), `${className} is in the CSS`);
+    }
+  });
+
+  test(`the loader passes other files through (${name})`, async () => {
+    const direct = spy('transformSync');
+    try {
+      const output = await run('plain.ts', { compiler: 'rust' });
+      assert.equal(output.code, files['plain.ts']);
+      assert.equal(output.map, undefined);
+    } finally {
+      direct.restore();
+    }
+    assert.equal(direct.count, 0);
+  });
+}
