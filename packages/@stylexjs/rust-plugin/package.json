@@ -1,0 +1,37 @@
+{
+  "name": "@stylexjs/rust-plugin",
+  "version": "0.19.2",
+  "private": true,
+  "description": "StyleX compiler on oxc, with a Babel plugin drop-in.",
+  "main": "js/index.js",
+  "exports": {
+    ".": "./js/index.js",
+    "./babel": "./js/babel.js"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/meta/stylex.git",
+    "directory": "packages/@stylexjs/rust-plugin"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "build:lto": "node scripts/build.cjs --lto",
+    "build:pgo": "node scripts/build-pgo.cjs",
+    "test": "node scripts/test.cjs",
+    "test:parity": "node scripts/parity.cjs",
+    "fuzz": "node tools/fuzz/run.cjs --candidate js/index.js",
+    "bench": "node tools/bench/run.cjs"
+  },
+  "peerDependencies": {
+    "@babel/core": "^7.26.8"
+  },
+  "peerDependenciesMeta": {
+    "@babel/core": {
+      "optional": true
+    }
+  }
+}
