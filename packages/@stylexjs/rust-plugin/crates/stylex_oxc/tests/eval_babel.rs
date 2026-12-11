@@ -47,16 +47,21 @@ fn evaluator_matches_babel() {
     .collect();
   let mut failed = vec![];
   let mut fixed = vec![];
+  let mut checked = 0;
   for c in &cases {
     if c["jsOnly"].as_bool() == Some(true) {
       continue;
     }
     // Babel hashes vars and consts by `path.relative(rootDir, file)`, which has `\` on
     // Windows, so for a file below its rootDir the hashes recorded on Linux are not Babel's
-    // there. The JS suites compare those cases against Babel on each OS.
-    if cfg!(windows) && hashes_a_relative_path(&c["options"]) {
+    // there. Every case has such a file, so Windows replays the error cases only (no hashes).
+    if cfg!(windows)
+      && c["expected"].get("error").is_none()
+      && hashes_a_relative_path(&c["options"])
+    {
       continue;
     }
+    checked += 1;
     let id = c["id"].as_str().unwrap();
     let code = c["code"].as_str().unwrap();
     let want = &c["expected"];
@@ -99,9 +104,18 @@ fn evaluator_matches_babel() {
       _ => {},
     }
   }
-  if !fixed.is_empty() {
-    eprintln!("now matching Babel, remove from known-diffs.txt: {fixed:?}");
-  }
+  // A known difference that matches again leaves the list, so the list cannot hide new ones.
+  assert!(
+    fixed.is_empty(),
+    "now matching Babel, remove from known-diffs.txt: {fixed:?}"
+  );
+  // 128 cases, 32 of them errors (all that Windows replays): fewer means cases went missing.
+  let min_cases = if cfg!(windows) { 32 } else { 128 };
+  assert!(
+    checked >= min_cases,
+    "only {checked} of {} cases ran",
+    cases.len()
+  );
   assert!(
     failed.is_empty(),
     "{} cases differ from Babel:\n{}",

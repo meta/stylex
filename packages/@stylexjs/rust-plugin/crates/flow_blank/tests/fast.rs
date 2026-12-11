@@ -80,8 +80,12 @@ fn flow_only_and_ts_only_syntax_decline() {
 #[test]
 fn fixtures_match_when_taken() {
     let dir = format!("{}/../../tests/flow/fixtures", env!("CARGO_MANIFEST_DIR"));
+    let (mut files, mut taken) = (0, 0);
     for e in std::fs::read_dir(dir).unwrap() {
         let src = std::fs::read_to_string(e.unwrap().path()).unwrap();
-        same_as_flow(&src);
+        files += 1;
+        taken += same_as_flow(&src) as usize;
     }
+    // Some fixtures must take the fast path, or nothing was compared.
+    assert!(files >= 7 && taken >= 1, "{taken} of {files} fixtures took the fast path");
 }
