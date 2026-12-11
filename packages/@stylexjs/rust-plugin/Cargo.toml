@@ -1,0 +1,64 @@
+# @stylexjs/rust-plugin: a StyleX compiler on oxc.
+# crates/core/*   parser-independent StyleX core (stylex-css, stylex-css-parser, stylex-stylesheet),
+#                 carved from the previous version
+#                 (crates from Dwlad90/stylex-swc-plugin, MIT; see crates/core/NOTICE.md).
+# crates/stylex_oxc  the oxc front end and napi addon.
+# crates/flow_blank  Flow type blanking on Flow's Rust parser.
+[workspace]
+resolver = "2"
+members = ["crates/core/*", "crates/stylex_oxc", "crates/flow_blank"]
+
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/facebook/stylex"
+rust-version = "1.97"
+version = "0.19.2"
+
+[workspace.dependencies]
+cssparser = { version = "0.38.0" }
+indexmap = { version = "2.14.0", features = ["serde"] }
+phf = { version = "0.14.0" }
+regex = "1.11.1"
+rustc-hash = "2.1.2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.150", features = ["preserve_order"] }
+stacker = "0.1.24"
+xxhash-rust = { version = "0.8.15", features = ["xxh3"] }
+
+# oxc front end
+oxc_allocator = "=0.158.0"
+oxc_parser = "=0.158.0"
+oxc_ast = "=0.158.0"
+oxc_span = "=0.158.0"
+oxc_syntax = "=0.158.0"
+oxc_ast_visit = "=0.158.0"
+oxc_str = "=0.158.0"
+oxc_semantic = { version = "=0.158.0", default-features = false }
+oxc_diagnostics = "=0.158.0"
+napi = { version = "3.9.0", default-features = false, features = ["napi8", "serde-json"] }
+napi-derive = "3.5.0"
+napi-build = "2.3.0"
+
+[workspace.lints.clippy]
+cloned_instead_of_copied = "warn"
+format_in_format_args = "warn"
+inefficient_to_string = "warn"
+manual_string_new = "warn"
+needless_collect = "warn"
+redundant_clone = "warn"
+# Style lints the code base does not follow.
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[profile.release]
+opt-level = 3
+debug = false
+
+# The shipped addon (`scripts/build.cjs --lto`, `yarn build:lto`): release with fat LTO, so calls
+# into oxc, Flow's parser and the core crates inline across crates. Tests, CI and the flow_blank
+# tool use the release profile.
+[profile.addon]
+inherits = "release"
+lto = "fat"
