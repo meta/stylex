@@ -2,8 +2,7 @@
 // surrogates, folding, and other cases the Babel suite does not cover. Each case runs with
 // Babel and the plugin, oxs's transformSync, and oxs's Babel plugin (js/babel.js), and records
 // what it saw. A case passes when both oxs forms see what Babel sees, as is or semantically:
-// code reprinted without comments (object literals spread into object literals inlined), maps'
-// segments aside. A case module marked `stylexFirst` also passes when they see what Babel sees
+// code reprinted without comments (object literals spread into object literals inlined). A case module marked `stylexFirst` also passes when they see what Babel sees
 // with its plugin first, in a pass of its own (first.cjs): the contract of js/babel.js with
 // other plugins in the pass.
 //
@@ -42,7 +41,7 @@ function canon(v) {
     return v.includes('\n') || /[;{}]/.test(v) ? canonCode(v) ?? v : v;
   }
   if (Array.isArray(v)) return v.map(canon);
-  if (v != null && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'mappings').map(([k, x]) => [k, canon(x)]));
+  if (v != null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, canon(x)]));
   return v;
 }
 
@@ -119,4 +118,7 @@ for (const [group, cases] of groups) {
 }
 console.log(`correctness: ${ok.length}/${ok.length + differences.length} match Babel`);
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ ok, differences }, null, 2));
-process.exitCode = differences.length ? 1 : 0;
+// Every case file loaded: fewer cases than this means a group went missing.
+const MIN_CASES = 79;
+if (!only && ok.length + differences.length < MIN_CASES) console.log(`correctness: expected at least ${MIN_CASES} cases`);
+process.exitCode = differences.length || (!only && ok.length < MIN_CASES) ? 1 : 0;
