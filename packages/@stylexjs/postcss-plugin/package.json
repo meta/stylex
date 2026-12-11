@@ -1,6 +1,6 @@
 {
   "name": "@stylexjs/postcss-plugin",
-  "version": "0.19.2",
+  "version": "0.20.0",
   "description": "PostCSS plugin for StyleX",
   "main": "src/index.js",
   "repository": {
@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@babel/core": "^7.26.8",
-    "@stylexjs/babel-plugin": "0.19.2",
+    "@stylexjs/babel-plugin": "0.20.0",
     "postcss": "^8.5.10",
     "fast-glob": "^3.3.2",
     "glob-parent": "^6.0.2",
