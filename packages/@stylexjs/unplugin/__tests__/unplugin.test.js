@@ -24,14 +24,101 @@ const { Features, browserslistToTargets } = require('lightningcss');
 const browserslist = require('browserslist');
 
 describe('@stylexjs/unplugin', () => {
-  test('ignores files without StyleX imports', async () => {
-    const plugin = unplugin.raw({});
+  test('ignores files without StyleX imports or shorthand', async () => {
+    const plugin = unplugin.raw({ enableImportlessSx: true });
     if (typeof plugin.buildStart === 'function') {
       plugin.buildStart();
     }
     const result = await plugin.transform('const noop = 1;', '/virtual/foo.js');
     expect(result).toBeNull();
+    expect(
+      await plugin.transform(
+        'export default <div data-sx={value} />;',
+        '/virtual/foo.jsx',
+      ),
+    ).toBeNull();
   });
+
+  test.each(['<div sx={{ color: "red" }} />', '<Box sx={{ color: "red" }} />'])(
+    'leaves %s alone without a StyleX import by default',
+    async (jsx) => {
+      const plugin = unplugin.raw({});
+      const result = await plugin.transform(
+        `export default ${jsx};`,
+        '/virtual/example.tsx',
+      );
+      expect(result).toBeNull();
+    },
+  );
+
+  test('transforms sx in a file that imports StyleX without opting in', async () => {
+    const plugin = unplugin.raw({});
+    const source = `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({ root: { color: 'red' } });
+      export default <div sx={styles.root} />;
+    `;
+    const result = await plugin.transform(source, '/virtual/example.tsx');
+    expect(result?.code).toContain('className=');
+    expect(result?.code).not.toContain('sx=');
+  });
+
+  test('transforms sx used with imported styles when opted in', async () => {
+    const plugin = unplugin.raw({ enableImportlessSx: true });
+    const source = `
+      import { styles } from './styles';
+      export default <div sx={styles.root} />;
+    `;
+    const result = await plugin.transform(source, '/virtual/example.tsx');
+    expect(result?.code).toMatch(
+      /import \* as \w+ from ['"]@stylexjs\/stylex['"]/,
+    );
+    expect(result?.code).toContain('.props(styles.root)');
+    expect(result?.code).not.toContain('sx=');
+  });
+
+  test('injects the configured named StyleX export for importless sx', async () => {
+    const plugin = unplugin.raw({
+      enableImportlessSx: true,
+      importSources: [{ from: '@acme/ui', as: 'css' }],
+    });
+    const source = `
+      import { styles } from './styles';
+      export default <div sx={styles.root} />;
+    `;
+    const result = await plugin.transform(source, '/virtual/example.tsx');
+    expect(result?.code).toContain('import { css as stylex } from "@acme/ui"');
+    expect(result?.code).toContain('stylex.props(styles.root)');
+    expect(result?.code).not.toContain('sx=');
+  });
+
+  test('recognizes the configured shorthand name without a StyleX import', async () => {
+    const plugin = unplugin.raw({
+      enableImportlessSx: true,
+      sxPropName: 'style$x',
+      importSources: ['custom-stylex'],
+    });
+    const source = `
+      import { styles } from './styles';
+      export default <div id="test"style$x /* comment */ = {styles.root} />;
+    `;
+    const result = await plugin.transform(source, '/virtual/example.jsx');
+    expect(result?.code).toMatch(/import \* as \w+ from ['"]custom-stylex['"]/);
+    expect(result?.code).toContain('.props(styles.root)');
+    expect(result?.code).not.toContain('style$x');
+  });
+
+  test.each([false, 'css'])(
+    'ignores the default shorthand when sxPropName is %s',
+    async (sxPropName) => {
+      const plugin = unplugin.raw({ enableImportlessSx: true, sxPropName });
+      const result = await plugin.transform(
+        'export default <div sx={styles.root} />;',
+        '/virtual/example.tsx',
+      );
+      expect(result).toBeNull();
+    },
+  );
 
   // Regression: https://github.com/facebook/stylex/issues/2015
   // After a successful transform, replacing the module with code that has no

@@ -177,6 +177,10 @@ The unplugin adds:
 - `sxPropName` (`string | false`, default `'sx'`): enables JSX shorthand such as
   `<div sx={styles.root} />` on lowercase host elements. Set to `false` to
   disable it or rename it to another prop such as `css`.
+- `enableImportlessSx` (`boolean`, default `false`): transform the configured
+  JSX shorthand in files that don't import StyleX directly, such as files that
+  only import shared styles. Leave this off if another library uses the same
+  prop on host elements.
 - `enableLTRRTLComments` (`boolean`): include `/* @ltr */` and `/* @rtl */`
   annotations when emitting directional CSS.
 - `legacyDisableLayers` (`boolean`): disable layer usage when emitting CSS

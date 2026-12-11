@@ -266,7 +266,10 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       process.env.BABEL_ENV === 'development',
     unstable_moduleResolution = { type: 'commonJS', rootDir: process.cwd() },
     babelConfig: { plugins = [], presets = [] } = {},
-    importSources = BUILT_IN_IMPORT_SOURCES,
+    // Pass only user-configured sources to Babel. Otherwise it treats the first
+    // built-in alias as an override when injecting a runtime import for JSX.
+    importSources = [],
+    enableImportlessSx = false,
     useCSSLayers = false,
     lightningcssOptions,
     cssInjectionTarget,
@@ -281,6 +284,13 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
   } = userOptions;
 
   const gateImportSources = [...BUILT_IN_IMPORT_SOURCES, ...importSources];
+  const sxPropName = stylexOptions.sxPropName ?? 'sx';
+  // This is only a prefilter. Babel checks that the match is an expression
+  // attribute on an intrinsic element and supplies the runtime import.
+  const sxAttributePattern =
+    enableImportlessSx && typeof sxPropName === 'string' && sxPropName !== ''
+      ? new RegExp(String.raw`[\s"'/}>]${escapeReg(sxPropName)}\s*(?:=|/\*|//)`)
+      : null;
 
   // Shared state across a single compilation (used for builds)
   const stylexRulesById = new Map(); // id -> Rule[]
@@ -302,7 +312,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     ? createRequire(nearestPkgJson)
     : createRequire(path.join(process.cwd(), 'package.json'));
   const stylexPackages = discoverStylexPackages({
-    importSources,
+    importSources: gateImportSources,
     explicitPackages: externalPackages,
     rootDir: nearestPkgJson ? path.dirname(nearestPkgJson) : process.cwd(),
     resolver: requireFromCwd,
@@ -377,9 +387,16 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     return re.test(code);
   }
 
-  function shouldHandle(code) {
+  function shouldHandle(code, isJsLike) {
     if (!code) return false;
-    return gateImportSources.some((src) => containsStylexImport(code, src));
+    // Importless shorthand is JSX-only; Svelte uses the import check.
+    return (
+      (isJsLike &&
+        sxAttributePattern != null &&
+        code.includes('<') &&
+        sxAttributePattern.test(code)) ||
+      gateImportSources.some((src) => containsStylexImport(code, src))
+    );
   }
 
   function resetState() {
@@ -487,8 +504,9 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     // Core code transform
     async transform(code, id) {
       // Only handle JS-like files; avoid parsing CSS/JSON/etc
-      if (!JS_LIKE_RE.test(id) && !SVELTE_LIKE_RE.test(id)) return null;
-      if (!shouldHandle(code)) {
+      const isJsLike = JS_LIKE_RE.test(id);
+      if (!isJsLike && !SVELTE_LIKE_RE.test(id)) return null;
+      if (!shouldHandle(code, isJsLike)) {
         await clearCollectedRulesForId(id);
         return null;
       }

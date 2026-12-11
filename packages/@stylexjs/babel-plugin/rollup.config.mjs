@@ -102,7 +102,8 @@ const browserConfig = {
 export const {
   arrayExpression, arrowFunctionExpression, binaryExpression, booleanLiteral,
   callExpression, conditionalExpression, expressionStatement, identifier,
-  importDeclaration, isAssignmentExpression, isBinaryExpression, isBooleanLiteral,
+  importDeclaration, importNamespaceSpecifier, importSpecifier,
+  isAssignmentExpression, isBinaryExpression, isBooleanLiteral,
   isCallExpression, isClass, isConditionalExpression, isExpression,
   isExpressionStatement, isFunction, isIdentifier, isImportDeclaration,
   isLogicalExpression, isMemberExpression, isNode, isNullLiteral,
