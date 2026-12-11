@@ -139,6 +139,31 @@ test('the Babel plugin path runs with other Babel plugins, and configFile: false
   assert.equal(withPlugin.css, await collectCSS({ compiler: 'babel', ...stylexOptions }));
 });
 
+test('.ts files parse angle-bracket type assertions on the direct and Babel plugin paths', async () => {
+  fs.mkdirSync(path.join(project, 'assertion'));
+  fs.writeFileSync(
+    path.join(project, 'assertion/size.ts'),
+    `import * as stylex from '@stylexjs/stylex';
+export const size = <number>input;
+export const styles = stylex.create({ root: { color: 'red' } });
+`,
+  );
+  try {
+    const options = { ...stylexOptions, include: ['assertion/*.ts'] };
+    const expected = await collectCSS({ compiler: 'babel', ...options });
+    assert.ok(expected.includes('color:red'));
+    const direct = await collectWithSpy({ compiler: 'rust', ...options });
+    assert.equal(direct.direct, 1);
+    assert.equal(direct.css, expected);
+    const noop = () => ({ visitor: {} });
+    const viaBabel = await collectWithSpy({ compiler: 'rust', ...options, babelConfig: { plugins: [noop] } });
+    assert.equal(viaBabel.direct, 0);
+    assert.equal(viaBabel.css, expected);
+  } finally {
+    fs.rmSync(path.join(project, 'assertion'), { recursive: true });
+  }
+});
+
 // webpack's loader runner, with the `getOptions` webpack adds to it.
 function webpackLoader(file, options) {
   return new Promise((resolve, reject) => {
