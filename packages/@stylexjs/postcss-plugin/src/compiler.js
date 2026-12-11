@@ -107,16 +107,21 @@ module.exports = function createCompiler(pluginOptions) {
       !hasProjectBabelConfig(filename, caller)
     ) {
       // Without other Babel plugins or a project babel config, skip Babel.
-      const result = loadRust('@stylexjs/rust-plugin').transformSync(code, {
-        ...options,
-        filename,
-        inputSourceMap,
-        sourceMaps,
-        flow: flow ? 'detect' : false,
-      });
-      for (const warning of result.warnings || []) console.warn(warning);
-      for (const line of result.errors || []) console.error(line);
-      return result;
+      try {
+        const result = loadRust('@stylexjs/rust-plugin').transformSync(code, {
+          ...options,
+          filename,
+          inputSourceMap,
+          sourceMaps,
+          flow: flow ? 'detect' : false,
+        });
+        for (const warning of result.warnings || []) console.warn(warning);
+        for (const line of result.errors || []) console.error(line);
+        return result;
+      } catch {
+        // The Babel path below fails the same way, with Babel's message,
+        // file name and code frame for syntax and StyleX errors.
+      }
     }
     return babel.transformSync(code, {
       caller,

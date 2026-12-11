@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const postcss = require('postcss');
 const { runLoaders } = require('loader-runner');
 
@@ -242,6 +243,33 @@ for (const [name, run] of [
     assert.equal(direct.count, 0);
   });
 }
+
+test('a StyleX error on the direct path is reported as the Babel path reports it', () => {
+  const code = "import * as stylex from '@stylexjs/stylex';\nexport const styles = stylex.create({ root: { color: someVar } });\n";
+  const error = (compiler) => {
+    try {
+      loader.call(
+        {
+          getOptions: () => ({ compiler, ...stylexOptions }),
+          resourcePath: path.join(project, 'bad.tsx'),
+          callback(e) {
+            if (e) throw e;
+          },
+        },
+        code,
+      );
+    } catch (e) {
+      return e;
+    }
+    assert.fail(`compiler: '${compiler}' accepted the file`);
+  };
+  const expected = error('babel');
+  const actual = error('rust');
+  // Code frames are colored when the terminal supports it.
+  assert.match(stripVTControlCharacters(expected.message), /bad\.tsx: Referenced constant is not defined\.\n.*\n> 2 \|/);
+  assert.equal(actual.message, expected.message);
+  assert.equal(actual.code, expected.code);
+});
 
 test('the loader looks up the project Babel config once per directory', async () => {
   const dir = path.join(project, 'cached');
