@@ -18,6 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 
 const { unpluginFactory } = require('../../unplugin/lib/core.js');
 // The same module the unplugin loads from this package (`requireFromCwd`).
@@ -285,6 +286,23 @@ test('a syntax error is reported as the Babel path reports it', async () => {
     assert.equal(actual.message, expected.message);
     assert.deepEqual(actual.loc, expected.loc);
   }
+});
+
+test('a StyleX error is reported as the Babel path reports it, with a code frame', async () => {
+  const code = "import * as stylex from '@stylexjs/stylex';\nexport const styles = stylex.create({ root: { color: someVar } });\n";
+  const id = '/virtual/undefined-const.tsx';
+  const expected = await plugin('babel').transform(code, id).then(
+    () => assert.fail('the Babel path accepted the file'),
+    (e) => e,
+  );
+  const actual = await plugin('rust').transform(code, id).then(
+    () => assert.fail('the Rust path accepted the file'),
+    (e) => e,
+  );
+  // Code frames are colored when the terminal supports it.
+  assert.match(stripVTControlCharacters(expected.message), /Referenced constant is not defined\.\n.*\n> 2 \|/);
+  assert.equal(actual.message, expected.message);
+  assert.equal(actual.code, expected.code);
 });
 
 test('the project babel.config is looked up once per build', async () => {
