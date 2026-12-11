@@ -16,6 +16,10 @@ const {
   unpluginFactory,
   pickCssAssetFromRollupBundle,
 } = require('../src/core');
+const {
+  VIRTUAL_STYLEX_RUNTIME_SCRIPT,
+  VIRTUAL_STYLEX_CSS_ONLY_SCRIPT,
+} = require('../src/consts');
 const { Features, browserslistToTargets } = require('lightningcss');
 const browserslist = require('browserslist');
 
@@ -765,6 +769,53 @@ export const styles = stylex.create({
       } finally {
         jest.useRealTimers();
       }
+    });
+  });
+
+  // Regression: https://github.com/facebook/stylex/issues/2075
+  // Vite's server.fs.strict: 'extended' rejects resolved virtual IDs that do
+  // not start with the Rollup/Vite `\0` virtual module prefix.
+  describe('Vite dev virtual module IDs', () => {
+    test('resolves runtime virtual ID with \\0 prefix in full devMode', () => {
+      const plugin = unplugin.vite({ devMode: 'full' });
+
+      expect(plugin.resolveId('virtual:stylex:runtime')).toBe(
+        '\0virtual:stylex:runtime',
+      );
+      expect(plugin.load('\0virtual:stylex:runtime')).toBe(
+        VIRTUAL_STYLEX_RUNTIME_SCRIPT,
+      );
+      expect(plugin.load('virtual:stylex:runtime')).toBeNull();
+      expect(plugin.resolveId('/@id/virtual:stylex:runtime')).toBeNull();
+
+      expect(plugin.resolveId('virtual:stylex:css-only')).toBeNull();
+      expect(plugin.load('\0virtual:stylex:css-only')).toBeNull();
+      expect(plugin.resolveId('/src/App.tsx')).toBeNull();
+    });
+
+    test('resolves css-only virtual ID with \\0 prefix in css-only devMode', () => {
+      const plugin = unplugin.vite({ devMode: 'css-only' });
+
+      expect(plugin.resolveId('virtual:stylex:css-only')).toBe(
+        '\0virtual:stylex:css-only',
+      );
+      expect(plugin.load('\0virtual:stylex:css-only')).toBe(
+        VIRTUAL_STYLEX_CSS_ONLY_SCRIPT,
+      );
+      expect(plugin.load('virtual:stylex:css-only')).toBeNull();
+      expect(plugin.resolveId('/@id/virtual:stylex:css-only')).toBeNull();
+
+      expect(plugin.resolveId('virtual:stylex:runtime')).toBeNull();
+      expect(plugin.load('\0virtual:stylex:runtime')).toBeNull();
+    });
+
+    test('returns null for virtual IDs when devMode is off', () => {
+      const plugin = unplugin.vite({ devMode: 'off' });
+
+      expect(plugin.resolveId('virtual:stylex:runtime')).toBeNull();
+      expect(plugin.resolveId('virtual:stylex:css-only')).toBeNull();
+      expect(plugin.load('\0virtual:stylex:runtime')).toBeNull();
+      expect(plugin.load('\0virtual:stylex:css-only')).toBeNull();
     });
   });
 });
