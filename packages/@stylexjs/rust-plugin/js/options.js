@@ -417,8 +417,9 @@ function normalizeOptions(input) {
   const rewriteAliases = typeof options.rewriteAliases === 'boolean' ? options.rewriteAliases : false;
 
   const fns = [];
-  const envStrings = withStringFlags(() => encodeValue(env, fns));
-  const nativeEnv = envStrings.value;
+  // The prefix can hold lone surrogates too.
+  const envStrings = withStringFlags(() => [encodeValue(env, fns), encodeString(classNamePrefix)]);
+  const [nativeEnv, nativePrefix] = envStrings.value;
   const fnMarker = (fn) => {
     fns.push({ fn, self: undefined });
     return { __oxsFn: fns.length - 1 };
@@ -442,7 +443,7 @@ function normalizeOptions(input) {
 
   const native = {
     aliases,
-    classNamePrefix,
+    classNamePrefix: nativePrefix,
     debug,
     dev,
     enableDebugDataProp,

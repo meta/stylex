@@ -56,6 +56,9 @@ module.exports = {
     });
     return { ...r, seen };
   },
+  'lone-surrogate-class-name-prefix'(compile) {
+    return rules(compile, H + "export const s = stylex.create({a: {color: 'red'}});\n", { classNamePrefix: '\uD800z' });
+  },
   'astral-plane-16'(compile) {
     return rules(compile, H + "const keep = '\u{10F800}\u{10FFFF}';\nexport const s = stylex.create({a: {content: '\"\u{10FABC}\"'}});\n");
   },
