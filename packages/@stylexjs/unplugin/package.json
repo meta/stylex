@@ -80,7 +80,13 @@
     "test": "jest"
   },
   "peerDependencies": {
+    "@stylexjs/rust-plugin": "0.19.2",
     "unplugin": "^2.3.11"
+  },
+  "peerDependenciesMeta": {
+    "@stylexjs/rust-plugin": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@babel/core": "^7.26.8",

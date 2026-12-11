@@ -8,7 +8,11 @@
  */
 
 import { createUnplugin } from 'unplugin';
-import { transformAsync } from '@babel/core';
+import {
+  loadPartialConfigAsync,
+  parseAsync,
+  transformAsync,
+} from '@babel/core';
 import stylexBabelPlugin from '@stylexjs/babel-plugin';
 import flowSyntaxPlugin from '@babel/plugin-syntax-flow';
 import jsxSyntaxPlugin from '@babel/plugin-syntax-jsx';
@@ -60,9 +64,13 @@ export function pickCssAssetFromRollupBundle(bundle, choose) {
   return best || assets[0];
 }
 
-function processCollectedRulesToCSS(rules, options) {
+function processCollectedRulesToCSS(
+  rules,
+  options,
+  processStylexRules = stylexBabelPlugin.processStylexRules,
+) {
   if (!rules || rules.length === 0) return '';
-  const collectedCSS = stylexBabelPlugin.processStylexRules(rules, {
+  const collectedCSS = processStylexRules(rules, {
     useLayers: options.useCSSLayers ?? false,
     enableLTRRTLComments: options?.enableLTRRTLComments,
   });
@@ -258,10 +266,21 @@ function discoverStylexPackages({
 const JS_LIKE_RE = /\.[cm]?[jt]sx?(\?|$)/;
 const SVELTE_LIKE_RE = /\.svelte(\?|$)/;
 
+// `.js` and `.jsx` files parse as Flow, everything else as TSX.
+function syntaxPlugins(filename) {
+  return [
+    /\.jsx?/.test(path.extname(filename))
+      ? flowSyntaxPlugin
+      : [typescriptSyntaxPlugin, { isTSX: true }],
+    jsxSyntaxPlugin,
+  ];
+}
+
 export const unpluginFactory = (userOptions = {}, metaOptions) => {
   // framework :: 'rollup' | 'vite' | 'rolldown' | 'farm' | 'unloader'
   const framework = metaOptions?.framework;
   const {
+    compiler = 'babel',
     dev = process.env.NODE_ENV === 'development' ||
       process.env.BABEL_ENV === 'development',
     unstable_moduleResolution = { type: 'commonJS', rootDir: process.cwd() },
@@ -279,6 +298,12 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     treeshakeCompensation = ['vite', 'rollup', 'rolldown'].includes(framework),
     ...stylexOptions
   } = userOptions;
+
+  if (compiler !== 'babel' && compiler !== 'rust') {
+    throw new TypeError(
+      `@stylexjs/unplugin: compiler must be 'babel' or 'rust', got ${JSON.stringify(compiler)}`,
+    );
+  }
 
   const gateImportSources = [...BUILT_IN_IMPORT_SOURCES, ...importSources];
 
@@ -301,6 +326,37 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
   const requireFromCwd = nearestPkgJson
     ? createRequire(nearestPkgJson)
     : createRequire(path.join(process.cwd(), 'package.json'));
+  // @stylexjs/rust-plugin is an optional peer dependency, loaded from the
+  // project on first use when `compiler: 'rust'` is set.
+  const rustModules = {};
+  function loadRust(request) {
+    if (!(request in rustModules)) {
+      try {
+        rustModules[request] = requireFromCwd(request);
+      } catch (error) {
+        if (
+          error?.code === 'MODULE_NOT_FOUND' &&
+          String(error.message).includes(`'${request}'`)
+        ) {
+          throw new Error(
+            "@stylexjs/unplugin: compiler: 'rust' needs @stylexjs/rust-plugin. Install it in your project.",
+            { cause: error },
+          );
+        }
+        throw error;
+      }
+    }
+    return rustModules[request];
+  }
+  const getStylexBabelPlugin = () =>
+    compiler === 'rust'
+      ? loadRust('@stylexjs/rust-plugin/babel')
+      : stylexBabelPlugin;
+  const getProcessStylexRules = () =>
+    compiler === 'rust'
+      ? loadRust('@stylexjs/rust-plugin').processStylexRules
+      : stylexBabelPlugin.processStylexRules;
+
   const stylexPackages = discoverStylexPackages({
     importSources,
     explicitPackages: externalPackages,
@@ -330,17 +386,29 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
   const DISK_RULES_PATH = path.join(DISK_RULES_DIR, 'rules.json');
 
   async function runBabelTransform(inputCode, filename, callerName) {
+    const caller = {
+      name: callerName,
+      supportsStaticESM: true,
+      supportsDynamicImport: true,
+      supportsTopLevelAwait: !inputCode.includes('require('),
+      supportsExportNamespaceFrom: true,
+    };
+    if (
+      compiler === 'rust' &&
+      plugins.length === 0 &&
+      presets.length === 0 &&
+      !(await hasProjectBabelConfig(filename, caller))
+    ) {
+      return runRustTransform(inputCode, filename);
+    }
     const result = await transformAsync(inputCode, {
       babelrc: false,
       filename,
       presets,
       plugins: [
         ...plugins,
-        /\.jsx?/.test(path.extname(filename))
-          ? flowSyntaxPlugin
-          : [typescriptSyntaxPlugin, { isTSX: true }],
-        jsxSyntaxPlugin,
-        stylexBabelPlugin.withOptions({
+        ...syntaxPlugins(filename),
+        getStylexBabelPlugin().withOptions({
           ...stylexOptions,
           importSources,
           treeshakeCompensation,
@@ -348,19 +416,66 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
           unstable_moduleResolution,
         }),
       ],
-      caller: {
-        name: callerName,
-        supportsStaticESM: true,
-        supportsDynamicImport: true,
-        supportsTopLevelAwait: !inputCode.includes('require('),
-        supportsExportNamespaceFrom: true,
-      },
+      caller,
     });
 
     if (!result || result.code == null) {
       return { code: inputCode, map: null, metadata: {} };
     }
     return result;
+  }
+
+  // Whether Babel finds a project babel.config for this file. The Babel path
+  // above applies it, so the direct Rust path can only run without one. A file
+  // the config ignores (null) also takes the Babel path, which skips it.
+  async function hasProjectBabelConfig(filename, caller) {
+    const partial = await loadPartialConfigAsync({
+      babelrc: false,
+      filename,
+      caller,
+    });
+    return partial == null || partial.config != null;
+  }
+
+  // The Rust compiler's direct API, with the options the Babel path passes.
+  async function runRustTransform(inputCode, filename) {
+    const rust = loadRust('@stylexjs/rust-plugin');
+    let result;
+    try {
+      result = rust.transformSync(inputCode, {
+        ...stylexOptions,
+        importSources,
+        treeshakeCompensation,
+        dev,
+        unstable_moduleResolution,
+        filename,
+        sourceMaps: true,
+        // Parse like the Babel path. `.js` and `.jsx` files read Flow types
+        // even without a pragma, as Babel's flow plugin does. 'detect' also
+        // reads `f<T>(x)` as a comparison unless the file has `@flow`, like
+        // that plugin and unlike 'all'. Other files parse as TSX.
+        flow: /\.jsx?/.test(path.extname(filename)) ? 'detect' : false,
+      });
+    } catch (error) {
+      // A syntax error fails Babel's parse too. Throw Babel's error so it
+      // reads the same as on the Babel path.
+      await parseAsync(inputCode, {
+        babelrc: false,
+        configFile: false,
+        filename,
+        plugins: syntaxPlugins(filename),
+      });
+      // Otherwise report it as @babel/core reports a plugin's error.
+      if (error && typeof error === 'object') {
+        error.message = `${path.resolve(filename)}: ${error.message}`;
+        error.code ??= 'BABEL_TRANSFORM_ERROR';
+      }
+      throw error;
+    }
+    for (const warning of result.warnings || []) console.warn(warning);
+    // Option diagnostics, logged for every file as the Babel plugin does.
+    for (const line of result.errors || []) console.error(line);
+    return { code: result.code, map: result.map, metadata: result.metadata };
   }
 
   function escapeReg(src) {
@@ -416,13 +531,18 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     } catch {}
     for (const [k, v] of stylexRulesById.entries()) merged.set(k, v);
     const allRules = Array.from(merged.values()).flat();
-    return processCollectedRulesToCSS(allRules, {
-      useCSSLayers,
-      lightningcssOptions,
-      bundlerLightningcssOptions: bundlerCss.lightningcss,
-      minify: bundlerCss.minify,
-      enableLTRRTLComments: stylexOptions?.enableLTRRTLComments,
-    });
+    if (allRules.length === 0) return '';
+    return processCollectedRulesToCSS(
+      allRules,
+      {
+        useCSSLayers,
+        lightningcssOptions,
+        bundlerLightningcssOptions: bundlerCss.lightningcss,
+        minify: bundlerCss.minify,
+        enableLTRRTLComments: stylexOptions?.enableLTRRTLComments,
+      },
+      getProcessStylexRules(),
+    );
   }
 
   async function persistRulesToDisk(id, rules) {

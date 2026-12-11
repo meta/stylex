@@ -16,6 +16,7 @@ on:
       - 'packages/@stylexjs/stylex/**'
       - 'packages/style-value-parser/**'
       - 'packages/compiler-conformance/**'
+      - 'packages/@stylexjs/unplugin/**'
       - '.github/workflows/rust-compiler.yml'
   push:
     branches: ['feat/stylex-rust-port']
@@ -28,6 +29,7 @@ on:
       - 'packages/@stylexjs/stylex/**'
       - 'packages/style-value-parser/**'
       - 'packages/compiler-conformance/**'
+      - 'packages/@stylexjs/unplugin/**'
       - '.github/workflows/rust-compiler.yml'
 
 permissions:
@@ -85,9 +87,10 @@ jobs:
           --all-targets -- -D warnings
       - run: corepack prepare yarn@1.22.22 --activate
       - run: yarn install --frozen-lockfile --ignore-scripts
-      # The package test compares against the Babel plugin, which bundles these packages. npm runs
-      # rollup directly by path: on Windows, cross-env through yarn and `npm exec --workspace`
-      # (npm in Node 24.23) resolve rollup from the wrong directory.
+      # The package test compares against the Babel plugin, which bundles these packages, and runs
+      # the unplugin's CommonJS build. npm runs rollup and babel directly by path: on Windows,
+      # cross-env through yarn and `npm exec --workspace` (npm in Node 24.23) resolve rollup from
+      # the wrong directory.
       - name: Build the JavaScript packages the tests import
         run: |
           npm run build --workspace=style-value-parser --workspace=@stylexjs/shared
@@ -95,6 +98,7 @@ jobs:
           (cd packages/@stylexjs/stylex && BABEL_ENV=cjs node ../../../node_modules/rollup/dist/bin/rollup -c ./rollup.config.mjs)
           (cd packages/@stylexjs/stylex && BABEL_ENV=esm node ../../../node_modules/rollup/dist/bin/rollup -c ./rollup.config.mjs)
           npm run build --workspace=@stylexjs/babel-plugin
+          (cd packages/@stylexjs/unplugin && BABEL_ENV=cjs node ../../../node_modules/@babel/cli/bin/babel.js src/ --out-dir lib/ --copy-files)
       - name: Build the addon
         run: yarn workspace @stylexjs/rust-plugin build
       - name: The addon embeds no build-machine paths

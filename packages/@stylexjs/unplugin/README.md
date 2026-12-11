@@ -136,6 +136,8 @@ esbuild.build({
 ## Options (shared)
 
 - `dev`: boolean, defaults based on `NODE_ENV`/`BABEL_ENV`.
+- `compiler`: `'babel'` (default) or `'rust'`. `'rust'` compiles with
+  `@stylexjs/rust-plugin`, which must be installed in the project.
 - `importSources`: array of import sources to scan, default
   `['stylex', '@stylexjs/stylex']`.
 - `useCSSLayers`: boolean, emit CSS layers.

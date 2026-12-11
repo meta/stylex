@@ -14,6 +14,8 @@ module.exports = {
 };
 ```
 
+With `@stylexjs/unplugin/vite`, use `stylex({ compiler: 'rust' })`.
+
 Or call it directly:
 
 ```js
