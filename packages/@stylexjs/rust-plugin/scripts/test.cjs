@@ -79,6 +79,7 @@ steps.push(
   ['js: source maps', () => node(['js/test/source-maps.cjs'])],
   ['js: host values in options', () => node(['--expose-gc', 'js/test/host-refs.cjs'])],
   ['js: kept styles objects', () => node(['js/test/kept-objects.cjs'])],
+  ['@stylexjs/unplugin with compiler: rust', () => node(['tests/unplugin.cjs'])],
   [
     'fuzzer vs the Babel plugin',
     () => {
