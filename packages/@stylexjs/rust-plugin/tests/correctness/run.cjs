@@ -119,6 +119,6 @@ for (const [group, cases] of groups) {
 console.log(`correctness: ${ok.length}/${ok.length + differences.length} match Babel`);
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ ok, differences }, null, 2));
 // Every case file loaded: fewer cases than this means a group went missing.
-const MIN_CASES = 79;
+const MIN_CASES = 80;
 if (!only && ok.length + differences.length < MIN_CASES) console.log(`correctness: expected at least ${MIN_CASES} cases`);
 process.exitCode = differences.length || (!only && ok.length < MIN_CASES) ? 1 : 0;
