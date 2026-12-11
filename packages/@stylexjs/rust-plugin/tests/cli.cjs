@@ -18,6 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const babel = require('@babel/core');
 
 const { compileDirectory } = require('../../cli/lib/transform.js');
 // The same module the CLI loads from this package.
@@ -138,7 +139,7 @@ test("direct path matches compiler: 'babel'", async () => {
   assert.deepEqual(actual.classNames, expected.classNames);
   for (const code of Object.values(actual.js)) {
     assert.ok(!code.includes('stylex.create('));
-    assert.ok(code.endsWith('\nimport "./stylex_bundle.css";\n'), 'imports the CSS bundle');
+    assert.ok(code.includes('\nimport "./stylex_bundle.css";'), 'imports the CSS bundle');
   }
 });
 
@@ -181,6 +182,39 @@ test('without presets, syntax Babel cannot parse fails as on the Babel path', as
     assert.deepEqual(actual.classNames, expected.classNames);
   } finally {
     direct.restore();
+  }
+});
+
+// The module requests in order, with the statements between them. The CSS bundle import must go
+// where the Babel path's createImportPlugin puts it, since import order sets stylesheet order.
+function moduleOrder(code) {
+  return babel
+    .parseSync(code, { babelrc: false, configFile: false, sourceType: 'module' })
+    .program.body.map((node) => (node.source != null ? `${node.type} ${node.source.value}` : node.type));
+}
+
+test('the CSS bundle import goes where the Babel path puts it', async () => {
+  const cases = {
+    'reexport.js': "export * from './basic.js';\n",
+    'reexports.js': "import './basic.js';\nexport { styles } from './basic.js';\nexport * from './tokens.stylex.js';\n",
+    'noImports.js': "'use strict';\nexport const x = 1;\n",
+    'empty.js': '// nothing here',
+    'importAfter.js': "export const x = 1;\nimport './basic.js';\nconsole.log(x);\nexport * from './tokens.stylex.js';\n",
+    ...files,
+  };
+  const expected = await compile('babel', cases);
+  const direct = spy('transformSync');
+  let actual;
+  try {
+    actual = await compile('rust', cases);
+  } finally {
+    direct.restore();
+  }
+  assert.equal(direct.count, Object.keys(cases).length, 'the direct path');
+  assert.equal(actual.css, expected.css);
+  for (const name of Object.keys(cases)) {
+    assert.deepEqual(moduleOrder(actual.js[name]), moduleOrder(expected.js[name]), name);
+    assert.ok(moduleOrder(actual.js[name]).includes('ImportDeclaration ./stylex_bundle.css'), name);
   }
 });
 
