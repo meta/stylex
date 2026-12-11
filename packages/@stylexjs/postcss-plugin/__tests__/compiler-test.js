@@ -53,6 +53,21 @@ describe('compiler option', () => {
     expect(css).toBe(legacy);
   });
 
+  test('parses angle-bracket type assertions in .ts, .mts and .cts files', async () => {
+    for (const ext of ['ts', 'mts', 'cts']) {
+      fs.writeFileSync(
+        path.join(cwd, `assertion.${ext}`),
+        `${source}export const size = <number>input;\n`,
+      );
+    }
+    const css = await collectCSS({
+      compiler: 'babel',
+      ...stylexOptions,
+      include: ['*.{ts,mts,cts}'],
+    });
+    expect(css).toContain('color:red');
+  });
+
   test('rejects an unknown compiler', () => {
     expect(() => createPlugin()({ cwd, compiler: 'swc' })).toThrow(
       "compiler must be 'babel' or 'rust'",
