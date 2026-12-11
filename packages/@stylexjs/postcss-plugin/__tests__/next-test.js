@@ -265,6 +265,28 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     });
   });
 
+  test('drops undefined options, which Turbopack cannot serialize', () => {
+    const config = withStylex(
+      {},
+      {
+        compiler: 'rust',
+        dev: undefined,
+        debug: process.env.STYLEX_UNSET_FOR_TEST,
+        unstable_moduleResolution: { type: 'commonJS', rootDir: undefined },
+      },
+    );
+    const [devRule] =
+      config.turbopack.rules['*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'];
+    const { options } = devRule.loaders[0];
+    // Next's check for serializable loader options.
+    expect(JSON.parse(JSON.stringify(options))).toStrictEqual(options);
+    expect(options).toEqual({
+      dev: true,
+      compiler: 'rust',
+      unstable_moduleResolution: { type: 'commonJS' },
+    });
+  });
+
   test('needs a StyleX entry with compiler set', () => {
     writePostcssConfig({ include: ['*.tsx'] });
     expect(() => withStylex({})).toThrow("compiler: 'babel' or 'rust'");
