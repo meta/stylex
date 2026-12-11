@@ -107,6 +107,8 @@ for (const [group, cases] of groups) {
       }
       same = ['oxs', 'oxs-babel'].every((w) => refs.some((r) => util.isDeepStrictEqual(canon(whereDeep(seen[w])), r)));
     }
+    // A case that throws under Babel is broken, however the other forms fail.
+    if (seen.babel && seen.babel.caseThrew) same = false;
     if (same) ok.push(id);
     else differences.push({ id, ...seen });
     if (show || !same) {

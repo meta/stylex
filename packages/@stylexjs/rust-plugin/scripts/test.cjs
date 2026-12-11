@@ -81,8 +81,11 @@ steps.push(
         out,
       ]);
       if (status !== 0) return status;
-      const summary = JSON.parse(fs.readFileSync(path.join(out, 'summary.json'), 'utf8'));
-      return summary.against === 0 ? 0 : 1;
+      const { against, counts, count } = JSON.parse(fs.readFileSync(path.join(out, 'summary.json'), 'utf8'));
+      // Programs Babel crashed on or could not parse are not compared, so a broken reference
+      // must not pass: nearly all must be compared.
+      const skipped = (counts['babel-crash'] || 0) + (counts['invalid-input'] || 0);
+      return against === 0 && skipped <= count / 10 ? 0 : 1;
     },
   ],
 );
