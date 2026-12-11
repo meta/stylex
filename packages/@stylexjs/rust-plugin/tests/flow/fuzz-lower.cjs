@@ -195,5 +195,6 @@ for (let i = 0; i < count; i++) {
 }
 console.log(JSON.stringify(tally));
 for (const x of bad.slice(0, 12)) console.log(`  ${x.f}: ${x.why}`);
-// A side that rejects what the other lowers fails too, so a missing or broken binary does not pass.
-process.exit(tally.differs || tally.oxsRejects || tally.hermesRejects || !tally.same ? 1 : 0);
+// A flow_blank that rejects every file (a missing binary) or a hermes-parser that rejects them
+// fails, and at least half the programs must lower.
+process.exit(tally.differs + tally.oxsRejects + tally.hermesRejects || tally.same < count / 2 ? 1 : 0);

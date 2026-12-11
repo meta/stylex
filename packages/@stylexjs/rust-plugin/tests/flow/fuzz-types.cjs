@@ -215,4 +215,6 @@ const list = path.join(dir, 'list.txt');
 fs.writeFileSync(list, files.join('\n'));
 const r = spawnSync(bin, ['fastcheck', list], {encoding: 'utf8'});
 process.stdout.write(r.stdout.split('\n').slice(-12).join('\n'));
-process.exit(r.status ?? 1);
+// The fast path must take a fair share of the files (462 of 2000 at seed 1), or nothing was compared.
+const summary = JSON.parse(r.stdout.trim().split('\n').pop() || '{}');
+process.exit(r.status !== 0 || !(summary.fast * 5 >= count) ? 1 : 0);

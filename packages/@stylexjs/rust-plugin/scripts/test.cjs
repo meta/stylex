@@ -49,10 +49,23 @@ steps.push(
       const status = node(['tests/golden.cjs', '--json', json]);
       if (status !== 0) return status;
       const { passed, total } = JSON.parse(fs.readFileSync(json, 'utf8'));
-      return passed === total && total > 0 ? 0 : 1;
+      // packages/compiler-conformance has 8 fixtures: fewer means some were not found.
+      return passed === total && total >= 8 ? 0 : 1;
     },
   ],
-  ['Flow fixtures and StyleX Flow sources', () => node(['tests/flow/run.cjs', 'fixtures', 'stylex'])],
+  [
+    'Flow fixtures and StyleX Flow sources',
+    () => {
+      const json = path.join(scratch, 'flow.json');
+      const status = node(['tests/flow/run.cjs', 'fixtures', 'stylex', '--json', json]);
+      if (status !== 0) return status;
+      // Every run must match Babel outright (run.cjs alone accepts both-error, differs-also-plain
+      // and any difference in the stylex corpus), and the corpora must be found.
+      const { fixtures, stylex } = JSON.parse(fs.readFileSync(json, 'utf8'));
+      const all = (t, min) => t.same === t.runs && t.runs >= min;
+      return all(fixtures.tally, 21) && all(stylex.tally, 250) ? 0 : 1;
+    },
+  ],
   ['Flow StyleX fuzz', () => node(['tests/flow/fuzz-stylex.cjs', '200', '1'])],
   ['Flow lowering fuzz', () => node(['tests/flow/fuzz-lower.cjs', flowBlank, '300', '1'])],
   ['Flow fast path fuzz', () => node(['tests/flow/fuzz-types.cjs', flowBlank, '2000', '1'])],
@@ -81,11 +94,11 @@ steps.push(
         out,
       ]);
       if (status !== 0) return status;
-      const { against, counts, count } = JSON.parse(fs.readFileSync(path.join(out, 'summary.json'), 'utf8'));
-      // Programs Babel crashed on or could not parse are not compared, so a broken reference
-      // must not pass: nearly all must be compared.
-      const skipped = (counts['babel-crash'] || 0) + (counts['invalid-input'] || 0);
-      return against === 0 && skipped <= count / 10 ? 0 : 1;
+      const summary = JSON.parse(fs.readFileSync(path.join(out, 'summary.json'), 'utf8'));
+      // Every program must agree with Babel. Invalid inputs and Babel crashes do not count against
+      // the candidate, so they must not stand in for agreement either.
+      const agree = (summary.counts.identical || 0) + (summary.counts['both-throw-same'] || 0);
+      return summary.against === 0 && agree === summary.count && summary.counts.identical >= 800 ? 0 : 1;
     },
   ],
 );

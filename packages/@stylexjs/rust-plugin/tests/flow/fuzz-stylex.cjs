@@ -119,4 +119,6 @@ for (let i = 0; i < count; i++) {
 }
 console.log(JSON.stringify(tally));
 for (const b of bad.slice(0, 12)) console.log('  ' + b);
-process.exit(tally.differs + tally['oxs-error-only'] + tally['babel-error-only'] ? 1 : 0);
+// Every program must match outright: a program both sides reject, or that differs the same way as
+// plain JS, tests nothing here.
+process.exit(tally.same === count ? 0 : 1);
