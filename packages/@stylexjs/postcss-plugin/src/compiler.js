@@ -63,8 +63,12 @@ module.exports = function createCompiler(pluginOptions) {
     if (typeof inputSourceMap === 'string') {
       inputSourceMap = JSON.parse(inputSourceMap);
     }
-    // `.js` and `.jsx` files parse as Flow, everything else as TSX.
-    const flow = /^\.jsx?$/.test(path.extname(filename));
+    // `.js` and `.jsx` files parse as Flow, `.ts`, `.mts` and `.cts` as
+    // TypeScript without JSX (so `<T>value` is a type assertion), everything
+    // else as TSX.
+    const ext = path.extname(filename);
+    const flow = /^\.jsx?$/.test(ext);
+    const jsx = !/^\.[cm]?ts$/.test(ext);
     const caller = {
       name: '@stylexjs/postcss-plugin',
       platform: 'web',
@@ -99,7 +103,7 @@ module.exports = function createCompiler(pluginOptions) {
       inputSourceMap,
       sourceMaps,
       parserOpts: babelConfig.parserOpts ?? {
-        plugins: [flow ? 'flow' : 'typescript', 'jsx'],
+        plugins: [flow ? 'flow' : 'typescript', ...(jsx ? ['jsx'] : [])],
       },
       plugins: [
         ...plugins,
