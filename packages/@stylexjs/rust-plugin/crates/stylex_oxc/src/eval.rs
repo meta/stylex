@@ -230,7 +230,7 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
       .module_resolution
       .as_ref()
       .map(|m| (&m.kind, &m.root_dir, &m.theme_file_extension)),
-    crate::value::Val::Obj(opts.env.clone()).to_bridge_json()
+    opts.env.to_bridge_json()
   );
   let hit = FILE_CACHE.with(|c| {
     c.borrow().get(path).and_then(|e| {
@@ -967,7 +967,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   // ---- identifiers --------------------------------------------------------------------------
 
   fn env_obj(&self) -> Val {
-    Val::Obj(self.opts.env.clone())
+    self.opts.env.clone()
   }
 
   fn ident(&mut self, id: &IdentifierReference<'a>) -> Res<Option<Val>> {

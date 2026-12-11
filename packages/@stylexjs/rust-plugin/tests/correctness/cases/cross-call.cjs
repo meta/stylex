@@ -3,6 +3,14 @@
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 const css = (r) => r.metadata.stylex.map((x) => x[1].ltr).join(' ');
+function tryCss(compile, code, opts) {
+  try {
+    return css(compile(code, opts));
+  } catch (e) {
+    // Babel puts the file name first.
+    return `threw: ${String(e.message).split('\n')[0].replace(/^.*a\.js: /, '')}`;
+  }
+}
 
 module.exports = {
   // 0 and -0 are different env values, so they need different compilers.
@@ -19,6 +27,21 @@ module.exports = {
     const seen = [css(compile(code, opts))];
     env.t.a.b.c.d.e.f.color = 'blue';
     seen.push(css(compile(code, opts)));
+    return seen;
+  },
+
+  // An env object with a getter is read live, each time a file reads it.
+  'env-with-getter'(compile) {
+    let color = 'red';
+    const env = {
+      get color() {
+        return color;
+      },
+    };
+    const code = H + 'export const s = stylex.create({x: {color: stylex.env.color}});\n';
+    const seen = [tryCss(compile, code, { env })];
+    color = 'blue';
+    seen.push(tryCss(compile, code, { env }));
     return seen;
   },
 };

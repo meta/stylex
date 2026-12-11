@@ -46,7 +46,9 @@ pub struct Opts {
   pub debug_data_prop: bool,
   pub inlined_conditional_merge: bool,
   pub module_resolution: Option<ModuleResolution>,
-  pub env: std::rc::Rc<Obj>,
+  /// `stylex.env`: plain data, or an object the host reads live (getters, proxies, class
+  /// instances).
+  pub env: Val,
   pub sx_prop_name: Option<String>,
   pub treeshake_compensation: bool,
   pub css: StyleXStateOptions,
@@ -180,8 +182,8 @@ impl Opts {
       })
     });
     let env = match o.get("env").map(crate::value::from_bridge_json) {
-      Some(Val::Obj(m)) => m,
-      _ => Obj::default().into(),
+      Some(v @ (Val::Obj(_) | Val::JsObj(_, false))) => v,
+      _ => Val::Obj(Obj::default().into()),
     };
     let dev = b(o, "dev", false);
     let debug = b(o, "debug", dev);
