@@ -83,6 +83,22 @@ import './stylex.css';
 
 ## Plugin Options
 
+### compiler
+
+```js
+compiler: 'babel' | 'rust'; // Default: unset
+```
+
+When set, the plugin compiles StyleX itself, with the other options here as
+StyleX options (`dev`, `aliases`, `unstable_moduleResolution` and so on), and
+your Babel config should not include `@stylexjs/babel-plugin`. `'rust'` uses
+`@stylexjs/rust-plugin`, which must be installed in your project. It skips Babel
+when `babelConfig` has no plugins or presets and no project Babel config
+applies. Set `babelConfig.configFile: false` to ignore the project's
+`babel.config`.
+
+---
+
 ### include
 
 ```js
