@@ -242,3 +242,28 @@ for (const [name, run] of [
     assert.equal(direct.count, 0);
   });
 }
+
+test('the loader looks up the project Babel config once per directory', async () => {
+  const dir = path.join(project, 'cached');
+  fs.mkdirSync(dir);
+  try {
+    const options = { compiler: 'rust', ...stylexOptions, dev: false, cwd: project };
+    const run = (file) =>
+      loader.call(
+        { getOptions: () => ({ ...options }), resourcePath: path.join(dir, file), callback() {} },
+        files['Button.tsx'],
+      );
+    const direct = spy('transformSync');
+    try {
+      run('a.tsx');
+      // Babel would see this config from now on. The loader keeps its answer for the directory.
+      fs.writeFileSync(path.join(dir, '.babelrc'), '{}');
+      run('b.tsx');
+      assert.equal(direct.count, 2, 'both files took the direct path');
+    } finally {
+      direct.restore();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
