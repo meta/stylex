@@ -4929,6 +4929,46 @@ describe('@stylexjs/babel-plugin', () => {
             }
           `);
         });
+
+        test('all-undefined conditions defer to an earlier static style', () => {
+          const { code } = transform(`
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({
+              base: { color: 'red' },
+              dynamic: (color, hoverColor) => ({
+                color: {
+                  default: color,
+                  ':hover': hoverColor,
+                },
+              }),
+            });
+          `);
+          // eslint-disable-next-line no-new-func
+          const styles = new Function(
+            `${code
+              .replace(/^import .*$/m, '')
+              .replace(/^export /m, '')}\nreturn styles;`,
+          )();
+          const stylex = require('@stylexjs/stylex');
+
+          const base = stylex.props(styles.base);
+          expect(base).toEqual({ className: 'x1e2nbdu' });
+          // Every condition undefined: the earlier static value wins.
+          expect(
+            stylex.props(styles.base, styles.dynamic(undefined, undefined)),
+          ).toEqual(base);
+          // A supplied condition still claims `color` from the static style.
+          const supplied = stylex.props(
+            styles.base,
+            styles.dynamic(undefined, 'blue'),
+          );
+          expect(supplied.className).toEqual(expect.any(String));
+          expect(supplied.className).not.toContain('x1e2nbdu');
+          // null still means "intentionally unset".
+          expect(
+            stylex.props(styles.base, styles.dynamic(null, null)).className,
+          ).toBeUndefined();
+        });
       });
 
       describe('object values: pseudo-elements', () => {
@@ -5297,7 +5337,7 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              root: (a, b, c) => [{
+              root: (a, b, c) => [(a !== undefined || b !== undefined || c !== undefined) && {
                 kMwMTN: (a != null ? "x3d248p " : "") + (b != null ? "x1iuwwch " : "") + (c != null ? "x5268pl" : ""),
                 $$css: true
               }, {
@@ -5381,7 +5421,7 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              root: (a, b, c) => [{
+              root: (a, b, c) => [(a !== undefined || b !== undefined || c !== undefined) && {
                 kGuDYH: (a != null ? "xww4jgc " : "") + (b != null ? "xfqys7t " : "") + (c != null ? "x13w7uki" : ""),
                 $$css: true
               }, {
@@ -5464,7 +5504,7 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              root: (a, b, c) => [{
+              root: (a, b, c) => [((a ? '16px' : undefined) !== undefined || (b ? '18px' : undefined) !== undefined || (c ? '20px' : undefined) !== undefined) && {
                 kGuDYH: ((a ? '16px' : undefined) != null ? "xww4jgc " : "") + ((b ? '18px' : undefined) != null ? "x1845opi " : "") + ((c ? '20px' : undefined) != null ? "x1j86d60" : ""),
                 $$css: true
               }, {
