@@ -18,6 +18,7 @@ on:
       - 'packages/compiler-conformance/**'
       - 'packages/@stylexjs/unplugin/**'
       - 'packages/@stylexjs/rollup-plugin/**'
+      - 'packages/@stylexjs/cli/**'
       - '.github/workflows/rust-compiler.yml'
   push:
     branches: ['feat/stylex-rust-port']
@@ -32,6 +33,7 @@ on:
       - 'packages/compiler-conformance/**'
       - 'packages/@stylexjs/unplugin/**'
       - 'packages/@stylexjs/rollup-plugin/**'
+      - 'packages/@stylexjs/cli/**'
       - '.github/workflows/rust-compiler.yml'
 
 permissions:
@@ -90,9 +92,9 @@ jobs:
       - run: corepack prepare yarn@1.22.22 --activate
       - run: yarn install --frozen-lockfile --ignore-scripts
       # The package test compares against the Babel plugin, which bundles these packages, and runs
-      # the CommonJS builds of the unplugin and the rollup plugin. npm runs rollup and babel
-      # directly by path: on Windows, cross-env through yarn and `npm exec --workspace` (npm in
-      # Node 24.23) resolve rollup from the wrong directory.
+      # the CommonJS builds of the unplugin, the rollup plugin and the CLI. npm runs rollup and
+      # babel directly by path: on Windows, cross-env through yarn and `npm exec --workspace` (npm
+      # in Node 24.23) resolve rollup from the wrong directory.
       - name: Build the JavaScript packages the tests import
         run: |
           npm run build --workspace=style-value-parser --workspace=@stylexjs/shared
@@ -102,6 +104,7 @@ jobs:
           npm run build --workspace=@stylexjs/babel-plugin
           (cd packages/@stylexjs/unplugin && BABEL_ENV=cjs node ../../../node_modules/@babel/cli/bin/babel.js src/ --out-dir lib/ --copy-files)
           (cd packages/@stylexjs/rollup-plugin && BABEL_ENV=cjs node ../../../node_modules/@babel/cli/bin/babel.js src/ --out-dir lib/ --copy-files)
+          (cd packages/@stylexjs/cli && BABEL_ENV=cjs node ../../../node_modules/@babel/cli/bin/babel.js src/ --out-dir lib/ --copy-files)
       - name: Build the addon
         run: yarn workspace @stylexjs/rust-plugin build
       - name: The addon embeds no build-machine paths

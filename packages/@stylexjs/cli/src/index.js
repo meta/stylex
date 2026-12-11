@@ -72,6 +72,7 @@ const babelPresets: $ReadOnlyArray<any> = args.babelPresets;
 const babelPluginsPre: $ReadOnlyArray<any> = args.babelPluginsPre;
 const babelPluginsPost: $ReadOnlyArray<any> = args.babelPluginsPost;
 const useCSSLayers: boolean = args.useCSSLayers;
+const compiler: CliConfig['compiler'] = args.compiler;
 const styleXConfig: StyleXOptions = (config.styleXConfig as $FlowFixMe) ?? {};
 
 const cliArgsConfig: CliConfig = {
@@ -85,6 +86,7 @@ const cliArgsConfig: CliConfig = {
   babelPluginsPost,
   useCSSLayers,
   styleXConfig,
+  compiler,
 };
 
 styleXCompile(cliArgsConfig);
@@ -133,6 +135,7 @@ async function styleXCompile(cliArgsConfig: CliConfig) {
       babelPluginsPost,
       useCSSLayers,
       styleXConfig,
+      compiler,
       state: configState as $FlowFixMe,
     };
     if (!isDir(config.input)) {
