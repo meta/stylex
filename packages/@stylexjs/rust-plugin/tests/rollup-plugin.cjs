@@ -237,6 +237,27 @@ test('a syntax error is reported as the Babel path reports it', async () => {
   assert.equal(actual.message, expected.message);
 });
 
+test('the project babel.config is looked up once per build', async () => {
+  await inProject(null, async (project) => {
+    const p = plugin('rust');
+    const ctx = { meta: { watchMode: false } };
+    const direct = spy('transformSync');
+    try {
+      p.buildStart();
+      await p.transform.call(ctx, basic, path.join(project, 'src/a.js'));
+      // Babel would see this config from now on. The plugin keeps its answer until the next build.
+      fs.writeFileSync(path.join(project, 'babel.config.js'), 'module.exports = {};');
+      await p.transform.call(ctx, basic, path.join(project, 'src/b.js'));
+      assert.equal(direct.count, 2, 'both files took the direct path');
+      p.buildStart();
+      await p.transform.call(ctx, basic, path.join(project, 'src/c.js'));
+      assert.equal(direct.count, 2, 'the next build sees the config');
+    } finally {
+      direct.restore();
+    }
+  });
+});
+
 test('an invalid compiler value throws a TypeError', () => {
   for (const value of ['swc', null, 1]) {
     assert.throws(() => plugin(value), {
