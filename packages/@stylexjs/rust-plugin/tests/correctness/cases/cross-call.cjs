@@ -82,4 +82,14 @@ module.exports = {
       return [css(r), r.code.match(/k[A-Za-z0-9]+(?=:)/g)];
     });
   },
+
+  // Two env objects alike except where a cycle points back: different options.
+  'env-cycles-to-different-objects'(compile) {
+    const code = H + 'export const s = stylex.create({x: {color: stylex.env.a.p.c}});\n';
+    const one = { a: { c: 'red' } };
+    one.a.p = one.a;
+    const two = { a: { c: 'red' } };
+    two.a.p = two;
+    return [tryCss(compile, code, { env: one }), tryCss(compile, code, { env: two })];
+  },
 };

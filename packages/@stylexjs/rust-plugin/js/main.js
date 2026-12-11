@@ -205,7 +205,8 @@ function keyOf(v, seen) {
   if (v === null) return 'n';
   if (v instanceof RegExp) return `r${String(v)}`;
   if (!isPlain(v)) return `o${idOf(v)}`;
-  if (seen.has(v)) return 'c';
+  // A cycle crosses as a reference to the object it meets again (encodeValue): its identity.
+  if (seen.has(v)) return `o${idOf(v)}`;
   seen.add(v);
   let out;
   if (Array.isArray(v)) {
