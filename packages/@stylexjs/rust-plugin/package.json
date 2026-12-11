@@ -5,7 +5,8 @@
   "main": "js/index.js",
   "exports": {
     ".": "./js/index.js",
-    "./babel": "./js/babel.js"
+    "./babel": "./js/babel.js",
+    "./package.json": "./package.json"
   },
   "files": [
     "js/*.js",
