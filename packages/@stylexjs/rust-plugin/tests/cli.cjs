@@ -18,6 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const babel = require('@babel/core');
 
 const { compileDirectory } = require('../../cli/lib/transform.js');
@@ -285,6 +286,23 @@ test("collected rules go through the Rust compiler's processStylexRules", async 
   } finally {
     processRules.restore();
   }
+});
+
+test('a StyleX error is reported as the Babel path reports it, with a code frame', async () => {
+  const code = "import * as stylex from '@stylexjs/stylex';\nexport const styles = stylex.create({ root: { color: someVar } });\n";
+  const error = (compiler) =>
+    compile(compiler, { 'bad.js': code }).then(
+      () => assert.fail(`compiler: '${compiler}' accepted the file`),
+      (e) => e,
+    );
+  const expected = await error('babel');
+  const actual = await error('rust');
+  // Code frames are colored when the terminal supports it.
+  assert.match(stripVTControlCharacters(expected.message), /bad\.js: Referenced constant is not defined\.\n.*\n> 2 \|/);
+  // The paths differ only in the temporary directory.
+  const strip = (message) => message.replace(/^.*bad\.js: /, '');
+  assert.equal(strip(actual.message), strip(expected.message));
+  assert.equal(actual.code, expected.code);
 });
 
 test('the project babel.config is looked up once per working directory', async () => {
