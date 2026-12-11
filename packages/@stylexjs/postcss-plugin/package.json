@@ -3,6 +3,12 @@
   "version": "0.19.2",
   "description": "PostCSS plugin for StyleX",
   "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./loader": "./src/loader.js",
+    "./next": "./src/next.js",
+    "./package.json": "./package.json"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/meta/stylex.git",

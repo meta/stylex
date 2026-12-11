@@ -27,6 +27,19 @@ With `@stylexjs/unplugin/vite`, use `stylex({ compiler: 'rust' })`.
 With `@stylexjs/rollup-plugin`, use `stylexPlugin({ compiler: 'rust' })`.
 With `@stylexjs/cli`, pass `--compiler rust`.
 
+With Next.js, use `@stylexjs/postcss-plugin` with `compiler: 'rust'` and no Babel config:
+
+```js
+// postcss.config.js
+module.exports = {
+  plugins: { '@stylexjs/postcss-plugin': { compiler: 'rust', ...stylexOptions } },
+};
+
+// next.config.js
+const { withStylex } = require('@stylexjs/postcss-plugin/next');
+module.exports = withStylex({});
+```
+
 Or call it directly:
 
 ```js

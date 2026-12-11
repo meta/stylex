@@ -81,6 +81,37 @@ Then, import this file from your application entrypoint:
 import './stylex.css';
 ```
 
+## Next.js
+
+Next.js needs no Babel config. Put the StyleX options in `postcss.config.js` and
+wrap your Next config with `withStylex`:
+
+```js
+// postcss.config.js
+module.exports = {
+  plugins: {
+    '@stylexjs/postcss-plugin': {
+      compiler: 'babel', // or 'rust' with @stylexjs/rust-plugin installed
+      include: ['app/**/*.{js,jsx,ts,tsx}'],
+      unstable_moduleResolution: { type: 'commonJS' },
+    },
+  },
+};
+```
+
+```js
+// next.config.js
+const { withStylex } = require('@stylexjs/postcss-plugin/next');
+
+module.exports = withStylex({});
+```
+
+Then add `@stylex;` to your global CSS file. `withStylex` reads the options from
+your PostCSS config and adds `@stylexjs/postcss-plugin/loader` for webpack and
+Turbopack. The loader compiles only the files that import StyleX, so SWC still
+compiles the rest of the app. Pass the options as a second argument to override
+them. For Turbopack they must be plain data.
+
 ## Plugin Options
 
 ### compiler
