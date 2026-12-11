@@ -191,6 +191,8 @@ function keyOf(v, seen) {
     case 'string':
       return JSON.stringify(v);
     case 'number':
+      // String(-0) is '0', but -0 crosses as its own value.
+      return Object.is(v, -0) ? 'n-0' : `n${String(v)}`;
     case 'boolean':
     case 'bigint':
       return `${(typeof v)[0]}${String(v)}`;
@@ -264,7 +266,7 @@ function stripKeys(options) {
 
 // Babel reads the plugin options for every file, so an options object changed in place between
 // files takes effect. Compilers are cached, so each cache hit is confirmed against a snapshot of
-// the options' contents: a flat list of every key and leaf value, compared with === in one walk.
+// the options' contents: a flat list of every key and leaf value, compared with Object.is in one walk.
 // Functions compare by identity. This allocates nothing and costs well under a microsecond for
 // usual options. Deeper than SNAP_DEPTH, a value compares by identity.
 const SNAP_DEPTH = 8;
@@ -302,7 +304,7 @@ function snapshot(opts) {
 // Walks `v` in snapshot order from index `i`. Returns the next index, or -1 on a difference.
 function matchValue(v, snap, i, depth) {
   if (v === null || typeof v !== 'object' || depth >= SNAP_DEPTH || v instanceof RegExp || !isPlain(v)) {
-    return snap[i] === v ? i + 1 : -1;
+    return Object.is(snap[i], v) ? i + 1 : -1;
   }
   if (snap[i] !== OPEN) return -1;
   i++;
