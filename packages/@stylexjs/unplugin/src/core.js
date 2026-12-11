@@ -8,11 +8,7 @@
  */
 
 import { createUnplugin } from 'unplugin';
-import {
-  loadPartialConfigAsync,
-  parseAsync,
-  transformAsync,
-} from '@babel/core';
+import { loadPartialConfigAsync, transformAsync } from '@babel/core';
 import stylexBabelPlugin from '@stylexjs/babel-plugin';
 import flowSyntaxPlugin from '@babel/plugin-syntax-flow';
 import jsxSyntaxPlugin from '@babel/plugin-syntax-jsx';
@@ -399,7 +395,12 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       presets.length === 0 &&
       !(await hasProjectBabelConfig(filename, caller))
     ) {
-      return runRustTransform(inputCode, filename);
+      try {
+        return runRustTransform(inputCode, filename);
+      } catch {
+        // The Babel path below fails the same way, with Babel's message and
+        // code frame for syntax and StyleX errors.
+      }
     }
     const result = await transformAsync(inputCode, {
       babelrc: false,
@@ -444,40 +445,21 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
   }
 
   // The Rust compiler's direct API, with the options the Babel path passes.
-  async function runRustTransform(inputCode, filename) {
-    const rust = loadRust('@stylexjs/rust-plugin');
-    let result;
-    try {
-      result = rust.transformSync(inputCode, {
-        ...stylexOptions,
-        importSources,
-        treeshakeCompensation,
-        dev,
-        unstable_moduleResolution,
-        filename,
-        sourceMaps: true,
-        // Parse like the Babel path. `.js` and `.jsx` files read Flow types
-        // even without a pragma, as Babel's flow plugin does. 'detect' also
-        // reads `f<T>(x)` as a comparison unless the file has `@flow`, like
-        // that plugin and unlike 'all'. Other files parse as TSX.
-        flow: /\.jsx?/.test(path.extname(filename)) ? 'detect' : false,
-      });
-    } catch (error) {
-      // A syntax error fails Babel's parse too. Throw Babel's error so it
-      // reads the same as on the Babel path.
-      await parseAsync(inputCode, {
-        babelrc: false,
-        configFile: false,
-        filename,
-        plugins: syntaxPlugins(filename),
-      });
-      // Otherwise report it as @babel/core reports a plugin's error.
-      if (error && typeof error === 'object') {
-        error.message = `${path.resolve(filename)}: ${error.message}`;
-        error.code ??= 'BABEL_TRANSFORM_ERROR';
-      }
-      throw error;
-    }
+  function runRustTransform(inputCode, filename) {
+    const result = loadRust('@stylexjs/rust-plugin').transformSync(inputCode, {
+      ...stylexOptions,
+      importSources,
+      treeshakeCompensation,
+      dev,
+      unstable_moduleResolution,
+      filename,
+      sourceMaps: true,
+      // Parse like the Babel path. `.js` and `.jsx` files read Flow types
+      // even without a pragma, as Babel's flow plugin does. 'detect' also
+      // reads `f<T>(x)` as a comparison unless the file has `@flow`, like
+      // that plugin and unlike 'all'. Other files parse as TSX.
+      flow: /\.jsx?/.test(path.extname(filename)) ? 'detect' : false,
+    });
     for (const warning of result.warnings || []) console.warn(warning);
     // Option diagnostics, logged for every file as the Babel plugin does.
     for (const line of result.errors || []) console.error(line);
