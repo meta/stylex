@@ -1,0 +1,123 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+const path = require('node:path');
+const { createRequire } = require('node:module');
+const babel = require('@babel/core');
+
+// Options of the PostCSS plugin that are not StyleX options.
+const PLUGIN_KEYS = [
+  'compiler',
+  'cwd',
+  'babelConfig',
+  'include',
+  'exclude',
+  'useCSSLayers',
+];
+
+// Compiles StyleX with the PostCSS plugin's options when `compiler` is set.
+module.exports = function createCompiler(pluginOptions) {
+  const {
+    compiler = 'babel',
+    cwd = process.cwd(),
+    babelConfig = {},
+  } = pluginOptions;
+  if (compiler !== 'babel' && compiler !== 'rust') {
+    throw new TypeError(
+      `@stylexjs/postcss-plugin: compiler must be 'babel' or 'rust', got ${JSON.stringify(compiler)}`,
+    );
+  }
+  const { plugins = [], presets = [] } = babelConfig;
+  const options = { ...pluginOptions };
+  for (const key of PLUGIN_KEYS) delete options[key];
+  options.dev ??= process.env.NODE_ENV === 'development';
+
+  // @stylexjs/rust-plugin is an optional peer dependency, loaded from the
+  // project on first use.
+  const requireFromCwd = createRequire(path.join(cwd, 'package.json'));
+  function loadRust(request) {
+    try {
+      return requireFromCwd(request);
+    } catch (error) {
+      if (
+        error?.code === 'MODULE_NOT_FOUND' &&
+        error.message.includes(request)
+      ) {
+        throw new Error(
+          "@stylexjs/postcss-plugin: compiler: 'rust' needs @stylexjs/rust-plugin. Install it in your project.",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  }
+
+  // Returns `{ code, map, metadata }`, or null for a file Babel ignores.
+  function transform(filename, code, { inputSourceMap, sourceMaps } = {}) {
+    if (typeof inputSourceMap === 'string') {
+      inputSourceMap = JSON.parse(inputSourceMap);
+    }
+    // `.js` and `.jsx` files parse as Flow, everything else as TSX.
+    const flow = /^\.jsx?$/.test(path.extname(filename));
+    const caller = {
+      name: '@stylexjs/postcss-plugin',
+      platform: 'web',
+      isDev: options.dev,
+    };
+    if (compiler === 'rust' && plugins.length === 0 && presets.length === 0) {
+      // Without other Babel plugins or a project babel config, skip Babel.
+      const partial = babel.loadPartialConfig({
+        cwd,
+        ...babelConfig,
+        filename,
+        caller,
+      });
+      if (partial != null && !partial.hasFilesystemConfig()) {
+        const result = loadRust('@stylexjs/rust-plugin').transformSync(code, {
+          ...options,
+          filename,
+          inputSourceMap,
+          sourceMaps,
+          flow: flow ? 'detect' : false,
+        });
+        for (const warning of result.warnings || []) console.warn(warning);
+        for (const line of result.errors || []) console.error(line);
+        return result;
+      }
+    }
+    return babel.transformSync(code, {
+      caller,
+      cwd,
+      ...babelConfig,
+      filename,
+      inputSourceMap,
+      sourceMaps,
+      parserOpts: babelConfig.parserOpts ?? {
+        plugins: [flow ? 'flow' : 'typescript', 'jsx'],
+      },
+      plugins: [
+        ...plugins,
+        [
+          compiler === 'rust'
+            ? loadRust('@stylexjs/rust-plugin/babel')
+            : require('@stylexjs/babel-plugin'),
+          options,
+        ],
+      ],
+    });
+  }
+
+  function processStylexRules(rules, rulesOptions) {
+    const stylex =
+      compiler === 'rust'
+        ? loadRust('@stylexjs/rust-plugin')
+        : require('@stylexjs/babel-plugin');
+    return stylex.processStylexRules(rules, rulesOptions);
+  }
+
+  return { transform, processStylexRules };
+};

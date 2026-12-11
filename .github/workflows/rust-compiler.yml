@@ -19,6 +19,7 @@ on:
       - 'packages/@stylexjs/unplugin/**'
       - 'packages/@stylexjs/rollup-plugin/**'
       - 'packages/@stylexjs/cli/**'
+      - 'packages/@stylexjs/postcss-plugin/**'
       - '.github/workflows/rust-compiler.yml'
   push:
     branches: ['feat/stylex-rust-port']
@@ -34,6 +35,7 @@ on:
       - 'packages/@stylexjs/unplugin/**'
       - 'packages/@stylexjs/rollup-plugin/**'
       - 'packages/@stylexjs/cli/**'
+      - 'packages/@stylexjs/postcss-plugin/**'
       - '.github/workflows/rust-compiler.yml'
 
 permissions:

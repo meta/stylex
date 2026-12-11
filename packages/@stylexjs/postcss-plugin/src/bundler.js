@@ -26,18 +26,21 @@ module.exports = function createBundler() {
 
   // Transforms the source code using Babel, extracting StyleX rules and storing them.
   async function transform(id, sourceCode, babelConfig, options) {
-    const { isDev, shouldSkipTransformError } = options;
+    const { isDev, shouldSkipTransformError, compiler } = options;
     let result;
     try {
-      result = await babel.transformAsync(sourceCode, {
-        filename: id,
-        caller: {
-          name: '@stylexjs/postcss-plugin',
-          platform: 'web',
-          isDev,
-        },
-        ...babelConfig,
-      });
+      result =
+        compiler != null
+          ? compiler.transform(id, sourceCode)
+          : await babel.transformAsync(sourceCode, {
+              filename: id,
+              caller: {
+                name: '@stylexjs/postcss-plugin',
+                platform: 'web',
+                isDev,
+              },
+              ...babelConfig,
+            });
     } catch (error) {
       if (shouldSkipTransformError) {
         console.warn(
@@ -69,10 +72,10 @@ module.exports = function createBundler() {
   }
 
   //  Bundles all collected StyleX rules into a single CSS string.
-  function bundle({ useCSSLayers, enableLTRRTLComments }) {
+  function bundle({ useCSSLayers, enableLTRRTLComments, compiler }) {
     const rules = Array.from(styleXRulesMap.values()).flat();
 
-    const css = stylexBabelPlugin.processStylexRules(rules, {
+    const css = (compiler ?? stylexBabelPlugin).processStylexRules(rules, {
       useLayers: useCSSLayers,
       enableLTRRTLComments,
     });
