@@ -142,18 +142,40 @@ test("direct path matches compiler: 'babel'", async () => {
   }
 });
 
-test('the direct path parses TSX without presets, the Babel path runs with them', async () => {
+test('TSX compiles with presets on the Babel plugin path', async () => {
   const presets = [[require.resolve('@babel/preset-typescript'), { allExtensions: true, isTSX: true }]];
   const expected = await compile('babel', { 'Box.tsx': typed }, { babelPresets: presets });
   const direct = spy('transformSync');
   const before = rust.transformCount();
   try {
-    const viaBabel = await compile('rust', { 'Box.tsx': typed }, { babelPresets: presets });
+    const actual = await compile('rust', { 'Box.tsx': typed }, { babelPresets: presets });
     assert.equal(direct.count, 0, 'not the direct path');
     assert.equal(rust.transformCount(), before + 1, 'compiled by @stylexjs/rust-plugin/babel');
-    assert.equal(viaBabel.css, expected.css);
-    assert.deepEqual(viaBabel.js, expected.js);
-    const actual = await compile('rust', { 'Box.tsx': typed });
+    assert.equal(actual.css, expected.css);
+    assert.deepEqual(actual.js, expected.js);
+  } finally {
+    direct.restore();
+  }
+});
+
+// The output is written as .js, so TypeScript, Flow and JSX that no preset removes must fail as on
+// the Babel path, not reach the output.
+test('without presets, syntax Babel cannot parse fails as on the Babel path', async () => {
+  for (const [name, code, message] of [
+    // Reported at the source position, which the compiled styles above it move.
+    ['answer.ts', `${basic}export const answer: number = 42;\n`, /answer\.ts: Missing initializer in const declaration\. \(10:19\)/],
+    ['Box.tsx', typed, /Box\.tsx: Missing semicolon\. \(3:4\)/],
+    ['flow.js', '// @flow\ntype Size = number;\n', /flow\.js: Missing semicolon\. \(2:4\)/],
+    ['view.js', 'export const view = <div />;\n', /view\.js: Support for the experimental syntax 'jsx'/],
+  ]) {
+    await assert.rejects(compile('babel', { [name]: code }), message);
+    await assert.rejects(compile('rust', { [name]: code }), message);
+  }
+  // A .ts file without type syntax still compiles on the direct path.
+  const expected = await compile('babel', { 'basic.ts': basic });
+  const direct = spy('transformSync');
+  try {
+    const actual = await compile('rust', { 'basic.ts': basic });
     assert.equal(direct.count, 1, 'the direct path');
     assert.equal(actual.css, expected.css);
     assert.deepEqual(actual.classNames, expected.classNames);
