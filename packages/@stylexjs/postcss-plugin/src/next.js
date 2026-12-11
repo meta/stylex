@@ -7,7 +7,9 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const url = require('node:url');
 
+const ASYNC_CONFIG_ERRORS = ['ERR_REQUIRE_ASYNC_MODULE', 'ERR_REQUIRE_ESM'];
 const PLUGIN_NAME = '@stylexjs/postcss-plugin';
 const CONFIG_FILES = [
   'postcss.config.json',
@@ -17,8 +19,9 @@ const CONFIG_FILES = [
 ];
 
 // Finds the PostCSS config the way Next does: the nearest package.json
-// `postcss` key, else the nearest postcss.config file.
-function readPostcssConfig(cwd) {
+// `postcss` key, else the nearest postcss.config file. Returns the config, or
+// the path of a JS config file to load.
+function findPostcssConfig(cwd) {
   const dirs = [];
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     dirs.push(dir);
@@ -29,24 +32,27 @@ function readPostcssConfig(cwd) {
     .find((file) => fs.existsSync(file));
   if (pkg != null) {
     const { postcss } = JSON.parse(fs.readFileSync(pkg, 'utf8'));
-    if (postcss != null && typeof postcss === 'object') return postcss;
+    if (postcss != null && typeof postcss === 'object')
+      return { config: postcss };
   }
   for (const dir of dirs) {
     for (const name of CONFIG_FILES) {
       const file = path.join(dir, name);
       if (!fs.existsSync(file)) continue;
       if (name.endsWith('.json'))
-        return JSON.parse(fs.readFileSync(file, 'utf8'));
-      const config = require(file);
-      return config?.plugins != null ? config : config?.default;
+        return { config: JSON.parse(fs.readFileSync(file, 'utf8')) };
+      return { file };
     }
   }
   return null;
 }
 
+const configOf = (module) =>
+  module?.plugins != null ? module : module?.default;
+
 // The options of the StyleX entry in the project's PostCSS config.
-function readStylexOptions(cwd) {
-  const plugins = readPostcssConfig(cwd)?.plugins;
+function stylexOptionsOf(config) {
+  const plugins = config?.plugins;
   const entry = Array.isArray(plugins)
     ? plugins.find((p) => p === PLUGIN_NAME || p?.[0] === PLUGIN_NAME)
     : plugins?.[PLUGIN_NAME] && [PLUGIN_NAME, plugins[PLUGIN_NAME]];
@@ -62,7 +68,36 @@ function readStylexOptions(cwd) {
 // Adds the StyleX loader to a Next config, for webpack and Turbopack. The
 // options default to the PostCSS plugin's, so the JS and CSS match.
 function withStylex(nextConfig = {}, stylexOptions) {
-  const options = stylexOptions ?? readStylexOptions(process.cwd());
+  let options = stylexOptions;
+  let importOptions = null;
+  if (options == null) {
+    const found = findPostcssConfig(process.cwd());
+    try {
+      options = stylexOptionsOf(
+        found?.file != null ? configOf(require(found.file)) : found?.config,
+      );
+    } catch (error) {
+      // An ESM config with top-level await, or any ESM config before Node
+      // has require(esm). Next imports it, so do the same, in a config
+      // function.
+      if (!ASYNC_CONFIG_ERRORS.includes(error?.code)) throw error;
+      importOptions = async () =>
+        stylexOptionsOf(
+          configOf(await import(url.pathToFileURL(found.file).href)),
+        );
+    }
+  }
+  if (importOptions == null && typeof nextConfig !== 'function') {
+    return addLoader(nextConfig, options);
+  }
+  return async (...args) =>
+    addLoader(
+      typeof nextConfig === 'function' ? await nextConfig(...args) : nextConfig,
+      options ?? (await importOptions()),
+    );
+}
+
+function addLoader(nextConfig, options) {
   const loader = (dev) => ({
     loader: require.resolve('./loader'),
     options: { dev, ...options },

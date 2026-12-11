@@ -7,6 +7,7 @@
 
 'use strict';
 
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -135,6 +136,50 @@ describe('withStylex', () => {
     const [rule] = config.webpack({ module: { rules: [] } }, { dev: true })
       .module.rules;
     expect(rule.use[0].options).toEqual({ compiler: 'babel', dev: false });
+  });
+
+  test('wraps a Next config function', async () => {
+    const config = withStylex(
+      async (phase) => ({
+        reactStrictMode: phase === 'phase-production-build',
+      }),
+      { compiler: 'babel' },
+    );
+    const resolved = await config('phase-production-build', {});
+    expect(resolved.reactStrictMode).toBe(true);
+    const [rule] = resolved.webpack({ module: { rules: [] } }, { dev: false })
+      .module.rules;
+    expect(rule.use[0].options).toEqual({ dev: false, compiler: 'babel' });
+  });
+
+  test('imports an ESM PostCSS config that require() cannot load', () => {
+    fs.writeFileSync(
+      path.join(cwd, 'postcss.config.mjs'),
+      `await Promise.resolve();
+export default {
+  plugins: { '@stylexjs/postcss-plugin': { compiler: 'rust', useCSSLayers: true } },
+};
+`,
+    );
+    // A child process, since Jest needs a flag for import().
+    const script = `
+const { withStylex } = require(${JSON.stringify(require.resolve('../src/next'))});
+const config = withStylex({ reactStrictMode: true });
+Promise.resolve(config('phase-production-build', {})).then((resolved) => {
+  const [rule] = resolved.webpack({ module: { rules: [] } }, { dev: false }).module.rules;
+  console.log(JSON.stringify({ type: typeof config, strict: resolved.reactStrictMode, options: rule.use[0].options }));
+});
+`;
+    const child = spawnSync(process.execPath, ['-e', script], {
+      cwd,
+      encoding: 'utf8',
+    });
+    expect(child.stderr).toBe('');
+    expect(JSON.parse(child.stdout)).toEqual({
+      type: 'function',
+      strict: true,
+      options: { dev: false, compiler: 'rust', useCSSLayers: true },
+    });
   });
 
   test('needs a StyleX entry with compiler set', () => {
