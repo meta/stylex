@@ -250,8 +250,9 @@ export async function transformFile(
         filename: inputFilePath,
         sourceType: 'module',
       });
+    let ast;
     try {
-      parse(code);
+      ast = parse(code);
     } catch (error) {
       // Without presets Babel cannot parse TypeScript, Flow or JSX, so the
       // Babel path fails. Fail the same way, at the source position, rather
@@ -259,10 +260,18 @@ export async function transformFile(
       parse(source);
       throw error;
     }
-    // Imports load in source order wherever they are, so the CSS import still
-    // comes after the file's other imports, as on the Babel path.
-    const css = `import ${JSON.stringify(relativeImport)};\n`;
-    return [code.replace(/\n?$/, '\n') + css, metadata.stylex];
+    // Where createImportPlugin puts it: after the last import, or before the
+    // body. Re-exports load in order with imports, so this keeps CSS order.
+    const body = ast?.program?.body ?? [];
+    const css = `import ${JSON.stringify(relativeImport)};`;
+    const lastImport = body.findLast(
+      (node) => node.type === 'ImportDeclaration',
+    );
+    const [at, insert] =
+      lastImport == null && body.length > 0
+        ? [body[0].start, `${css}\n`]
+        : [lastImport?.end ?? code.length, `\n${css}`];
+    return [code.slice(0, at) + insert + code.slice(at), metadata.stylex];
   }
 
   const result = await babel.transformFileAsync(inputFilePath, {
