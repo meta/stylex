@@ -483,4 +483,4 @@ function normalizeOptions(input) {
   return { native, errors, fns, aliases };
 }
 
-module.exports = { normalizeOptions, encodeValue, decodeValue, withStringFlags, encodeString, PREFIX };
+module.exports = { normalizeOptions, encodeValue, decodeValue, withStringFlags, encodeString, isPlainData, PREFIX };

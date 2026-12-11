@@ -10,7 +10,7 @@
 // distinct options value (Babel's messages and fall-back defaults, see options.js) and turned
 // into one native Compiler, so a build pays the option cost once, not per file.
 const path = require('node:path');
-const { normalizeOptions, encodeValue, decodeValue, withStringFlags, encodeString: encodeLoneString, PREFIX } = require('./options.js');
+const { normalizeOptions, encodeValue, decodeValue, withStringFlags, encodeString: encodeLoneString, isPlainData, PREFIX } = require('./options.js');
 
 const ADDON = process.env.OXS_ADDON || path.join(__dirname, 'stylex_oxc.node');
 // Loaded with this module, as napi packages usually do: loading the native code (about 1 ms)
@@ -165,8 +165,27 @@ function babelRethrow(e, filename) {
 // ---------------------------------------------------------------- compilers
 
 const fnIds = new WeakMap();
+const symbolIds = new Map();
 let nextFnId = 0;
-// A string that is equal for equal options. Functions count by identity.
+const idOf = (v) => {
+  const ids = typeof v === 'symbol' ? symbolIds : fnIds;
+  if (!ids.has(v)) ids.set(v, ++nextFnId);
+  return ids.get(v);
+};
+// Whether encodeValue sends `v` as data. Any other object (a Map, class instance, proxy, object
+// with getters) crosses as a reference that the compiler reads live, so it counts by identity.
+// Cached per object: options are usually the same objects for every file.
+const plain = new WeakMap();
+function isPlain(v) {
+  let p = plain.get(v);
+  if (p === undefined) {
+    p = isPlainData(v);
+    plain.set(v, p);
+  }
+  return p;
+}
+// A string that is equal for equal options. Functions, symbols and host objects count by
+// identity.
 function keyOf(v, seen) {
   switch (typeof v) {
     case 'string':
@@ -178,13 +197,12 @@ function keyOf(v, seen) {
     case 'undefined':
       return 'u';
     case 'function':
-      if (!fnIds.has(v)) fnIds.set(v, ++nextFnId);
-      return `f${fnIds.get(v)}`;
     case 'symbol':
-      return 's';
+      return `f${idOf(v)}`;
   }
   if (v === null) return 'n';
   if (v instanceof RegExp) return `r${String(v)}`;
+  if (!isPlain(v)) return `o${idOf(v)}`;
   if (seen.has(v)) return 'c';
   seen.add(v);
   let out;
@@ -230,6 +248,10 @@ function build(options) {
     errors,
     host,
     fns,
+    // The functions and host objects the options hold. Callbacks add more while a transform
+    // runs, and those are released when it ends (releaseTransient).
+    ownFns: fns.length,
+    depth: 0,
     callJs: makeCallJs(fns, host),
   };
 }
@@ -250,7 +272,7 @@ const OPEN = Symbol('open');
 const CLOSE = Symbol('close');
 
 function snapValue(v, out, depth) {
-  if (v === null || typeof v !== 'object' || depth >= SNAP_DEPTH || v instanceof RegExp) {
+  if (v === null || typeof v !== 'object' || depth >= SNAP_DEPTH || v instanceof RegExp || !isPlain(v)) {
     out.push(v);
     return;
   }
@@ -279,7 +301,7 @@ function snapshot(opts) {
 
 // Walks `v` in snapshot order from index `i`. Returns the next index, or -1 on a difference.
 function matchValue(v, snap, i, depth) {
-  if (v === null || typeof v !== 'object' || depth >= SNAP_DEPTH || v instanceof RegExp) {
+  if (v === null || typeof v !== 'object' || depth >= SNAP_DEPTH || v instanceof RegExp || !isPlain(v)) {
     return snap[i] === v ? i + 1 : -1;
   }
   if (snap[i] !== OPEN) return -1;
@@ -497,6 +519,15 @@ function verifyOutput(text, filename, syntaxHint) {
 // Transforms run in this process (js/index.js keeps a code cache that covers them).
 let transforms = 0;
 
+// Drops the references callbacks added during a transform, so a cached compiler does not keep
+// every callback result alive. The options' own references stay.
+function releaseTransient(entry) {
+  const { fns, ownFns } = entry;
+  if (fns.length <= ownFns) return;
+  if (fns.refIds !== undefined) for (let id = ownFns; id < fns.length; id++) if (fns[id].obj !== undefined) fns.refIds.delete(fns[id].obj);
+  fns.length = ownFns;
+}
+
 // `lineMap` (js/babel.js, a reprint): [printed line, printed column, original line, ...] for
 // debug data lines (Opts::line_map).
 function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHostThrows = true, lineMap = undefined) {
@@ -506,6 +537,7 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
   const host = entry.host;
   const saved = host.thrown;
   host.thrown = NO_THROW;
+  entry.depth++;
   try {
     out = entry.compiler.transform(
       code,
@@ -522,6 +554,8 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
     );
   } catch (e) {
     failure = e;
+  } finally {
+    if (--entry.depth === 0) releaseTransient(entry);
   }
   const thrown = host.thrown;
   host.thrown = saved;

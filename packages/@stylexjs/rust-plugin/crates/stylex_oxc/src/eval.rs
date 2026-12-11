@@ -196,6 +196,17 @@ thread_local! {
   static FILES_IN_PROGRESS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
+/// A value holding a host object. Its id indexes the transform's callback references, which
+/// are released when the transform ends, so it cannot be cached across files.
+fn contains_host_ref(v: &Val) -> bool {
+  match v {
+    Val::JsObj(..) => true,
+    Val::Arr(a) => a.iter().any(contains_host_ref),
+    Val::Obj(o) => o.values().any(contains_host_ref),
+    _ => false,
+  }
+}
+
 fn contains_closure(v: &Val) -> bool {
   match v {
     Val::Closure(..) => true,
@@ -256,7 +267,7 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
           };
           let mut ev = Eval::new(&scope, &file_opts);
           let r = match ev.eval(init) {
-            Ok(Some(v)) if !contains_closure(&v) => FileExport::Value(v),
+            Ok(Some(v)) if !contains_closure(&v) && !contains_host_ref(&v) => FileExport::Value(v),
             Ok(Some(_)) => FileExport::Deopt(IMPORT_FILE_EVAL_ERROR.into()),
             Ok(None) => FileExport::Deopt(
               ev.deopt
