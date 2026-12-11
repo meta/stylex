@@ -180,6 +180,9 @@ enum FileExport {
 
 struct FileEntry {
   stamp: crate::fscache::Stamp,
+  // The text it was parsed from. Windows stamps have no change time or file id, so a same-size
+  // edit that keeps the mtime keeps the stamp there.
+  source: String,
   key: String,
   exports: HashMap<String, FileExport>,
   parse_error: Option<String>,
@@ -229,9 +232,10 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
       .map(|m| (&m.kind, &m.root_dir, &m.theme_file_extension)),
     opts.env.to_bridge_json()
   );
+  let code = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
   let hit = FILE_CACHE.with(|c| {
     c.borrow().get(path).and_then(|e| {
-      (e.stamp == stamp && e.key == key).then(|| match &e.parse_error {
+      (e.stamp == stamp && e.source == code && e.key == key).then(|| match &e.parse_error {
         Some(m) => Err(m.clone()),
         None => Ok(e.exports.clone()),
       })
@@ -240,7 +244,6 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
   if let Some(h) = hit {
     return h;
   }
-  let code = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
   let mut file_opts = opts.clone();
   file_opts.filename = Some(path.to_string_lossy().into_owned());
   file_opts.host_parsed = false;
@@ -286,6 +289,7 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
         path.clone(),
         FileEntry {
           stamp,
+          source: code,
           key,
           exports: exports.clone(),
           parse_error: parse_error.clone(),
