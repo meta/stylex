@@ -1,7 +1,7 @@
 'use strict';
 // Loads the native addon: the prebuilt @stylexjs/rust-plugin-<platform> package npm installed
 // for this machine, else js/stylex_oxc.node from a source build (`yarn build`). OXS_ADDON, a path
-// to an addon, overrides both.
+// to an addon (relative to the working directory), overrides both.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -18,12 +18,20 @@ const PLATFORMS = [
 ];
 
 function isMusl() {
-  // musl's ldd says so. Without one, glibc reports its version in the process report.
+  // musl's ldd says so. Without one, the process report has glibc's version, or lists musl's
+  // loader. napi-rs's loader and npm's `libc` check do the same.
   try {
     return fs.readFileSync('/usr/bin/ldd', 'utf8').includes('musl');
   } catch {}
-  const report = process.report && typeof process.report.getReport === 'function' ? process.report.getReport() : null;
-  return report != null && !report.header.glibcVersionRuntime;
+  const { report } = process;
+  if (report == null || typeof report.getReport !== 'function') return false;
+  // Listing the network interfaces is slow and not needed here.
+  const excludeNetwork = report.excludeNetwork;
+  report.excludeNetwork = true;
+  const { header, sharedObjects } = report.getReport();
+  report.excludeNetwork = excludeNetwork;
+  if (header && header.glibcVersionRuntime) return false;
+  return Array.isArray(sharedObjects) && sharedObjects.some((f) => f.includes('libc.musl-') || f.includes('ld-musl-'));
 }
 
 function platform() {
@@ -34,7 +42,7 @@ function platform() {
 }
 
 function load() {
-  if (process.env.OXS_ADDON) return require(process.env.OXS_ADDON);
+  if (process.env.OXS_ADDON) return require(path.resolve(process.env.OXS_ADDON));
   const name = platform();
   const pkg = `@stylexjs/rust-plugin-${name}`;
   try {
@@ -46,7 +54,7 @@ function load() {
   if (fs.existsSync(local)) return require(local);
   throw new Error(
     PLATFORMS.includes(name)
-      ? `@stylexjs/rust-plugin: the native addon for ${name} is missing. Install ${pkg}, or reinstall without --omit=optional.`
+      ? `@stylexjs/rust-plugin: the native addon for ${name} is missing. Install ${pkg}, or reinstall without --omit=optional. A lockfile made on another platform can leave it out: delete node_modules and the lockfile, and install again.`
       : `@stylexjs/rust-plugin: there is no prebuilt native addon for ${name}.`,
   );
 }
