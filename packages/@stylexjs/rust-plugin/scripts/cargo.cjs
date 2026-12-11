@@ -21,8 +21,13 @@ function targetDir(env = process.env) {
   return env.CARGO_TARGET_DIR ? path.resolve(env.CARGO_TARGET_DIR) : path.join(root, 'target');
 }
 
-// The addon's file name in a target directory's profile folder.
-const ADDON_LIB = { darwin: 'libstylex_oxc.dylib', win32: 'stylex_oxc.dll' }[process.platform] || 'libstylex_oxc.so';
+// The addon's file name in a target directory's profile folder, for this machine or a target triple.
+function addonLib(target = process.platform) {
+  if (/darwin/.test(target)) return 'libstylex_oxc.dylib';
+  if (/win32|windows/.test(target)) return 'stylex_oxc.dll';
+  return 'libstylex_oxc.so';
+}
+const ADDON_LIB = addonLib();
 
 // Build-machine paths the addon would otherwise embed (panic locations of dependencies, build
 // script output). Exported for scripts/check-binary-paths.cjs.
@@ -59,8 +64,9 @@ function cargoEnv(extraEnv = {}) {
   return env;
 }
 
-function cargo(args, extraEnv = {}) {
-  const result = spawnSync('cargo', args, { cwd: root, env: cargoEnv(extraEnv), stdio: 'inherit' });
+// `program` is cargo, or cargo-zigbuild for a cross-build.
+function cargo(args, extraEnv = {}, program = 'cargo') {
+  const result = spawnSync(program, args, { cwd: root, env: cargoEnv(extraEnv), stdio: 'inherit' });
   if (result.error) throw result.error;
   return result.status == null ? 1 : result.status;
 }
@@ -84,4 +90,4 @@ function skippedByWorkspaceFanOut(what) {
   return false;
 }
 
-module.exports = { ADDON_LIB, buildPaths, cargo, cargoEnv, root, skippedByWorkspaceFanOut, targetDir };
+module.exports = { ADDON_LIB, addonLib, buildPaths, cargo, cargoEnv, root, skippedByWorkspaceFanOut, targetDir };
