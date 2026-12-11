@@ -19,6 +19,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 
 const stylexPlugin = require('../../rollup-plugin/lib/index.js').default;
 // The same module the plugin loads from this package (`requireFromCwd`).
@@ -235,6 +236,23 @@ test('a syntax error is reported as the Babel path reports it', async () => {
   assert.equal(expected.code, 'BABEL_PARSE_ERROR');
   assert.equal(actual.code, expected.code);
   assert.equal(actual.message, expected.message);
+});
+
+test('a StyleX error is reported as the Babel path reports it, with a code frame', async () => {
+  const code = "import * as stylex from '@stylexjs/stylex';\nexport const styles = stylex.create({ root: { color: someVar } });\n";
+  const transform = (compiler) =>
+    plugin(compiler)
+      .transform.call({ meta: { watchMode: false } }, code, '/virtual/undefined-const.tsx')
+      .then(
+        () => assert.fail(`compiler: '${compiler}' accepted the file`),
+        (e) => e,
+      );
+  const expected = await transform('babel');
+  const actual = await transform('rust');
+  // Code frames are colored when the terminal supports it.
+  assert.match(stripVTControlCharacters(expected.message), /Referenced constant is not defined\.\n.*\n> 2 \|/);
+  assert.equal(actual.message, expected.message);
+  assert.equal(actual.code, expected.code);
 });
 
 test('the project babel.config is looked up once per build', async () => {

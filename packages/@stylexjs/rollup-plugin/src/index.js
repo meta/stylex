@@ -9,7 +9,6 @@
 
 import {
   loadPartialConfigAsync,
-  parseAsync,
   transformAsync,
   type PluginItem,
   type TransformCaller,
@@ -166,37 +165,19 @@ export default function stylexPlugin({
   }
 
   // The Rust compiler's direct API, with the options the Babel path passes.
-  async function runRustTransform(inputCode: string, filename: string) {
-    let result;
-    try {
-      result = getRust().transformSync(inputCode, {
-        ...options,
-        importSources,
-        dev,
-        unstable_moduleResolution,
-        filename,
-        sourceMaps: true,
-        // Parse like the Babel path: `.js` and `.jsx` files read Flow types
-        // even without a pragma, as Babel's flow plugin does. Other files
-        // parse as TSX.
-        flow: /\.jsx?/.test(path.extname(filename)) ? 'detect' : false,
-      });
-    } catch (error) {
-      // A syntax error fails Babel's parse too. Throw Babel's error so it
-      // reads the same as on the Babel path.
-      await parseAsync(inputCode, {
-        babelrc: false,
-        configFile: false,
-        filename,
-        plugins: syntaxPlugins(filename),
-      });
-      // Otherwise report it as @babel/core reports a plugin's error.
-      if (error != null && typeof error === 'object') {
-        error.message = `${path.resolve(filename)}: ${error.message}`;
-        error.code ??= 'BABEL_TRANSFORM_ERROR';
-      }
-      throw error;
-    }
+  function runRustTransform(inputCode: string, filename: string) {
+    const result = getRust().transformSync(inputCode, {
+      ...options,
+      importSources,
+      dev,
+      unstable_moduleResolution,
+      filename,
+      sourceMaps: true,
+      // Parse like the Babel path: `.js` and `.jsx` files read Flow types
+      // even without a pragma, as Babel's flow plugin does. Other files
+      // parse as TSX.
+      flow: /\.jsx?/.test(path.extname(filename)) ? 'detect' : false,
+    });
     for (const warning of result.warnings ?? []) console.warn(warning);
     // Option diagnostics, logged for every file as the Babel plugin does.
     for (const line of result.errors ?? []) console.error(line);
@@ -271,29 +252,41 @@ export default function stylexPlugin({
         supportsTopLevelAwait: !inputCode.includes('require('),
         supportsExportNamespaceFrom: true,
       };
-      const result =
+      let result: ?interface {
+        +code: ?string,
+        +map: mixed,
+        +metadata: mixed,
+      } = null;
+      if (
         compiler === 'rust' &&
         plugins.length === 0 &&
         presets.length === 0 &&
         !(await hasProjectBabelConfig(id, caller))
-          ? await runRustTransform(inputCode, id)
-          : await transformAsync(inputCode, {
-              babelrc: false,
-              ...(configFile !== undefined && { configFile }),
-              filename: id,
-              presets,
-              plugins: [
-                ...plugins,
-                ...syntaxPlugins(id),
-                getStylexBabelPlugin().withOptions({
-                  ...options,
-                  importSources,
-                  dev,
-                  unstable_moduleResolution,
-                }),
-              ],
-              caller,
-            });
+      ) {
+        try {
+          result = runRustTransform(inputCode, id);
+        } catch {
+          // The Babel path below fails the same way, with Babel's message
+          // and code frame for syntax and StyleX errors.
+        }
+      }
+      result ??= await transformAsync(inputCode, {
+        babelrc: false,
+        ...(configFile !== undefined && { configFile }),
+        filename: id,
+        presets,
+        plugins: [
+          ...plugins,
+          ...syntaxPlugins(id),
+          getStylexBabelPlugin().withOptions({
+            ...options,
+            importSources,
+            dev,
+            unstable_moduleResolution,
+          }),
+        ],
+        caller,
+      });
       if (result == null) {
         console.warn('stylex: transformAsync returned null');
         return { code: inputCode };
