@@ -1,0 +1,39 @@
+// A props() branch that calls a compiled dynamic style: Babel's evaluator runs the arrow's
+// elements in order, so an earlier element can fail before an inline value's unit wrapper.
+
+const H = "import * as stylex from '@stylexjs/stylex';\n";
+
+function outcome(compile, code) {
+  try {
+    const r = compile(H + code);
+    return { rules: r.metadata.stylex.map((x) => x[0]) };
+  } catch (e) {
+    return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
+  }
+}
+
+const use = (call) => `export function C({p}) { return <div {...stylex.props(p ? [${call}] : null)} />; }\n`;
+const programs = {
+  'static-part-first': "export const styles = stylex.create({root: (v) => ({color: 'red', width: v})});\n" + use('styles.root(1)'),
+  // Typed parameters: the arrow still runs.
+  'typed-unit-wrapper': 'export const styles = stylex.create({root: (v: number) => ({height: v})});\n' + use('styles.root()'),
+};
+
+const cases = {};
+for (const [name, code] of Object.entries(programs)) cases[name] = (compile) => outcome(compile, code);
+// Babel prints a folded array value as an object keyed by index (convertObjectToAST).
+cases['array-value-printed'] = (compile) => {
+  const path = require('node:path');
+  const SM = process.env.STYLEX_MAIN || path.resolve(__dirname, '../../../../../..');
+  const parser = require(require.resolve('@babel/parser', { paths: [SM] }));
+  const code = compile(H + "export const styles = stylex.create({root: (v) => ({textShadow: [v, '-1']})});\n" + use('styles.root(1)')).code;
+  let found = null;
+  const walk = (n) => {
+    if (n == null || typeof n !== 'object') return;
+    if (n.type === 'ObjectProperty' && (n.key.value ?? n.key.name) === '--x-textShadow') found = n.value.type;
+    for (const v of Object.values(n)) (Array.isArray(v) ? v : [v]).forEach(walk);
+  };
+  walk(parser.parse(code, { sourceType: 'module', plugins: ['jsx'] }).program);
+  return found;
+};
+module.exports = cases;
