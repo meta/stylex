@@ -426,19 +426,21 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     return result;
   }
 
-  // Whether Babel finds a project babel.config for this file. The Babel path
-  // above applies it, so the direct Rust path can only run without one. A file
-  // the config ignores (null) also takes the Babel path, which skips it.
+  // Whether Babel finds a project babel.config. The Babel path above applies
+  // it, so the direct Rust path can only run without one. With `babelrc: false`
+  // the answer is the same for every file (a file the config ignores gives
+  // null, and also has a config), so it is looked up once per build.
   // `babelConfig.configFile: false` turns the project config off for both.
-  async function hasProjectBabelConfig(filename, caller) {
+  let projectBabelConfig = null;
+  function hasProjectBabelConfig(filename, caller) {
     if (configFile === false) return false;
-    const partial = await loadPartialConfigAsync({
+    projectBabelConfig ??= loadPartialConfigAsync({
       babelrc: false,
       ...(configFile !== undefined && { configFile }),
       filename,
       caller,
-    });
-    return partial == null || partial.config != null;
+    }).then((partial) => partial == null || partial.config != null);
+    return projectBabelConfig;
   }
 
   // The Rust compiler's direct API, with the options the Babel path passes.
@@ -503,6 +505,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
 
   function resetState() {
     stylexRulesById.clear();
+    projectBabelConfig = null;
     if (devPersistToDisk) {
       try {
         fs.rmSync(DISK_RULES_PATH, { force: true });

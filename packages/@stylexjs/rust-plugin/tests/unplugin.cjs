@@ -287,6 +287,34 @@ test('a syntax error is reported as the Babel path reports it', async () => {
   }
 });
 
+test('the project babel.config is looked up once per build', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stylex-unplugin-'));
+  const previous = process.cwd();
+  try {
+    fs.writeFileSync(path.join(project, 'package.json'), '{"private":true}');
+    fs.mkdirSync(path.join(project, 'node_modules/@stylexjs'), { recursive: true });
+    fs.symlinkSync(path.resolve(__dirname, '..'), path.join(project, 'node_modules/@stylexjs/rust-plugin'), 'junction');
+    process.chdir(project);
+    const p = plugin('rust');
+    const direct = spy('transformSync');
+    try {
+      await p.transform(basic, path.join(project, 'src/a.js'));
+      // Babel would see this config from now on. The plugin keeps its answer until the next build.
+      fs.writeFileSync(path.join(project, 'babel.config.js'), 'module.exports = {};');
+      await p.transform(basic, path.join(project, 'src/b.js'));
+      assert.equal(direct.count, 2, 'both files took the direct path');
+      p.buildStart();
+      await p.transform(basic, path.join(project, 'src/c.js'));
+      assert.equal(direct.count, 2, 'the next build sees the config');
+    } finally {
+      direct.restore();
+    }
+  } finally {
+    process.chdir(previous);
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
 test('an invalid compiler value throws a TypeError', () => {
   for (const value of ['swc', null, 1]) {
     assert.throws(() => plugin(value), {
