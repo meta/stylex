@@ -3,7 +3,7 @@
 // Host values in options (a Map, a class instance) are read live by the compiler, so a cached
 // compiler must not be reused for a different object with the same contents, and references a
 // transform's callbacks add must not outlive it.
-//   node --expose-gc js/test/host-refs.cjs     (from any directory)
+//   node --expose-gc js/test/host-refs.cjs     (from any directory; fails without --expose-gc)
 const assert = require('node:assert');
 const { transformSync, createCompiler } = require('../index.js');
 
@@ -40,7 +40,9 @@ live.set('color', 'green');
 assert.match(css(read("stylex.env.m.get('color')"), { env: { m: live } }), /color:green/);
 
 // Objects an env callback returns are released when the transform ends.
-if (typeof global.gc === 'function') {
+// scripts/test.cjs runs this with --expose-gc: without it the release check below would not run.
+assert.strictEqual(typeof global.gc, 'function', 'run with --expose-gc');
+{
   const made = [];
   const options = {
     env: {
@@ -59,6 +61,4 @@ if (typeof global.gc === 'function') {
     assert.strictEqual(alive, 0, `${alive} of ${made.length} callback results are still referenced`);
     console.log('host refs: ok');
   });
-} else {
-  console.log('host refs: ok (run with --expose-gc to check releases)');
 }

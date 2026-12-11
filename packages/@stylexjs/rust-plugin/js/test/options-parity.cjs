@@ -56,6 +56,8 @@ const cases = [
   { unstable_moduleResolution: { type: 'commonJS' } },
   { unstable_moduleResolution: { type: 'haste' } },
   { unstable_moduleResolution: { type: 'haste', themeFileExtension: 3 } },
+  { unstable_moduleResolution: { type: 'haste', themeFileExtension: '.tokens' } },
+  { unstable_moduleResolution: { type: 'commonJS', rootDir: '/a', themeFileExtension: '.tokens' } },
   { unstable_moduleResolution: { type: 'custom', filePathResolver: f, getCanonicalFilePath: f } },
   { unstable_moduleResolution: { type: 'custom', filePathResolver: f } },
   { unstable_moduleResolution: { type: 'experimental_crossFileParsing', rootDir: '/r' } },
@@ -125,9 +127,9 @@ for (const input of cases) {
   if (JSON.stringify(babel.env) !== JSON.stringify(ours.native.env)) diffs.push({ env: { babel: babel.env, oxs: ours.native.env } });
   const mrA = babel.unstable_moduleResolution;
   const mrB = ours.native.unstable_moduleResolution;
-  const typeA = mrA == null ? null : mrA.type;
-  const typeB = mrB == null ? null : mrB.type;
-  if (typeA !== typeB) diffs.push({ unstable_moduleResolution: { babel: typeA, oxs: typeB } });
+  // Every field (type, rootDir, themeFileExtension); functions are compared by presence.
+  const fields = (mr) => (mr == null ? null : JSON.stringify(mr, (_k, v) => (typeof v === 'function' || (v && v.__oxsFn != null) ? 'fn' : v)));
+  if (fields(mrA) !== fields(mrB)) diffs.push({ unstable_moduleResolution: { babel: fields(mrA), oxs: fields(mrB) } });
   if ((babel.debugFilePath == null) !== (ours.native.debugFilePath == null)) diffs.push({ debugFilePath: true });
   if (diffs.length) {
     bad++;
