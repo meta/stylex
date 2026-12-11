@@ -10,6 +10,7 @@
 import * as stylex from '@stylexjs/stylex';
 import type {
   StaticStyles,
+  StyleXMarker,
   StyleXStyles,
   StaticStylesWithout,
   StyleXStylesWithout,
@@ -306,6 +307,32 @@ const consts = stylex.defineConsts({
 consts.foo satisfies 'bar';
 consts.bar satisfies 123;
 
+const inferredConsts = stylex.defineConsts({
+  foo: 'bar',
+  bar: 123,
+  display: 'flex',
+  media: '@media (min-width: 768px)',
+});
+
+inferredConsts.foo satisfies 'bar';
+inferredConsts.bar satisfies 123;
+inferredConsts.display satisfies 'flex';
+inferredConsts.media satisfies '@media (min-width: 768px)';
+// @ts-expect-error - 'bar' is not assignable to 'baz'
+inferredConsts.foo satisfies 'baz';
+// @ts-expect-error - 123 is not assignable to 456
+inferredConsts.bar satisfies 456;
+
+stylex.create({
+  responsive: {
+    display: inferredConsts.display,
+    color: {
+      default: 'red',
+      [inferredConsts.media]: 'blue',
+    },
+  },
+});
+
 // Styles with explicit `undefined` values
 
 const styles9 = stylex.create({
@@ -317,3 +344,36 @@ const styles9 = stylex.create({
   // @ts-expect-error - `undefined` is not a valid style value
   bar: (height: number, width?: number) => ({ height, width }),
 });
+
+/**
+ * MARKER STYLES
+ *
+ * `stylex.defaultMarker()` and `stylex.defineMarker()` both return a
+ * `StyleXMarker` which `StyleXStyles<T>` accepts for any `T`, so that markers
+ * can be passed across component prop boundaries.
+ */
+
+const defaultMarker = stylex.defaultMarker();
+const customMarker = stylex.defineMarker();
+
+// Markers satisfy StyleXMarker
+defaultMarker satisfies StyleXMarker;
+customMarker satisfies StyleXMarker;
+
+// Marker are accepted by constrained StyleXStyles<T>
+defaultMarker satisfies StyleXStyles<{ margin?: string }>;
+customMarker satisfies StyleXStyles<{ margin?: string }>;
+
+// Mixed array: layout styles + marker token through a constrained prop type
+const layoutStyles = stylex.create({ base: { margin: '8px' } });
+[layoutStyles.base, defaultMarker] satisfies StyleXStyles<{
+  margin?: string;
+}>;
+[layoutStyles.base, customMarker] satisfies StyleXStyles<{
+  margin?: string;
+}>;
+
+// CSS constraints are still enforced — this doesn't weaken StyleXStyles<T>
+const opacityStyle = stylex.create({ foo: { opacity: 0 } });
+// @ts-expect-error — opacity is not in the constraint
+opacityStyle.foo satisfies StyleXStyles<{ margin?: string }>;

@@ -748,22 +748,93 @@ describe('@stylexjs/babel-plugin', () => {
           export const styles = {
             error: {
               kVAM5u: "xs4buau",
+              kzOINU: null,
+              kGJrpR: null,
+              kaZRDh: null,
+              kBCPoo: null,
+              k26BEO: null,
+              k5QoK5: null,
+              kLZC3w: null,
+              kL6WhQ: null,
               ksu8eU: "xn06r42",
+              kJRH4f: null,
+              kVhnKS: null,
+              k4WBpm: null,
+              k8ry5P: null,
+              kSWEuD: null,
+              kDUl1X: null,
+              kPef9Z: null,
+              kfdmCh: null,
               kMzoRj: "xn43iik",
+              kjGldf: null,
+              k2ei4v: null,
+              kZ1KPB: null,
+              ke9TFa: null,
+              kWqL5O: null,
+              kLoX6v: null,
+              kEafiO: null,
+              kt9PQ7: null,
               kogj98: "xe4njm9",
+              kUOVxO: null,
+              keTefX: null,
+              koQZXg: null,
+              k71WvV: null,
+              km5ZXQ: null,
+              kqGvvJ: null,
+              keoZOQ: null,
+              k1K539: null,
               kmVPX3: "x1lmef92",
+              kg3NbH: null,
+              kuDDbn: null,
+              kE3dHu: null,
+              kP0aTx: null,
+              kpe85a: null,
+              k8WAf4: null,
+              kLKAdn: null,
+              kGO01o: null,
               $$css: true
             },
             short: {
-              kt9PQ7: "xa309fb",
-              kfdmCh: "x1q0q8m5",
-              kL6WhQ: "xud65wk",
               kVAM5u: "x1lh7sze",
+              kzOINU: null,
+              kGJrpR: null,
+              kaZRDh: null,
+              kBCPoo: null,
+              k26BEO: null,
+              k5QoK5: null,
+              kLZC3w: null,
+              kL6WhQ: null,
               kaIpWk: "x12oqio5",
+              krdFHd: null,
+              kfmiAY: null,
+              kVL7Gh: null,
+              kT0f0o: null,
+              kIxVMA: null,
+              ksF3WI: null,
+              kqGeR4: null,
+              kYm2EN: null,
               ksu8eU: "x1y0btm7",
+              kJRH4f: null,
+              kVhnKS: null,
+              k4WBpm: null,
+              k8ry5P: null,
+              kSWEuD: null,
+              kDUl1X: null,
+              kPef9Z: null,
+              kfdmCh: null,
               kMzoRj: "xmkeg23",
+              kjGldf: null,
+              k2ei4v: null,
+              kZ1KPB: null,
+              ke9TFa: null,
+              kWqL5O: null,
+              kLoX6v: null,
+              kEafiO: null,
+              kt9PQ7: null,
               keoZOQ: "xxsse2n",
               km5ZXQ: "x1wh8b8d",
+              keTefX: null,
+              k71WvV: null,
               k1K539: "xat24cr",
               kLKAdn: "xexx8yu",
               $$css: true
@@ -812,30 +883,6 @@ describe('@stylexjs/babel-plugin', () => {
                   "rtl": null,
                 },
                 1000,
-              ],
-              [
-                "xa309fb",
-                {
-                  "ltr": ".xa309fb{border-bottom-width:5px}",
-                  "rtl": null,
-                },
-                4000,
-              ],
-              [
-                "x1q0q8m5",
-                {
-                  "ltr": ".x1q0q8m5{border-bottom-style:solid}",
-                  "rtl": null,
-                },
-                4000,
-              ],
-              [
-                "xud65wk",
-                {
-                  "ltr": ".xud65wk{border-bottom-color:red}",
-                  "rtl": null,
-                },
-                4000,
               ],
               [
                 "x1lh7sze",
@@ -2553,6 +2600,84 @@ describe('@stylexjs/babel-plugin', () => {
           `);
         });
 
+        test('media queries with a leading not and last query wins', () => {
+          const { code, metadata } = transform(
+            `
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({
+              root: {
+                filter: {
+                  default: 'grayscale(1)',
+                  '@media not all and (monochrome)': 'none',
+                },
+                backgroundColor: {
+                  default: 'red',
+                  '@media not screen and (min-width: 100px)': 'blue',
+                  '@media (min-width: 500px)': 'purple',
+                }
+              },
+            });
+          `,
+            { enableMediaQueryOrder: true },
+          );
+          expect(code).toMatchInlineSnapshot(`
+            "import * as stylex from '@stylexjs/stylex';
+            export const styles = {
+              root: {
+                ku685b: "xifi7vn x342vwv",
+                kWkggS: "xrkmrrc x8tgh9g x132kqxt",
+                $$css: true
+              }
+            };"
+          `);
+          expect(metadata).toMatchInlineSnapshot(`
+            {
+              "stylex": [
+                [
+                  "xifi7vn",
+                  {
+                    "ltr": ".xifi7vn{filter:grayscale(1)}",
+                    "rtl": null,
+                  },
+                  3000,
+                ],
+                [
+                  "x342vwv",
+                  {
+                    "ltr": "@media not all and (monochrome){.x342vwv.x342vwv{filter:none}}",
+                    "rtl": null,
+                  },
+                  3200,
+                ],
+                [
+                  "xrkmrrc",
+                  {
+                    "ltr": ".xrkmrrc{background-color:red}",
+                    "rtl": null,
+                  },
+                  3000,
+                ],
+                [
+                  "x8tgh9g",
+                  {
+                    "ltr": "@media print and (not (min-width: 500px)), (max-width: 99.98px){.x8tgh9g.x8tgh9g{background-color:blue}}",
+                    "rtl": null,
+                  },
+                  3200,
+                ],
+                [
+                  "x132kqxt",
+                  {
+                    "ltr": "@media (min-width: 500px){.x132kqxt.x132kqxt{background-color:purple}}",
+                    "rtl": null,
+                  },
+                  3200,
+                ],
+              ],
+            }
+          `);
+        });
+
         test('media queries without last query wins', () => {
           const { code, metadata } = transform(
             `
@@ -2833,6 +2958,42 @@ describe('@stylexjs/babel-plugin', () => {
     });
 
     describe('dynamic styles', () => {
+      test('keeps shorthand resets as null with application-order', () => {
+        const { code } = transform(
+          `
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            root: (padding) => ({
+              padding,
+            })
+          });
+        `,
+          { styleResolution: 'application-order' },
+        );
+        expect(code).toMatchInlineSnapshot(`
+          "import * as stylex from '@stylexjs/stylex';
+          const _temp = {
+            kg3NbH: null,
+            kuDDbn: null,
+            kE3dHu: null,
+            kP0aTx: null,
+            kpe85a: null,
+            k8WAf4: null,
+            kLKAdn: null,
+            kGO01o: null,
+            "$$css": true
+          };
+          export const styles = {
+            root: padding => [_temp, padding !== undefined && {
+              kmVPX3: padding != null ? "x1fozly0" : "",
+              $$css: true
+            }, {
+              "--x-padding": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(padding)
+            }]
+          };"
+        `);
+      });
+
       describe('safe conditional checks', () => {
         test('template literal expressions', () => {
           const { code, metadata } = transform(`
@@ -2916,7 +3077,23 @@ describe('@stylexjs/babel-plugin', () => {
               kzqmXN: "x5lhr3w",
               kZKoxP: "x16ye13r",
               kogj98: "xb9ncqk",
+              kUOVxO: null,
+              keTefX: null,
+              koQZXg: null,
+              k71WvV: null,
+              km5ZXQ: null,
+              kqGvvJ: null,
+              keoZOQ: null,
+              k1K539: null,
               kmVPX3: "x1fozly0",
+              kg3NbH: null,
+              kuDDbn: null,
+              kE3dHu: null,
+              kP0aTx: null,
+              kpe85a: null,
+              k8WAf4: null,
+              kLKAdn: null,
+              kGO01o: null,
               "$$css": true
             };
             export const styles = {
@@ -3454,7 +3631,23 @@ describe('@stylexjs/babel-plugin', () => {
               kzqmXN: "x5lhr3w",
               kZKoxP: "x16ye13r",
               kogj98: "xb9ncqk",
+              kUOVxO: null,
+              keTefX: null,
+              koQZXg: null,
+              k71WvV: null,
+              km5ZXQ: null,
+              kqGvvJ: null,
+              keoZOQ: null,
+              k1K539: null,
               kmVPX3: "x1fozly0",
+              kg3NbH: null,
+              kuDDbn: null,
+              kE3dHu: null,
+              kP0aTx: null,
+              kpe85a: null,
+              k8WAf4: null,
+              kLKAdn: null,
+              kGO01o: null,
               kGuDYH: "xdmh292",
               kSiTet: "xb4nw82",
               k3aq6I: "xsqj5wx",
@@ -3644,8 +3837,8 @@ describe('@stylexjs/babel-plugin', () => {
             "$$css": true
           };
           export const styles = {
-            root: color => [_temp, {
-              kMwMTN: color != null ? "x14rh7hd" : color,
+            root: color => [_temp, color !== undefined && {
+              kMwMTN: color != null ? "x14rh7hd" : "",
               $$css: true
             }, {
               "--x-color": color != null ? color : undefined
@@ -3699,8 +3892,8 @@ describe('@stylexjs/babel-plugin', () => {
         expect(code).toMatchInlineSnapshot(`
           "import * as stylex from '@stylexjs/stylex';
           export const styles = {
-            one: color => [{
-              kMwMTN: color != null ? "x14rh7hd" : color,
+            one: color => [color !== undefined && {
+              kMwMTN: color != null ? "x14rh7hd" : "",
               $$css: true
             }, {
               "--x-color": color != null ? color : undefined
@@ -3757,9 +3950,11 @@ describe('@stylexjs/babel-plugin', () => {
         expect(code).toMatchInlineSnapshot(`
           "import * as stylex from '@stylexjs/stylex';
           export const styles = {
-            root: (bgColor, otherColor) => [{
-              "--background-color": bgColor != null ? "xwn82o0" : bgColor,
-              "--otherColor": otherColor != null ? "xp3hsad" : otherColor,
+            root: (bgColor, otherColor) => [bgColor !== undefined && {
+              "--background-color": bgColor != null ? "xwn82o0" : "",
+              $$css: true
+            }, otherColor !== undefined && {
+              "--otherColor": otherColor != null ? "xp3hsad" : "",
               $$css: true
             }, {
               "--x---background-color": bgColor != null ? bgColor : undefined,
@@ -3821,8 +4016,8 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              root: width => [{
-                kzqmXN: width != null ? "x5lhr3w" : width,
+              root: width => [width !== undefined && {
+                kzqmXN: width != null ? "x5lhr3w" : "",
                 $$css: true
               }, {
                 "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width)
@@ -3873,8 +4068,8 @@ describe('@stylexjs/babel-plugin', () => {
               "$$css": true
             };
             export const styles = {
-              root: width => [_temp, {
-                kzqmXN: width != null ? "x5lhr3w" : width,
+              root: width => [_temp, width !== undefined && {
+                kzqmXN: width != null ? "x5lhr3w" : "",
                 $$css: true
               }, {
                 "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width),
@@ -3952,8 +4147,8 @@ describe('@stylexjs/babel-plugin', () => {
             "import * as stylex from '@stylexjs/stylex';
             import { vars } from 'vars.stylex.js';
             export const styles = {
-              root: width => [{
-                "--x1anmu0j": width != null ? "x5fq457" : width,
+              root: width => [width !== undefined && {
+                "--x1anmu0j": width != null ? "x5fq457" : "",
                 $$css: true
               }, {
                 "--x---x1anmu0j": width != null ? width : undefined
@@ -4068,7 +4263,23 @@ describe('@stylexjs/babel-plugin', () => {
               kzqmXN: "x5lhr3w",
               kZKoxP: "x16ye13r",
               kogj98: "xb9ncqk",
+              kUOVxO: null,
+              keTefX: null,
+              koQZXg: null,
+              k71WvV: null,
+              km5ZXQ: null,
+              kqGvvJ: null,
+              keoZOQ: null,
+              k1K539: null,
               kmVPX3: "x1fozly0",
+              kg3NbH: null,
+              kuDDbn: null,
+              kE3dHu: null,
+              kP0aTx: null,
+              kpe85a: null,
+              k8WAf4: null,
+              kLKAdn: null,
+              kGO01o: null,
               "$$css": true
             };
             export const styles = {
@@ -4406,8 +4617,8 @@ describe('@stylexjs/babel-plugin', () => {
               "$$css": true
             };
             export const styles = {
-              root: (color, isDark) => [_temp, {
-                kMwMTN: (isDark ? color : 'black') != null ? "x14rh7hd" : isDark ? color : 'black',
+              root: (color, isDark) => [_temp, (isDark ? color : 'black') !== undefined && {
+                kMwMTN: (isDark ? color : 'black') != null ? "x14rh7hd" : "",
                 $$css: true
               }, {
                 "--x-backgroundColor": (isDark ? 'black' : 'white') != null ? isDark ? 'black' : 'white' : undefined,
@@ -4576,9 +4787,11 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              root: color => [{
-                kWkggS: color != null ? "x1j2k28p" : color,
-                kMwMTN: color != null ? "x1qvlgnj" : color,
+              root: color => [color !== undefined && {
+                kWkggS: color != null ? "x1j2k28p" : "",
+                $$css: true
+              }, color !== undefined && {
+                kMwMTN: color != null ? "x1qvlgnj" : "",
                 $$css: true
               }, {
                 "--x-1e2mv7m": color != null ? color : undefined,
@@ -4644,7 +4857,7 @@ describe('@stylexjs/babel-plugin', () => {
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
               root: (hover, active, focus) => [{
-                kMwMTN: (hover != null ? "x1qvlgnj " : hover) + (active != null ? "xx746rz " : active) + (focus != null ? "x152n5rj " : focus) + "x126ychx",
+                kMwMTN: (hover != null ? "x1qvlgnj " : "") + (active != null ? "xx746rz " : "") + (focus != null ? "x152n5rj " : "") + "x126ychx",
                 $$css: true
               }, {
                 "--x-1113oo7": hover != null ? hover : undefined,
@@ -4736,9 +4949,11 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              foo: (a, b) => [{
-                kxBb7d: a != null ? "xaigonn" : a,
-                kB1Fuz: b != null ? "x1p1099i" : b,
+              foo: (a, b) => [a !== undefined && {
+                kxBb7d: a != null ? "xaigonn" : "",
+                $$css: true
+              }, b !== undefined && {
+                kB1Fuz: b != null ? "x1p1099i" : "",
                 $$css: true
               }, {
                 "--x-1g451k2": a != null ? a : undefined,
@@ -4800,8 +5015,8 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              foo: color => [{
-                k8Qsv1: color != null ? "x1mzl164" : color,
+              foo: color => [color !== undefined && {
+                k8Qsv1: color != null ? "x1mzl164" : "",
                 $$css: true
               }, {
                 "--x-163tekb": color != null ? color : undefined
@@ -4846,8 +5061,8 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              foo: width => [{
-                k8pbKx: width != null ? "x18fgbt0" : width,
+              foo: width => [width !== undefined && {
+                k8pbKx: width != null ? "x18fgbt0" : "",
                 $$css: true
               }, {
                 "--x-msahdu": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width)
@@ -4950,8 +5165,8 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              repro: color => [{
-                kB1Fuz: color != null ? "x1p1099i" : color,
+              repro: color => [color !== undefined && {
+                kB1Fuz: color != null ? "x1p1099i" : "",
                 $$css: true
               }, {
                 "--x-19erzii": color != null ? color : undefined
@@ -5001,7 +5216,7 @@ describe('@stylexjs/babel-plugin', () => {
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
               root: (a, b, c) => [{
-                kzqmXN: "x11ymkkh " + "xwr9iet " + (c != null ? "x1bai16n" : c),
+                kzqmXN: "x11ymkkh " + "xwr9iet " + (c != null ? "x1bai16n" : ""),
                 $$css: true
               }, {
                 "--x-1xmrurk": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)('color-mix(' + color + ', blue)'),
@@ -5083,7 +5298,7 @@ describe('@stylexjs/babel-plugin', () => {
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
               root: (a, b, c) => [{
-                kMwMTN: (a != null ? "x3d248p " : a) + (b != null ? "x1iuwwch " : b) + (c != null ? "x5268pl" : c),
+                kMwMTN: (a != null ? "x3d248p " : "") + (b != null ? "x1iuwwch " : "") + (c != null ? "x5268pl" : ""),
                 $$css: true
               }, {
                 "--x-4xs81a": a != null ? a : undefined,
@@ -5167,7 +5382,7 @@ describe('@stylexjs/babel-plugin', () => {
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
               root: (a, b, c) => [{
-                kGuDYH: (a != null ? "xww4jgc " : a) + (b != null ? "xfqys7t " : b) + (c != null ? "x13w7uki" : c),
+                kGuDYH: (a != null ? "xww4jgc " : "") + (b != null ? "xfqys7t " : "") + (c != null ? "x13w7uki" : ""),
                 $$css: true
               }, {
                 "--x-19zvkyr": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(a),
@@ -5250,7 +5465,7 @@ describe('@stylexjs/babel-plugin', () => {
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
               root: (a, b, c) => [{
-                kGuDYH: ((a ? '16px' : undefined) != null ? "xww4jgc " : a ? '16px' : undefined) + ((b ? '18px' : undefined) != null ? "x1845opi " : b ? '18px' : undefined) + ((c ? '20px' : undefined) != null ? "x1j86d60" : c ? '20px' : undefined),
+                kGuDYH: ((a ? '16px' : undefined) != null ? "xww4jgc " : "") + ((b ? '18px' : undefined) != null ? "x1845opi " : "") + ((c ? '20px' : undefined) != null ? "x1j86d60" : ""),
                 $$css: true
               }, {
                 "--x-19zvkyr": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(a ? '16px' : undefined),
@@ -6038,9 +6253,9 @@ describe('@stylexjs/babel-plugin', () => {
           });
           export const styles = {
             default: margin => [_temp, {
-              k71WvV: (margin != null ? "x17e2bsb " : margin) + "xtcj1g9",
-              k1K539: (margin != null ? "xg6eqc8 " : margin) + "xgrn1a3",
-              keTefX: (margin != null ? "x19ja4a5 " : margin) + "x2tye95",
+              k71WvV: (margin != null ? "x17e2bsb " : "") + "xtcj1g9",
+              k1K539: (margin != null ? "xg6eqc8 " : "") + "xgrn1a3",
+              keTefX: (margin != null ? "x19ja4a5 " : "") + "x2tye95",
               $$css: true
             }, {
               "--x-14mfytm": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(margin),

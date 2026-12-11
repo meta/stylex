@@ -67,12 +67,44 @@ function processCollectedRulesToCSS(rules, options) {
     enableLTRRTLComments: options?.enableLTRRTLComments,
   });
   const { code } = lightningTransform({
-    targets: browserslistToTargets(browserslist()),
-    ...options.lightningcssOptions,
+    ...resolveLightningcssOptions(options),
     filename: 'stylex.css',
     code: Buffer.from(collectedCSS),
   });
   return code.toString();
+}
+
+// Precedence, lowest first:
+// 1. browserslist targets for the project
+// 2. the bundler's own lightningcss config (Vite `css.lightningcss`)
+// 3. the bundler's CSS minify setting for this build
+// 4. the plugin's `lightningcssOptions`
+//
+// StyleX CSS is appended after the bundler has minified its own CSS, so it
+// has to follow the bundler's minify setting itself.
+// https://github.com/facebook/stylex/issues/2023
+export function resolveLightningcssOptions({
+  lightningcssOptions,
+  bundlerLightningcssOptions,
+  minify,
+} = {}) {
+  const resolved = {
+    ...bundlerLightningcssOptions,
+    ...(typeof minify === 'boolean' ? { minify } : null),
+    ...lightningcssOptions,
+  };
+  if (resolved.targets === undefined) {
+    resolved.targets = browserslistToTargets(browserslist());
+  }
+  return resolved;
+}
+
+// Vite's `css.lightningcss` options that also apply to StyleX's own transform.
+// `cssModules` is per-file and does not apply to the collected StyleX CSS.
+export function pickViteLightningcssOptions(viteLightningcss) {
+  if (!viteLightningcss || typeof viteLightningcss !== 'object') return null;
+  const { cssModules: _cssModules, ...rest } = viteLightningcss;
+  return rest;
 }
 
 function getAssetBaseName(asset) {
@@ -359,6 +391,15 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     }
   }
 
+  // Set by the bundler adapters from the bundler's own config.
+  // `minify` stays undefined when the bundler has no setting (dev server,
+  // plain Rollup), so lightningcss keeps its readable default.
+  const bundlerCss = { lightningcss: null, minify: undefined };
+  function setBundlerCssOptions(next) {
+    if ('lightningcss' in next) bundlerCss.lightningcss = next.lightningcss;
+    if ('minify' in next) bundlerCss.minify = next.minify;
+  }
+
   function collectCss() {
     const merged = new Map();
     if (devPersistToDisk) {
@@ -378,6 +419,8 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     return processCollectedRulesToCSS(allRules, {
       useCSSLayers,
       lightningcssOptions,
+      bundlerLightningcssOptions: bundlerCss.lightningcss,
+      minify: bundlerCss.minify,
       enableLTRRTLComments: stylexOptions?.enableLTRRTLComments,
     });
   }
@@ -397,6 +440,21 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       }
       await fsp.writeFile(DISK_RULES_PATH, JSON.stringify(current), 'utf8');
     } catch {}
+  }
+
+  // Drop a module's previously extracted rules from both in-memory stores
+  // (and disk, when persistence is on). Used when Babel reports no StyleX
+  // output *and* when the file no longer imports StyleX at all — the latter
+  // used to early-return from `transform` and leave stale CSS behind.
+  // https://github.com/facebook/stylex/issues/2015
+  async function clearCollectedRulesForId(id) {
+    const shared = getSharedStore();
+    const hadRules = stylexRulesById.delete(id);
+    const hadSharedRules = shared.rulesById.delete(id);
+    if (hadRules || hadSharedRules) {
+      shared.version++;
+    }
+    await persistRulesToDisk(id, []);
   }
 
   // No rollup-style virtual module normalize for webpack/rspack stability
@@ -430,7 +488,10 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     async transform(code, id) {
       // Only handle JS-like files; avoid parsing CSS/JSON/etc
       if (!JS_LIKE_RE.test(id) && !SVELTE_LIKE_RE.test(id)) return null;
-      if (!shouldHandle(code)) return null;
+      if (!shouldHandle(code)) {
+        await clearCollectedRulesForId(id);
+        return null;
+      }
 
       // Extract the pure filename by removing everything after '?' (e.g., handling Vite's '?v=' cache busting).
       const dir = path.dirname(id);
@@ -451,12 +512,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
           shared.version++;
           await persistRulesToDisk(id, metadata.stylex);
         } else {
-          stylexRulesById.delete(id);
-          if (shared.rulesById.has(id)) {
-            shared.rulesById.delete(id);
-            shared.version++;
-          }
-          await persistRulesToDisk(id, []);
+          await clearCollectedRulesForId(id);
         }
       }
 
@@ -501,6 +557,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
 
   plugin.__stylexCollectCss = collectCss;
   plugin.__stylexResetState = resetState;
+  plugin.__stylexSetBundlerCssOptions = setBundlerCssOptions;
   plugin.__stylexGetSharedStore = getSharedStore;
   plugin.__stylexDevMode = devMode;
   plugin.__stylexCssInjectionTarget = cssInjectionTarget;
