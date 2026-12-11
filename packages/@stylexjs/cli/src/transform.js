@@ -237,41 +237,17 @@ export async function transformFile(
     (config.modules_EXPERIMENTAL ?? []).length === 0 &&
     !(await hasProjectBabelConfig(inputFilePath))
   ) {
-    const source = await fs.promises.readFile(inputFilePath, 'utf8');
-    const { code, metadata } = runRustTransform(
-      source,
-      inputFilePath,
-      styleXOptions,
-    );
-    const parse = (text: string) =>
-      babel.parseSync(text, {
-        babelrc: false,
-        configFile: false,
-        filename: inputFilePath,
-        sourceType: 'module',
-      });
-    let ast;
     try {
-      ast = parse(code);
-    } catch (error) {
-      // Without presets Babel cannot parse TypeScript, Flow or JSX, so the
-      // Babel path fails. Fail the same way, at the source position, rather
-      // than write that syntax to a .js file.
-      parse(source);
-      throw error;
+      return await transformFileDirect(
+        inputFilePath,
+        styleXOptions,
+        relativeImport,
+      );
+    } catch {
+      // The Babel path below fails the same way, with Babel's message and
+      // code frame: StyleX errors, and TypeScript, Flow or JSX that Babel
+      // cannot parse without presets (which must not reach a .js file).
     }
-    // Where createImportPlugin puts it: after the last import, or before the
-    // body. Re-exports load in order with imports, so this keeps CSS order.
-    const body = ast?.program?.body ?? [];
-    const css = `import ${JSON.stringify(relativeImport)};`;
-    const lastImport = body.findLast(
-      (node) => node.type === 'ImportDeclaration',
-    );
-    const [at, insert] =
-      lastImport == null && body.length > 0
-        ? [body[0].start, `${css}\n`]
-        : [lastImport?.end ?? code.length, `\n${css}`];
-    return [code.slice(0, at) + insert + code.slice(at), metadata.stylex];
   }
 
   const result = await babel.transformFileAsync(inputFilePath, {
@@ -318,31 +294,41 @@ function hasProjectBabelConfig(filename: string): Promise<boolean> {
   return found;
 }
 
-// The Rust compiler's direct API, with the options the Babel path passes.
-function runRustTransform(
-  source: string,
-  filename: string,
+// The Rust compiler's direct API, with the options the Babel path passes, and
+// the CSS bundle import where the Babel path's createImportPlugin puts it.
+async function transformFileDirect(
+  inputFilePath: string,
   styleXOptions: { +[string]: mixed },
-) {
-  let result;
-  try {
-    result = getRust().transformSync(source, {
-      ...styleXOptions,
-      filename,
-      // `.js` and `.jsx` files read Flow types even without a pragma. Other
-      // files parse as TypeScript.
-      flow: /\.jsx?/.test(path.extname(filename)) ? 'detect' : false,
-    });
-  } catch (error) {
-    // Report it as @babel/core reports a plugin's error.
-    if (error != null && typeof error === 'object') {
-      error.message = `${path.resolve(filename)}: ${error.message}`;
-      error.code ??= 'BABEL_TRANSFORM_ERROR';
-    }
-    throw error;
-  }
+  relativeImport: string,
+): Promise<[?string, Array<Rule>]> {
+  const source = await fs.promises.readFile(inputFilePath, 'utf8');
+  const result = getRust().transformSync(source, {
+    ...styleXOptions,
+    filename: inputFilePath,
+    // `.js` and `.jsx` files read Flow types even without a pragma. Other
+    // files parse as TypeScript.
+    flow: /\.jsx?/.test(path.extname(inputFilePath)) ? 'detect' : false,
+  });
+  const { code } = result;
+  // Throws on syntax left in the output that Babel cannot parse without
+  // presets, as the Babel path does.
+  const ast = babel.parseSync(code, {
+    babelrc: false,
+    configFile: false,
+    filename: inputFilePath,
+    sourceType: 'module',
+  });
   for (const warning of result.warnings ?? []) console.warn(warning);
   // Option diagnostics, logged for every file as the Babel plugin does.
   for (const line of result.errors ?? []) console.error(line);
-  return result;
+  // After the last import, or before the body. Re-exports load in order with
+  // imports, so this keeps CSS order.
+  const body = ast?.program?.body ?? [];
+  const css = `import ${JSON.stringify(relativeImport)};`;
+  const lastImport = body.findLast((node) => node.type === 'ImportDeclaration');
+  const [at, insert] =
+    lastImport == null && body.length > 0
+      ? [body[0].start, `${css}\n`]
+      : [lastImport?.end ?? code.length, `\n${css}`];
+  return [code.slice(0, at) + insert + code.slice(at), result.metadata.stylex];
 }
