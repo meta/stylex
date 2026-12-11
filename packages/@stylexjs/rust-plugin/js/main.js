@@ -268,27 +268,31 @@ function stripKeys(options) {
 // files takes effect. Compilers are cached, so each cache hit is confirmed against a snapshot of
 // the options' contents: a flat list of every key and leaf value, compared with Object.is in one walk.
 // Functions compare by identity. This allocates nothing and costs well under a microsecond for
-// usual options. Deeper than SNAP_DEPTH, a value compares by identity.
+// usual options. Options with plain data nested deeper than SNAP_DEPTH (or a cycle) get no
+// snapshot, and are keyed on every file instead.
 const SNAP_DEPTH = 8;
 const OPEN = Symbol('open');
 const CLOSE = Symbol('close');
 
+// False when `v` is too deep to snapshot.
 function snapValue(v, out, depth) {
-  if (v === null || typeof v !== 'object' || depth >= SNAP_DEPTH || v instanceof RegExp || !isPlain(v)) {
+  if (v === null || typeof v !== 'object' || v instanceof RegExp || !isPlain(v)) {
     out.push(v);
-    return;
+    return true;
   }
+  if (depth >= SNAP_DEPTH) return false;
   out.push(OPEN);
   if (Array.isArray(v)) {
     out.push(v.length);
-    for (let i = 0; i < v.length; i++) snapValue(v[i], out, depth + 1);
+    for (let i = 0; i < v.length; i++) if (!snapValue(v[i], out, depth + 1)) return false;
   } else {
     for (const k in v) {
       out.push(k);
-      snapValue(v[k], out, depth + 1);
+      if (!snapValue(v[k], out, depth + 1)) return false;
     }
   }
   out.push(CLOSE);
+  return true;
 }
 
 function snapshot(opts) {
@@ -296,14 +300,14 @@ function snapshot(opts) {
   for (const k in opts) {
     if (SKIP_KEYS.has(k)) continue;
     out.push(k);
-    snapValue(opts[k], out, 1);
+    if (!snapValue(opts[k], out, 1)) return null;
   }
   return out;
 }
 
 // Walks `v` in snapshot order from index `i`. Returns the next index, or -1 on a difference.
-function matchValue(v, snap, i, depth) {
-  if (v === null || typeof v !== 'object' || depth >= SNAP_DEPTH || v instanceof RegExp || !isPlain(v)) {
+function matchValue(v, snap, i) {
+  if (v === null || typeof v !== 'object' || v instanceof RegExp || !isPlain(v)) {
     return Object.is(snap[i], v) ? i + 1 : -1;
   }
   if (snap[i] !== OPEN) return -1;
@@ -312,13 +316,13 @@ function matchValue(v, snap, i, depth) {
     if (snap[i] !== v.length) return -1;
     i++;
     for (let j = 0; j < v.length; j++) {
-      i = matchValue(v[j], snap, i, depth + 1);
+      i = matchValue(v[j], snap, i);
       if (i < 0) return -1;
     }
   } else {
     for (const k in v) {
       if (snap[i] !== k) return -1;
-      i = matchValue(v[k], snap, i + 1, depth + 1);
+      i = matchValue(v[k], snap, i + 1);
       if (i < 0) return -1;
     }
   }
@@ -352,7 +356,7 @@ function matches(snap, opts, shared) {
       i += 2;
       continue;
     }
-    i = matchValue(opts[k], snap, i + 1, 1);
+    i = matchValue(opts[k], snap, i + 1);
     if (i < 0) return false;
   }
   return i === snap.length;
@@ -387,8 +391,11 @@ function entryFor(options) {
     entry.shared = shared;
     byKey.set(key, entry);
   }
-  recent.unshift({ snap: snapshot(opts), entry });
-  if (recent.length > RECENT_SLOTS) recent.pop();
+  const snap = snapshot(opts);
+  if (snap !== null) {
+    recent.unshift({ snap, entry });
+    if (recent.length > RECENT_SLOTS) recent.pop();
+  }
   return entry;
 }
 
