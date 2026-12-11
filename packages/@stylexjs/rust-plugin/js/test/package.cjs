@@ -12,7 +12,10 @@ const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '../..');
 
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', shell: process.platform === 'win32', ...options });
+  // npm is a .cmd script on Windows and needs a shell. Node does not, and a shell would cut its
+  // multi-line -e scripts at the first newline.
+  const shell = process.platform === 'win32' && command === 'npm';
+  const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', shell, ...options });
   return { status: result.status, stdout: result.stdout, out: `${result.stdout}${result.stderr}` };
 }
 
