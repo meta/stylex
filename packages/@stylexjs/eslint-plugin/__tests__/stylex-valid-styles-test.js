@@ -776,6 +776,29 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         fieldSizing: 'content',
       },
     })`,
+    // test for text-wrap longhands
+    `
+    import * as stylex from '@stylexjs/stylex';
+    stylex.create({
+      wrapMode: {
+        textWrapMode: 'wrap',
+      },
+      nowrapMode: {
+        textWrapMode: 'nowrap',
+      },
+      autoStyle: {
+        textWrapStyle: 'auto',
+      },
+      balanceStyle: {
+        textWrapStyle: 'balance',
+      },
+      stableStyle: {
+        textWrapStyle: 'stable',
+      },
+      prettyStyle: {
+        textWrapStyle: 'pretty',
+      },
+    })`,
     // test for stylex create vars tokens
     `
     import * as stylex from '@stylexjs/stylex';
@@ -1202,6 +1225,41 @@ eslintTester.run('stylex-valid-styles', rule.default, {
       errors: [
         {
           message: 'You cannot nest styles more than one level deep',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          invalidTextWrapLonghands: {
+            textWrapMode: 'balance',
+            textWrapStyle: 'nowrap',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textWrapMode value must be one of:
+wrap
+nowrap
+null
+initial
+inherit
+unset
+revert`,
+        },
+        {
+          message: `textWrapStyle value must be one of:
+auto
+balance
+stable
+pretty
+null
+initial
+inherit
+unset
+revert`,
         },
       ],
     },
