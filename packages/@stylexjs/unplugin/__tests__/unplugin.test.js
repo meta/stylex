@@ -171,7 +171,7 @@ export const styles = stylex.create({
       },
     };
 
-    plugin.generateBundle.call(ctx, {}, bundle);
+    plugin.generateBundle.handler.call(ctx, {}, bundle);
 
     // generateBundle should have injected CSS into the bundle
     const cssAssets = Object.values(bundle).filter(
@@ -242,7 +242,7 @@ export const styles = stylex.create({
         return null;
       },
     };
-    plugin.generateBundle.call(ctx, {}, {});
+    plugin.generateBundle.handler.call(ctx, {}, {});
 
     // writeBundle should still create fallback CSS
     const tempDir = fs.mkdtempSync(
@@ -257,6 +257,11 @@ export const styles = stylex.create({
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  test('runs generateBundle after Vite emits the CSS asset', () => {
+    const plugin = unplugin.vite({ dev: false });
+    expect(plugin.generateBundle.order).toBe('post');
   });
 
   test('marks StyleX deps as non-optimized in Vite', async () => {
@@ -553,7 +558,7 @@ export const styles = stylex.create({
         },
       };
       let emitted = null;
-      plugin.generateBundle.call(
+      plugin.generateBundle.handler.call(
         {
           environment,
           emitFile: (file) => {
