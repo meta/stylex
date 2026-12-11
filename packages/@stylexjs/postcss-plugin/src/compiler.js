@@ -19,6 +19,9 @@ const PLUGIN_KEYS = [
   'useCSSLayers',
 ];
 
+// Babel options that ignore files by name.
+const PATTERN_KEYS = ['only', 'ignore', 'test', 'include', 'exclude'];
+
 // Compiles StyleX with the PostCSS plugin's options when `compiler` is set.
 // The PostCSS plugin and the loader both use it, so the class names in the JS
 // match the collected CSS.
@@ -58,6 +61,29 @@ module.exports = function createCompiler(pluginOptions) {
     }
   }
 
+  // Whether Babel applies a project config (babel.config, .babelrc or a
+  // package.json "babel" key) to the file, or ignores it. The answer depends on
+  // the file's directory, so it is cached per directory, unless babelConfig
+  // has file patterns of its own.
+  const projectBabelConfigs = PATTERN_KEYS.some((key) => key in babelConfig)
+    ? null
+    : new Map();
+  function hasProjectBabelConfig(filename, caller) {
+    const dir = path.dirname(filename);
+    let found = projectBabelConfigs?.get(dir);
+    if (found == null) {
+      const partial = babel.loadPartialConfig({
+        cwd,
+        ...babelConfig,
+        filename,
+        caller,
+      });
+      found = partial == null || partial.hasFilesystemConfig();
+      projectBabelConfigs?.set(dir, found);
+    }
+    return found;
+  }
+
   // Returns `{ code, map, metadata }`, or null for a file Babel ignores.
   function transform(filename, code, { inputSourceMap, sourceMaps } = {}) {
     if (typeof inputSourceMap === 'string') {
@@ -74,26 +100,23 @@ module.exports = function createCompiler(pluginOptions) {
       platform: 'web',
       isDev: options.dev,
     };
-    if (compiler === 'rust' && plugins.length === 0 && presets.length === 0) {
+    if (
+      compiler === 'rust' &&
+      plugins.length === 0 &&
+      presets.length === 0 &&
+      !hasProjectBabelConfig(filename, caller)
+    ) {
       // Without other Babel plugins or a project babel config, skip Babel.
-      const partial = babel.loadPartialConfig({
-        cwd,
-        ...babelConfig,
+      const result = loadRust('@stylexjs/rust-plugin').transformSync(code, {
+        ...options,
         filename,
-        caller,
+        inputSourceMap,
+        sourceMaps,
+        flow: flow ? 'detect' : false,
       });
-      if (partial != null && !partial.hasFilesystemConfig()) {
-        const result = loadRust('@stylexjs/rust-plugin').transformSync(code, {
-          ...options,
-          filename,
-          inputSourceMap,
-          sourceMaps,
-          flow: flow ? 'detect' : false,
-        });
-        for (const warning of result.warnings || []) console.warn(warning);
-        for (const line of result.errors || []) console.error(line);
-        return result;
-      }
+      for (const warning of result.warnings || []) console.warn(warning);
+      for (const line of result.errors || []) console.error(line);
+      return result;
     }
     return babel.transformSync(code, {
       caller,
