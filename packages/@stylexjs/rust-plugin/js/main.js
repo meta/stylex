@@ -12,10 +12,9 @@
 const path = require('node:path');
 const { normalizeOptions, encodeValue, decodeValue, withStringFlags, encodeString: encodeLoneString, isPlainData, PREFIX } = require('./options.js');
 
-const ADDON = process.env.OXS_ADDON || path.join(__dirname, 'stylex_oxc.node');
 // Loaded with this module, as napi packages usually do: loading the native code (about 1 ms)
 // is part of startup, not of the first file's transform.
-const native = require(ADDON);
+const native = require('./binding.js');
 // Math functions and `**` fold with this Node's own Math (crate::builtins::host_math): their
 // last digit depends on how Node was built. Every compiler gets a callback for these folds
 // (`makeCallJs`). Built-ins this Node lacks (String.prototype.isWellFormed on Node 18,

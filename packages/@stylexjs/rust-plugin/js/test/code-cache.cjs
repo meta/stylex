@@ -89,7 +89,7 @@ try {
   // A copy of the package with an edited source (same length) gets its own cache file.
   const copy = path.join(scratch, 'js');
   fs.mkdirSync(copy);
-  for (const f of ['index.js', 'main.js', 'options.js', 'babel.js', 'resolve.js', 'stylex_oxc.node']) {
+  for (const f of ['index.js', 'main.js', 'options.js', 'babel.js', 'resolve.js', 'binding.js', 'stylex_oxc.node']) {
     if (fs.existsSync(path.join(JS, f))) fs.copyFileSync(path.join(JS, f), path.join(copy, f));
   }
   const main = fs.readFileSync(path.join(copy, 'main.js'), 'utf8');

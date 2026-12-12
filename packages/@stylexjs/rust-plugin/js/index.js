@@ -8,9 +8,8 @@
 // cache) turns it off, and anything unexpected falls back to plain `require`.
 const path = require('node:path');
 
-const ADDON = process.env.OXS_ADDON || path.join(__dirname, 'stylex_oxc.node');
 // Loaded first: the addon starts its compiler thread, which warms up while the JS compiles.
-const native = require(ADDON);
+const native = require(path.join(__dirname, 'binding.js'));
 
 const FILES = ['options.js', 'main.js'];
 const WRAP = '(function (exports, require, module, __filename, __dirname) {\n';
@@ -89,3 +88,6 @@ try {
   api = loadCached();
 } catch {}
 module.exports = api ?? require('./main.js');
+// Never runs. Node finds the named exports of a CommonJS module for ESM `import { transformSync }`
+// by reading its source, and the line above hides them. This line names them (main.js).
+0 && (module.exports = { transformSync: api, createCompiler: api, processStylexRules: api });
