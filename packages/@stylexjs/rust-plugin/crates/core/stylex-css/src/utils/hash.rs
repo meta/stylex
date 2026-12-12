@@ -1,20 +1,9 @@
-use std::{
-  collections::hash_map::DefaultHasher,
-  hash::{Hash, Hasher},
-};
+use std::hash::Hasher;
 
 use xxhash_rust::xxh3::Xxh3Default;
 
 const BASE36_DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 const BASE62_DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
-/// Hashes a float value by converting to its bit representation first.
-pub fn hash_f64(value: f64) -> u64 {
-  let bits = value.to_bits();
-  let mut hasher = DefaultHasher::new();
-  bits.hash(&mut hasher);
-  hasher.finish()
-}
 
 /// MurmurHash2 (32-bit, little-endian blocks), as the JS `murmurhash2_32_gc` StyleX uses.
 fn murmur2(data: &[u8], seed: u32) -> u32 {

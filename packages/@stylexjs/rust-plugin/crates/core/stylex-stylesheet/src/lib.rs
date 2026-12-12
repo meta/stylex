@@ -6,7 +6,7 @@ use serde_json::Value;
 mod media;
 mod process;
 
-pub use process::{process_stylex_rules, process_stylex_rules_checked};
+pub use process::process_stylex_rules_checked;
 
 pub(crate) const LOGICAL_FLOAT_START_VAR: &str = "--stylex-logical-start";
 pub(crate) const LOGICAL_FLOAT_END_VAR: &str = "--stylex-logical-end";

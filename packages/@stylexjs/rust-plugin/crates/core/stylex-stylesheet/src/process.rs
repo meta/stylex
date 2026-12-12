@@ -6,12 +6,6 @@ use std::{cmp::Ordering, sync::OnceLock};
 use stylex_css::utils::collections::{FxHashMap, FxHashSet, FxIndexMap as IndexMap};
 use stylex_css::utils::compare_strings::compare_strings;
 
-pub fn process_stylex_rules(
-  rules: &[RuleEntry],
-  config: Option<&ProcessStylexRulesConfig>,
-) -> String {
-  process_stylex_rules_checked(rules, config).unwrap_or_else(|error| panic!("{error}"))
-}
 pub fn process_stylex_rules_checked(
   rules: &[RuleEntry],
   config: Option<&ProcessStylexRulesConfig>,
