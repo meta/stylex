@@ -164,6 +164,16 @@ console.log('ok hermes script with only type imports');
 }
 console.log('ok hermes export default component with a ref');
 
+// A props() call that uses a private method: the JSX development transform still finds the
+// element's source position (the snippet with `this.#on()` is parsed outside its class).
+{
+  const jsxDev = req('@babel/plugin-transform-react-jsx-development');
+  const code = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport class C {\n  #on() {\n    return true;\n  }\n  render() {\n    return (\n      <div {...stylex.props(styles.a, this.#on() && styles.b)} id=\"x\">\n        <span />\n      </div>\n    );\n  }\n}\n";
+  const run9 = (plugin) => B.transformSync(code, { babelrc: false, configFile: false, filename: '/app/e.js', parserOpts: { plugins: ['jsx'] }, plugins: [[plugin, {}], jsxDev] }).code;
+  same((p) => run9(p), 'private method in props() with the JSX development transform');
+}
+console.log('ok private method in props() with the JSX development transform');
+
 // A Flow file (the flow parser plugin, an @flow comment first) whose compiled text gains an import
 // above that comment (sx): call type arguments stay type arguments when it is read back.
 {

@@ -170,7 +170,8 @@ function snippetOptions(plugins, sourceType) {
     allowUndeclaredExports: true,
     allowNewTargetOutsideFunction: true,
     allowYieldOutsideFunction: true,
-    errorRecovery: false,
+    // For private names used outside their class (checkSnippet).
+    errorRecovery: true,
     // Generated nodes carry no comments: the snippet's are dropped anyway.
     attachComment: false,
   };
@@ -349,7 +350,7 @@ function parseSlot(path, text, snippet) {
   const { parser } = babelDeps();
   const t = babelTypes;
   const node = path.node;
-  const parseExpression = (code) => parser.parseExpression(code, snippet);
+  const parseExpression = (code) => checkSnippet(parser.parseExpression(code, snippet));
   if (t.isStatement(node)) {
     const nodes = parseStatements(text, snippet);
     if (path.listKey == null && nodes.length !== 1) return null;
@@ -380,7 +381,7 @@ function parseSlot(path, text, snippet) {
   }
   if (t.isVariableDeclarator(node)) {
     const prefix = 'var ';
-    return { nodes: parser.parse(`${prefix}${text};`, snippet).program.body[0].declarations, offset: -prefix.length };
+    return { nodes: checkSnippet(parser.parse(`${prefix}${text};`, snippet)).program.body[0].declarations, offset: -prefix.length };
   }
   return null;
 }
@@ -572,8 +573,16 @@ function plan(programPath, source, edits, snippet, file) {
   return steps.sort((a, b) => b.at - a.at || b.order - a.order);
 }
 
+// A snippet of a class body can use the class's private names (`this.#on()` in a props() call).
+// Out of the class they are the one error a snippet may have: anything else throws.
+function checkSnippet(ast) {
+  const bad = (ast.errors || []).find((e) => e.reasonCode !== 'InvalidPrivateFieldResolution');
+  if (bad != null) throw bad;
+  return ast;
+}
+
 function parseStatements(text, snippet) {
-  const program = babelDeps().parser.parse(text, snippet).program;
+  const program = checkSnippet(babelDeps().parser.parse(text, snippet)).program;
   // A snippet that starts with a string would read it as a directive.
   if (program.directives.length > 0) throw new Unplaceable('directive in a snippet');
   // The compiler's `;` that keeps spliced text from joining the statement before it.
@@ -658,7 +667,7 @@ function planExpressions(groups, source, snippet) {
   code += ']';
   let elements;
   try {
-    elements = babelDeps().parser.parseExpression(code, snippet).elements;
+    elements = checkSnippet(babelDeps().parser.parseExpression(code, snippet)).elements;
   } catch {
     return;
   }
