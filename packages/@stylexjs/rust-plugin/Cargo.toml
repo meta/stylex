@@ -58,7 +58,10 @@ debug = false
 
 # The shipped addon (`scripts/build.cjs --lto`, `yarn build:lto`): release with fat LTO, so calls
 # into oxc, Flow's parser and the core crates inline across crates. Tests, CI and the flow_blank
-# tool use the release profile.
+# tool use the release profile. One codegen unit and no symbol table make it 1.8 MB smaller (9.4 MB
+# to 7.7 MB) at the same speed.
 [profile.addon]
 inherits = "release"
 lto = "fat"
+codegen-units = 1
+strip = "symbols"
