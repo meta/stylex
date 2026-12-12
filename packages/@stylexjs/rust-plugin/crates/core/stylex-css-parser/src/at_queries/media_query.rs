@@ -58,8 +58,7 @@ impl Display for MediaRuleValue {
 /// Media keyword for CSS media queries
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaKeyword {
-  pub r#type: String, // Always "media-keyword"
-  pub key: String,    // 'screen' | 'print' | 'all'
+  pub key: String, // 'screen' | 'print' | 'all'
   pub not: bool,
   pub only: bool, // Boolean field for CSS media queries
 }
@@ -67,7 +66,6 @@ pub struct MediaKeyword {
 impl MediaKeyword {
   pub fn new(key: impl Into<String>, not: bool, only: bool) -> Self {
     Self {
-      r#type: "media-keyword".to_string(),
       key: key.into(),
       not,
       only,
@@ -95,14 +93,12 @@ impl Display for MediaKeyword {
 /// Media word rule for CSS media queries
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaWordRule {
-  pub r#type: String,    // Always "word-rule"
   pub key_value: String, // The word rule value
 }
 
 impl MediaWordRule {
   pub fn new(key_value: impl Into<String>) -> Self {
     Self {
-      r#type: "word-rule".to_string(),
       key_value: key_value.into(),
     }
   }
@@ -117,8 +113,6 @@ impl Display for MediaWordRule {
 /// Media rule pair for CSS media queries
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaRulePair {
-  #[allow(dead_code)]
-  pub r#type: String, // Always "pair"
   pub key: String,           // Property name
   pub value: MediaRuleValue, // Property value
 }
@@ -126,7 +120,6 @@ pub struct MediaRulePair {
 impl MediaRulePair {
   pub fn new(key: impl Into<String>, value: MediaRuleValue) -> Self {
     Self {
-      r#type: "pair".to_string(),
       key: key.into(),
       value,
     }
@@ -142,15 +135,12 @@ impl Display for MediaRulePair {
 /// Media NOT rule for CSS media queries
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaNotRule {
-  #[allow(dead_code)]
-  pub r#type: String, // Always "not"
   pub rule: Box<MediaQueryRule>, // Nested rule
 }
 
 impl MediaNotRule {
   pub fn new(rule: MediaQueryRule) -> Self {
     Self {
-      r#type: "not".to_string(),
       rule: Box::new(rule),
     }
   }
@@ -172,16 +162,12 @@ impl Display for MediaNotRule {
 /// Media AND rules for CSS media queries
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaAndRules {
-  pub r#type: String,             // Always "and"
   pub rules: Vec<MediaQueryRule>, // Array of rules
 }
 
 impl MediaAndRules {
   pub fn new(rules: Vec<MediaQueryRule>) -> Self {
-    Self {
-      r#type: "and".to_string(),
-      rules,
-    }
+    Self { rules }
   }
 }
 
@@ -195,16 +181,12 @@ impl Display for MediaAndRules {
 /// Media OR rules for CSS media queries
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaOrRules {
-  pub r#type: String,             // Always "or"
   pub rules: Vec<MediaQueryRule>, // Array of rules
 }
 
 impl MediaOrRules {
   pub fn new(rules: Vec<MediaQueryRule>) -> Self {
-    Self {
-      r#type: "or".to_string(),
-      rules,
-    }
+    Self { rules }
   }
 }
 
