@@ -28,6 +28,11 @@ use crate::{Blanker, Options, Prepared};
 
 /// The fast path. `None` means "use Flow's parser".
 pub fn fast_prepare(src: &str) -> Option<Prepared> {
+    fast_prepare_with(src, false)
+}
+
+/// `fast_prepare` with `Options::untyped_calls`.
+pub(crate) fn fast_prepare_with(src: &str, untyped_calls: bool) -> Option<Prepared> {
     if src.len() >= u32::MAX as usize {
         return None;
     }
@@ -63,7 +68,7 @@ pub fn fast_prepare(src: &str) -> Option<Prepared> {
         return None;
     }
     let mut b = Blanker::new(src);
-    b.opts = Options { keep_type_import_sources: true, ..Options::default() };
+    b.opts = Options { keep_type_import_sources: true, untyped_calls, ..Options::default() };
     let mut f = Fast { b, ok: true };
     f.visit_program(&ret.program);
     if !f.ok {
@@ -367,6 +372,22 @@ impl<'a, 's> Visit<'a> for Fast<'s> {
     fn visit_ts_type_annotation(&mut self, it: &TSTypeAnnotation<'a>) {
         self.b.blank(it.span.start, it.span.end);
         walk::walk_ts_type_annotation(self, it);
+    }
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if self.b.opts.untyped_calls && !it.optional && it.type_arguments.is_some() {
+            self.visit_expression(&it.callee);
+            self.visit_arguments(&it.arguments);
+        } else {
+            walk::walk_call_expression(self, it);
+        }
+    }
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        if self.b.opts.untyped_calls && it.type_arguments.is_some() {
+            self.visit_expression(&it.callee);
+            self.visit_arguments(&it.arguments);
+        } else {
+            walk::walk_new_expression(self, it);
+        }
     }
     fn visit_ts_type_parameter_instantiation(&mut self, it: &TSTypeParameterInstantiation<'a>) {
         self.b.blank(it.span.start, it.span.end);

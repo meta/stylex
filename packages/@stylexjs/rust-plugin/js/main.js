@@ -610,10 +610,14 @@ function transformSync(code, options = {}) {
   return transformWith(options || {}, code, get('filename'), get('__parserPlugins'), get('inputSourceMap'), true);
 }
 
-// Babel's `['flow', { all: true }]` parser plugin parses every file as Flow, pragma or not.
-function flowAll(plugins) {
-  if (!Array.isArray(plugins)) return false;
-  return plugins.some((p) => Array.isArray(p) && p[0] === 'flow' && p[1] != null && p[1].all === true);
+// The `flow` mode Babel's parser plugins imply. `['flow', { all: true }]` parses every file as
+// Flow, pragma or not. `typescript` without `flow` reads `f<T>(x)` in a .js file as a call, not
+// as the comparisons Flow's detect mode sees without a pragma.
+function flowModeOf(plugins) {
+  if (!Array.isArray(plugins)) return null;
+  if (plugins.some((p) => Array.isArray(p) && p[0] === 'flow' && p[1] != null && p[1].all === true)) return 'all';
+  const names = plugins.map((p) => (Array.isArray(p) ? p[0] : p));
+  return names.includes('typescript') && !names.includes('flow') ? 'none' : null;
 }
 
 // Babel parser plugin names -> a file name for oxc's dialect, for files without a name.
@@ -624,7 +628,8 @@ function syntaxHint(plugins) {
 /**
  * createCompiler(options) -> { transform(code, filename, parserPlugins?, inputSourceMap?), errors }.
  * Reuse it across files. `parserPlugins` are Babel's: `['flow', { all: true }]` turns on
- * `flow: 'all'`, and `typescript` picks the dialect of an unnamed file.
+ * `flow: 'all'`, and `typescript` (without `flow`) turns Flow off and picks the dialect of an
+ * unnamed file.
  */
 function createCompiler(options = {}) {
   return {
@@ -638,8 +643,9 @@ function createCompiler(options = {}) {
 
 function transformWith(options, code, filename, plugins, inputSourceMap, prefixHostThrows, lineMap) {
   // Options are re-checked per file (cheap), so changes made in place take effect.
-  // `flow: 'all'` when the parser reads every file as Flow, unless the caller set `flow` itself.
-  const opts = options.flow == null && flowAll(plugins) ? { ...options, flow: 'all' } : options;
+  // The parser plugins' Flow mode, unless the caller set `flow` itself.
+  const mode = options.flow == null ? flowModeOf(plugins) : null;
+  const opts = mode != null ? { ...options, flow: mode } : options;
   const e = entryFor(opts);
   const hint = plugins ? syntaxHint(plugins.map((p) => (Array.isArray(p) ? p[0] : p))) : undefined;
   return run(e, prefixFor(e, opts), code, filename, hint, inputSourceMap, prefixHostThrows, lineMap);

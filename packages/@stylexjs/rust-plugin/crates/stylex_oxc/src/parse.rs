@@ -67,6 +67,9 @@ pub struct FlowOptions {
   /// The host parsed the file with hermes-parser (js/babel.js under
   /// babel-plugin-syntax-hermes-parser), which applies no strict-mode or module checks.
   pub hermes: bool,
+  /// A file Flow reads without its `@flow` comment: `f<T>(x)` is two comparisons, as in Babel's
+  /// flow plugin with `all: false`. Set by the parser, not an option.
+  pub untyped_calls: bool,
 }
 
 impl FlowOptions {
@@ -83,6 +86,7 @@ impl FlowOptions {
         .is_some_and(|v| v.as_str() == Some("19") || v.as_u64() == Some(19)),
       script: o.get("script").and_then(J::as_bool).unwrap_or(false),
       hermes: o.get("hermesParsed").and_then(J::as_bool).unwrap_or(false),
+      untyped_calls: false,
     }
   }
 }
@@ -118,6 +122,7 @@ fn builtin_flow(src: &str, flow_opts: &FlowOptions) -> Result<FlowText, String> 
   let o = flow_blank::Options {
     lower_enums: flow_opts.lower_enums,
     react_19: flow_opts.react_19,
+    untyped_calls: flow_opts.untyped_calls,
     ..Default::default()
   };
   match flow_blank::prepare_with(src, o) {
@@ -236,6 +241,27 @@ pub fn has_flow_pragma(code: &str) -> bool {
     }
   }
   false
+}
+
+/// Whether a TS parse holds `f<T>(x)` or `new C<T>(x)`, which Babel's flow plugin reads as
+/// comparisons in a file without `@flow`.
+fn has_call_type_args(ret: &ParserReturn) -> bool {
+  use oxc_ast::ast::{CallExpression, NewExpression};
+  use oxc_ast_visit::{Visit, walk};
+  struct Find(bool);
+  impl<'a> Visit<'a> for Find {
+    fn visit_call_expression(&mut self, e: &CallExpression<'a>) {
+      self.0 |= !e.optional && e.type_arguments.is_some();
+      walk::walk_call_expression(self, e);
+    }
+    fn visit_new_expression(&mut self, e: &NewExpression<'a>) {
+      self.0 |= e.type_arguments.is_some();
+      walk::walk_new_expression(self, e);
+    }
+  }
+  let mut f = Find(false);
+  f.visit_program(&ret.program);
+  f.0
 }
 
 /// Whether a plain-JS parse holds `a < b > (c)`, which Flow reads as a call with type args.
@@ -687,7 +713,20 @@ fn parse_inner<'a>(
   // Without a pragma, TS syntax in a .js file (Babel tests parse those with the TS plugin)
   // goes to the TSX parser before Flow. Annotations parse the same either way.
   let alt = parse_lenient(allocator, code, SourceType::tsx(), false);
+  // Not a TS file: with Flow on, its `f<T>(x)` reads as comparisons, as in Babel's flow plugin
+  // without `@flow`, when Flow parses the file.
+  let untyped = FlowOptions {
+    untyped_calls: true,
+    ..opts.flow
+  };
   if ok(&alt) {
+    if let Some(h) = hook
+      && !source_type_for(opts).is_typescript()
+      && has_call_type_args(&alt)
+      && let Ok(p) = parse_flow(allocator, h, code, &untyped, false)
+    {
+      return Ok(p);
+    }
     return Ok(Parsed {
       ret: alt,
       code,
@@ -713,7 +752,7 @@ fn parse_inner<'a>(
   if let Some(h) = hook
     && !flow_first
   {
-    match parse_flow(allocator, h, code, &opts.flow, false) {
+    match parse_flow(allocator, h, code, &untyped, false) {
       Ok(p) => return Ok(p),
       Err(e) => flow_err = Some(e),
     }

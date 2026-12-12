@@ -128,6 +128,9 @@ pub struct Options {
     /// hermes-parser's `reactRuntimeTarget: '19'`: a `ref` component param is a plain prop.
     /// Off (React 18, hermes' default): `ref` goes through `React.forwardRef`.
     pub react_19: bool,
+    /// Babel's flow plugin in a file without `@flow` (`all: false`): `f<T>(x)` and `new C<T>(x)`
+    /// are comparisons, so their type args are left for the JS parser to read as such.
+    pub untyped_calls: bool,
 }
 
 pub fn blank(src: &str) -> Result<BlankOutput, Vec<String>> {
@@ -178,7 +181,7 @@ pub fn prepare(src: &str) -> Result<Prepared, Vec<String>> {
 /// parser (`prepare_flow_parser`). Both give the same result.
 pub fn prepare_with(src: &str, opts: Options) -> Result<Prepared, Vec<String>> {
     if !opts.remove_uninitialized_class_fields
-        && let Some(p) = fast_prepare(src)
+        && let Some(p) = ts_fast::fast_prepare_with(src, opts.untyped_calls)
     {
         return Ok(p);
     }
@@ -817,6 +820,29 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
     fn type_args(&mut self, targs: &'ast ast::types::TypeArgs<Loc, Loc>) -> Result<(), E> {
         self.blank_loc(&targs.loc);
         Ok(())
+    }
+    fn call(&mut self, loc: &'ast Loc, expr: &'ast ast::expression::Call<Loc, Loc>) -> Result<(), E> {
+        // `f?.<T>(x)` takes type args in either mode.
+        match &expr.targs {
+            Some(t)
+                if self.opts.untyped_calls && !self.src[..self.start(&t.loc) as usize].trim_end().ends_with("?.") =>
+            {
+                self.expression(&expr.callee)?;
+                self.arg_list(&expr.arguments)?;
+                self.syntax_opt(expr.comments.as_ref())
+            }
+            _ => ast_visitor::call_default(self, loc, expr),
+        }
+    }
+    fn new(&mut self, loc: &'ast Loc, expr: &'ast ast::expression::New<Loc, Loc>) -> Result<(), E> {
+        if !(self.opts.untyped_calls && expr.targs.is_some()) {
+            return ast_visitor::new_default(self, loc, expr);
+        }
+        self.expression(&expr.callee)?;
+        if let Some(a) = &expr.arguments {
+            self.arg_list(a)?;
+        }
+        self.syntax_opt(expr.comments.as_ref())
     }
     fn call_type_args(&mut self, targs: &'ast ast::expression::CallTypeArgs<Loc, Loc>) -> Result<(), E> {
         self.blank_loc(&targs.loc);

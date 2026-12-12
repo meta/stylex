@@ -89,3 +89,16 @@ fn fixtures_match_when_taken() {
     // Some fixtures must take the fast path, or nothing was compared.
     assert!(files >= 7 && taken >= 1, "{taken} of {files} fixtures took the fast path");
 }
+
+#[test]
+fn untyped_calls_keep_call_type_args_in_both_paths() {
+    let o = Options { untyped_calls: true, ..Options::default() };
+    let src = "const x: number = 1;\nf<T>(x);\nnew C<T>(x);\ng?.<T>(x);\nconst y: Array<T> = [];\n<C<T> />;\n";
+    let fast = flow_blank::prepare_with(src, o).unwrap();
+    let flow = prepare_flow_parser(src, o).unwrap();
+    assert_eq!(fast.parse, flow.parse);
+    assert_eq!(
+        fast.parse,
+        "const x         = 1;\nf<T>(x);\nnew C<T>(x);\ng?.   (x);\nconst y           = [];\n<C    />;\n"
+    );
+}

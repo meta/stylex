@@ -1038,7 +1038,16 @@ function swapProgram(path, file, program, comments) {
 // option diagnostics.
 function compileProgram(path, file, options, hermes, source) {
   let { code, printed } = source;
-  const compile = () => transformInBabel(options, code, file.opts.filename, parserOptsOf(file).plugins, undefined, printed != null ? lineMapOf(printed.rawMappings, options) : undefined);
+  // Babel's Flow plugin and hermes-parser read `f<T>(x)` as a call only in a file with an @flow
+  // comment. A print can lose it (flow-strip-types removes it), so a print of such a file
+  // compiles as Flow `all`.
+  const plugins = () => {
+    const own = parserOptsOf(file).plugins || [];
+    if (printed == null || own.some((p) => pluginName(p) === 'typescript') || !/@flow\b/.test(file.code)) return own;
+    const flow = own.find((p) => pluginName(p) === 'flow');
+    return [...own.filter((p) => p !== flow), ['flow', { ...(Array.isArray(flow) ? flow[1] : {}), all: true }]];
+  };
+  const compile = () => transformInBabel(options, code, file.opts.filename, plugins(), undefined, printed != null ? lineMapOf(printed.rawMappings, options) : undefined);
   try {
     try {
       return { result: compile(), code, printed };
