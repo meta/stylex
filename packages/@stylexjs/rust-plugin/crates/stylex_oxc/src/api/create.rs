@@ -255,6 +255,12 @@ impl<'c> Cx<'c> {
     scope.values.insert(name.clone(), created.into_val());
     // In a declaration with several declarators, an unused create removes only its own.
     let stmt = stmt.or_else(|| declarator_removal(self.code, &name, c.span));
+    // A name declared again (`var styles` twice): Babel's style map keeps the last create() by
+    // name, and an earlier one is printed in full and never pruned.
+    if let Some(mut earlier) = style_vars.shift_remove(&name) {
+      earlier.exported = true;
+      style_vars.insert(format!("{name}\u{0}{}", earlier.call.start), earlier);
+    }
     style_vars.insert(
       name,
       StyleVar {

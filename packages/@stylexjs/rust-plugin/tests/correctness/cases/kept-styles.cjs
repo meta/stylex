@@ -77,4 +77,8 @@ for (const [name, stmt] of Object.entries(writes)) {
   cases[`write-${name}`] = (compile) => kept(compile, S + USE + stmt + '\n');
 }
 
+// `var styles` declared twice: the first create() is compiled in full and stays.
+cases['redeclared-var'] = (compile) =>
+  kept(compile, "var styles = stylex.create({x: {color: 'red'}});\nvar styles = stylex.create({y: {color: 'blue'}});\nexport const p = stylex.props(styles.y);\n");
+
 module.exports = cases;
