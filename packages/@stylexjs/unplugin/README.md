@@ -136,10 +136,14 @@ esbuild.build({
 ## Options (shared)
 
 - `dev`: boolean, defaults based on `NODE_ENV`/`BABEL_ENV`.
+- `compiler`: `'babel'` (default) or `'rust'`. `'rust'` compiles with
+  `@stylexjs/rust-plugin`, which must be installed in the project.
 - `importSources`: array of import sources to scan, default
   `['stylex', '@stylexjs/stylex']`.
 - `useCSSLayers`: boolean, emit CSS layers.
 - `babelConfig`: `{ plugins, presets }` to merge into the internal Babel call.
+  Set `configFile: false` to ignore the project's `babel.config`, which also
+  lets `compiler: 'rust'` skip Babel.
 - `unstable_moduleResolution`: forwarded to the StyleX Babel plugin.
 - `lightningcssOptions`: pass-through options for `lightningcss`. Can override
   `targets`, `exclude`, `minify`, etc. See
