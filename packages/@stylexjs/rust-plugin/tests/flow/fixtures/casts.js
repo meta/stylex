@@ -26,3 +26,11 @@ export function Box(): React.Node {
     <div {...stylex.props(exported.body, local.a, asConst.b, parens.c, inner.d)} />
   );
 }
+
+export function Commented(): React.Node {
+  return (
+    <div {...stylex.props(local.a)} />
+  ) as
+    // $FlowFixMe[unclear-type]
+    any as React.Node;
+}

@@ -102,3 +102,11 @@ fn untyped_calls_keep_call_type_args_in_both_paths() {
         "const x         = 1;\nf<T>(x);\nnew C<T>(x);\ng?.   (x);\nconst y           = [];\n<C    />;\n"
     );
 }
+
+#[test]
+fn comments_between_a_cast_keyword_and_its_type_are_blanked() {
+    let src = "// @flow\nconst a = (\n  x\n) as\n  // $FlowFixMe[unclear-type]\n  any as /* c */ T;\n";
+    let flow = prepare_flow_parser(src, Options::default()).unwrap();
+    assert!(flow.internal.is_empty(), "{:?}", flow.internal);
+    assert_eq!(flow.parse, "// @flow\nconst a = (\n  x\n)   \n                             \n                  ;\n");
+}

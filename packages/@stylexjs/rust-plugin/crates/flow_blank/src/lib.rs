@@ -620,11 +620,25 @@ impl<'s> Blanker<'s> {
         if self.src[p..].starts_with(kw) {
             return Some(pos);
         }
+        // Comments can sit between the keyword and the type (`x as // $FlowFixMe` and the type on
+        // the next line).
         let mut i = p;
-        while i > 0 && (b[i - 1] as char).is_ascii_whitespace() {
-            i -= 1;
+        loop {
+            while i > 0 && (b[i - 1] as char).is_ascii_whitespace() {
+                i -= 1;
+            }
+            if i >= kw.len() && &self.src[i - kw.len()..i] == kw {
+                return Some((i - kw.len()) as u32);
+            }
+            if self.src[..i].ends_with("*/")
+                && let Some(k) = self.src[..i - 2].rfind("/*")
+            {
+                i = k;
+                continue;
+            }
+            let line = self.src[..i].rfind('\n').map_or(0, |k| k + 1);
+            i = line + self.src[line..i].find("//")?;
         }
-        if i >= kw.len() && &self.src[i - kw.len()..i] == kw { Some((i - kw.len()) as u32) } else { None }
     }
 
     fn finish(mut self) -> BlankOutput {
