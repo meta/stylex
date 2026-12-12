@@ -164,6 +164,16 @@ console.log('ok hermes script with only type imports');
 }
 console.log('ok hermes export default component with a ref');
 
+// An edit inside a `match` in such a component goes through a reparse of its statements, whose
+// generated names share the component's range (`Drawer`, `Drawer_withRef`).
+{
+  const hermes = req('babel-plugin-syntax-hermes-parser');
+  const code = "/**\n * @flow\n */\nimport * as React from 'react';\nimport * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({b: {color: 'blue'}});\nexport default component Drawer(ref: React.RefSetter<HTMLDivElement>, busy: boolean) {\n  return (\n    <Header\n      ref={ref}\n      right={\n        match (busy) {\n          true => <div {...stylex.props(styles.b)} />,\n          false => null,\n        }\n      }\n    />\n  );\n}\n";
+  const run10 = (plugin) => B.transformSync(code, { babelrc: false, configFile: false, filename: '/app/f.js', plugins: [hermes, [plugin, {}]] }).code;
+  same((p) => run10(p), 'hermes match in a component with a ref');
+}
+console.log('ok hermes match in a component with a ref');
+
 // A props() call that uses a private method: the JSX development transform still finds the
 // element's source position (the snippet with `this.#on()` is parsed outside its class).
 {

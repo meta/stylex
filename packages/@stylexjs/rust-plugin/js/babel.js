@@ -445,7 +445,9 @@ function adopt(nodes, runs, shift, byStart, place = null) {
         const list = byStart.get(src + (s - a));
         if (list == null) return null;
         for (const o of list) {
-          if (o.end === src + (e - a) && o.type === n.type) {
+          // hermes-parser gives the names it makes for a lowered component the component's range
+          // (`Drawer` and `Drawer_withRef`): names must match too.
+          if (o.end === src + (e - a) && o.type === n.type && o.name === n.name) {
             if (!used.has(o)) {
               used.add(o);
               return o;
