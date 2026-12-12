@@ -39,26 +39,42 @@ pub fn process_stylex_rules_checked(
     {
       continue;
     }
-    let mut rule = rule.clone();
-    rule.2 = adjust_priority(&rule.1.ltr, rule.2, &constants);
-    rule.1.ltr = replace_constants(&rule.1.ltr, &constants);
-    rule.1.rtl = rule
-      .1
-      .rtl
-      .map(|value| replace_constants(&value, &constants));
-    processed.push(rule);
+    let RuleEntry(name, fields, priority) = rule;
+    processed.push(RuleEntry(
+      name.clone(),
+      RuleFields {
+        ltr: replace_constants(&fields.ltr, &constants),
+        rtl: fields
+          .rtl
+          .as_ref()
+          .map(|value| replace_constants(value, &constants)),
+        const_key: fields.const_key.clone(),
+        const_val: fields.const_val.clone(),
+      },
+      adjust_priority(&fields.ltr, *priority, &constants),
+    ));
   }
-  let mut width_keys = FxHashMap::default();
+  // Sort keys, read once per rule rather than in every comparison.
   let mut chains = FxHashMap::default();
-  for rule in &processed {
-    let chain = super::media::width_chain_key(&rule.1.ltr);
-    let key = chains
-      .entry(chain)
-      .or_insert_with(|| super::media::width_key(&rule.1.ltr))
-      .clone();
-    width_keys.entry(rule.1.ltr.clone()).or_insert(key);
-  }
-  processed.sort_by(|a, b| {
+  let keys: Vec<_> = processed
+    .iter()
+    .map(|rule| {
+      let ltr = rule.1.ltr.as_str();
+      // Only at-rules have a width key.
+      let width = if ltr.starts_with('@') {
+        chains
+          .entry(super::media::width_chain_key(ltr))
+          .or_insert_with(|| super::media::width_key(ltr))
+          .clone()
+      } else {
+        None
+      };
+      (declared_property(ltr), width, declaration(ltr))
+    })
+    .collect();
+  let mut order: Vec<usize> = (0..processed.len()).collect();
+  order.sort_by(|&i, &j| {
+    let (a, b) = (&processed[i], &processed[j]);
     // As in JavaScript, a NaN priority difference compares equal, skipping the tie-breaks.
     let Some(priority) = a.2.partial_cmp(&b.2) else {
       return Ordering::Equal;
@@ -69,20 +85,16 @@ pub fn process_stylex_rules_checked(
     if config.use_legacy_classnames_sort {
       return compare_strings(&a.0, &b.0);
     }
-    let property = compare_strings(declared_property(&a.1.ltr), declared_property(&b.1.ltr));
-    if property != Ordering::Equal {
-      return property;
-    }
-    let widths = compare_width(width_keys[&a.1.ltr].as_ref(), width_keys[&b.1.ltr].as_ref());
-    if widths != Ordering::Equal {
-      return widths;
-    }
-    let declaration = compare_strings(declaration(&a.1.ltr), declaration(&b.1.ltr));
-    if declaration != Ordering::Equal {
-      return declaration;
-    }
-    compare_strings(&a.1.ltr, &b.1.ltr)
+    let ((a_property, a_width, a_declaration), (b_property, b_width, b_declaration)) =
+      (&keys[i], &keys[j]);
+    compare_strings(a_property, b_property)
+      .then_with(|| compare_width(a_width.as_ref(), b_width.as_ref()))
+      .then_with(|| compare_strings(a_declaration, b_declaration))
+      .then_with(|| compare_strings(&a.1.ltr, &b.1.ltr))
   });
+  drop(keys);
+  let mut slots: Vec<_> = processed.into_iter().map(Some).collect();
+  let processed: Vec<RuleEntry> = order.iter().map(|&i| slots[i].take().unwrap()).collect();
   let float_vars = super::get_logical_float_vars(&processed);
   let grouped = super::group_rules_by_priority(processed);
   let (use_layers, before, after, prefix) = match &config.use_layers {

@@ -7,9 +7,26 @@
 use std::cmp::Ordering;
 
 /// `compareStrings`: UTF-16 code unit order.
+///
+/// Byte order up to the first character that differs. From there code point order is UTF-16
+/// order unless both characters are at least U+D800 and one is outside the BMP (or a mapped
+/// lone surrogate); only then are the rest of both strings compared as code units.
 #[inline]
 pub fn compare_strings(a: &str, b: &str) -> Ordering {
-  crate::utils::lone::units(a).cmp(crate::utils::lone::units(b))
+  let Some(i) = a.bytes().zip(b.bytes()).position(|(x, y)| x != y) else {
+    return a.len().cmp(&b.len());
+  };
+  // The bytes before `i` are equal, so both strings have a character boundary at `start`.
+  let start = a.floor_char_boundary(i);
+  let (ca, cb) = (a[start..].chars().next(), b[start..].chars().next());
+  let (Some(ca), Some(cb)) = (ca, cb) else {
+    return Ordering::Equal;
+  };
+  let (x, y) = (ca as u32, cb as u32);
+  if x < 0xD800 || y < 0xD800 || (x < 0x1_0000 && y < 0x1_0000) {
+    return x.cmp(&y);
+  }
+  crate::utils::lone::units(&a[start..]).cmp(crate::utils::lone::units(&b[start..]))
 }
 
 /// `compareStringsWithDefaultFirst`: `default` first, then UTF-16 code unit order.
@@ -25,4 +42,50 @@ pub fn compare_strings_with_default_first(a: &str, b: &str) -> Ordering {
 /// A bare JavaScript `.sort()` on strings. Stable, like `Array.prototype.sort`.
 pub fn sort_strings<S: AsRef<str>>(items: &mut [S]) {
   items.sort_by(|a, b| compare_strings(a.as_ref(), b.as_ref()));
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::utils::lone;
+
+  #[test]
+  fn matches_code_unit_order() {
+    let chars = [
+      "",
+      "a",
+      "b",
+      "z",
+      "\u{7F}",
+      "\u{80}",
+      "é",
+      "\u{D7FF}",
+      "\u{E000}",
+      "\u{FFFF}",
+      "\u{10000}",
+      "😀",
+      "\u{10F7FF}",
+      "\u{10F800}",
+      "\u{10FBFF}",
+      "\u{10FC00}",
+      "\u{10FFFF}",
+    ];
+    let mut strings = vec![];
+    for x in chars {
+      for y in chars {
+        strings.push(format!("{x}{y}"));
+        strings.push(format!("p{x}q{y}"));
+      }
+    }
+    for on in [false, true] {
+      let was = lone::set(on);
+      for a in &strings {
+        for b in &strings {
+          let expected = lone::units(a).cmp(lone::units(b));
+          assert_eq!(compare_strings(a, b), expected, "{a:?} {b:?} lone {on}");
+        }
+      }
+      lone::set(was);
+    }
+  }
 }
