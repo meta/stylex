@@ -2,7 +2,7 @@
 use super::{ProcessStylexRulesConfig, RuleEntry, RuleFields, UseLayers};
 use regex::Regex;
 use serde_json::Value;
-use std::{cmp::Ordering, sync::OnceLock};
+use std::{borrow::Cow, cmp::Ordering, sync::OnceLock};
 use stylex_css::utils::collections::{FxHashMap, FxHashSet, FxIndexMap as IndexMap};
 use stylex_css::utils::compare_strings::compare_strings;
 
@@ -28,7 +28,7 @@ pub fn process_stylex_rules_checked(
     let value = resolve(&constants[&key], &constants, &mut FxHashSet::default())?;
     constants.insert(key, value);
   }
-  let mut processed = Vec::new();
+  let mut processed = Vec::with_capacity(rules.len());
   for rule in rules {
     if rule.1.const_key.is_some()
       && rule
@@ -96,7 +96,7 @@ pub fn process_stylex_rules_checked(
   let mut slots: Vec<_> = processed.into_iter().map(Some).collect();
   let processed: Vec<RuleEntry> = order.iter().map(|&i| slots[i].take().unwrap()).collect();
   let float_vars = super::get_logical_float_vars(&processed);
-  let grouped = super::group_rules_by_priority(processed);
+  let grouped = super::group_rules_by_priority(&processed);
   let (use_layers, before, after, prefix) = match &config.use_layers {
     UseLayers::Bool(value) => (*value, Vec::new(), Vec::new(), String::new()),
     UseLayers::Config(value) => (
@@ -122,20 +122,20 @@ pub fn process_stylex_rules_checked(
   let mut css = Vec::new();
   for (i, group) in grouped.iter().enumerate() {
     if !use_layers {
-      css.push(collect(group, i, false, &config));
+      css.push(collect(*group, i, false, &config));
       continue;
     }
-    let unlayered: Vec<_> = group.iter().filter(|r| r.2 == 0.0).cloned().collect();
-    let layerable: Vec<_> = group.iter().filter(|r| r.2 > 0.0).cloned().collect();
+    let unlayered: Vec<_> = group.iter().filter(|r| r.2 == 0.0).collect();
+    let layerable: Vec<_> = group.iter().filter(|r| r.2 > 0.0).collect();
     let mut parts = Vec::new();
     if !unlayered.is_empty() {
-      parts.push(collect(&unlayered, i, true, &config));
+      parts.push(collect(unlayered, i, true, &config));
     }
     if !layerable.is_empty() {
       parts.push(format!(
         "@layer {}{{\n{}\n}}",
         super::layer_name(i, &prefix),
-        collect(&layerable, i, true, &config)
+        collect(layerable, i, true, &config)
       ));
     }
     css.push(parts.join("\n"));
@@ -202,25 +202,43 @@ fn replace_constants(input: &str, constants: &IndexMap<String, Value>) -> String
   if constants.is_empty() || !input.contains("--") {
     return input.to_owned();
   }
-  let values = var_usage_pattern().replace_all(input, |captures: &regex::Captures| {
-    constants
-      .get(&captures[0])
-      .map_or_else(|| captures[0].to_owned(), value_text)
+  let values = replace_found(var_usage_pattern(), input, |m| {
+    constants.get(m).map(value_text)
   });
-  override_key_pattern()
-    .replace_all(&values, |captures: &regex::Captures| {
-      let Some(value) = constants.get(&format!("var({})", &captures[1])) else {
-        return captures[0].to_owned();
-      };
-      let replacement = value_text(value);
-      if !(replacement.starts_with("var(") && replacement.ends_with(')')) {
-        return captures[0].to_owned();
-      }
-      let inside = replacement[4..replacement.len() - 1].trim();
-      let target = inside.split(',').next().unwrap_or(inside).trim();
-      format!("{target}:")
-    })
-    .into_owned()
+  // The match is the key and its `:`.
+  replace_found(override_key_pattern(), &values, |m| {
+    let value = constants.get(&format!("var({})", &m[..m.len() - 1]))?;
+    let replacement = value_text(value);
+    if !(replacement.starts_with("var(") && replacement.ends_with(')')) {
+      return None;
+    }
+    let inside = replacement[4..replacement.len() - 1].trim();
+    let target = inside.split(',').next().unwrap_or(inside).trim();
+    Some(format!("{target}:"))
+  })
+  .into_owned()
+}
+/// `re.replace_all(text, f)` without capture groups, where `f` returning `None` keeps the
+/// match. Borrows `text` when nothing is replaced.
+fn replace_found<'t>(
+  re: &Regex,
+  text: &'t str,
+  mut f: impl FnMut(&str) -> Option<String>,
+) -> Cow<'t, str> {
+  let mut out = String::new();
+  let mut at = 0;
+  for m in re.find_iter(text) {
+    if let Some(replacement) = f(m.as_str()) {
+      out.push_str(&text[at..m.start()]);
+      out.push_str(&replacement);
+      at = m.end();
+    }
+  }
+  if at == 0 {
+    return Cow::Borrowed(text);
+  }
+  out.push_str(&text[at..]);
+  Cow::Owned(out)
 }
 fn adjust_priority(input: &str, priority: f64, constants: &IndexMap<String, Value>) -> f64 {
   let mut adjusted = priority;
@@ -265,8 +283,8 @@ fn compare_width(
       }),
   }
 }
-fn collect(
-  group: &[RuleEntry],
+fn collect<'r>(
+  group: impl IntoIterator<Item = &'r RuleEntry>,
   index: usize,
   layers: bool,
   config: &ProcessStylexRulesConfig,
@@ -284,32 +302,36 @@ fn collect(
     } else {
       rule.to_owned()
     };
-    themes
-      .replace_all(&rule, ".$1.$1, .$1.$1:root")
-      .into_owned()
+    match themes.replace_all(&rule, ".$1.$1, .$1.$1:root") {
+      Cow::Borrowed(_) => rule,
+      Cow::Owned(replaced) => replaced,
+    }
   };
-  unique
-    .into_values()
-    .flat_map(|rule| {
-      let ltr = prepare(&rule.ltr);
-      match rule.rtl.as_ref().filter(|v| !v.is_empty()) {
-        None => vec![ltr],
-        Some(rtl) => {
-          let rtl = prepare(rtl);
-          if config.enable_ltr_rtl_comments {
-            vec![
-              format!("/* @ltr begin */{ltr}/* @ltr end */"),
-              format!("/* @rtl begin */{rtl}/* @rtl end */"),
-            ]
-          } else {
-            vec![
-              super::add_ancestor_selector(&ltr, "html:not([dir='rtl'])"),
-              super::add_ancestor_selector(&rtl, "html[dir='rtl']"),
-            ]
-          }
-        },
-      }
-    })
-    .collect::<Vec<_>>()
-    .join("\n")
+  // The rules joined by newlines.
+  let mut out = String::new();
+  let mut first = true;
+  let mut push = |line: &str| {
+    if !first {
+      out.push('\n');
+    }
+    first = false;
+    out.push_str(line);
+  };
+  for rule in unique.into_values() {
+    let ltr = prepare(&rule.ltr);
+    match rule.rtl.as_ref().filter(|v| !v.is_empty()) {
+      None => push(&ltr),
+      Some(rtl) => {
+        let rtl = prepare(rtl);
+        if config.enable_ltr_rtl_comments {
+          push(&format!("/* @ltr begin */{ltr}/* @ltr end */"));
+          push(&format!("/* @rtl begin */{rtl}/* @rtl end */"));
+        } else {
+          push(&super::add_ancestor_selector(&ltr, "html:not([dir='rtl'])"));
+          push(&super::add_ancestor_selector(&rtl, "html[dir='rtl']"));
+        }
+      },
+    }
+  }
+  out
 }

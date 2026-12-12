@@ -94,21 +94,24 @@ fn layer_name(index: usize, layer_prefix: &str) -> String {
   }
 }
 
-fn group_rules_by_priority(rules: Vec<RuleEntry>) -> Vec<Vec<RuleEntry>> {
-  let mut grouped = Vec::<Vec<RuleEntry>>::new();
+fn group_rules_by_priority(rules: &[RuleEntry]) -> Vec<&[RuleEntry]> {
+  let mut grouped = Vec::new();
+  let mut start = 0;
   // As in JavaScript, a NaN level never matches, so each NaN rule starts its own group.
   let mut current_level: Option<f64> = None;
-
-  for rule in rules {
+  for (i, rule) in rules.iter().enumerate() {
     let priority_level = (rule.2 / 1000.0).floor();
-    if current_level == Some(priority_level) {
-      grouped.last_mut().expect("group exists").push(rule);
-    } else {
+    if current_level != Some(priority_level) {
+      if i > start {
+        grouped.push(&rules[start..i]);
+      }
+      start = i;
       current_level = Some(priority_level);
-      grouped.push(vec![rule]);
     }
   }
-
+  if start < rules.len() {
+    grouped.push(&rules[start..]);
+  }
   grouped
 }
 

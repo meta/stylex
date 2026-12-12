@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 /// lone surrogate); only then are the rest of both strings compared as code units.
 #[inline]
 pub fn compare_strings(a: &str, b: &str) -> Ordering {
-  let Some(i) = a.bytes().zip(b.bytes()).position(|(x, y)| x != y) else {
+  let Some(i) = first_difference(a.as_bytes(), b.as_bytes()) else {
     return a.len().cmp(&b.len());
   };
   // The bytes before `i` are equal, so both strings have a character boundary at `start`.
@@ -27,6 +27,23 @@ pub fn compare_strings(a: &str, b: &str) -> Ordering {
     return x.cmp(&y);
   }
   crate::utils::lone::units(&a[start..]).cmp(crate::utils::lone::units(&b[start..]))
+}
+
+/// The index of the first byte where `a` and `b` differ, eight bytes at a time.
+#[inline]
+fn first_difference(a: &[u8], b: &[u8]) -> Option<usize> {
+  let n = a.len().min(b.len());
+  let (a, b) = (&a[..n], &b[..n]);
+  let mut i = 0;
+  while i + 8 <= n {
+    let x = u64::from_le_bytes(a[i..i + 8].try_into().unwrap());
+    let y = u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+    if x != y {
+      return Some(i + ((x ^ y).trailing_zeros() / 8) as usize);
+    }
+    i += 8;
+  }
+  (i..n).find(|&k| a[k] != b[k])
 }
 
 /// `compareStringsWithDefaultFirst`: `default` first, then UTF-16 code unit order.
