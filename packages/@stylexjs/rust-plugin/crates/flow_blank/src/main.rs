@@ -7,10 +7,6 @@
 
 use flow_blank::Options;
 
-fn opts_from_env() -> Options {
-    Options { remove_uninitialized_class_fields: std::env::var("BABEL7_FIELDS").is_ok(), ..Options::default() }
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
@@ -96,7 +92,7 @@ fn main() {
         }
         Some("blank") => {
             let src = std::fs::read_to_string(&args[2]).unwrap();
-            match flow_blank::blank_with(&src, opts_from_env()) {
+            match flow_blank::blank(&src) {
                 Ok(out) => {
                     print!("{}", out.code);
                     for (k, off) in &out.unsupported {

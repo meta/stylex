@@ -113,11 +113,6 @@ pub fn flow_parse(src: &str) -> (ast::Program<Loc, Loc>, Vec<(Loc, ParseError)>)
 /// Blanking options.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Options {
-    /// Babel 7's default for `@babel/plugin-transform-flow-strip-types`
-    /// (`allowDeclareFields: false`): remove class properties that have no
-    /// initializer and no decorators. The default (false) keeps them, like
-    /// `allowDeclareFields: true`, Babel 8 and `flow-remove-types`.
-    pub remove_uninitialized_class_fields: bool,
     /// Turn type-only imports into `import '<source>';` instead of removing them. `prepare`
     /// turns this on so the compiler sees every import source, as Babel does.
     pub keep_type_import_sources: bool,
@@ -134,10 +129,6 @@ pub struct Options {
 }
 
 pub fn blank(src: &str) -> Result<BlankOutput, Vec<String>> {
-    blank_with(src, Options::default())
-}
-
-pub fn blank_with(src: &str, opts: Options) -> Result<BlankOutput, Vec<String>> {
     let (program, errors) = flow_parse(src);
     if !errors.is_empty() {
         return Err(errors
@@ -146,7 +137,7 @@ pub fn blank_with(src: &str, opts: Options) -> Result<BlankOutput, Vec<String>> 
             .map(|(l, e)| format!("{}:{}: {:?}", l.start.line, l.start.column, e))
             .collect());
     }
-    Ok(blank_program_with(src, &program, opts))
+    Ok(blank_program_with(src, &program, Options::default()))
 }
 
 /// The result of [`prepare`].
@@ -180,9 +171,7 @@ pub fn prepare(src: &str) -> Result<Prepared, Vec<String>> {
 /// syntax TypeScript shares with Flow go through oxc (`fast_prepare`), the rest through Flow's
 /// parser (`prepare_flow_parser`). Both give the same result.
 pub fn prepare_with(src: &str, opts: Options) -> Result<Prepared, Vec<String>> {
-    if !opts.remove_uninitialized_class_fields
-        && let Some(p) = ts_fast::fast_prepare_with(src, opts.untyped_calls)
-    {
+    if let Some(p) = ts_fast::fast_prepare_with(src, opts.untyped_calls) {
         return Ok(p);
     }
     prepare_flow_parser(src, opts)
@@ -929,14 +918,10 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
                     self.blank_loc(&p.loc);
                     return Ok(());
                 }
-                if matches!(p.value, Value::Uninitialized) {
-                    if self.opts.remove_uninitialized_class_fields && p.decorators.is_empty() {
-                        self.blank_loc(&p.loc);
-                        return Ok(());
-                    }
-                    if let AnnotationOrHint::Available(a) = &p.annot {
-                        self.guard_field_asi(&p.loc, &a.loc);
-                    }
+                if matches!(p.value, Value::Uninitialized)
+                    && let AnnotationOrHint::Available(a) = &p.annot
+                {
+                    self.guard_field_asi(&p.loc, &a.loc);
                 }
                 if p.ts_accessibility.is_some() || p.definite {
                     self.unsupported("ts-only", &p.loc);
