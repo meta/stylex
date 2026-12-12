@@ -417,9 +417,9 @@ fn dynamic_styles<'b, 'a>(
     } else {
       key.as_str()
     };
-    let expanded: Vec<String> = match legacy_expand_shorthands_order::expansion_fn(bare) {
+    let expanded: Vec<String> = match legacy_expand_shorthands_order::expansion(bare) {
       None => vec![bare.to_string()],
-      Some(f) => match f(Some(TRawValue::String("p".into()))) {
+      Some(f) => match f.apply(Some(TRawValue::String("p".into()))) {
         Ok(pairs) => pairs
           .into_iter()
           .filter(|p| matches!(p.1, Some(TRawValue::String(_))))

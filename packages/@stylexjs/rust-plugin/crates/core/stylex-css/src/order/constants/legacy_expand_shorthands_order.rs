@@ -1,5 +1,6 @@
 use crate::constants::common::{LOGICAL_FLOAT_END_VAR, LOGICAL_FLOAT_START_VAR};
-use crate::structures::{order::ExpansionFn, order_pair::OrderPair, raw_value::TRawValue};
+use crate::structures::order::Expansion::{self, Computed, Copies, Resets};
+use crate::structures::{order_pair::OrderPair, raw_value::TRawValue};
 use crate::utils::string::json_stringify;
 use crate::values::{
   common::{split_value_required, value_parts},
@@ -55,27 +56,19 @@ fn list_style_rejection_with_doubled_quotes(raw_value_str: &str) -> String {
   )
 }
 
+// The logical inline sides, each resetting both physical ones; the horizontal shorthands
+// split into them.
+const START: &[&str] = &["insetInlineStart", "left", "right"];
+const END: &[&str] = &["insetInlineEnd", "left", "right"];
+const MARGIN_START: &[&str] = &["marginInlineStart", "marginLeft", "marginRight"];
+const MARGIN_END: &[&str] = &["marginInlineEnd", "marginLeft", "marginRight"];
+const PADDING_START: &[&str] = &["paddingInlineStart", "paddingLeft", "paddingRight"];
+const PADDING_END: &[&str] = &["paddingInlineEnd", "paddingLeft", "paddingRight"];
+
 #[derive(Debug, PartialEq, Eq, Clone, Hash)]
 pub struct Shorthands;
 
 impl Shorthands {
-  /// Expansion functions always return `Ok`; `Err` exists only for the shared function type.
-  fn infallible(result: Result<Vec<OrderPair>, String>) -> Vec<OrderPair> {
-    match result {
-      Ok(v) => v,
-      Err(e) => unreachable!("infallible shorthand returned Err: {}", e),
-    }
-  }
-
-  fn border(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderTop".into(), raw_value.to_owned()),
-      OrderPair("borderInlineEnd".into(), raw_value.to_owned()),
-      OrderPair("borderBottom".into(), raw_value.to_owned()),
-      OrderPair("borderInlineStart".into(), raw_value),
-    ])
-  }
-
   fn border_color(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
     let (top, right, bottom, left) = split_value_required(raw_value.as_ref());
 
@@ -84,12 +77,6 @@ impl Shorthands {
       OrderPair("borderInlineEndColor".into(), Some(right)),
       OrderPair("borderBottomColor".into(), Some(bottom)),
       OrderPair("borderInlineStartColor".into(), Some(left)),
-    ])
-  }
-  fn border_horizontal(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderInlineStart".into(), raw_value.to_owned()),
-      OrderPair("borderInlineEnd".into(), raw_value),
     ])
   }
   fn border_style(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
@@ -102,12 +89,6 @@ impl Shorthands {
       OrderPair("borderInlineStartStyle".into(), Some(left)),
     ])
   }
-  fn border_vertical(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderTop".into(), raw_value.to_owned()),
-      OrderPair("borderBottom".into(), raw_value),
-    ])
-  }
   fn border_width(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
     let (top, right, bottom, left) = split_value_required(raw_value.as_ref());
 
@@ -116,61 +97,6 @@ impl Shorthands {
       OrderPair("borderInlineEndWidth".into(), Some(right)),
       OrderPair("borderBottomWidth".into(), Some(bottom)),
       OrderPair("borderInlineStartWidth".into(), Some(left)),
-    ])
-  }
-
-  fn border_horizontal_color(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderInlineStartColor".into(), raw_value.to_owned()),
-      OrderPair("borderInlineEndColor".into(), raw_value),
-    ])
-  }
-  fn border_horizontal_style(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderInlineStartStyle".into(), raw_value.to_owned()),
-      OrderPair("borderInlineEndStyle".into(), raw_value),
-    ])
-  }
-  fn border_horizontal_width(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderInlineStartWidth".into(), raw_value.to_owned()),
-      OrderPair("borderInlineEndWidth".into(), raw_value),
-    ])
-  }
-  fn border_inline_color(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderInlineStartColor".into(), raw_value.to_owned()),
-      OrderPair("borderInlineEndColor".into(), raw_value),
-    ])
-  }
-  fn border_inline_style(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderInlineStartStyle".into(), raw_value.to_owned()),
-      OrderPair("borderInlineEndStyle".into(), raw_value),
-    ])
-  }
-  fn border_inline_width(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderInlineStartWidth".into(), raw_value.to_owned()),
-      OrderPair("borderInlineEndWidth".into(), raw_value),
-    ])
-  }
-  fn border_vertical_color(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderTopColor".into(), raw_value.to_owned()),
-      OrderPair("borderBottomColor".into(), raw_value),
-    ])
-  }
-  fn border_vertical_style(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderTopStyle".into(), raw_value.to_owned()),
-      OrderPair("borderBottomStyle".into(), raw_value),
-    ])
-  }
-  fn border_vertical_width(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("borderTopWidth".into(), raw_value.to_owned()),
-      OrderPair("borderBottomWidth".into(), raw_value),
     ])
   }
 
@@ -236,8 +162,8 @@ impl Shorthands {
 
     let mut result = vec![];
 
-    result.extend(Self::infallible(Shorthands::start(Some(start))));
-    result.extend(Self::infallible(Shorthands::end(Some(end))));
+    result.extend(Resets(START).apply(Some(start))?);
+    result.extend(Resets(END).apply(Some(end))?);
 
     Ok(result)
   }
@@ -247,34 +173,6 @@ impl Shorthands {
     Ok(vec![
       OrderPair("top".into(), Some(top)),
       OrderPair("bottom".into(), Some(bottom)),
-    ])
-  }
-  fn start(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("insetInlineStart".into(), raw_value),
-      OrderPair("left".into(), None),
-      OrderPair("right".into(), None),
-    ])
-  }
-  fn end(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("insetInlineEnd".into(), raw_value),
-      OrderPair("left".into(), None),
-      OrderPair("right".into(), None),
-    ])
-  }
-  fn left(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("left".into(), raw_value),
-      OrderPair("insetInlineStart".into(), None),
-      OrderPair("insetInlineEnd".into(), None),
-    ])
-  }
-  fn right(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("right".into(), raw_value),
-      OrderPair("insetInlineStart".into(), None),
-      OrderPair("insetInlineEnd".into(), None),
     ])
   }
 
@@ -301,38 +199,10 @@ impl Shorthands {
 
     let mut result = vec![];
 
-    result.extend(Self::infallible(Shorthands::margin_start(Some(start))));
-    result.extend(Self::infallible(Shorthands::margin_end(Some(end))));
+    result.extend(Resets(MARGIN_START).apply(Some(start))?);
+    result.extend(Resets(MARGIN_END).apply(Some(end))?);
 
     Ok(result)
-  }
-  fn margin_start(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("marginInlineStart".into(), raw_value),
-      OrderPair("marginLeft".into(), None),
-      OrderPair("marginRight".into(), None),
-    ])
-  }
-  fn margin_end(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("marginInlineEnd".into(), raw_value),
-      OrderPair("marginLeft".into(), None),
-      OrderPair("marginRight".into(), None),
-    ])
-  }
-  fn margin_left(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("marginLeft".into(), raw_value),
-      OrderPair("marginInlineStart".into(), None),
-      OrderPair("marginInlineEnd".into(), None),
-    ])
-  }
-  fn margin_right(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("marginRight".into(), raw_value),
-      OrderPair("marginInlineStart".into(), None),
-      OrderPair("marginInlineEnd".into(), None),
-    ])
   }
   fn margin_vertical(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
     let (top, bottom, _, _) = split_value_required(raw_value.as_ref());
@@ -445,38 +315,10 @@ impl Shorthands {
 
     let mut result = vec![];
 
-    result.extend(Self::infallible(Shorthands::padding_start(Some(start))));
-    result.extend(Self::infallible(Shorthands::padding_end(Some(end))));
+    result.extend(Resets(PADDING_START).apply(Some(start))?);
+    result.extend(Resets(PADDING_END).apply(Some(end))?);
 
     Ok(result)
-  }
-  fn padding_start(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("paddingInlineStart".into(), val),
-      OrderPair("paddingLeft".into(), None),
-      OrderPair("paddingRight".into(), None),
-    ])
-  }
-  fn padding_end(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("paddingInlineEnd".into(), val),
-      OrderPair("paddingLeft".into(), None),
-      OrderPair("paddingRight".into(), None),
-    ])
-  }
-  fn padding_left(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("paddingLeft".into(), val),
-      OrderPair("paddingInlineStart".into(), None),
-      OrderPair("paddingInlineEnd".into(), None),
-    ])
-  }
-  fn padding_right(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![
-      OrderPair("paddingRight".into(), val),
-      OrderPair("paddingInlineStart".into(), None),
-      OrderPair("paddingInlineEnd".into(), None),
-    ])
   }
   fn padding_vertical(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
     let (top, bottom, _, _) = split_value_required(raw_value.as_ref());
@@ -487,262 +329,143 @@ impl Shorthands {
     ])
   }
 
-  pub fn get(name: &str) -> Option<ExpansionFn> {
+  pub fn get(name: &str) -> Option<Expansion> {
     match name {
-      "border" => Some(Shorthands::border),
-      "borderColor" => Some(Shorthands::border_color),
-      "borderHorizontal" => Some(Shorthands::border_horizontal),
-      "borderStyle" => Some(Shorthands::border_style),
-      "borderVertical" => Some(Shorthands::border_vertical),
-      "borderWidth" => Some(Shorthands::border_width),
-      "borderHorizontalColor" => Some(Shorthands::border_horizontal_color),
-      "borderHorizontalStyle" => Some(Shorthands::border_horizontal_style),
-      "borderHorizontalWidth" => Some(Shorthands::border_horizontal_width),
-      "borderInlineColor" => Some(Shorthands::border_inline_color),
-      "borderInlineStyle" => Some(Shorthands::border_inline_style),
-      "borderInlineWidth" => Some(Shorthands::border_inline_width),
-      "borderVerticalColor" => Some(Shorthands::border_vertical_color),
-      "borderVerticalStyle" => Some(Shorthands::border_vertical_style),
-      "borderVerticalWidth" => Some(Shorthands::border_vertical_width),
-      "borderRadius" => Some(Shorthands::border_radius),
-      "containIntrinsicSize" => Some(Shorthands::contain_intrinsic_size),
-      "inset" => Some(Shorthands::inset),
-      "insetInline" => Some(Shorthands::inset_inline),
-      "insetBlock" => Some(Shorthands::inset_block),
-      "start" => Some(Shorthands::start),
-      "end" => Some(Shorthands::end),
-      "left" => Some(Shorthands::left),
-      "right" => Some(Shorthands::right),
-      "gap" => Some(Shorthands::gap),
-      "listStyle" => Some(Shorthands::list_style),
-      "margin" => Some(Shorthands::margin),
-      "marginHorizontal" => Some(Shorthands::margin_horizontal),
-      "marginStart" => Some(Shorthands::margin_start),
-      "marginEnd" => Some(Shorthands::margin_end),
-      "marginLeft" => Some(Shorthands::margin_left),
-      "marginRight" => Some(Shorthands::margin_right),
-      "marginVertical" => Some(Shorthands::margin_vertical),
-      "overflow" => Some(Shorthands::overflow),
-      "padding" => Some(Shorthands::padding),
-      "paddingHorizontal" => Some(Shorthands::padding_horizontal),
-      "paddingStart" => Some(Shorthands::padding_start),
-      "paddingEnd" => Some(Shorthands::padding_end),
-      "paddingLeft" => Some(Shorthands::padding_left),
-      "paddingRight" => Some(Shorthands::padding_right),
-      "paddingVertical" => Some(Shorthands::padding_vertical),
+      "border" => Some(Copies(&[
+        "borderTop",
+        "borderInlineEnd",
+        "borderBottom",
+        "borderInlineStart",
+      ])),
+      "borderColor" => Some(Computed(Shorthands::border_color)),
+      "borderHorizontal" => Some(Copies(&["borderInlineStart", "borderInlineEnd"])),
+      "borderStyle" => Some(Computed(Shorthands::border_style)),
+      "borderVertical" => Some(Copies(&["borderTop", "borderBottom"])),
+      "borderWidth" => Some(Computed(Shorthands::border_width)),
+      "borderHorizontalColor" => Some(Copies(&["borderInlineStartColor", "borderInlineEndColor"])),
+      "borderHorizontalStyle" => Some(Copies(&["borderInlineStartStyle", "borderInlineEndStyle"])),
+      "borderHorizontalWidth" => Some(Copies(&["borderInlineStartWidth", "borderInlineEndWidth"])),
+      "borderInlineColor" => Some(Copies(&["borderInlineStartColor", "borderInlineEndColor"])),
+      "borderInlineStyle" => Some(Copies(&["borderInlineStartStyle", "borderInlineEndStyle"])),
+      "borderInlineWidth" => Some(Copies(&["borderInlineStartWidth", "borderInlineEndWidth"])),
+      "borderVerticalColor" => Some(Copies(&["borderTopColor", "borderBottomColor"])),
+      "borderVerticalStyle" => Some(Copies(&["borderTopStyle", "borderBottomStyle"])),
+      "borderVerticalWidth" => Some(Copies(&["borderTopWidth", "borderBottomWidth"])),
+      "borderRadius" => Some(Computed(Shorthands::border_radius)),
+      "containIntrinsicSize" => Some(Computed(Shorthands::contain_intrinsic_size)),
+      "inset" => Some(Computed(Shorthands::inset)),
+      "insetInline" => Some(Computed(Shorthands::inset_inline)),
+      "insetBlock" => Some(Computed(Shorthands::inset_block)),
+      "start" => Some(Resets(START)),
+      "end" => Some(Resets(END)),
+      "left" => Some(Resets(&["left", "insetInlineStart", "insetInlineEnd"])),
+      "right" => Some(Resets(&["right", "insetInlineStart", "insetInlineEnd"])),
+      "gap" => Some(Computed(Shorthands::gap)),
+      "listStyle" => Some(Computed(Shorthands::list_style)),
+      "margin" => Some(Computed(Shorthands::margin)),
+      "marginHorizontal" => Some(Computed(Shorthands::margin_horizontal)),
+      "marginStart" => Some(Resets(MARGIN_START)),
+      "marginEnd" => Some(Resets(MARGIN_END)),
+      "marginLeft" => Some(Resets(&[
+        "marginLeft",
+        "marginInlineStart",
+        "marginInlineEnd",
+      ])),
+      "marginRight" => Some(Resets(&[
+        "marginRight",
+        "marginInlineStart",
+        "marginInlineEnd",
+      ])),
+      "marginVertical" => Some(Computed(Shorthands::margin_vertical)),
+      "overflow" => Some(Computed(Shorthands::overflow)),
+      "padding" => Some(Computed(Shorthands::padding)),
+      "paddingHorizontal" => Some(Computed(Shorthands::padding_horizontal)),
+      "paddingStart" => Some(Resets(PADDING_START)),
+      "paddingEnd" => Some(Resets(PADDING_END)),
+      "paddingLeft" => Some(Resets(&[
+        "paddingLeft",
+        "paddingInlineStart",
+        "paddingInlineEnd",
+      ])),
+      "paddingRight" => Some(Resets(&[
+        "paddingRight",
+        "paddingInlineStart",
+        "paddingInlineEnd",
+      ])),
+      "paddingVertical" => Some(Computed(Shorthands::padding_vertical)),
 
       _ => None,
     }
   }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Hash)]
-pub struct Aliases;
-
-impl Aliases {
-  fn inset_block_start(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("top".into(), val)])
-  }
-  fn inset_block_end(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("bottom".into(), val)])
-  }
-
-  fn block_size(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("height".into(), val)])
-  }
-  fn inline_size(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("width".into(), val)])
-  }
-  fn min_block_size(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("minHeight".into(), val)])
-  }
-  fn min_inline_size(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("minWidth".into(), val)])
-  }
-  fn max_block_size(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("maxHeight".into(), val)])
-  }
-  fn max_inline_size(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("maxWidth".into(), val)])
-  }
-  fn border_start(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderInlineStart".into(), val)])
-  }
-  fn border_end(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderInlineEnd".into(), val)])
-  }
-  fn border_block_start_width(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderTopWidth".into(), val)])
-  }
-  fn border_block_start_style(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderTopStyle".into(), val)])
-  }
-  fn border_block_start_color(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderTopColor".into(), val)])
-  }
-  fn border_block_end_width(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderBottomWidth".into(), val)])
-  }
-  fn border_block_end_style(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderBottomStyle".into(), val)])
-  }
-  fn border_block_end_color(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderBottomColor".into(), val)])
-  }
-  /// The four legacy radius spellings, each resolving to the logical property, as upstream does
-  /// (`shared/preprocess-rules/legacy-expand-shorthands.js`, 0.19.0).
-  fn border_top_start_radius(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderStartStartRadius".into(), val)])
-  }
-  fn border_top_end_radius(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderStartEndRadius".into(), val)])
-  }
-  fn border_bottom_start_radius(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderEndStartRadius".into(), val)])
-  }
-  fn border_bottom_end_radius(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("borderEndEndRadius".into(), val)])
-  }
-
-  fn grid_row_gap(value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("rowGap".into(), value)])
-  }
-  fn grid_column_gap(value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("columnGap".into(), value)])
-  }
-
-  fn margin_block_start(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("marginTop".into(), val)])
-  }
-  fn margin_block_end(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("marginBottom".into(), val)])
-  }
-  fn margin_inline_start(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("marginInlineStart".into(), val)])
-  }
-  fn margin_inline_end(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("marginInlineEnd".into(), val)])
-  }
-
-  fn overflow_block(value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("overflowY".into(), value)])
-  }
-  fn overflow_inline(value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("overflowX".into(), value)])
-  }
-
-  fn padding_block_start(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("paddingTop".into(), val)])
-  }
-  fn padding_block_end(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("paddingBottom".into(), val)])
-  }
-
-  fn padding_inline_start(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("paddingInlineStart".into(), val)])
-  }
-  fn padding_inline_end(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("paddingInlineEnd".into(), val)])
-  }
-
-  fn scroll_margin_block_start(value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("scrollMarginTop".into(), value)])
-  }
-  fn scroll_margin_block_end(value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    Ok(vec![OrderPair("scrollMarginBottom".into(), value)])
-  }
-
-  fn float(value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    if let Some(ref val) = value {
-      if val == "inline-start" || val == "start" {
-        return Ok(vec![OrderPair(
-          "float".into(),
-          Some(format!("var({})", LOGICAL_FLOAT_START_VAR).into()),
-        )]);
-      } else if val == "inline-end" || val == "end" {
-        return Ok(vec![OrderPair(
-          "float".into(),
-          Some(format!("var({})", LOGICAL_FLOAT_END_VAR).into()),
-        )]);
-      }
-    }
-    Ok(vec![OrderPair("float".into(), value)])
-  }
-
-  fn clear(value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    if let Some(ref val) = value {
-      if val == "inline-start" || val == "start" {
-        return Ok(vec![OrderPair(
-          "clear".into(),
-          Some(format!("var({})", LOGICAL_FLOAT_START_VAR).into()),
-        )]);
-      } else if val == "inline-end" || val == "end" {
-        return Ok(vec![OrderPair(
-          "clear".into(),
-          Some(format!("var({})", LOGICAL_FLOAT_END_VAR).into()),
-        )]);
-      }
-    }
-    Ok(vec![OrderPair("clear".into(), value)])
-  }
-
-  pub fn get(name: &str) -> Option<ExpansionFn> {
-    match name {
-      "insetBlockStart" => Some(Aliases::inset_block_start),
-      "insetBlockEnd" => Some(Aliases::inset_block_end),
-      "insetInlineStart" => Some(Shorthands::start),
-      "insetInlineEnd" => Some(Shorthands::end),
-      "blockSize" => Some(Aliases::block_size),
-      "inlineSize" => Some(Aliases::inline_size),
-      "minBlockSize" => Some(Aliases::min_block_size),
-      "minInlineSize" => Some(Aliases::min_inline_size),
-      "maxBlockSize" => Some(Aliases::max_block_size),
-      "maxInlineSize" => Some(Aliases::max_inline_size),
-      "borderBlockWidth" => Some(Shorthands::border_vertical_width),
-      "borderBlockStyle" => Some(Shorthands::border_vertical_style),
-      "borderBlockColor" => Some(Shorthands::border_vertical_color),
-      "borderStart" => Some(Aliases::border_start),
-      "borderEnd" => Some(Aliases::border_end),
-      "borderBlockStartWidth" => Some(Aliases::border_block_start_width),
-      "borderBlockStartStyle" => Some(Aliases::border_block_start_style),
-      "borderBlockStartColor" => Some(Aliases::border_block_start_color),
-      "borderBlockEndWidth" => Some(Aliases::border_block_end_width),
-      "borderBlockEndStyle" => Some(Aliases::border_block_end_style),
-      "borderBlockEndColor" => Some(Aliases::border_block_end_color),
-      "borderInlineWidth" => Some(Shorthands::border_inline_width),
-      "borderInlineStyle" => Some(Shorthands::border_inline_style),
-      "borderInlineColor" => Some(Shorthands::border_inline_color),
-      "borderTopStartRadius" => Some(Aliases::border_top_start_radius),
-      "borderTopEndRadius" => Some(Aliases::border_top_end_radius),
-      "borderBottomStartRadius" => Some(Aliases::border_bottom_start_radius),
-      "borderBottomEndRadius" => Some(Aliases::border_bottom_end_radius),
-      "gridGap" => Some(Shorthands::gap),
-      "gridRowGap" => Some(Aliases::grid_row_gap),
-      "gridColumnGap" => Some(Aliases::grid_column_gap),
-      "marginBlock" => Some(Shorthands::margin_vertical),
-      "marginBlockStart" => Some(Aliases::margin_block_start),
-      "marginBlockEnd" => Some(Aliases::margin_block_end),
-      "marginInline" => Some(Shorthands::margin_horizontal),
-      "marginInlineStart" => Some(Aliases::margin_inline_start),
-      "marginInlineEnd" => Some(Aliases::margin_inline_end),
-      "overflowBlock" => Some(Aliases::overflow_block),
-      "overflowInline" => Some(Aliases::overflow_inline),
-      "paddingBlock" => Some(Shorthands::padding_vertical),
-      "paddingBlockStart" => Some(Aliases::padding_block_start),
-      "paddingBlockEnd" => Some(Aliases::padding_block_end),
-      "paddingInline" => Some(Shorthands::padding_horizontal),
-      "paddingInlineStart" => Some(Aliases::padding_inline_start),
-      "paddingInlineEnd" => Some(Aliases::padding_inline_end),
-      "scrollMarginBlockStart" => Some(Aliases::scroll_margin_block_start),
-      "scrollMarginBlockEnd" => Some(Aliases::scroll_margin_block_end),
-      "float" => Some(Aliases::float),
-      "clear" => Some(Aliases::clear),
-      _ => None,
-    }
-  }
+/// `float` and `clear`: the logical values become the polyfill's variables.
+fn logical_float(
+  property: &'static str,
+  value: Option<TRawValue>,
+) -> Result<Vec<OrderPair>, String> {
+  let var = match &value {
+    Some(v) if v == "inline-start" || v == "start" => Some(LOGICAL_FLOAT_START_VAR),
+    Some(v) if v == "inline-end" || v == "end" => Some(LOGICAL_FLOAT_END_VAR),
+    _ => None,
+  };
+  let value = var.map_or(value, |var| Some(format!("var({var})").into()));
+  Ok(vec![OrderPair(property.into(), value)])
 }
 
-/// The expansion of `property`: an alias first, then a shorthand.
-pub fn expansion_fn(property: &str) -> Option<ExpansionFn> {
-  Aliases::get(property).or_else(|| Shorthands::get(property))
+/// The expansion of `property` under `legacy-expand-shorthands`: an alias first, then a
+/// shorthand.
+pub fn expansion(property: &str) -> Option<Expansion> {
+  Some(match property {
+    "insetBlockStart" => Resets(&["top"]),
+    "insetBlockEnd" => Resets(&["bottom"]),
+    "insetInlineStart" => Resets(START),
+    "insetInlineEnd" => Resets(END),
+    "blockSize" => Resets(&["height"]),
+    "inlineSize" => Resets(&["width"]),
+    "minBlockSize" => Resets(&["minHeight"]),
+    "minInlineSize" => Resets(&["minWidth"]),
+    "maxBlockSize" => Resets(&["maxHeight"]),
+    "maxInlineSize" => Resets(&["maxWidth"]),
+    "borderBlockWidth" => Copies(&["borderTopWidth", "borderBottomWidth"]),
+    "borderBlockStyle" => Copies(&["borderTopStyle", "borderBottomStyle"]),
+    "borderBlockColor" => Copies(&["borderTopColor", "borderBottomColor"]),
+    "borderStart" => Resets(&["borderInlineStart"]),
+    "borderEnd" => Resets(&["borderInlineEnd"]),
+    "borderBlockStartWidth" => Resets(&["borderTopWidth"]),
+    "borderBlockStartStyle" => Resets(&["borderTopStyle"]),
+    "borderBlockStartColor" => Resets(&["borderTopColor"]),
+    "borderBlockEndWidth" => Resets(&["borderBottomWidth"]),
+    "borderBlockEndStyle" => Resets(&["borderBottomStyle"]),
+    "borderBlockEndColor" => Resets(&["borderBottomColor"]),
+    "borderInlineWidth" => Copies(&["borderInlineStartWidth", "borderInlineEndWidth"]),
+    "borderInlineStyle" => Copies(&["borderInlineStartStyle", "borderInlineEndStyle"]),
+    "borderInlineColor" => Copies(&["borderInlineStartColor", "borderInlineEndColor"]),
+    "borderTopStartRadius" => Resets(&["borderStartStartRadius"]),
+    "borderTopEndRadius" => Resets(&["borderStartEndRadius"]),
+    "borderBottomStartRadius" => Resets(&["borderEndStartRadius"]),
+    "borderBottomEndRadius" => Resets(&["borderEndEndRadius"]),
+    "gridGap" => Computed(Shorthands::gap),
+    "gridRowGap" => Resets(&["rowGap"]),
+    "gridColumnGap" => Resets(&["columnGap"]),
+    "marginBlock" => Computed(Shorthands::margin_vertical),
+    "marginBlockStart" => Resets(&["marginTop"]),
+    "marginBlockEnd" => Resets(&["marginBottom"]),
+    "marginInline" => Computed(Shorthands::margin_horizontal),
+    "marginInlineStart" => Resets(&["marginInlineStart"]),
+    "marginInlineEnd" => Resets(&["marginInlineEnd"]),
+    "overflowBlock" => Resets(&["overflowY"]),
+    "overflowInline" => Resets(&["overflowX"]),
+    "paddingBlock" => Computed(Shorthands::padding_vertical),
+    "paddingBlockStart" => Resets(&["paddingTop"]),
+    "paddingBlockEnd" => Resets(&["paddingBottom"]),
+    "paddingInline" => Computed(Shorthands::padding_horizontal),
+    "paddingInlineStart" => Resets(&["paddingInlineStart"]),
+    "paddingInlineEnd" => Resets(&["paddingInlineEnd"]),
+    "scrollMarginBlockStart" => Resets(&["scrollMarginTop"]),
+    "scrollMarginBlockEnd" => Resets(&["scrollMarginBottom"]),
+    "float" => Computed(|value| logical_float("float", value)),
+    "clear" => Computed(|value| logical_float("clear", value)),
+    _ => return Shorthands::get(property),
+  })
 }

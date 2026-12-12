@@ -1,19 +1,17 @@
-use crate::order::constants::legacy_expand_shorthands_order::{Aliases, Shorthands};
+use crate::order::constants::legacy_expand_shorthands_order::{Shorthands, expansion};
 use crate::structures::order_pair::OrderPair;
 
-// ── Aliases::get ──
+// ── float and clear ──
 
 #[test]
 fn aliases_get_float_none() {
-  let func = Aliases::get("float").unwrap();
-  let result = func(None).unwrap();
+  let result = expansion("float").unwrap().apply(None).unwrap();
   assert_eq!(result[0], OrderPair("float".into(), None));
 }
 
 #[test]
 fn aliases_get_clear_none() {
-  let func = Aliases::get("clear").unwrap();
-  let result = func(None).unwrap();
+  let result = expansion("clear").unwrap().apply(None).unwrap();
   assert_eq!(result[0], OrderPair("clear".into(), None));
 }
 
@@ -36,7 +34,7 @@ fn list_style_err(raw_value: &str) -> String {
     None => panic!("expected \"listStyle\" to be a known shorthand"),
   };
 
-  match func(Some(raw_value.into())) {
+  match func.apply(Some(raw_value.into())) {
     Ok(pairs) => panic!(
       "expected listStyle {:?} to be rejected, got {:?}",
       raw_value, pairs

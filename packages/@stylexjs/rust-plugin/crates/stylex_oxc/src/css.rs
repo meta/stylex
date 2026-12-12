@@ -19,7 +19,7 @@ use stylex_css::order::constants::{
   application_order, legacy_expand_shorthands_order, property_specificity_order,
 };
 pub(crate) use stylex_css::structures::{
-  order::ExpansionFn, order_pair::OrderPair, pair::Pair, raw_value::TRawValue,
+  order::Expansion, order_pair::OrderPair, pair::Pair, raw_value::TRawValue,
 };
 pub(crate) use stylex_css::utils::hash::{create_hash, create_short_hash};
 pub(crate) use stylex_css::utils::math::round_f64;
@@ -92,22 +92,22 @@ fn expand_key(key: &str) -> &str {
 }
 
 /// The shorthand expansion for `key` under the style resolution, if it is a shorthand.
-fn expansion_fn(key: &str, opts: &Opts) -> Option<ExpansionFn> {
+fn expansion(key: &str, opts: &Opts) -> Option<Expansion> {
   let key = expand_key(key);
   match opts.css.style_resolution {
-    StyleResolution::ApplicationOrder => application_order::expansion_fn(key),
+    StyleResolution::ApplicationOrder => application_order::expansion(key),
     // `crates/core` maps these four to themselves. Babel's legacy table has them commented
     // out, so they are not shorthands there (fallback arrays are allowed).
     StyleResolution::LegacyExpandShorthands => match key {
       "marginInlineStart" | "marginInlineEnd" | "paddingInlineStart" | "paddingInlineEnd" => None,
-      _ => legacy_expand_shorthands_order::expansion_fn(key),
+      _ => legacy_expand_shorthands_order::expansion(key),
     },
-    StyleResolution::PropertySpecificity => property_specificity_order::expansion_fn(key),
+    StyleResolution::PropertySpecificity => property_specificity_order::expansion(key),
   }
 }
 
 pub(crate) fn expand(key: &str, value: &Val, opts: &Opts) -> Res<Vec<(String, Val)>> {
-  let f = expansion_fn(key, opts);
+  let f = expansion(key, opts);
   let key = expand_key(key);
   let Some(f) = f else {
     return Ok(vec![(key.to_string(), value.clone())]);
@@ -153,7 +153,7 @@ pub(crate) fn expand(key: &str, value: &Val, opts: &Opts) -> Res<Vec<(String, Va
   let empty = opts.css.style_resolution == StyleResolution::LegacyExpandShorthands
     && SPLIT.contains(&key)
     && matches!(value, Val::Str(s) if splits_to_nothing(s));
-  match f(val_to_raw(value)) {
+  match f.apply(val_to_raw(value)) {
     Ok(pairs) => {
       let all_missing = empty && pairs.iter().all(|OrderPair(_, v)| v.is_none());
       Ok(
@@ -612,7 +612,7 @@ fn flatten_entry(
     };
     match value {
       // Most properties are no shorthand: one rule, without expand's vector.
-      Val::Str(_) | Val::Num(_) if expansion_fn(key, opts).is_none() => {
+      Val::Str(_) | Val::Num(_) if expansion(key, opts).is_none() => {
         let property = expand_key(key);
         let kp = path_with(key_path, key, property);
         flattened.push((
