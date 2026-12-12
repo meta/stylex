@@ -854,7 +854,10 @@ pub(crate) fn finish(
     // inputSourceMap), so the map already points at the original.
     Ok(o) => Ok(o),
     Err(mut e) => {
-      if let Some((a, b)) = e.span {
+      // NO_FRAME is a marker, not a position.
+      if let Some((a, b)) = e.span
+        && e.span != Some(crate::diagnostics::NO_FRAME)
+      {
         e.span = Some((to_original(segs, a), to_original(segs, b)));
       }
       Err(e)

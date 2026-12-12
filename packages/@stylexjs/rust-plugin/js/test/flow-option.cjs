@@ -41,4 +41,22 @@ const out = babel.transformSync(code, {
   plugins: [[plugin, {}]],
 }).code;
 assert(compiled(out), `babel.js with flow all:\n${out}`);
+
+// An error Babel throws without a code frame keeps none in a file whose Flow syntax was lowered
+// (a `component`): the lowering does not move it to the end of the file.
+const lowered = `import * as stylex from '@stylexjs/stylex';
+const s = stylex.create({a: {color: {default: null, '@media (min-width: 800px)': {default: 'red', '@media (min-width: 800px)': 'blue'}}}});
+component C() { return null; }
+`;
+const hermes = require.resolve('babel-plugin-syntax-hermes-parser', { paths: [pluginRoot] });
+for (const p of [require(path.join(pluginRoot, 'lib/index.js')), plugin]) {
+  assert.throws(
+    () => babel.transformSync(lowered, { filename: '/app/a.js', babelrc: false, configFile: false, plugins: [hermes, [p.default ?? p, {}]] }),
+    (e) => e.loc === undefined && !e.message.includes('|'),
+  );
+}
+assert.throws(
+  () => oxs.transformSync(lowered, { filename: '/app/a.js', flow: 'all' }),
+  (e) => e.loc === undefined,
+);
 console.log('flow-option: ok');
