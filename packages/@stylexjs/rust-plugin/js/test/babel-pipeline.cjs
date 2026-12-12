@@ -174,6 +174,21 @@ console.log('ok hermes export default component with a ref');
 }
 console.log('ok hermes match in a component with a ref');
 
+// A create() inside `export component C(ref)`: its hoisted object goes before the whole lowered
+// component, not between `export` and the component, and the JSX keeps its source line.
+{
+  const hermes = req('babel-plugin-syntax-hermes-parser');
+  const strip = req('@babel/plugin-transform-flow-strip-types');
+  const jsxDev = req('@babel/plugin-transform-react-jsx-development');
+  const code = "/**\n * @flow\n */\nimport * as React from 'react';\nimport * as stylex from '@stylexjs/stylex';\nexport component Box(ref: React.RefSetter<HTMLDivElement>) {\n  const styles = stylex.create({a: {color: 'red'}});\n  return <div ref={ref} {...stylex.props(styles.a)} />;\n}\n";
+  const run11 = (plugin) => B.transformSync(code, { babelrc: false, configFile: false, filename: '/app/g.js', plugins: [hermes, [plugin, {}], strip, jsxDev] }).code;
+  const out = run11(adapter);
+  const line = (c) => /lineNumber: (\d+)/.exec(c)[1];
+  assert(/export \{\s*Box\s*\}/.test(out) && !/export const _styles/.test(out), out);
+  assert.strictEqual(line(out), line(run11(real)), 'JSX source line under a lowered component');
+}
+console.log('ok hermes nested create in export component with a ref');
+
 // A props() call that uses a private method: the JSX development transform still finds the
 // element's source position (the snippet with `this.#on()` is parsed outside its class).
 {

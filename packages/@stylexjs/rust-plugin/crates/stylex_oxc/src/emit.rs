@@ -139,17 +139,22 @@ fn edits_in_source(edits: Vec<Edit>, lowered: Option<&[crate::parse::Seg]>) -> O
   // A lowered offset in copied text, or at the start of generated text (an insertion point).
   let at = |p: u32| -> Option<u32> {
     let i = segs.partition_point(|s| s.out <= p);
-    // Where copied text meets generated text, the copied text's end: original text between them
-    // was lowered away (`export default ` of `export default component C`), and an edit that
-    // ends there must not take it.
-    if i >= 2
-      && let (c, g) = (segs[i - 2], segs[i - 1])
-      && g.generated
-      && g.out == p
-      && !c.generated
-      && c.out + c.len == p
-    {
-      return Some(c.orig + c.len);
+    // At the start of generated text, the end of the copied text before the lowered construct:
+    // original text between them was lowered away (`export default ` of `export default
+    // component C(ref)`), and the construct can be several generated runs (its forwardRef
+    // wrapper, then its function, where a hoist goes). An edit that starts or ends there must
+    // take none of the construct.
+    if i >= 1 && segs[i - 1].generated && segs[i - 1].out == p {
+      let mut j = i - 1;
+      while j >= 1 && segs[j - 1].generated && segs[j - 1].out + segs[j - 1].len == segs[j].out {
+        j -= 1;
+      }
+      if j >= 1
+        && let c = segs[j - 1]
+        && c.out + c.len == segs[j].out
+      {
+        return Some(c.orig + c.len);
+      }
     }
     let prev = i.checked_sub(1).map(|i| segs[i]);
     match prev {
