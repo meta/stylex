@@ -174,7 +174,12 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         self.cx.register(rules, self.stmt_start);
         self.cx.edits.replace(c.span, text);
       },
-      Err(e) => self.fail(e),
+      // Errors without a span point at the call (keyframes: the declarator), as at the top level.
+      Err(e) => self.fail(e.or_span(if api == Some("keyframes") {
+        (d.span.start, d.span.end)
+      } else {
+        (c.span.start, c.span.end)
+      })),
     }
     true
   }
