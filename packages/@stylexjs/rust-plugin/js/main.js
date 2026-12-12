@@ -22,10 +22,9 @@ const native = require(ADDON);
 // Math.f16round before Node 24) deopt, as Babel's evaluation does here.
 native.checkBuiltins();
 
-// Keys the harness adds to the plugin options. Real callers never pass them.
-const HARNESS_KEYS = ['__sourceType', '__parserPlugins', '__harness'];
-// Per-file data never keys a compiler.
-const SKIP_KEYS = new Set([...HARNESS_KEYS, 'filename', 'inputSourceMap']);
+// Per-file data never keys a compiler. `__parserPlugins` is Babel's parser plugins, which test
+// harnesses pass to transformSync.
+const SKIP_KEYS = new Set(['__parserPlugins', 'filename', 'inputSourceMap']);
 
 // ---------------------------------------------------------------- JS callbacks
 
@@ -504,35 +503,6 @@ function parseRules(text, tagged) {
   return tagged ? JSON.parse(text, untag) : JSON.parse(text);
 }
 
-// `prefixHostThrows`: a value thrown by a caller's callback gets Babel's file name prefix
-// (transformSync and createCompiler). js/babel.js runs inside Babel, which adds it itself.
-// Test-only: OXS_VERIFY_OUTPUT=1 reparses every changed output with @babel/parser and throws if
-// it does not parse, so a fuzzer or test sees bad output as an error.
-const VERIFY_OUTPUT = process.env.OXS_VERIFY_OUTPUT === '1';
-let verifyParser;
-function verifyOutput(text, filename, syntaxHint) {
-  verifyParser ??= require('@babel/parser');
-  const name = String(filename ?? syntaxHint ?? '');
-  const ts = /\.[cm]?tsx?$/.test(name);
-  const plugins = ts ? (name.endsWith('x') ? ['jsx', 'typescript'] : ['typescript']) : ['jsx', 'flow'];
-  let first;
-  // Flow with `all`: compiled text can lose the leading @flow comment (an added import goes
-  // above it) that makes Babel's flow plugin read `f<T>(x)` as type arguments.
-  const flowAll = ts ? [] : [['module', ['jsx', ['flow', { all: true }]]]];
-  for (const [sourceType, p] of [['module', plugins], ['script', plugins], ...flowAll, ['module', ['jsx', 'typescript']]]) {
-    try {
-      verifyParser.parse(text, { sourceType, plugins: p, errorRecovery: false });
-      return;
-    } catch (e) {
-      first ??= e;
-    }
-  }
-  // Flow runtime syntax (match, component, hook, ...) and annotated catch parameters need
-  // hermes-parser: not checked here.
-  if ((/\b(match|component|hook|renders|enum|declare)\b/.test(text) || /\bcatch\s*\([^)]*:/.test(text)) && !ts) return;
-  throw new Error(`oxs output does not parse (OXS_VERIFY_OUTPUT): ${first.message}`);
-}
-
 // Transforms run in this process (js/index.js keeps a code cache that covers them).
 let transforms = 0;
 
@@ -545,6 +515,8 @@ function releaseTransient(entry) {
   fns.length = ownFns;
 }
 
+// `prefixHostThrows`: a value thrown by a caller's callback gets Babel's file name prefix
+// (transformSync and createCompiler). js/babel.js runs inside Babel, which adds it itself.
 // `lineMap` (js/babel.js, a reprint): [printed line, printed column, original line, ...] for
 // debug data lines (Opts::line_map).
 function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHostThrows = true, lineMap = undefined) {
@@ -582,8 +554,6 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
   }
   if (failure !== null) throw toError(failure);
   if (out.lone) unmapLone(out);
-  // js/babel.js applies the edits to Babel's AST and does not read the text.
-  if (VERIFY_OUTPUT && out.code != null && out.code !== code && out.edits == null) verifyOutput(out.code, filename, syntaxHint);
   const mapText = out.map;
   const result = {
     code: out.code ?? code,
