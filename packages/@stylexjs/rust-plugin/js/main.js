@@ -640,7 +640,12 @@ function processStylexRules(rules, config = {}) {
       Number.isFinite(priority) ? priority : String(priority),
     ];
   });
-  const text = withStringFlags(() => JSON.stringify(normalized, (_k, v) => (typeof v === 'string' ? encodeLoneString(v) : v)));
+  // JSON.stringify writes lone surrogates as `\udxxx` escapes. Only text with one needs its
+  // strings mapped, which the replacer does (much slower over thousands of rules).
+  const json = JSON.stringify(normalized);
+  const text = /\\ud[89a-f]/.test(json)
+    ? withStringFlags(() => JSON.stringify(normalized, (_k, v) => (typeof v === 'string' ? encodeLoneString(v) : v)))
+    : { value: json, lone: false };
   const css = native.processStylexRules(text.value, config ?? null, text.lone);
   return text.lone ? unmap(css) : css;
 }
