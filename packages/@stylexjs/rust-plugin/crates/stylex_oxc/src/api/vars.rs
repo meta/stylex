@@ -375,7 +375,10 @@ impl<'c> Cx<'c> {
     file_hash_name: Option<&String>,
   ) -> Res<()> {
     let Some(file) = file_hash_name else {
-      bail(&err::no_file_hash("defineVars"))?
+      crate::diagnostics::bail_at(
+        &err::no_file_hash("defineVars"),
+        crate::diagnostics::NO_FRAME,
+      )?
     };
     let arg = first_arg(c, "defineVars")?;
     let mut ev = Eval::new(scope, self.opts);
@@ -514,7 +517,7 @@ impl<'c> Cx<'c> {
     let v = static_object(v, api)?;
     // Babel evaluates before it checks the file name.
     let Some(file) = file_hash_name else {
-      bail(&err::no_file_hash(api))?
+      crate::diagnostics::bail_at(&err::no_file_hash(api), crate::diagnostics::NO_FRAME)?
     };
     let mut rules = std::mem::take(&mut ev.side);
     let export_id = format!("{file}//{name}");

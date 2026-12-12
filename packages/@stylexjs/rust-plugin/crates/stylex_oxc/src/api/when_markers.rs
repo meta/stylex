@@ -92,7 +92,10 @@ impl<'c> Cx<'c> {
       bail(&err::arg_len("defineMarker", 0))?;
     }
     let Some(file) = file_hash_name else {
-      bail(&err::no_file_hash("defineMarker"))?
+      crate::diagnostics::bail_at(
+        &err::no_file_hash("defineMarker"),
+        crate::diagnostics::NO_FRAME,
+      )?
     };
     let id = format!(
       "{}{}",

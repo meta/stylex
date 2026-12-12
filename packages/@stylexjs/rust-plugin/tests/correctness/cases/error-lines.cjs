@@ -22,6 +22,10 @@ const programs = {
   'nested-keyframes': 'function f() {\n  const k = stylex.keyframes({to: {color: v}});\n}\n',
   'nested-position-try': 'function f() {\n  const p = stylex.positionTry({top: v});\n}\n',
   'nested-view-transition-class': 'function f() {\n  const t = stylex.viewTransitionClass({group: {x: v}});\n}\n',
+  // Babel throws these as plain Errors: no frame.
+  'define-vars-without-file-hash': "export const v = stylex.defineVars({a: 'red'});\n",
+  'define-consts-without-file-hash': "export const c = stylex.defineConsts({a: 'red'});\n",
+  'define-marker-without-file-hash': 'export const m = stylex.defineMarker();\n',
 };
 
 const cases = {};

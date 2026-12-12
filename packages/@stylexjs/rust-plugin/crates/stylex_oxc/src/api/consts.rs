@@ -112,7 +112,10 @@ impl<'c> Cx<'c> {
     let consts = static_object(consts, "defineConsts")?;
     // Babel evaluates before it checks the file name.
     let Some(file) = file_hash_name else {
-      bail(&err::no_file_hash("defineConsts"))?
+      crate::diagnostics::bail_at(
+        &err::no_file_hash("defineConsts"),
+        crate::diagnostics::NO_FRAME,
+      )?
     };
     let (obj, rules) = stylex_define_consts(&consts, &format!("{file}//{name}"), self.opts);
     self.register(rules, stmt_start);
