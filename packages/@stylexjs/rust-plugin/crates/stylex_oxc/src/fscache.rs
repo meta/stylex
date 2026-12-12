@@ -10,6 +10,7 @@
 //! Inside one transform (`scope`) each path is stat'ed at most once.
 
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -85,10 +86,11 @@ impl Stamp {
     }
   }
 
-  fn read(path: &Path, mode: Mode) -> Stamp {
+  /// The stamps for `Exists` and `Content`, from one `stat`.
+  fn read(path: &Path) -> [Stamp; 2] {
     match std::fs::metadata(path) {
-      Ok(m) => Stamp::of(&m, mode),
-      Err(_) => Stamp::MISSING,
+      Ok(m) => [Stamp::of(&m, Mode::Exists), Stamp::of(&m, Mode::Content)],
+      Err(_) => [Stamp::MISSING; 2],
     }
   }
 
@@ -140,8 +142,9 @@ pub type Deps = Arc<[Dep]>;
 
 thread_local! {
   static FRAMES: RefCell<Vec<Vec<Dep>>> = const { RefCell::new(Vec::new()) };
-  /// Stamps seen in the current transform, by path, for `Exists` and `Content`.
-  static MEMO: RefCell<Option<crate::fx::HashMap<PathBuf, [Option<Stamp>; 2]>>> =
+  /// Stamps seen in the current transform, by path, for `Exists` and `Content`. Keyed by the
+  /// path's bytes, which hash much faster than `Path`'s components.
+  static MEMO: RefCell<Option<crate::fx::HashMap<OsString, [Stamp; 2]>>> =
     const { RefCell::new(None) };
 }
 
@@ -166,17 +169,17 @@ fn stat(path: &Path, mode: Mode) -> Stamp {
   if let Some(s) = MEMO.with(|m| {
     m.borrow()
       .as_ref()
-      .and_then(|m| m.get(path).and_then(|e| e[i]))
+      .and_then(|m| m.get(path.as_os_str()).map(|e| e[i]))
   }) {
     return s;
   }
-  let s = Stamp::read(path, mode);
+  let s = Stamp::read(path);
   MEMO.with(|m| {
     if let Some(m) = m.borrow_mut().as_mut() {
-      m.entry(path.to_path_buf()).or_default()[i] = Some(s);
+      m.insert(path.as_os_str().to_owned(), s);
     }
   });
-  s
+  s[i]
 }
 
 fn note(deps: &[Dep]) {
