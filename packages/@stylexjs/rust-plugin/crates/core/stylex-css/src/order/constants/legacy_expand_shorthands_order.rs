@@ -1,5 +1,5 @@
 use crate::constants::common::{LOGICAL_FLOAT_END_VAR, LOGICAL_FLOAT_START_VAR};
-use crate::structures::order::Expansion::{self, Computed, Copies, Resets};
+use crate::structures::order::Expansion::{self, Computed, Copies, Resets, Splits};
 use crate::structures::{order_pair::OrderPair, raw_value::TRawValue};
 use crate::utils::string::json_stringify;
 use crate::values::{
@@ -69,48 +69,6 @@ const PADDING_END: &[&str] = &["paddingInlineEnd", "paddingLeft", "paddingRight"
 pub struct Shorthands;
 
 impl Shorthands {
-  fn border_color(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (top, right, bottom, left) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("borderTopColor".into(), Some(top)),
-      OrderPair("borderInlineEndColor".into(), Some(right)),
-      OrderPair("borderBottomColor".into(), Some(bottom)),
-      OrderPair("borderInlineStartColor".into(), Some(left)),
-    ])
-  }
-  fn border_style(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (top, right, bottom, left) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("borderTopStyle".into(), Some(top)),
-      OrderPair("borderInlineEndStyle".into(), Some(right)),
-      OrderPair("borderBottomStyle".into(), Some(bottom)),
-      OrderPair("borderInlineStartStyle".into(), Some(left)),
-    ])
-  }
-  fn border_width(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (top, right, bottom, left) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("borderTopWidth".into(), Some(top)),
-      OrderPair("borderInlineEndWidth".into(), Some(right)),
-      OrderPair("borderBottomWidth".into(), Some(bottom)),
-      OrderPair("borderInlineStartWidth".into(), Some(left)),
-    ])
-  }
-
-  fn border_radius(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (top, right, bottom, left) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("borderStartStartRadius".into(), Some(top)),
-      OrderPair("borderStartEndRadius".into(), Some(right)),
-      OrderPair("borderEndEndRadius".into(), Some(bottom)),
-      OrderPair("borderEndStartRadius".into(), Some(left)),
-    ])
-  }
-
   fn contain_intrinsic_size(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
     // The parts, not the four-sided view, which repeats a missing side.
     let parts = value_parts(raw_value.as_ref());
@@ -147,16 +105,6 @@ impl Shorthands {
     ])
   }
 
-  fn inset(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (top, right, bottom, left) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("top".into(), Some(top)),
-      OrderPair("insetInlineEnd".into(), Some(right)),
-      OrderPair("bottom".into(), Some(bottom)),
-      OrderPair("insetInlineStart".into(), Some(left)),
-    ])
-  }
   fn inset_inline(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
     let (start, end, _, _) = split_value_required(raw_value.as_ref());
 
@@ -166,33 +114,6 @@ impl Shorthands {
     result.extend(Resets(END).apply(Some(end))?);
 
     Ok(result)
-  }
-  fn inset_block(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (top, bottom, _, _) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("top".into(), Some(top)),
-      OrderPair("bottom".into(), Some(bottom)),
-    ])
-  }
-
-  fn gap(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (row, column, _, _) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("rowGap".into(), Some(row)),
-      OrderPair("columnGap".into(), Some(column)),
-    ])
-  }
-  fn margin(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (top, right, bottom, left) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("marginTop".into(), Some(top)),
-      OrderPair("marginInlineEnd".into(), Some(right)),
-      OrderPair("marginBottom".into(), Some(bottom)),
-      OrderPair("marginInlineStart".into(), Some(left)),
-    ])
   }
   fn margin_horizontal(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
     let (start, end, _, _) = split_value_required(raw_value.as_ref());
@@ -204,15 +125,6 @@ impl Shorthands {
 
     Ok(result)
   }
-  fn margin_vertical(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (top, bottom, _, _) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("marginTop".into(), Some(top)),
-      OrderPair("marginBottom".into(), Some(bottom)),
-    ])
-  }
-
   fn list_style(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
     let Some(raw_value_str) = raw_value.as_ref().and_then(|value| match value {
       TRawValue::Number(_) => None,
@@ -293,23 +205,6 @@ impl Shorthands {
     ])
   }
 
-  fn overflow(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (x, y, _, _) = split_value_required(raw_value.as_ref());
-    Ok(vec![
-      OrderPair("overflowX".into(), Some(x)),
-      OrderPair("overflowY".into(), Some(y)),
-    ])
-  }
-  fn padding(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (top, right, bottom, left) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("paddingTop".into(), Some(top)),
-      OrderPair("paddingInlineEnd".into(), Some(right)),
-      OrderPair("paddingBottom".into(), Some(bottom)),
-      OrderPair("paddingInlineStart".into(), Some(left)),
-    ])
-  }
   fn padding_horizontal(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
     let (start, end, _, _) = split_value_required(raw_value.as_ref());
 
@@ -320,15 +215,6 @@ impl Shorthands {
 
     Ok(result)
   }
-  fn padding_vertical(raw_value: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
-    let (top, bottom, _, _) = split_value_required(raw_value.as_ref());
-
-    Ok(vec![
-      OrderPair("paddingTop".into(), Some(top)),
-      OrderPair("paddingBottom".into(), Some(bottom)),
-    ])
-  }
-
   pub fn get(name: &str) -> Option<Expansion> {
     match name {
       "border" => Some(Copies(&[
@@ -337,11 +223,26 @@ impl Shorthands {
         "borderBottom",
         "borderInlineStart",
       ])),
-      "borderColor" => Some(Computed(Shorthands::border_color)),
+      "borderColor" => Some(Splits(&[
+        "borderTopColor",
+        "borderInlineEndColor",
+        "borderBottomColor",
+        "borderInlineStartColor",
+      ])),
       "borderHorizontal" => Some(Copies(&["borderInlineStart", "borderInlineEnd"])),
-      "borderStyle" => Some(Computed(Shorthands::border_style)),
+      "borderStyle" => Some(Splits(&[
+        "borderTopStyle",
+        "borderInlineEndStyle",
+        "borderBottomStyle",
+        "borderInlineStartStyle",
+      ])),
       "borderVertical" => Some(Copies(&["borderTop", "borderBottom"])),
-      "borderWidth" => Some(Computed(Shorthands::border_width)),
+      "borderWidth" => Some(Splits(&[
+        "borderTopWidth",
+        "borderInlineEndWidth",
+        "borderBottomWidth",
+        "borderInlineStartWidth",
+      ])),
       "borderHorizontalColor" => Some(Copies(&["borderInlineStartColor", "borderInlineEndColor"])),
       "borderHorizontalStyle" => Some(Copies(&["borderInlineStartStyle", "borderInlineEndStyle"])),
       "borderHorizontalWidth" => Some(Copies(&["borderInlineStartWidth", "borderInlineEndWidth"])),
@@ -351,18 +252,33 @@ impl Shorthands {
       "borderVerticalColor" => Some(Copies(&["borderTopColor", "borderBottomColor"])),
       "borderVerticalStyle" => Some(Copies(&["borderTopStyle", "borderBottomStyle"])),
       "borderVerticalWidth" => Some(Copies(&["borderTopWidth", "borderBottomWidth"])),
-      "borderRadius" => Some(Computed(Shorthands::border_radius)),
+      "borderRadius" => Some(Splits(&[
+        "borderStartStartRadius",
+        "borderStartEndRadius",
+        "borderEndEndRadius",
+        "borderEndStartRadius",
+      ])),
       "containIntrinsicSize" => Some(Computed(Shorthands::contain_intrinsic_size)),
-      "inset" => Some(Computed(Shorthands::inset)),
+      "inset" => Some(Splits(&[
+        "top",
+        "insetInlineEnd",
+        "bottom",
+        "insetInlineStart",
+      ])),
       "insetInline" => Some(Computed(Shorthands::inset_inline)),
-      "insetBlock" => Some(Computed(Shorthands::inset_block)),
+      "insetBlock" => Some(Splits(&["top", "bottom"])),
       "start" => Some(Resets(START)),
       "end" => Some(Resets(END)),
       "left" => Some(Resets(&["left", "insetInlineStart", "insetInlineEnd"])),
       "right" => Some(Resets(&["right", "insetInlineStart", "insetInlineEnd"])),
-      "gap" => Some(Computed(Shorthands::gap)),
+      "gap" => Some(Splits(&["rowGap", "columnGap"])),
       "listStyle" => Some(Computed(Shorthands::list_style)),
-      "margin" => Some(Computed(Shorthands::margin)),
+      "margin" => Some(Splits(&[
+        "marginTop",
+        "marginInlineEnd",
+        "marginBottom",
+        "marginInlineStart",
+      ])),
       "marginHorizontal" => Some(Computed(Shorthands::margin_horizontal)),
       "marginStart" => Some(Resets(MARGIN_START)),
       "marginEnd" => Some(Resets(MARGIN_END)),
@@ -376,9 +292,14 @@ impl Shorthands {
         "marginInlineStart",
         "marginInlineEnd",
       ])),
-      "marginVertical" => Some(Computed(Shorthands::margin_vertical)),
-      "overflow" => Some(Computed(Shorthands::overflow)),
-      "padding" => Some(Computed(Shorthands::padding)),
+      "marginVertical" => Some(Splits(&["marginTop", "marginBottom"])),
+      "overflow" => Some(Splits(&["overflowX", "overflowY"])),
+      "padding" => Some(Splits(&[
+        "paddingTop",
+        "paddingInlineEnd",
+        "paddingBottom",
+        "paddingInlineStart",
+      ])),
       "paddingHorizontal" => Some(Computed(Shorthands::padding_horizontal)),
       "paddingStart" => Some(Resets(PADDING_START)),
       "paddingEnd" => Some(Resets(PADDING_END)),
@@ -392,7 +313,7 @@ impl Shorthands {
         "paddingInlineStart",
         "paddingInlineEnd",
       ])),
-      "paddingVertical" => Some(Computed(Shorthands::padding_vertical)),
+      "paddingVertical" => Some(Splits(&["paddingTop", "paddingBottom"])),
 
       _ => None,
     }
@@ -445,10 +366,10 @@ pub fn expansion(property: &str) -> Option<Expansion> {
     "borderTopEndRadius" => Resets(&["borderStartEndRadius"]),
     "borderBottomStartRadius" => Resets(&["borderEndStartRadius"]),
     "borderBottomEndRadius" => Resets(&["borderEndEndRadius"]),
-    "gridGap" => Computed(Shorthands::gap),
+    "gridGap" => Splits(&["rowGap", "columnGap"]),
     "gridRowGap" => Resets(&["rowGap"]),
     "gridColumnGap" => Resets(&["columnGap"]),
-    "marginBlock" => Computed(Shorthands::margin_vertical),
+    "marginBlock" => Splits(&["marginTop", "marginBottom"]),
     "marginBlockStart" => Resets(&["marginTop"]),
     "marginBlockEnd" => Resets(&["marginBottom"]),
     "marginInline" => Computed(Shorthands::margin_horizontal),
@@ -456,7 +377,7 @@ pub fn expansion(property: &str) -> Option<Expansion> {
     "marginInlineEnd" => Resets(&["marginInlineEnd"]),
     "overflowBlock" => Resets(&["overflowY"]),
     "overflowInline" => Resets(&["overflowX"]),
-    "paddingBlock" => Computed(Shorthands::padding_vertical),
+    "paddingBlock" => Splits(&["paddingTop", "paddingBottom"]),
     "paddingBlockStart" => Resets(&["paddingTop"]),
     "paddingBlockEnd" => Resets(&["paddingBottom"]),
     "paddingInline" => Computed(Shorthands::padding_horizontal),
