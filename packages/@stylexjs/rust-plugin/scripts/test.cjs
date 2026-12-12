@@ -81,6 +81,7 @@ steps.push(
   ['@stylexjs/unplugin with compiler: rust', () => node(['tests/unplugin.cjs'])],
   ['@stylexjs/rollup-plugin with compiler: rust', () => node(['tests/rollup-plugin.cjs'])],
   ['@stylexjs/cli with compiler: rust', () => node(['tests/cli.cjs'])],
+  ['@stylexjs/postcss-plugin and its loader with compiler: rust', () => node(['tests/postcss.cjs'])],
   [
     'fuzzer vs the Babel plugin',
     () => {
