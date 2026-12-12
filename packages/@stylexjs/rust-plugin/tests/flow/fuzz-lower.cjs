@@ -14,7 +14,6 @@ const path = require('node:path');
 const os = require('node:os');
 const {execFileSync} = require('node:child_process');
 
-const ROOT = path.resolve(__dirname, '../..');
 const SM = process.env.STYLEX_MAIN || path.resolve(__dirname, '../../../../..');
 const babel = require(require.resolve('@babel/core', {paths: [SM]}));
 const hermes = require.resolve('babel-plugin-syntax-hermes-parser', {paths: [SM]});

@@ -39,7 +39,6 @@ const corpus = args.corpus
 const genOpts = corpus ? { corpus } : {};
 const out = path.resolve(args.out || path.join(process.cwd(), `fuzz-${name}-${seed}`));
 
-const CRASHY = ['candidate-crash'];
 const AGAINST = ['undefined-ref', 'error-loc-diff', 'warning-diff', 'candidate-only-error', 'babel-only-error', 'both-throw-diff', 'metadata-diff', 'css-diff', 'code-diff', 'candidate-crash', 'harness-error'];
 
 // ---------------------------------------------------------------------------
