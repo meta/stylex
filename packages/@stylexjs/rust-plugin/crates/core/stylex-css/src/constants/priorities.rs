@@ -63,10 +63,4 @@ pub static PSEUDO_CLASS_PRIORITIES: phf::Map<&'static str, &'static f64> = phf_m
   ":active" => &170.0,
 };
 
-pub static AT_RULE_PRIORITIES: phf::Map<&'static str, &'static f64> = phf_map! {
-  "@supports" => &30.0,
-  "@media" => &200.0,
-  "@container" => &300.0,
-};
-
 pub static PSEUDO_ELEMENT_PRIORITY: f64 = 5000.0;

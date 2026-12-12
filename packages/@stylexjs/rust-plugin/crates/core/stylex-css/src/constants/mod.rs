@@ -3,7 +3,6 @@ pub mod cursor_flip;
 pub mod length_units;
 pub mod logical_to_ltr;
 pub mod logical_to_rtl;
-pub mod long_hand_logical;
 pub mod long_hand_physical;
 pub mod messages;
 pub mod number_properties;

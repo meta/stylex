@@ -2,11 +2,10 @@ use crate::utils::collections::FxHashMap as HashMap;
 use std::sync::LazyLock;
 
 use crate::constants::{
-  long_hand_logical::LONG_HAND_LOGICAL,
   long_hand_physical::LONG_HAND_PHYSICAL,
   messages::LINT_VALUE_NESTED_TOO_DEEPLY,
   number_properties::NUMBER_PROPERTY_SUFFIXIES,
-  priorities::{AT_RULE_PRIORITIES, PSEUDO_CLASS_PRIORITIES, PSEUDO_ELEMENT_PRIORITY},
+  priorities::{PSEUDO_CLASS_PRIORITIES, PSEUDO_ELEMENT_PRIORITY},
   shorthands_of_longhands::SHORTHANDS_OF_LONGHANDS,
   shorthands_of_shorthands::SHORTHANDS_OF_SHORTHANDS,
   unitless_number_properties::UNITLESS_NUMBER_PROPERTIES,
@@ -301,22 +300,16 @@ pub(crate) fn get_compound_pseudo_priority(key: &str) -> Option<f64> {
 
 fn get_at_rule_priority(key: &str) -> Option<f64> {
   if key.starts_with("--") {
-    return Some(1.0);
+    Some(1.0)
+  } else if key.starts_with("@supports") {
+    Some(30.0)
+  } else if key.starts_with("@media") {
+    Some(200.0)
+  } else if key.starts_with("@container") {
+    Some(300.0)
+  } else {
+    None
   }
-
-  if key.starts_with("@supports") {
-    return AT_RULE_PRIORITIES.get("@supports").map(|v| **v);
-  }
-
-  if key.starts_with("@media") {
-    return AT_RULE_PRIORITIES.get("@media").map(|v| **v);
-  }
-
-  if key.starts_with("@container") {
-    return AT_RULE_PRIORITIES.get("@container").map(|v| **v);
-  }
-
-  None
 }
 
 fn get_pseudo_element_priority(key: &str) -> Option<f64> {
@@ -375,13 +368,13 @@ fn get_pseudo_class_priority(key: &str) -> Option<f64> {
 }
 
 fn get_default_priority(key: &str) -> Option<f64> {
-  // The four sets folded into one map; the first set holding a key wins, as the probes did.
+  // The sets folded into one map; the first set holding a key wins, as the probes did. Logical
+  // longhands, and anything else, get the fallback, 3000.
   static DEFAULT_PRIORITIES: LazyLock<HashMap<&'static str, f64>> = LazyLock::new(|| {
     let mut priorities = HashMap::default();
     for (set, priority) in [
       (&SHORTHANDS_OF_SHORTHANDS, 1000.0),
       (&SHORTHANDS_OF_LONGHANDS, 2000.0),
-      (&LONG_HAND_LOGICAL, 3000.0),
       (&LONG_HAND_PHYSICAL, 4000.0),
     ] {
       for key in set.iter() {
