@@ -10,7 +10,6 @@ Output matches `@stylexjs/babel-plugin` except in the cases below. Anything else
 | Comments inside replaced calls | The replacement gets none, as with Babel's plugin. Which comments survive can differ. |
 | Source maps for Flow files with `component`, `hook` or `match` and an `inputSourceMap` | The input map is composed in lowered coordinates. |
 | Lines inside a multi-line `match` argument in expression position | The argument moves into an IIFE, as hermes-parser does it. |
-| Invalid option warnings | Printed once per file, not once per read. |
 
 ## Babel crashes and bugs
 
@@ -18,7 +17,6 @@ Output matches `@stylexjs/babel-plugin` except in the cases below. Anything else
 |---|---|
 | `firstThatWorks('var(--a)', 10.25)` gives `var(--a,10.25)` | Babel crashes calling `startsWith` on the number. |
 | A style key named like an `Object.prototype` method, `{toString: 4}` | Babel finds the prototype function and emits a broken rule. |
-| An integer-like computed style key | Babel reorders the keys and emits a broken rule. |
 | `@babel/plugin-transform-modules-commonjs` before StyleX | Babel loses the export and leaves calls unfolded. The compiler runs first. |
 | A getter in a `declare class` under hermes-parser without Flow stripping | Babel prints syntax no parser reads. |
 
@@ -55,8 +53,9 @@ differently.
 | The wording of syntax errors that are not StyleX's | They use oxc's or Flow's message. The line and column are Babel's. |
 | Colors in the code frame of an imported file's syntax error | The frame is plain. Babel colors it on a terminal. |
 | Some early errors in unusual TypeScript (declaration merging, labels or private names across a function) | They follow oxc's checker, which leaves them to TypeScript. |
+| Other errors TypeScript raises and Babel does not (a class named `any`, a body in an ambient context, a redeclared import) | oxc raises them too. |
 | Strict-mode errors in Flow files | Flow files follow hermes-parser, which does not raise them. |
-| A repeated regex flag or `#x in o` in a Flow file | oxc and Flow's parser reject them. hermes-parser does not. |
+| Syntax only hermes-parser reads in a Flow file: a repeated regex flag, `#x in o`, a redeclared type, a `constructor` field in a `declare class` | oxc and Flow's parser reject them. |
 | A generic arrow without a comma in a `.tsx` file with JSX | oxc reads `<T>` as JSX, as TypeScript does. |
 | A file with no StyleX use that does not parse | It is returned unchanged. The bundler reports the error. |
 | A cross-file import with types and no Babel config | The compiler parses it anyway. It cannot read Babel config files. |
