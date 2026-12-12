@@ -1,0 +1,23 @@
+[package]
+description = "processStylexRules: sorts, dedupes and prints the rules a StyleX compile collected"
+edition.workspace = true
+license.workspace = true
+name = "stylex_stylesheet"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+indexmap.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stylex_css = { path = "../stylex-css" }
+stylex_css_parser = { path = "../stylex-css-parser" }
+
+[lints]
+workspace = true

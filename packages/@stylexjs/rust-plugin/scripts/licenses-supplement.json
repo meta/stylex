@@ -1,0 +1,207 @@
+{
+  "//": [
+    "Packages that ship no license file. `source` is the upstream file the entry follows and `sha256` that file's hash. `licenses` names texts another package in the graph ships (MIT, Apache-2.0); `copyright` holds the upstream copyright lines. `checked` says how the entry was verified. Keys carry the exact version, so a version bump fails until the entry is checked again."
+  ],
+  "oxc_allocator@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_ast@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_ast_macros@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_ast_visit@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_data_structures@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_diagnostics@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_ecmascript@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_estree@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_parser@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_regular_expression@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_semantic@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_span@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_str@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_syntax@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "napi@3.16.1": {
+    "source": "https://github.com/napi-rs/napi-rs/blob/main/LICENSE",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2020-present LongYinan",
+      "Copyright (c) 2018 GitHub"
+    ],
+    "checked": "as recorded in the supplement of the previous version of this package; not refetched"
+  },
+  "napi-derive@3.7.0": {
+    "source": "https://github.com/napi-rs/napi-rs/blob/main/LICENSE",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2020-present LongYinan",
+      "Copyright (c) 2018 GitHub"
+    ],
+    "checked": "as recorded in the supplement of the previous version of this package; not refetched"
+  },
+  "napi-derive-backend@7.0.0": {
+    "source": "https://github.com/napi-rs/napi-rs/blob/main/LICENSE",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2020-present LongYinan",
+      "Copyright (c) 2018 GitHub"
+    ],
+    "checked": "as recorded in the supplement of the previous version of this package; not refetched"
+  },
+  "napi-sys@3.4.1": {
+    "source": "https://github.com/napi-rs/napi-rs/blob/main/LICENSE",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2020-present LongYinan",
+      "Copyright (c) 2018 GitHub"
+    ],
+    "checked": "as recorded in the supplement of the previous version of this package; not refetched"
+  }
+}

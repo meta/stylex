@@ -1,0 +1,121 @@
+name: rust-compiler
+
+# The Rust compiler (packages/@stylexjs/rust-plugin) on Linux, macOS and Windows: Rust formatting
+# and lint, the release addon, its license inventory and build-path check, and the package test
+# (cargo test, Babel suite parity and the other comparisons against the Babel plugin).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'packages/@stylexjs/rust-plugin/**'
+      # The references the package test compares against: the Babel plugin and what it bundles,
+      # and the golden fixtures.
+      - 'packages/@stylexjs/babel-plugin/**'
+      - 'packages/@stylexjs/shared/**'
+      - 'packages/@stylexjs/stylex/**'
+      - 'packages/style-value-parser/**'
+      - 'packages/compiler-conformance/**'
+      - '.github/workflows/rust-compiler.yml'
+  push:
+    branches: ['feat/stylex-rust-port']
+    paths:
+      - 'packages/@stylexjs/rust-plugin/**'
+      # The references the package test compares against: the Babel plugin and what it bundles,
+      # and the golden fixtures.
+      - 'packages/@stylexjs/babel-plugin/**'
+      - 'packages/@stylexjs/shared/**'
+      - 'packages/@stylexjs/stylex/**'
+      - 'packages/style-value-parser/**'
+      - 'packages/compiler-conformance/**'
+      - '.github/workflows/rust-compiler.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-compiler-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      # The build and test scripts exit 0 without doing anything in a workspace-wide run
+      # (scripts/cargo.cjs). This job always means them.
+      STYLEX_RUST_PLUGIN: '1'
+      MANIFEST: packages/@stylexjs/rust-plugin/Cargo.toml
+    steps:
+      # Keep sources byte-identical to the repository (rustfmt, the golden fixtures and the license
+      # hashes expect LF) and allow long paths in the Babel plugin's fixtures.
+      - name: Configure Git for Windows checkouts
+        if: runner.os == 'Windows'
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+          git config --system core.longpaths true
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+          cache: yarn
+          cache-dependency-path: yarn.lock
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/@stylexjs/rust-plugin
+      # Formatting and lint fail fast, before the release build.
+      - name: Rust formatting
+        run: cargo fmt --all --manifest-path "$MANIFEST" -- --check
+      - name: Rust lint
+        run:
+          cargo clippy --locked --manifest-path "$MANIFEST" --workspace
+          --all-targets -- -D warnings
+      - run: corepack prepare yarn@1.22.22 --activate
+      - run: yarn install --frozen-lockfile --ignore-scripts
+      # The package test compares against the Babel plugin, which bundles these packages. npm runs
+      # rollup directly by path: on Windows, cross-env through yarn and `npm exec --workspace`
+      # (npm in Node 24.23) resolve rollup from the wrong directory.
+      - name: Build the JavaScript packages the tests import
+        run: |
+          npm run build --workspace=style-value-parser --workspace=@stylexjs/shared
+          npm run prebuild --workspace=@stylexjs/stylex
+          (cd packages/@stylexjs/stylex && BABEL_ENV=cjs node ../../../node_modules/rollup/dist/bin/rollup -c ./rollup.config.mjs)
+          (cd packages/@stylexjs/stylex && BABEL_ENV=esm node ../../../node_modules/rollup/dist/bin/rollup -c ./rollup.config.mjs)
+          npm run build --workspace=@stylexjs/babel-plugin
+      - name: Build the addon
+        run: yarn workspace @stylexjs/rust-plugin build
+      - name: The addon embeds no build-machine paths
+        run: node packages/@stylexjs/rust-plugin/scripts/check-binary-paths.cjs
+      # Cargo resolves every target's crates, so the inventory is the same on every runner.
+      - name: License inventory is current
+        run: node packages/@stylexjs/rust-plugin/scripts/licenses.cjs --check
+      - name: Package test (cargo test, Babel suite parity, fixtures, fuzzers)
+        run: yarn workspace @stylexjs/rust-plugin test
+      # The addon targets N-API 8, so the same build runs on every supported Node.
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Linux'
+        with:
+          node-version: '22.x'
+      - name: Package test on Node 22, without cargo test
+        if: runner.os == 'Linux'
+        run: node packages/@stylexjs/rust-plugin/scripts/test.cjs --skip-cargo
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Linux'
+        with:
+          node-version: '18.x'
+      - name: Package test on Node 18, without cargo test
+        if: runner.os == 'Linux'
+        run: node packages/@stylexjs/rust-plugin/scripts/test.cjs --skip-cargo
