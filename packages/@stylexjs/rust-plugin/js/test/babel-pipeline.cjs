@@ -143,6 +143,17 @@ console.log('ok hermes annotated catch parameter, call type arguments');
 }
 console.log('ok hermes call type arguments that read as comparisons');
 
+// hermes-parser reads a file whose only imports are type imports as a script under
+// `sourceType: 'unambiguous'` (react-strict-dom's types/styles.js).
+{
+  const hermes = req('babel-plugin-syntax-hermes-parser');
+  const strip = req('@babel/plugin-transform-flow-strip-types');
+  const code = "/**\n * @flow strict\n */\nimport type {StyleXStyles} from '@stylexjs/stylex';\nimport typeof * as TStyleX from '@stylexjs/stylex';\nexport type S = StyleXStyles<>;\nexport type P = TStyleX['props'];\n";
+  const run7 = (plugin) => B.transformSync(code, { babelrc: false, configFile: false, filename: '/app/s.js', sourceType: 'unambiguous', plugins: [hermes, [plugin, {}], strip] }).code;
+  same((p) => run7(p), 'hermes script with only type imports');
+}
+console.log('ok hermes script with only type imports');
+
 // A Flow file (the flow parser plugin, an @flow comment first) whose compiled text gains an import
 // above that comment (sx): call type arguments stay type arguments when it is read back.
 {

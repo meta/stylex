@@ -530,6 +530,14 @@ fn parse_flow<'a>(
     SourceType::jsx().with_module(true)
   };
   let mut ret = parse_lenient(allocator, parse, st, true);
+  // hermes-parser reads a file whose only imports are type imports as a script (`sourceType:
+  // "unambiguous"`), and the blanked text keeps their sources as `import '<source>';`.
+  if st.is_script() && !ok(&ret) {
+    let module = parse_lenient(allocator, parse, st.with_module(true), true);
+    if ok(&module) {
+      ret = module;
+    }
+  }
   if hermes {
     drop_hermes_skips(&mut ret, parse);
   }
