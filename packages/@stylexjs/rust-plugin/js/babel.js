@@ -1136,12 +1136,14 @@ function stylexOxsPlugin(api, rawOptions) {
             swapProgram(path, file, ast.program, ast.comments);
           }
           if (printed != null) toFileLines(path.node, printed.rawMappings, file.code);
-          const held = wasReferenced.length > 0 ? holdImports(path, wasReferenced) : null;
+          // Alone in its pass, no later Program enter can see the imports, and the plugin has
+          // nothing left to visit.
+          const alone = aloneInPass(state);
+          const held = wasReferenced.length > 0 && !alone ? holdImports(path, wasReferenced) : null;
           if (held != null) state.set(HELD, held);
           // The whole program changed: its scope starts over.
           if (!placed || printed != null) path.scope.crawl();
-          // Alone in its pass, the plugin has nothing left to visit.
-          if (held == null && aloneInPass(state)) path.skip();
+          if (alone) path.skip();
         },
         exit(path, state) {
           if (state.get(HELD)) {
