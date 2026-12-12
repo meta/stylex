@@ -11,7 +11,7 @@ fs.writeFileSync(path.join(root, 'package.json'), '{"name":"app"}');
 const MAIN = "import * as stylex from '@stylexjs/stylex';\nimport { x } from './broken.stylex';\nexport const s = stylex.create({a: {color: x}});\n";
 
 let n = 0;
-function thrown(compile, body) {
+function thrown(compile, body, options = {}) {
   // A new file name each time, so no cache sees an older body.
   const file = path.join(root, 'src', `broken${++n}.stylex.js`);
   fs.writeFileSync(file, body);
@@ -19,6 +19,7 @@ function thrown(compile, body) {
     compile(MAIN.replace('./broken.stylex', `./broken${n}.stylex`), {
       filename: path.join(root, 'src', 'a.js'),
       unstable_moduleResolution: { type: 'experimental_crossFileParsing', rootDir: root },
+      ...options,
     });
     return 'compiled';
   } catch (e) {
@@ -37,4 +38,16 @@ const bodies = {
 
 const cases = {};
 for (const [name, body] of Object.entries(bodies)) cases[name] = (compile) => thrown(compile, body);
+// Babel deopts on any imported file that parses, before it evaluates anything there: an env
+// function the file calls is never called.
+cases['env-call-in-parsed-file'] = (compile) => {
+  let calls = 0;
+  const boom = () => {
+    calls++;
+    throw new Error('boom');
+  };
+  const body = "import * as stylex from '@stylexjs/stylex';\nexport const x = stylex.env.boom();\n";
+  const r = thrown(compile, body, { env: { boom } });
+  return { message: typeof r === 'string' ? r : r.message.split('\n')[0], calls };
+};
 module.exports = cases;

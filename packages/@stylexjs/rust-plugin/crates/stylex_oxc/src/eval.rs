@@ -199,11 +199,35 @@ thread_local! {
   static FILES_IN_PROGRESS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A value holding a host object. Its id indexes the transform's callback references, which
-/// are released when the transform ends, so it cannot be cached across files.
+/// A file on `FILES_IN_PROGRESS` until dropped, so a panic in its parse (caught by the compiler
+/// thread) does not leave it there.
+struct InProgress;
+
+impl InProgress {
+  /// `None` when the file is already in progress (an import cycle).
+  fn enter(path: &PathBuf) -> Option<InProgress> {
+    FILES_IN_PROGRESS.with(|f| {
+      let mut f = f.borrow_mut();
+      if f.contains(path) {
+        return None;
+      }
+      f.push(path.clone());
+      Some(InProgress)
+    })
+  }
+}
+
+impl Drop for InProgress {
+  fn drop(&mut self) {
+    FILES_IN_PROGRESS.with(|f| f.borrow_mut().pop());
+  }
+}
+
+/// A value holding a host object or function. Its id can index the transform's callback
+/// references, which are released when the transform ends, so it cannot be cached across files.
 fn contains_host_ref(v: &Val) -> bool {
   match v {
-    Val::JsObj(..) => true,
+    Val::JsObj(..) | Val::JsFn(_) => true,
     Val::Arr(a) => a.iter().any(contains_host_ref),
     Val::Obj(o) => o.values().any(contains_host_ref),
     _ => false,
@@ -251,6 +275,9 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
   let mut exports = HashMap::default();
   let parse_error = match crate::parse::parse(&allocator, &code, &file_opts) {
     Err(e) => Some(babel_parse_error(&code, &e, path)),
+    // Nothing is evaluated while Babel deopts first: evaluating would call env functions
+    // Babel never calls.
+    Ok(_) if !CROSS_FILE_EVALUATES => None,
     Ok(ret) => {
       let program = &ret.ret.program;
       let scope = crate::imports::build_scope(program, &file_opts);
@@ -1201,12 +1228,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     export: &str,
     decl: (u32, u32),
   ) -> Res<Option<Val>> {
-    if FILES_IN_PROGRESS.with(|f| f.borrow().contains(path)) {
+    let Some(_in_progress) = InProgress::enter(path) else {
       return self.fail(IMPORT_FILE_EVAL_ERROR, Some(decl));
-    }
-    FILES_IN_PROGRESS.with(|f| f.borrow_mut().push(path.clone()));
+    };
     let r = file_exports(path, self.opts);
-    FILES_IN_PROGRESS.with(|f| f.borrow_mut().pop());
     let exports = match r {
       Ok(e) => e,
       Err(msg) => return Err(builtins::thrown(msg)),
@@ -1965,4 +1990,23 @@ fn run_compiled_arrow(
     return Ok(None);
   };
   ev.call_value(&f, args).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_panic_during_an_imported_file_leaves_it_not_in_progress() {
+    let path = PathBuf::from("/app/src/a.stylex.js");
+    let r = std::panic::catch_unwind(|| {
+      let _g = InProgress::enter(&path).unwrap();
+      panic!("parse");
+    });
+    assert!(r.is_err());
+    assert!(FILES_IN_PROGRESS.with(|f| f.borrow().is_empty()));
+    let g = InProgress::enter(&path);
+    assert!(g.is_some());
+    assert!(InProgress::enter(&path).is_none());
+  }
 }
