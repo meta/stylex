@@ -17,6 +17,7 @@ Output matches `@stylexjs/babel-plugin` except in the cases below. Anything else
 |---|---|
 | `firstThatWorks('var(--a)', 10.25)` gives `var(--a,10.25)` | Babel crashes calling `startsWith` on the number. |
 | A style key named like an `Object.prototype` method, `{toString: 4}` | Babel finds the prototype function and emits a broken rule. |
+| A style read through `!` in TypeScript, `stylex.props(styles!.a)` | Babel removes the `styles` object that its output still reads. |
 | `@babel/plugin-transform-modules-commonjs` before StyleX | Babel loses the export and leaves calls unfolded. The compiler runs first. |
 | A getter in a `declare class` under hermes-parser without Flow stripping | Babel prints syntax no parser reads. |
 
