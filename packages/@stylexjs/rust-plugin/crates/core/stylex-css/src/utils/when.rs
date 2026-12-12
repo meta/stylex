@@ -1,41 +1,33 @@
-use crate::structures::stylex_state_options::with_default_options;
-use crate::types::traits::WhenMarkerValue;
-
 use crate::utils::pseudo::{is_pseudo_element, is_pseudo_selector};
 
-pub fn from_proxy(value: &dyn WhenMarkerValue) -> Option<String> {
-  value.as_proxy_string()
+/// The second argument of a `when.*` call, as the compiler evaluated it, or the StyleX options
+/// when there is none.
+#[derive(Default)]
+pub struct Marker {
+  /// A string: the marker class name, used as it is.
+  pub literal: Option<String>,
+  /// An import proxy's resolved name.
+  pub proxy: Option<String>,
+  /// The first key of a compiled style object (`$$css`) other than `$$css`.
+  pub first_key: Option<String>,
+  /// The options' `classNamePrefix`. Markers have none.
+  pub class_name_prefix: Option<String>,
 }
 
-pub fn from_stylex_style(value: &dyn WhenMarkerValue) -> Option<String> {
-  value.first_css_key().map(str::to_string)
-}
-
-/// Gets the default marker class name based on options.
-fn get_default_marker_class_name(options: &dyn WhenMarkerValue) -> String {
-  from_proxy(options)
-    .or_else(|| from_stylex_style(options))
-    .unwrap_or_else(|| {
-      // Markers carry no `classNamePrefix`; only options supply one.
-      let prefix = match options.class_name_prefix() {
-        Some(class_name_prefix) => format!("{}-", class_name_prefix),
-        None => String::new(),
-      };
-      format!("{}default-marker", prefix)
-    })
-}
-
-/// Resolves a `when` function's second argument: a marker class name used verbatim, or a value to
-/// derive it from. `None` means the default options.
-fn resolve_marker(options: Option<&dyn WhenMarkerValue>) -> String {
-  match options {
-    Some(options) => match options.as_str_value() {
-      Some(marker) => marker.to_string(),
-      None => get_default_marker_class_name(options),
-    },
-    // A closure, not a bare fn name, is needed to coerce to the trait object.
-    None => with_default_options(|options| get_default_marker_class_name(options)),
+/// The marker class name: a literal as it is, else one derived from the value, else the
+/// default marker.
+fn resolve_marker(marker: &Marker) -> String {
+  if let Some(literal) = &marker.literal {
+    return literal.clone();
   }
+  marker
+    .proxy
+    .clone()
+    .or_else(|| marker.first_key.clone())
+    .unwrap_or_else(|| match &marker.class_name_prefix {
+      Some(prefix) => format!("{prefix}-default-marker"),
+      None => "default-marker".to_string(),
+    })
 }
 
 /// Validates that a selector opens with ':' or '[', and is not a pseudo element.
@@ -103,43 +95,37 @@ fn is_valid_attribute_selector(selector: &str) -> bool {
 }
 
 /// Selector matching when `pseudo` is active on an ancestor with the default marker.
-pub fn ancestor(pseudo: &str, options: Option<&dyn WhenMarkerValue>) -> Result<String, String> {
+pub fn ancestor(pseudo: &str, marker: &Marker) -> Result<String, String> {
   validate_pseudo_selector(pseudo)?;
-  let default_marker = resolve_marker(options);
+  let default_marker = resolve_marker(marker);
   Ok(format!(":where(.{}{} *)", default_marker, pseudo))
 }
 
 /// Selector matching when `pseudo` is active on a descendant with the default marker.
-pub fn descendant(pseudo: &str, options: Option<&dyn WhenMarkerValue>) -> Result<String, String> {
+pub fn descendant(pseudo: &str, marker: &Marker) -> Result<String, String> {
   validate_pseudo_selector(pseudo)?;
-  let default_marker = resolve_marker(options);
+  let default_marker = resolve_marker(marker);
   Ok(format!(":where(:has(.{}{}))", default_marker, pseudo))
 }
 
 /// Selector matching when `pseudo` is active on a previous sibling with the default marker.
-pub fn sibling_before(
-  pseudo: &str,
-  options: Option<&dyn WhenMarkerValue>,
-) -> Result<String, String> {
+pub fn sibling_before(pseudo: &str, marker: &Marker) -> Result<String, String> {
   validate_pseudo_selector(pseudo)?;
-  let default_marker = resolve_marker(options);
+  let default_marker = resolve_marker(marker);
   Ok(format!(":where(.{}{} ~ *)", default_marker, pseudo))
 }
 
 /// Selector matching when `pseudo` is active on a next sibling with the default marker.
-pub fn sibling_after(
-  pseudo: &str,
-  options: Option<&dyn WhenMarkerValue>,
-) -> Result<String, String> {
+pub fn sibling_after(pseudo: &str, marker: &Marker) -> Result<String, String> {
   validate_pseudo_selector(pseudo)?;
-  let default_marker = resolve_marker(options);
+  let default_marker = resolve_marker(marker);
   Ok(format!(":where(:has(~ .{}{}))", default_marker, pseudo))
 }
 
 /// Selector matching when `pseudo` is active on any sibling with the default marker.
-pub fn any_sibling(pseudo: &str, options: Option<&dyn WhenMarkerValue>) -> Result<String, String> {
+pub fn any_sibling(pseudo: &str, marker: &Marker) -> Result<String, String> {
   validate_pseudo_selector(pseudo)?;
-  let default_marker = resolve_marker(options);
+  let default_marker = resolve_marker(marker);
   Ok(format!(
     ":where(.{}{} ~ *, :has(~ .{}{}))",
     default_marker, pseudo, default_marker, pseudo

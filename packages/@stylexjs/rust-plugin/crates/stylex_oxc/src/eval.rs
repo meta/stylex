@@ -17,7 +17,7 @@ use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
 
-use crate::api::when_markers::{Marker, when_call};
+use crate::api::when_markers::{marker, when_call};
 use crate::builtins::{self, VALID_CALLEES};
 use crate::css::{self, Rule};
 use crate::diagnostics::{Res, StxErr};
@@ -28,7 +28,6 @@ use crate::value::{
   Obj, Val, is_index_key, js_order, js_pow, js_str, less_than, loose_eq, strict_eq, to_int32,
   to_number, to_primitive, to_uint32,
 };
-use stylex_css::types::traits::WhenMarkerValue;
 use stylex_css::utils::hash::create_hash;
 
 // Babel's `evaluation-errors.js`.
@@ -1612,11 +1611,14 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       let Some(Val::Str(pseudo)) = args.first() else {
         return self.unsupported_call(c);
       };
-      let marker = args.get(1).map(|m| Marker::from_val(m, self));
-      let r = match &marker {
-        Some(m) => when_call(&f, pseudo, Some(m as &dyn WhenMarkerValue)),
-        None => when_call(&f, pseudo, Some(&self.opts.css as &dyn WhenMarkerValue)),
+      let m = match args.get(1) {
+        Some(m) => marker(m, self),
+        None => stylex_css::utils::when::Marker {
+          class_name_prefix: Some(self.opts.css.class_name_prefix.clone()),
+          ..Default::default()
+        },
       };
+      let r = when_call(&f, pseudo, &m);
       return match r {
         Ok(s) => Ok(Some(Val::Str(s))),
         // host: Babel throws when() selector errors as plain errors (no frame).

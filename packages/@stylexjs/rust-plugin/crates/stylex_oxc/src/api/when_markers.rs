@@ -6,69 +6,31 @@ use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
 use crate::transform::{Cx, Pass2};
 use crate::value::{Obj, Val, to_js};
-use stylex_css::types::traits::WhenMarkerValue;
+use stylex_css::utils::when::{self, Marker};
 
 /// A `when.*` marker argument.
-pub struct Marker {
-  literal: Option<String>,
-  proxy: Option<String>,
-  first_key: Option<String>,
-}
-
-impl Marker {
-  pub(crate) fn from_val(v: &Val, ev: &Eval) -> Marker {
-    match v {
-      Val::Str(s) => Marker {
-        literal: Some(s.clone()),
-        proxy: None,
-        first_key: None,
+pub(crate) fn marker(v: &Val, ev: &Eval) -> Marker {
+  match v {
+    Val::Str(s) => Marker {
+      literal: Some(s.clone()),
+      ..Marker::default()
+    },
+    Val::VarsProxy(..) => Marker {
+      proxy: match ev.get_member(v, "__varGroupHash__") {
+        Some(Val::Str(s)) => Some(s),
+        _ => None,
       },
-      Val::VarsProxy(..) => Marker {
-        literal: None,
-        proxy: match ev.get_member(v, "__varGroupHash__") {
-          Some(Val::Str(s)) => Some(s),
-          _ => None,
-        },
-        first_key: None,
-      },
-      Val::Obj(o) => Marker {
-        literal: None,
-        proxy: None,
-        first_key: o.keys().find(|k| *k != "$$css").cloned(),
-      },
-      _ => Marker {
-        literal: None,
-        proxy: None,
-        first_key: None,
-      },
-    }
+      ..Marker::default()
+    },
+    Val::Obj(o) => Marker {
+      first_key: o.keys().find(|k| *k != "$$css").cloned(),
+      ..Marker::default()
+    },
+    _ => Marker::default(),
   }
 }
 
-impl WhenMarkerValue for Marker {
-  fn as_str_value(&self) -> Option<&str> {
-    self.literal.as_deref()
-  }
-  fn is_proxy(&self) -> bool {
-    self.proxy.is_some()
-  }
-  fn as_proxy_string(&self) -> Option<String> {
-    self.proxy.clone()
-  }
-  fn first_css_key(&self) -> Option<&str> {
-    self.first_key.as_deref()
-  }
-  fn class_name_prefix(&self) -> Option<&str> {
-    None
-  }
-}
-
-pub(crate) fn when_call(
-  f: &str,
-  pseudo: &str,
-  m: Option<&dyn WhenMarkerValue>,
-) -> Result<String, String> {
-  use stylex_css::utils::when;
+pub(crate) fn when_call(f: &str, pseudo: &str, m: &Marker) -> Result<String, String> {
   match f {
     "ancestor" => when::ancestor(pseudo, m),
     "descendant" => when::descendant(pseudo, m),

@@ -37,13 +37,3 @@ impl Default for StyleXStateOptions {
     }
   }
 }
-
-thread_local! {
-  /// The default options, built once per thread.
-  static DEFAULT_OPTIONS: StyleXStateOptions = StyleXStateOptions::default();
-}
-
-/// Reads the thread's shared default options.
-pub fn with_default_options<R>(read: impl FnOnce(&StyleXStateOptions) -> R) -> R {
-  DEFAULT_OPTIONS.with(read)
-}
