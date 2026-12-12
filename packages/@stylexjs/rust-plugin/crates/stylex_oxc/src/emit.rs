@@ -139,6 +139,18 @@ fn edits_in_source(edits: Vec<Edit>, lowered: Option<&[crate::parse::Seg]>) -> O
   // A lowered offset in copied text, or at the start of generated text (an insertion point).
   let at = |p: u32| -> Option<u32> {
     let i = segs.partition_point(|s| s.out <= p);
+    // Where copied text meets generated text, the copied text's end: original text between them
+    // was lowered away (`export default ` of `export default component C`), and an edit that
+    // ends there must not take it.
+    if i >= 2
+      && let (c, g) = (segs[i - 2], segs[i - 1])
+      && g.generated
+      && g.out == p
+      && !c.generated
+      && c.out + c.len == p
+    {
+      return Some(c.orig + c.len);
+    }
     let prev = i.checked_sub(1).map(|i| segs[i]);
     match prev {
       None => Some(p),

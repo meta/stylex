@@ -154,6 +154,16 @@ console.log('ok hermes call type arguments that read as comparisons');
 }
 console.log('ok hermes script with only type imports');
 
+// A removed create() right before `export default component C(ref)`: hermes-parser lowers the
+// component to a forwardRef wrapper, and the removal must keep `export default`.
+{
+  const hermes = req('babel-plugin-syntax-hermes-parser');
+  const code = "/**\n * @flow\n */\nimport * as React from 'react';\nimport * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}});\nexport default component Drawer(ref: React.RefSetter<HTMLDivElement>, label: string) {\n  return <div ref={ref} {...stylex.props(styles.a)}>{label}</div>;\n}\n";
+  const run8 = (plugin) => B.transformSync(code, { babelrc: false, configFile: false, filename: '/app/d.js', plugins: [hermes, [plugin, {}]] }).code;
+  same((p) => run8(p), 'hermes export default component with a ref');
+}
+console.log('ok hermes export default component with a ref');
+
 // A Flow file (the flow parser plugin, an @flow comment first) whose compiled text gains an import
 // above that comment (sx): call type arguments stay type arguments when it is read back.
 {
