@@ -169,8 +169,15 @@ const symbolIds = new Map();
 let nextFnId = 0;
 const idOf = (v) => {
   const ids = typeof v === 'symbol' ? symbolIds : fnIds;
-  if (!ids.has(v)) ids.set(v, ++nextFnId);
-  return ids.get(v);
+  let id = ids.get(v);
+  if (id === undefined) {
+    // Symbols are WeakMap keys only from Node 20, so their Map is bounded. Ids are never reused:
+    // a symbol seen again after a clear only keys a new compiler.
+    if (ids === symbolIds && ids.size >= 1024) ids.clear();
+    id = ++nextFnId;
+    ids.set(v, id);
+  }
+  return id;
 };
 // Whether encodeValue sends `v` as data. Any other object (a Map, class instance, proxy, object
 // with getters) crosses as a reference that the compiler reads live, so it counts by identity.
