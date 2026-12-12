@@ -38,6 +38,12 @@ const options = {
     type: 'boolean',
     default: false,
   },
+  compiler: {
+    describe:
+      "The StyleX compiler. 'rust' needs @stylexjs/rust-plugin in the project",
+    type: 'string',
+    choices: ['babel', 'rust'],
+  },
   babelPresets: {
     describe:
       'A list of babel presets to pass to the babel transform when compiling StyleX',

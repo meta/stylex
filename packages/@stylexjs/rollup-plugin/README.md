@@ -34,6 +34,14 @@ export default config;
 ## Plugin Options
 It inherits all options from `@stylexjs/babel-plugin` and can be found [here 🔗](https://stylexjs.com/docs/api/configuration/babel-plugin/). Along with other options like <br/>
 
+### compiler
+```js
+compiler: 'babel' | 'rust' // Default: 'babel'
+```
+`'rust'` compiles with `@stylexjs/rust-plugin`, which must be installed in the project.
+
+---
+
 ### fileName
 ```js
 fileName: string // Default: 'stylex.css'
@@ -55,4 +63,4 @@ babelConfig: {
   presets: PluginItem[]
 } // Default: { plugins: [], presets: [] }
 ```
-List of custom babel plugins and presets which can be used during code transformation.
+List of custom babel plugins and presets which can be used during code transformation. Set `configFile: false` to ignore the project's `babel.config`, which also lets `compiler: 'rust'` skip Babel.
