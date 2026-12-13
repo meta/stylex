@@ -67,9 +67,9 @@ import { transformSync } from '@stylexjs/rust-plugin';
 const { code, map, metadata } = transformSync(source, options);
 ```
 
-`transformSync` compiles a single file without Babel. `options` takes the
-configuration options above and a `filename`. Set `sourceMaps: true` to return a
-source map. The collected rules are in `metadata.stylex`.
+`transformSync` compiles a single file without Babel and returns the collected
+rules in `metadata.stylex`. `options` takes the configuration options above and
+a `filename`. Set `sourceMaps: true` to return a source map.
 
 ## `processStylexRules`
 
