@@ -2,8 +2,7 @@
 
 This is a [Next.js](https://nextjs.org/) project bootstrapped with
 [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app)
-which then uses the StyleX PostCSS plugin to compile StyleX. It needs no Babel
-config, so Next.js keeps compiling the app with SWC.
+which then uses the StyleX PostCSS plugin and `withStylex` to compile StyleX.
 
 ## Getting Started
 
@@ -43,7 +42,7 @@ const dev = process.env.NODE_ENV !== 'production';
 module.exports = {
   plugins: {
     '@stylexjs/postcss-plugin': {
-      // 'rust' compiles faster and needs @stylexjs/rust-plugin.
+      // or 'rust' with @stylexjs/rust-plugin installed
       compiler: 'babel',
       include: ['app/**/*.{js,jsx,ts,tsx}', 'components/**/*.{js,jsx,ts,tsx}'],
       // StyleX options. See all options in the babel plugin configuration docs:
