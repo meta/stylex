@@ -27,16 +27,14 @@ option as Babel's working directory to keep config resolution consistent.
 ### compiler
 
 ```js
-compiler: 'babel' | 'rust'; // Default: unset
+compiler: 'babel' | 'rust'; // Default: undefined
 ```
 
-When set, the plugin compiles StyleX itself. The other options here are passed
-to the compiler as StyleX options (`dev`, `aliases`, `unstable_moduleResolution`
-and so on), so your Babel config should not include the StyleX Babel plugin.
-`'rust'` uses [`@stylexjs/rust-plugin`](/docs/api/configuration/rust-plugin),
-which must be installed in your project. It skips Babel when `babelConfig` has
-no plugins or presets and no project Babel config applies. When unset, the
-plugin uses the StyleX plugin from your Babel config.
+When set, the plugin compiles StyleX itself and passes its other options (`dev`,
+`aliases` and so on) to the compiler. Remove the StyleX Babel plugin from your
+Babel config in that case. `'rust'` requires
+[`@stylexjs/rust-plugin`](/docs/api/configuration/rust-plugin). When undefined,
+the plugin uses the StyleX Babel plugin from your Babel config.
 
 ---
 
