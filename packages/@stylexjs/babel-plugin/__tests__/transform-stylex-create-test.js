@@ -3936,6 +3936,28 @@ describe('@stylexjs/babel-plugin', () => {
         `);
       });
 
+      test('style function with a property that compiles to another property', () => {
+        const { code } = transform(`
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            root: (size) => ({
+              inlineSize: size,
+            }),
+          });
+        `);
+        expect(code).toMatchInlineSnapshot(`
+          "import * as stylex from '@stylexjs/stylex';
+          export const styles = {
+            root: size => [size !== undefined && {
+              kzqmXN: size != null ? "x1uyokj7" : "",
+              $$css: true
+            }, {
+              "--x-inlineSize": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(size)
+            }]
+          };"
+        `);
+      });
+
       test('style function with custom properties', () => {
         const { code, metadata } = transform(`
           import * as stylex from '@stylexjs/stylex';

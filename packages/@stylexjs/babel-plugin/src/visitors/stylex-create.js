@@ -10,6 +10,7 @@
 import type { NodePath } from '@babel/traverse';
 import type { FunctionConfig } from '../utils/evaluate-path';
 import type { InjectableStyle } from '../shared';
+import type { StyleXOptions } from '../utils/state-manager';
 
 import * as t from '@babel/types';
 import StateManager from '../utils/state-manager';
@@ -330,9 +331,10 @@ export default function transformStyleXCreate(
               path: v.path.join('_'),
             }));
 
-            if (state.options.styleResolution === 'legacy-expand-shorthands') {
-              dynamicStyles = legacyExpandShorthands(dynamicStyles);
-            }
+            dynamicStyles = expandShorthands(
+              dynamicStyles,
+              state.options.styleResolution,
+            );
 
             const nullishVarExpressions = new Map<string, t.Expression>();
             dynamicStyles.forEach((style) => {
@@ -572,13 +574,16 @@ function validateStyleXCreate(path: NodePath<t.CallExpression>) {
   }
 }
 
-function legacyExpandShorthands(
+// Match each dynamic style to the property it compiles to, which can differ
+// from the authored key (e.g. `inlineSize` compiles to `width`).
+function expandShorthands(
   dynamicStyles: $ReadOnlyArray<{
     +expression: t.Expression,
     +key: string,
     +varName: string,
     path: string,
   }>,
+  styleResolution: StyleXOptions['styleResolution'],
 ): $ReadOnlyArray<{
   +expression: t.Expression,
   +key: string,
@@ -588,7 +593,7 @@ function legacyExpandShorthands(
   const expandedKeysToKeyPaths = dynamicStyles
     .flatMap(({ key }, i) => {
       return flatMapExpandedShorthands([key, 'p' + i], {
-        styleResolution: 'legacy-expand-shorthands',
+        styleResolution,
       });
     })
     .map(([key, value]) => {
