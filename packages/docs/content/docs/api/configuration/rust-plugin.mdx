@@ -1,0 +1,84 @@
+---
+title: '@stylexjs/rust-plugin'
+---
+
+`@stylexjs/rust-plugin` is a native StyleX compiler written in Rust. It is a
+faster drop-in replacement for
+[`@stylexjs/babel-plugin`](/docs/api/configuration/babel-plugin) and produces
+the same CSS and class names. It compiles TypeScript and Flow.
+
+## Install
+
+<DevInstallExample dev={[`@stylexjs/rust-plugin`]} />
+
+npm installs a prebuilt binary for macOS, Linux or Windows on x64 and arm64. You
+don't need Rust.
+
+## Options
+
+The options are the same as the
+[Babel plugin's](/docs/api/configuration/babel-plugin#configuration-options).
+
+Files with a `@flow` pragma or a `.js.flow` extension are parsed as Flow. Set
+`flow: 'all'` to parse every file as Flow, or `flow: false` to turn Flow off.
+
+## Use with an integration
+
+Install `@stylexjs/rust-plugin` next to your StyleX integration and set
+`compiler: 'rust'`.
+
+- [`@stylexjs/unplugin`](/docs/api/configuration/unplugin):
+  `stylex.vite({ compiler: 'rust' })`
+- `@stylexjs/rollup-plugin`: `stylexPlugin({ compiler: 'rust' })`
+- [`@stylexjs/cli`](/docs/learn/installation/cli):
+  `stylex --config .stylex.json5 --compiler rust`
+- [`@stylexjs/postcss-plugin`](/docs/api/configuration/postcss-plugin):
+  `compiler: 'rust'` in its options. For Next.js, see
+  [the Next.js guide](/docs/learn/installation/nextjs).
+
+## Use with Babel
+
+Replace `@stylexjs/babel-plugin` with `@stylexjs/rust-plugin/babel` in your
+Babel config. Other Babel plugins keep working.
+
+```js title="babel.config.js"
+module.exports = {
+  plugins: [
+    [
+      '@stylexjs/rust-plugin/babel',
+      {
+        dev: process.env.NODE_ENV !== 'production',
+        unstable_moduleResolution: { type: 'commonJS' },
+      },
+    ],
+  ],
+};
+```
+
+## Custom tooling
+
+`transformSync` compiles one file without Babel. It takes the source and the
+StyleX options with a `filename`. It returns the code, a source map when
+`sourceMaps` is set, and the collected rules in `metadata.stylex`.
+`processStylexRules` turns the rules into CSS, like the
+[Babel plugin's](/docs/api/configuration/babel-plugin#processstylexrules).
+
+```js
+import { transformSync, processStylexRules } from '@stylexjs/rust-plugin';
+
+const { code, map, metadata } = transformSync(source, {
+  filename: '/project/src/App.tsx',
+  sourceMaps: true,
+  unstable_moduleResolution: { type: 'commonJS' },
+});
+
+const css = processStylexRules(metadata.stylex, { useLayers: true });
+```
+
+## Differences from the Babel plugin
+
+The output can differ from the Babel plugin's in a few edge cases. For example,
+`transformSync` can format the JS differently because it edits the source text
+instead of printing a Babel AST. See
+[DIFFERENCES.md](https://github.com/facebook/stylex/blob/main/packages/@stylexjs/rust-plugin/DIFFERENCES.md)
+for the full list.
