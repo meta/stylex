@@ -215,11 +215,11 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xbiwvf9"
         };
         export const themeColor = {
-          xsg933n: "x1coplze xsg933n",
+          xsg933n: "x1coplze",
           $$css: true
         };
         export const themeSpacing = {
-          xbiwvf9: "x4hn0rr xbiwvf9",
+          xbiwvf9: "x4hn0rr",
           $$css: true
         };
         export const styles = {
@@ -308,11 +308,11 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xbiwvf9"
         };
         export const themeColor = {
-          xsg933n: "x1coplze xsg933n",
+          xsg933n: "x1coplze",
           $$css: true
         };
         export const themeSpacing = {
-          xbiwvf9: "x4hn0rr xbiwvf9",
+          xbiwvf9: "x4hn0rr",
           $$css: true
         };
         export const styles = {
@@ -837,11 +837,11 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xbiwvf9"
         };
         export const themeColor = {
-          xsg933n: "x1coplze xsg933n",
+          xsg933n: "x1coplze",
           $$css: true
         };
         export const themeSpacing = {
-          xbiwvf9: "x4hn0rr xbiwvf9",
+          xbiwvf9: "x4hn0rr",
           $$css: true
         };
         export const styles = {

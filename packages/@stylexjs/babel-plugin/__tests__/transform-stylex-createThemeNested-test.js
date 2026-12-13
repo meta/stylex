@@ -93,7 +93,7 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xop34xu"
         };
         export const theme = {
-          xop34xu: "x1cl03ny xop34xu",
+          xop34xu: "x1cl03ny",
           $$css: true
         };"
       `);
@@ -134,7 +134,7 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xop34xu"
         };
         export const theme = {
-          xop34xu: "xhf9uhy xop34xu",
+          xop34xu: "xhf9uhy",
           $$css: true
         };"
       `);
@@ -178,7 +178,7 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xop34xu"
         };
         export const theme = {
-          xop34xu: "x10oxme4 xop34xu",
+          xop34xu: "x10oxme4",
           $$css: true
         };"
       `);
@@ -235,7 +235,7 @@ describe('@stylexjs/babel-plugin', () => {
         };
         import { unstable_createThemeNested } from '@stylexjs/stylex';
         export const theme = {
-          xop34xu: "x1nmcert xop34xu",
+          xop34xu: "x1nmcert",
           $$css: true
         };"
       `);

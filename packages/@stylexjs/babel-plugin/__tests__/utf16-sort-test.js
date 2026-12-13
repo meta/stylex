@@ -110,7 +110,7 @@ describe('UTF-16 code-unit ordering', () => {
         color: { default: 'black', [upper]: 'red', [lower]: 'blue' },
       }),
     ).toEqual([theme, rules]);
-    expect(theme.xBase).toMatchInlineSnapshot('"x15ir5s4 xBase"');
+    expect(theme.xBase).toMatchInlineSnapshot(`"x15ir5s4"`);
     const [className] = theme.xBase.split(' ');
     const selector = `.${className}, .${className}:root`;
     expect(Object.values(rules).map(({ ltr }) => ltr)).toEqual([

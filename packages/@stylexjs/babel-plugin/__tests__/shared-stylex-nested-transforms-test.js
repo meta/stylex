@@ -316,7 +316,12 @@ describe('shared nested transforms', () => {
       expect(themeOutput[varsOutput.__varGroupHash__]).toBeDefined();
 
       const themeClass = themeOutput[varsOutput.__varGroupHash__];
-      expect(themeClass).toContain(varsOutput.__varGroupHash__);
+      // The theme class value must not contain the var group hash: carrying
+      // it would re-declare every default token on the themed element and
+      // shadow parent theme overrides for tokens this theme does not set.
+      expect(themeClass.split(' ')).not.toContain(
+        varsOutput.__varGroupHash__,
+      );
 
       const allCSS = Object.values(themeCSS)
         .map((s) => s.ltr)
