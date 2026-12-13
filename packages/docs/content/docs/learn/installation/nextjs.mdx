@@ -14,11 +14,14 @@ directive with the generated CSS.
 ## PostCSS configuration
 
 Create a `postcss.config.js` with the StyleX options. Configure `include` with
-glob patterns for all source files that may contain StyleX styles.
+glob patterns for all source files that may contain StyleX styles, including
+root files such as `mdx-components.tsx`. Without `include`, the plugin scans the
+whole project.
 
 `compiler: 'babel'` compiles StyleX with the Babel plugin. For faster builds,
 install [`@stylexjs/rust-plugin`](/docs/api/configuration/rust-plugin) and set
-`compiler: 'rust'`.
+`compiler: 'rust'`. It requires `@babel/core` 7.26.8 or later if your project
+also installs Babel.
 
 ```js title="postcss.config.js"
 const path = require('path');
@@ -56,7 +59,7 @@ rest.
 
 Wrap your Next.js config with `withStylex`. It reads the StyleX options from
 your PostCSS config and compiles StyleX in the files that import it, with
-webpack or Turbopack.
+webpack or Turbopack (Next.js 15.3 or later).
 
 ```js title="next.config.js"
 const { withStylex } = require('@stylexjs/postcss-plugin/next');
