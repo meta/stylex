@@ -240,6 +240,29 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     }
   });
 
+  test('adds StyleX dependencies to transpilePackages', () => {
+    const writeJSON = (file, json) => {
+      fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+      fs.writeFileSync(path.join(cwd, file), JSON.stringify(json));
+    };
+    writeJSON('package.json', { dependencies: { 'stylex-lib': '1.0.0' } });
+    writeJSON('node_modules/stylex-lib/package.json', {
+      name: 'stylex-lib',
+      dependencies: { '@stylexjs/stylex': '0.19.2' },
+    });
+    process.chdir(cwd);
+    // Next loads node_modules packages that are not in transpilePackages
+    // without bundling them on the server (the Pages Router does), so the
+    // loader never sees them and stylex.create() throws at run time.
+    expect(
+      withStylex({ transpilePackages: ['@acme/ui'] }, { compiler: 'babel' })
+        .transpilePackages,
+    ).toEqual(['@acme/ui', 'stylex-lib']);
+    expect(withStylex({}, { compiler: 'babel' }).transpilePackages).toEqual([
+      'stylex-lib',
+    ]);
+  });
+
   test('finds .postcssrc.json and .postcssrc.js as Next does', () => {
     const plugins = { '@stylexjs/postcss-plugin': { compiler: 'rust' } };
     process.chdir(cwd);
