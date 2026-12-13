@@ -7,18 +7,27 @@
  *
  */
 
-const babelConfig = require('./babel.config');
+const path = require('path');
+
+const dev = process.env.NODE_ENV !== 'production';
 
 module.exports = {
   plugins: {
     '@stylexjs/postcss-plugin': {
+      // 'rust' compiles faster and needs @stylexjs/rust-plugin.
+      compiler: 'babel',
       include: ['app/**/*.{js,jsx,ts,tsx}', 'components/**/*.{js,jsx,ts,tsx}'],
-      babelConfig: {
-        babelrc: false,
-        parserOpts: {
-          plugins: ['typescript', 'jsx'],
-        },
-        plugins: babelConfig.plugins,
+      // StyleX options. See all options in the babel plugin configuration docs:
+      // https://stylexjs.com/docs/api/configuration/babel-plugin/
+      dev,
+      runtimeInjection: false,
+      enableInlinedConditionalMerge: true,
+      treeshakeCompensation: true,
+      aliases: {
+        '@/*': [path.join(__dirname, '*')],
+      },
+      unstable_moduleResolution: {
+        type: 'commonJS',
       },
       useCSSLayers: true,
     },
