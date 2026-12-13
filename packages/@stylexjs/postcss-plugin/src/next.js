@@ -104,10 +104,10 @@ function withStylex(nextConfig = {}, stylexOptions) {
     );
 }
 
-// Matches files in node_modules that the loader still compiles: StyleX
+// The packages in node_modules that the loader still compiles: StyleX
 // dependencies found the way the PostCSS plugin finds them, and
 // transpilePackages. They can ship StyleX source.
-function stylexPackagesPath(nextConfig, options) {
+function stylexPackages(nextConfig, options) {
   const names = discoverStylexPackageDirectories({
     cwd: options.cwd ?? process.cwd(),
     importSources: options.importSources ?? DEFAULT_IMPORT_SOURCES,
@@ -115,9 +115,11 @@ function stylexPackagesPath(nextConfig, options) {
     (dir) =>
       JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).name,
   );
-  const packages = [
-    ...new Set([...names, ...(nextConfig.transpilePackages ?? [])]),
-  ];
+  return [...new Set([...(nextConfig.transpilePackages ?? []), ...names])];
+}
+
+// Matches files in those packages.
+function packagesPathOf(packages) {
   if (packages.length === 0) return null;
   const pattern = packages
     .map((name) =>
@@ -159,7 +161,8 @@ function addLoader(nextConfig, options) {
     loader: require.resolve('./loader'),
     options: { dev, ...withoutUndefined(options) },
   });
-  const packagesPath = stylexPackagesPath(nextConfig, options);
+  const packages = stylexPackages(nextConfig, options);
+  const packagesPath = packagesPathOf(packages);
   const rules = nextConfig.turbopack?.rules ?? {};
   const glob = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
   const [major, minor] = nextVersion(options.cwd ?? process.cwd()) ?? [
@@ -213,6 +216,9 @@ function addLoader(nextConfig, options) {
   // StyleX loader.
   return {
     ...nextConfig,
+    // Next bundles these on the server too, so the loader compiles them there.
+    // Otherwise the Pages Router loads them from node_modules as they are.
+    ...(packages.length > 0 && { transpilePackages: packages }),
     webpack(config, context) {
       config.module.rules.push({
         test: /\.[cm]?[jt]sx?$/,
