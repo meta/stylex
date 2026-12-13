@@ -127,6 +127,13 @@ The unplugin adds:
 
 - `dev` (`boolean`): defaults to `NODE_ENV === 'development'`. Forces dev or
   prod transforms.
+- `compiler` (`'babel' | 'rust'`, default `'babel'`): the StyleX compiler.
+  `'rust'` uses [`@stylexjs/rust-plugin`](/docs/api/configuration/rust-plugin),
+  which must be installed in your project.
+- `babelConfig` (`{ plugins?, presets?, configFile? }`): Babel plugins and
+  presets to run with StyleX. `configFile` is passed to Babel. Set it to `false`
+  to ignore the project's `babel.config`. With `compiler: 'rust'`, the plugin
+  skips Babel when there are no plugins, presets or project config.
 - `importSources` (`string[] | {from: string, as: string}[]`, default
   `['stylex', '@stylexjs/stylex']`): packages that export StyleX APIs. Also used
   to auto-exclude dependencies from Vite optimizeDeps/SSR.
@@ -141,6 +148,7 @@ The unplugin adds:
   object to position StyleX's layers relative to yours in the
   [`@layer` ordering declaration](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer)
   and to namespace them to avoid collisions:
+
   - **`before`** — extra layer names placed _before_ StyleX's priority layers in
     the ordering header. Use this to ensure your reset or base layers are
     ordered before StyleX.

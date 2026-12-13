@@ -99,6 +99,13 @@ and transform them with the Babel plugin, collect the styles from them all, and
 replace the `@stylex` directive with the generated CSS. The PostCSS plugin uses
 per-file caching to speed up subsequent builds.
 
+For faster builds, install
+[`@stylexjs/rust-plugin`](/docs/api/configuration/rust-plugin) and replace
+`@stylexjs/babel-plugin` with `@stylexjs/rust-plugin/babel` in your Babel
+config. The [`compiler`](/docs/api/configuration/postcss-plugin#compiler) option
+compiles StyleX without a Babel config, as in the
+[Next.js setup](/docs/learn/installation/nextjs).
+
 ## Examples
 
 The
@@ -107,8 +114,8 @@ in the StyleX repository shows one such usage of the PostCSS plugin.
 
 The
 [next.js example](https://github.com/facebook/stylex/tree/main/examples/example-nextjs)
-uses the same setup to integrate StyleX with Turbopack, which doesn't yet have a
-plugin API.
+uses the `compiler` option and `withStylex` to integrate StyleX with webpack and
+Turbopack.
 
-To troubleshoot discovery behavior, run your build with
-`STYLEX_POSTCSS_DEBUG=1` to print resolved include/import source details.
+To troubleshoot discovery behavior, run your build with `STYLEX_POSTCSS_DEBUG=1`
+to print resolved include/import source details.
