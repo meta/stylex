@@ -16,7 +16,7 @@
  *   overrides:  { button: { bg: 'green' } }
  *   Step 1: flattenNestedStringConfig(themeVars)    → { 'button.bg': 'var(--x1)' } + __varGroupHash__
  *   Step 2: flattenNestedOverridesConfig(overrides)  → { 'button.bg': 'green' }
- *   Step 3: styleXCreateTheme(flatVars, flatOverrides) → [{ xH: 'xOverride xH', $$css: true }, CSS]
+ *   Step 3: styleXCreateTheme(flatVars, flatOverrides) → [{ xH: 'xOverride', $$css: true }, CSS]
  */
 
 import type { InjectableStyle, StyleXOptions } from './common-types';

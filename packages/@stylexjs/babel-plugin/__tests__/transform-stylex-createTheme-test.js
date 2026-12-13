@@ -186,6 +186,25 @@ describe('@stylexjs/babel-plugin', () => {
       `);
     });
 
+    test('nested partial themes do not re-declare var group defaults', () => {
+      const { code } = transformWithFixture(`
+        export const parentTheme = stylex.createTheme(vars, {
+          color: {default: 'green'},
+        });
+        export const childTheme = stylex.createTheme(vars, {
+          radius: '6px',
+        });
+      `);
+
+      // The fixture var group hash is xop34xu. A child theme must not carry
+      // it in its class value: the group class re-declares every default
+      // token on the child element and shadows overrides from a parent
+      // theme for tokens the child does not specify.
+      const childMatch = code.match(/childTheme = \{\s*(\w+): "([^"]+)"/);
+      expect(childMatch).not.toBeNull();
+      expect(childMatch[2].split(' ')).not.toContain('xop34xu');
+    });
+
     test('theme object (haste)', () => {
       const pluginOptions = {
         unstable_moduleResolution: { type: 'haste' },
