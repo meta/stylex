@@ -113,9 +113,10 @@ compiles the rest of the app. In `node_modules` it compiles only the direct
 dependencies that use StyleX (the ones [include](#include) discovers) and
 `transpilePackages`. With an explicit `include`, list their files there too so
 their CSS is collected. Pass the options as a second argument to override them.
-For Turbopack they must be plain data. `withStylex` also takes a Next config
-function, and returns a config function when it gets one or when the PostCSS
-config can only be imported (ESM with top-level await).
+For Turbopack they must be plain data. Turbopack needs Next 15.3 or later.
+`withStylex` also takes a Next config function, and returns a config function
+when it gets one or when the PostCSS config can only be imported (ESM with
+top-level await).
 
 ## Plugin Options
 

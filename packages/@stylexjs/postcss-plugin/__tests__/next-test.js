@@ -287,6 +287,46 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     });
   });
 
+  function installNext(version) {
+    const dir = path.join(cwd, 'node_modules', 'next');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'next', version }),
+    );
+    process.chdir(cwd);
+  }
+
+  test('writes the Turbopack rule in the format of Next 15', () => {
+    installNext('15.5.6');
+    const config = withStylex({}, { compiler: 'rust' });
+    const loader = require.resolve('../src/loader');
+    // Next 15 takes a map from built-in conditions to rules. It has no
+    // condition objects and no rule lists.
+    expect(config.turbopack.rules['*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}']).toEqual(
+      {
+        foreign: false,
+        development: {
+          loaders: [{ loader, options: { dev: true, compiler: 'rust' } }],
+        },
+        production: {
+          loaders: [{ loader, options: { dev: false, compiler: 'rust' } }],
+        },
+      },
+    );
+  });
+
+  test('adds no Turbopack config before Next 15.3', () => {
+    installNext('14.2.3');
+    const config = withStylex({ reactStrictMode: true }, { compiler: 'rust' });
+    // Next 14 warns about the unknown key.
+    expect(config).not.toHaveProperty('turbopack');
+    expect(config.reactStrictMode).toBe(true);
+    expect(
+      config.webpack({ module: { rules: [] } }, { dev: false }).module.rules,
+    ).toHaveLength(1);
+  });
+
   test('needs a StyleX entry with compiler set', () => {
     writePostcssConfig({ include: ['*.tsx'] });
     expect(() => withStylex({})).toThrow("compiler: 'babel' or 'rust'");

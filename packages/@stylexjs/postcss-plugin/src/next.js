@@ -142,6 +142,18 @@ function withoutUndefined(value) {
   );
 }
 
+// The project's Next version as [major, minor], or null when Next is not
+// found (then the latest format is used).
+function nextVersion(cwd) {
+  try {
+    const file = require.resolve('next/package.json', { paths: [cwd] });
+    const { version } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return version.split('.').slice(0, 2).map(Number);
+  } catch {
+    return null;
+  }
+}
+
 function addLoader(nextConfig, options) {
   const loader = (dev) => ({
     loader: require.resolve('./loader'),
@@ -150,21 +162,12 @@ function addLoader(nextConfig, options) {
   const packagesPath = stylexPackagesPath(nextConfig, options);
   const rules = nextConfig.turbopack?.rules ?? {};
   const glob = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
-  return {
-    ...nextConfig,
-    webpack(config, context) {
-      config.module.rules.push({
-        test: /\.[cm]?[jt]sx?$/,
-        exclude:
-          packagesPath == null
-            ? /node_modules/
-            : { and: [/node_modules/], not: [packagesPath] },
-        enforce: 'pre',
-        use: [loader(context.dev)],
-      });
-      return nextConfig.webpack ? nextConfig.webpack(config, context) : config;
-    },
-    turbopack: {
+  const [major, minor] = nextVersion(options.cwd ?? process.cwd()) ?? [
+    Infinity,
+  ];
+  let turbopack;
+  if (major >= 16) {
+    turbopack = {
       ...nextConfig.turbopack,
       rules: {
         ...rules,
@@ -183,7 +186,46 @@ function addLoader(nextConfig, options) {
           ...[].concat(rules[glob] ?? []),
         ],
       },
+    };
+  } else if (major === 15 && minor >= 3) {
+    // Next 15 takes one rule per glob: a map from built-in conditions to
+    // rules, without path conditions. With StyleX dependencies the loader
+    // runs on node_modules too, where it skips the files that do not import
+    // StyleX.
+    if (rules[glob] != null) {
+      throw new Error(
+        `withStylex adds the Turbopack rule for "${glob}", and Next 15 takes one rule per glob. Move your rule to another glob, or upgrade to Next 16.`,
+      );
+    }
+    turbopack = {
+      ...nextConfig.turbopack,
+      rules: {
+        ...rules,
+        [glob]: {
+          ...(packagesPath == null && { foreign: false }),
+          development: { loaders: [loader(true)] },
+          production: { loaders: [loader(false)] },
+        },
+      },
+    };
+  }
+  // Before Next 15.3 there is no `turbopack` key, and Turbopack builds get no
+  // StyleX loader.
+  return {
+    ...nextConfig,
+    webpack(config, context) {
+      config.module.rules.push({
+        test: /\.[cm]?[jt]sx?$/,
+        exclude:
+          packagesPath == null
+            ? /node_modules/
+            : { and: [/node_modules/], not: [packagesPath] },
+        enforce: 'pre',
+        use: [loader(context.dev)],
+      });
+      return nextConfig.webpack ? nextConfig.webpack(config, context) : config;
     },
+    ...(turbopack != null && { turbopack }),
   };
 }
 
