@@ -14,7 +14,7 @@ const dev = process.env.NODE_ENV !== 'production';
 module.exports = {
   plugins: {
     '@stylexjs/postcss-plugin': {
-      // 'rust' compiles faster and needs @stylexjs/rust-plugin.
+      // or 'rust' with @stylexjs/rust-plugin installed
       compiler: 'babel',
       include: ['app/**/*.{js,jsx,ts,tsx}', 'components/**/*.{js,jsx,ts,tsx}'],
       // StyleX options. See all options in the babel plugin configuration docs:
