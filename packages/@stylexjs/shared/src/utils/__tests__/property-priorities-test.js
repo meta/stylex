@@ -41,6 +41,12 @@ describe('property-priorities', () => {
     expect(PSEUDO_CLASS_PRIORITIES[':focusVisible']).toBeUndefined();
   });
 
+  test('pseudo-class priority keys use CSS spelling', () => {
+    for (const key of Object.keys(PSEUDO_CLASS_PRIORITIES)) {
+      expect(key).toMatch(/^:[a-z]+(?:-[a-z]+)*$/);
+    }
+  });
+
   test('assigns relational selector priorities for :focus-within and :focus-visible above :hover', () => {
     const hover = getPseudoClassPriority(':where(.x-marker:hover *)');
     const focusWithin = getPseudoClassPriority(
