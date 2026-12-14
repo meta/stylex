@@ -36,11 +36,6 @@ describe('property-priorities', () => {
     );
   });
 
-  test('removes invalid camelCase :focusWithin and :focusVisible keys', () => {
-    expect(PSEUDO_CLASS_PRIORITIES[':focusWithin']).toBeUndefined();
-    expect(PSEUDO_CLASS_PRIORITIES[':focusVisible']).toBeUndefined();
-  });
-
   test('pseudo-class priority keys use CSS spelling', () => {
     for (const key of Object.keys(PSEUDO_CLASS_PRIORITIES)) {
       expect(key).toMatch(/^:[a-z]+(?:-[a-z]+)*$/);
