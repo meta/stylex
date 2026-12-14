@@ -290,8 +290,8 @@ const styles = stylex.create({
     marginTop: 16,
     opacity: {
       default: 0.5,
-      ':focus-visible': 1,
       ':hover': 1,
+      ':focus-visible': 1,
     },
     transitionTimingFunction: 'ease-in-out',
     transitionDuration: '150ms',

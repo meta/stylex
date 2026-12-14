@@ -69,8 +69,8 @@ const styles = stylex.create({
     cursor: 'pointer',
     backgroundColor: {
       default: 'transparent',
-      ':focus-visible': vars['--color-fd-accent'],
       ':hover': vars['--color-fd-accent'],
+      ':focus-visible': vars['--color-fd-accent'],
     },
     borderWidth: 0,
     borderRadius: 4,

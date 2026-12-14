@@ -41,8 +41,8 @@ const styles = stylex.create({
     marginInline: (20 - 56) / 2,
     color: {
       default: vars['--color-fd-foreground'],
-      ':focus-visible': vars['--color-fd-primary'],
       ':hover': vars['--color-fd-primary'],
+      ':focus-visible': vars['--color-fd-primary'],
     },
     backgroundColor: 'transparent',
     scale: {

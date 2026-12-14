@@ -161,8 +161,8 @@ const styles = stylex.create({
     minHeight: 7 * 4,
     color: {
       default: vars['--color-fd-muted-foreground'],
-      ':focus-visible': vars['--color-fd-foreground'],
       ':hover': vars['--color-fd-foreground'],
+      ':focus-visible': vars['--color-fd-foreground'],
     },
     outline: 'none',
     backgroundColor: {
