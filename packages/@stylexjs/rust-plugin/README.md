@@ -3,6 +3,8 @@
 A StyleX compiler written in Rust on [oxc](https://oxc.rs). It takes the same options and
 produces the same output as `@stylexjs/babel-plugin`.
 
+This package is experimental. Please report any difference from the Babel plugin.
+
 ## Install
 
 ```sh
