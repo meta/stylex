@@ -19,7 +19,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The prebuilt @stylexjs/rust-plugin addons, one per platform package
+  # (packages/@stylexjs/rust-plugin/scripts/npm-packages.cjs).
+  build-rust-plugin:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, platform: darwin-arm64, target: aarch64-apple-darwin }
+          - { os: macos-latest, platform: darwin-x64, target: x86_64-apple-darwin }
+          - { os: windows-latest, platform: win32-x64-msvc, target: x86_64-pc-windows-msvc }
+          - { os: windows-latest, platform: win32-arm64-msvc, target: aarch64-pc-windows-msvc }
+          - { os: ubuntu-latest, platform: linux-x64-gnu, target: x86_64-unknown-linux-gnu, zig: --zig }
+          - { os: ubuntu-latest, platform: linux-x64-musl, target: x86_64-unknown-linux-musl, zig: --zig }
+          - { os: ubuntu-latest, platform: linux-arm64-gnu, target: aarch64-unknown-linux-gnu, zig: --zig }
+          - { os: ubuntu-latest, platform: linux-arm64-musl, target: aarch64-unknown-linux-musl, zig: --zig }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/@stylexjs/rust-plugin
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.x'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.0'
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-python@v6
+        if: matrix.zig
+        with:
+          python-version: '3.x'
+      - name: Install zig and cargo-zigbuild
+        if: matrix.zig
+        run: pip install ziglang==0.17.1 cargo-zigbuild==0.24.1
+      - name: Build the addon
+        run: node scripts/build.cjs --target ${{ matrix.target }} ${{ matrix.zig }}
+      - name: The addon embeds no build-machine paths
+        run: node scripts/check-binary-paths.cjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: addon-${{ matrix.platform }}
+          path: packages/@stylexjs/rust-plugin/js/stylex_oxc.node
+          if-no-files-found: error
+
   publish:
+    needs: build-rust-plugin
     runs-on: ubuntu-latest
     environment: npm-publish
     permissions:
@@ -50,6 +98,12 @@ jobs:
       - run: corepack prepare yarn@1.22.22 --activate
       - run: npm install -g 'npm@^11.5.1'
       - run: yarn install --frozen-lockfile
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: addon-*
+          path: ${{ runner.temp }}/addons
+      - name: Fill the @stylexjs/rust-plugin platform packages
+        run: node packages/@stylexjs/rust-plugin/scripts/npm-packages.cjs "$RUNNER_TEMP/addons"
       - name: Publish to npm
         run: |
           node tools/npm/release.js --pkg-version "$TAG" --skip-install \
