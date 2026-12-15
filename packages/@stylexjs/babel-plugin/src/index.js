@@ -513,6 +513,12 @@ type WidthBound = $ReadOnly<{ kind: 'min' | 'max', value: number }>;
 // an identical context are comparable: a breakpoint nested under `@supports`
 // says nothing about one nested under a different condition.
 type WidthSortKey = $ReadOnly<{ context: string, bound: WidthBound }>;
+type RuleSortEntry = {
+  rule: Rule,
+  name: string,
+  declaration: string,
+  widthSortKey: WidthSortKey | null | void,
+};
 
 // The `min-width`/`max-width` px bounds a media query imposes, or null if it
 // has none to sort by: `not` and `or` can widen the matched range or split it
@@ -821,10 +827,20 @@ function processStylexRules(
     return key;
   };
 
+  // Only parsed once two rules for the same property need it.
+  const getEntryWidthSortKey = (entry: RuleSortEntry): WidthSortKey | null => {
+    let key = entry.widthSortKey;
+    if (key === undefined) {
+      key = getWidthSortKey(entry.rule[1].ltr);
+      entry.widthSortKey = key;
+    }
+    return key;
+  };
+
   const hasConsts = constsMap.size > 0;
 
-  const sortedRules: Array<Rule> = nonConstantRules
-    .map(([key, { ...styleObj }, priority]): Rule => {
+  const rulesToSort: Array<Rule> = nonConstantRules.map(
+    ([key, { ...styleObj }, priority]): Rule => {
       if (!hasConsts) {
         return [key, styleObj, priority];
       }
@@ -866,22 +882,33 @@ function processStylexRules(
         styleObj[dir] = original;
       });
       return [key, styleObj, adjustedPriority];
-    })
-    .sort(
-      (
-        [classname1, { ltr: rule1 }, firstPriority]: [string, any, number],
-        [classname2, { ltr: rule2 }, secondPriority]: [string, any, number],
-      ) => {
-        const priorityComparison = firstPriority - secondPriority;
-        if (priorityComparison !== 0) return priorityComparison;
+    },
+  );
 
-        if (useLegacyClassnamesSort) {
+  const sortedRules: Array<Rule> = useLegacyClassnamesSort
+    ? rulesToSort.sort(
+        ([classname1, , firstPriority], [classname2, , secondPriority]) => {
+          const priorityComparison = firstPriority - secondPriority;
+          if (priorityComparison !== 0) return priorityComparison;
           return compareStrings(classname1, classname2);
-        } else {
-          const nameComparison = compareStrings(
-            declaredPropertyName(rule1),
-            declaredPropertyName(rule2),
-          );
+        },
+      )
+    : rulesToSort
+        // The comparator runs O(n log n) times, so derive each rule's keys once.
+        .map((rule): RuleSortEntry => {
+          const ltr: string = rule[1].ltr;
+          return {
+            rule,
+            name: declaredPropertyName(ltr),
+            declaration: ltr.slice(ltr.lastIndexOf('{')),
+            widthSortKey: undefined,
+          };
+        })
+        .sort((a, b) => {
+          const priorityComparison = a.rule[2] - b.rule[2];
+          if (priorityComparison !== 0) return priorityComparison;
+
+          const nameComparison = compareStrings(a.name, b.name);
           if (nameComparison !== 0) return nameComparison;
 
           // Only rules for the same property compete in the cascade, so the
@@ -889,19 +916,19 @@ function processStylexRules(
           // width first would decide some pairs by width and others by
           // declaration text, which is not a consistent ordering.
           const mqComparison = compareWidthSortKeys(
-            getWidthSortKey(rule1),
-            getWidthSortKey(rule2),
+            getEntryWidthSortKey(a),
+            getEntryWidthSortKey(b),
           );
           if (mqComparison !== 0) return mqComparison;
 
-          const property1 = rule1.slice(rule1.lastIndexOf('{'));
-          const property2 = rule2.slice(rule2.lastIndexOf('{'));
-          const propertyComparison = compareStrings(property1, property2);
+          const propertyComparison = compareStrings(
+            a.declaration,
+            b.declaration,
+          );
           if (propertyComparison !== 0) return propertyComparison;
-          return compareStrings(rule1, rule2);
-        }
-      },
-    );
+          return compareStrings(a.rule[1].ltr, b.rule[1].ltr);
+        })
+        .map(({ rule }) => rule);
 
   let lastKPri = -1;
   const grouped = sortedRules.reduce((acc: Array<Array<Rule>>, rule) => {
