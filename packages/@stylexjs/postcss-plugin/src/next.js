@@ -160,6 +160,26 @@ function nextVersion() {
   }
 }
 
+// Adds a loader to a Next 15 rule: a list of loaders, `{ loaders, as }`, or a
+// map from built-in conditions to rules, where `false` stays off. The loader
+// goes last, so it runs first, as `enforce: 'pre'` does for webpack.
+function withLoader15(rule, loader) {
+  const loaders = loader == null ? [] : [loader];
+  if (Array.isArray(rule)) return { loaders: [...rule, ...loaders] };
+  if (Array.isArray(rule?.loaders)) {
+    return { ...rule, loaders: [...rule.loaders, ...loaders] };
+  }
+  if (rule === null || typeof rule !== 'object') return rule;
+  return Object.fromEntries(
+    Object.entries(rule).map(([key, item]) => [
+      key,
+      withLoader15(item, loader),
+    ]),
+  );
+}
+
+let warnedRule = false;
+
 function addLoader(nextConfig, options) {
   const loader = (dev) => ({
     loader: require.resolve('./loader'),
@@ -206,23 +226,28 @@ function addLoader(nextConfig, options) {
     // Next 15 takes one rule per glob: a map from built-in conditions to
     // rules, without path conditions. With StyleX dependencies the loader
     // runs on node_modules too, where it skips the files that do not import
-    // StyleX.
-    if (rules[glob] != null) {
-      throw new Error(
-        `withStylex adds the Turbopack rule for "${glob}", and Next 15 takes one rule per glob. Move your rule to another glob, or upgrade to Next 16.`,
+    // StyleX. A rule the user has for the glob gets the loader added.
+    const rule = rules[glob] ?? [];
+    if (Array.isArray(rule) || (rule !== null && typeof rule === 'object')) {
+      turbopack = {
+        ...nextConfig.turbopack,
+        rules: {
+          ...rules,
+          [glob]: {
+            ...(packagesPath == null && {
+              foreign: rules[glob] != null && withLoader15(rule),
+            }),
+            development: withLoader15(rule, loader(true)),
+            production: withLoader15(rule, loader(false)),
+          },
+        },
+      };
+    } else if (!warnedRule) {
+      warnedRule = true;
+      console.warn(
+        `withStylex cannot add the StyleX loader to your Turbopack rule for "${glob}", so Turbopack builds skip StyleX. Give that rule a list of loaders or { loaders }.`,
       );
     }
-    turbopack = {
-      ...nextConfig.turbopack,
-      rules: {
-        ...rules,
-        [glob]: {
-          ...(packagesPath == null && { foreign: false }),
-          development: { loaders: [loader(true)] },
-          production: { loaders: [loader(false)] },
-        },
-      },
-    };
   }
   // Before Next 15.3 there is no `turbopack` key, and Turbopack builds get no
   // StyleX loader.

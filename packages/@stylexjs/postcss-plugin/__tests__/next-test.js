@@ -397,6 +397,55 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     });
   });
 
+  test('adds the loader to a Next 15 rule for the same glob', () => {
+    installNext('15.5.6');
+    const glob = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
+    const loader = (dev) => ({
+      loader: require.resolve('../src/loader'),
+      options: { dev, compiler: 'rust' },
+    });
+    const rulesFor = (rule) =>
+      withStylex(
+        { turbopack: { rules: { [glob]: rule } } },
+        { compiler: 'rust' },
+      ).turbopack.rules[glob];
+    // The StyleX loader comes last, so it runs first, as `enforce: 'pre'`
+    // does for webpack. node_modules files keep the user's rule alone.
+    expect(rulesFor(['user-loader'])).toEqual({
+      foreign: { loaders: ['user-loader'] },
+      development: { loaders: ['user-loader', loader(true)] },
+      production: { loaders: ['user-loader', loader(false)] },
+    });
+    expect(rulesFor({ loaders: ['user-loader'], as: '*.js' })).toEqual({
+      foreign: { loaders: ['user-loader'], as: '*.js' },
+      development: { loaders: ['user-loader', loader(true)], as: '*.js' },
+      production: { loaders: ['user-loader', loader(false)], as: '*.js' },
+    });
+    const conditional = { browser: { loaders: ['a'] }, default: false };
+    expect(rulesFor(conditional)).toEqual({
+      foreign: conditional,
+      development: {
+        browser: { loaders: ['a', loader(true)] },
+        default: false,
+      },
+      production: {
+        browser: { loaders: ['a', loader(false)] },
+        default: false,
+      },
+    });
+
+    // Other shapes keep the user's rule, with one warning.
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(rulesFor(false)).toBe(false);
+      expect(rulesFor(false)).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('Turbopack');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test('adds no Turbopack config before Next 15.3', () => {
     installNext('14.2.3');
     const config = withStylex({ reactStrictMode: true }, { compiler: 'rust' });
