@@ -23,10 +23,11 @@ pub fn process_stylex_rules_checked(
       constants.insert(format!("var(--{})", rule.0), value.clone());
     }
   }
-  let keys: Vec<_> = constants.keys().cloned().collect();
-  for key in keys {
-    let value = resolve(&constants[&key], &constants, &mut FxHashSet::default())?;
-    constants.insert(key, value);
+  if !resolve_aliases(&mut constants)? {
+    for i in 0..constants.len() {
+      let value = resolve(&constants[i], &constants, &mut FxHashSet::default())?;
+      constants[i] = value;
+    }
   }
   let mut processed = Vec::with_capacity(rules.len());
   for rule in rules {
@@ -145,6 +146,57 @@ fn var_pattern() -> &'static Regex {
   static RE: OnceLock<Regex> = OnceLock::new();
   RE.get_or_init(|| Regex::new(r"var\((--[A-Za-z0-9_-]+)\)").unwrap())
 }
+
+/// Resolves exact token aliases by path compression. Compound expressions keep ordered expansion.
+fn resolve_aliases(constants: &mut IndexMap<String, Value>) -> Result<bool, String> {
+  let n = constants.len();
+  if n < 2 {
+    return Ok(false);
+  }
+  let mut next = Vec::with_capacity(n);
+  for value in constants.values() {
+    let edge = match value {
+      Value::Array(_) | Value::Object(_) => return Ok(false),
+      Value::String(s) if s.contains("var(") => {
+        let Some(m) = var_pattern().find(s) else {
+          next.push(None);
+          continue;
+        };
+        if m.len() != s.len() {
+          return Ok(false);
+        }
+        constants.get_index_of(s)
+      },
+      _ => None,
+    };
+    next.push(edge);
+  }
+  let mut seen = vec![usize::MAX; n];
+  let mut path = Vec::new();
+  for start in 0..n {
+    if next[start].is_none() {
+      continue;
+    }
+    let mut end = start;
+    while let Some(node) = next[end] {
+      if seen[node] == start {
+        let (key, _) = constants.get_index(node).unwrap();
+        let name = &key[4..key.len() - 1];
+        return Err(format!("circular reference detected for constant {name}"));
+      }
+      seen[node] = start;
+      path.push(end);
+      end = node;
+    }
+    let value = value_text(&constants[end]);
+    for i in path.drain(..) {
+      next[i] = None;
+      constants[i] = Value::String(value.clone());
+    }
+  }
+  Ok(true)
+}
+
 fn resolve(
   value: &Value,
   constants: &IndexMap<String, Value>,
