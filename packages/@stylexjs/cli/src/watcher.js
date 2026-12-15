@@ -55,6 +55,7 @@ export function startWatcher(config: TransformConfig) {
       if (error) {
         console.log(error);
         watchmanClient.end();
+        process.exitCode = 1;
         return;
       }
 
@@ -64,6 +65,8 @@ export function startWatcher(config: TransformConfig) {
         function (error, resp) {
           if (error) {
             console.error('[stylex] error initiating watch:', error);
+            watchmanClient.end();
+            process.exitCode = 1;
             return;
           }
           if ('warning' in resp) {
@@ -98,6 +101,8 @@ function subscribe(
     function (error: string, _resp: Response) {
       if (error) {
         console.error('[stylex] failed to subscribe with watch mode: ', error);
+        client.end();
+        process.exitCode = 1;
         return;
       }
     },
