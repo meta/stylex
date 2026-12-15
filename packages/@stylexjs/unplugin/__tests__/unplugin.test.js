@@ -259,6 +259,54 @@ export const styles = stylex.create({
     }
   });
 
+  test('esbuild warns when StyleX CSS fails to build', async () => {
+    const savedStore = globalThis.__stylex_unplugin_store;
+    delete globalThis.__stylex_unplugin_store;
+    const tempDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'stylex-unplugin-esbuild-'),
+    );
+    try {
+      fs.writeFileSync(
+        path.join(tempDir, 'consts.stylex.js'),
+        `import * as stylex from '@stylexjs/stylex';
+export const bp = stylex.defineConsts({ wide: '@media (min-width: 800px)' });`,
+      );
+      const plugin = unplugin.raw(
+        {
+          runtimeInjection: false,
+          unstable_moduleResolution: { type: 'commonJS', rootDir: tempDir },
+        },
+        { framework: 'esbuild' },
+      );
+      const { attachEsbuildHooks } = require('../src/esbuild');
+      let onEnd;
+      attachEsbuildHooks(plugin).esbuild.setup({
+        initialOptions: { outdir: tempDir },
+        onEnd: (fn) => (onEnd = fn),
+      });
+      plugin.buildStart();
+      // The consts module itself is never transformed, as when it is external.
+      await plugin.transform.call(
+        {},
+        `import * as stylex from '@stylexjs/stylex';
+import { bp } from './consts.stylex.js';
+export const s = stylex.create({
+  root: { color: { default: 'red', [bp.wide]: 'blue' } },
+});`,
+        path.join(tempDir, 'index.js'),
+      );
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      await onEnd({ errors: [], warnings: [] });
+      expect(warn).toHaveBeenCalledWith(
+        '[stylex] StyleX CSS was not generated: Invalid empty selector',
+      );
+      warn.mockRestore();
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+      globalThis.__stylex_unplugin_store = savedStore;
+    }
+  });
+
   test('marks StyleX deps as non-optimized in Vite', async () => {
     const tempDir = fs.mkdtempSync(
       path.join(os.tmpdir(), 'stylex-unplugin-vite-'),

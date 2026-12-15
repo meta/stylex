@@ -12,7 +12,7 @@ import { createEsbuildPlugin } from 'unplugin';
 
 import { INDEX_CSS_RE, STYLE_CSS_RE, unpluginFactory } from './core';
 
-function attachEsbuildHooks(plugin) {
+export function attachEsbuildHooks(plugin) {
   return {
     ...plugin,
     esbuild: {
@@ -23,8 +23,16 @@ function attachEsbuildHooks(plugin) {
           minify: build.initialOptions?.minify,
         });
         build.onEnd(async (result) => {
+          let css;
           try {
-            const css = plugin.__stylexCollectCss?.();
+            css = plugin.__stylexCollectCss?.();
+          } catch (error) {
+            console.warn(
+              `[stylex] StyleX CSS was not generated: ${error?.message ?? error}`,
+            );
+            return;
+          }
+          try {
             if (!css) return;
             const initial = build.initialOptions;
             const outDir =
