@@ -263,6 +263,45 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     ]);
   });
 
+  test('leaves the packages the app externalizes out of transpilePackages', () => {
+    const writeJSON = (file, json) => {
+      fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+      fs.writeFileSync(path.join(cwd, file), JSON.stringify(json));
+    };
+    writeJSON('package.json', {
+      dependencies: { 'stylex-lib': '1.0.0', 'stylex-lib-2': '1.0.0' },
+    });
+    for (const name of ['stylex-lib', 'stylex-lib-2']) {
+      writeJSON(`node_modules/${name}/package.json`, {
+        name,
+        dependencies: { '@stylexjs/stylex': '0.19.2' },
+      });
+    }
+    process.chdir(cwd);
+    // Next throws when a package is in both lists.
+    const external = withStylex(
+      { serverExternalPackages: ['stylex-lib'] },
+      { compiler: 'babel' },
+    );
+    expect(external.transpilePackages).toEqual(['stylex-lib-2']);
+    // Next 14's name for serverExternalPackages.
+    const next14 = withStylex(
+      {
+        experimental: {
+          serverComponentsExternalPackages: ['stylex-lib', 'stylex-lib-2'],
+        },
+      },
+      { compiler: 'babel' },
+    );
+    expect(next14).not.toHaveProperty('transpilePackages');
+    // The loader still compiles them for the client.
+    const [rule] = next14.webpack({ module: { rules: [] } }, { dev: false })
+      .module.rules;
+    expect(
+      matches(rule.exclude, path.join(cwd, 'node_modules/stylex-lib/a.js')),
+    ).toBe(false);
+  });
+
   test('finds .postcssrc.json and .postcssrc.js as Next does', () => {
     const plugins = { '@stylexjs/postcss-plugin': { compiler: 'rust' } };
     process.chdir(cwd);
