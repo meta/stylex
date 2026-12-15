@@ -1,5 +1,4 @@
-// State that outlives one transform: the compiler cache, cached file reads and option objects
-// reused or changed between files. Each case compiles more than once in one process.
+// State that outlives one transform. Each case compiles more than once in one process.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -23,7 +22,6 @@ module.exports = {
     return [0, -0, 0].map((z) => css(compile(code, { env: { z } })));
   },
 
-  // A value nested deep in env, changed in place between files.
   'deep-env-changed-in-place'(compile) {
     const env = { t: { a: { b: { c: { d: { e: { f: { color: 'red' } } } } } } } };
     const opts = { env };
@@ -34,7 +32,6 @@ module.exports = {
     return seen;
   },
 
-  // An env object with a getter is read live, each time a file reads it.
   'env-with-getter'(compile) {
     let color = 'red';
     const env = {
@@ -49,8 +46,7 @@ module.exports = {
     return seen;
   },
 
-  // An imported file fixed with an edit of the same size, its modification time kept (a
-  // checkout or copy that preserves times, or two writes within the clock's resolution).
+  // An import fixed by a same-size edit that kept its modification time.
   'imported-file-same-size-edit'(compile) {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'oxs-cross-call-')));
     try {
@@ -73,8 +69,7 @@ module.exports = {
     }
   },
 
-  // A file with a lone surrogate, then files with the character that stands for it inside the
-  // compiler (U+10F800): cached rules and keys from one must not serve the other.
+  // Lone surrogates map to U+10F800 inside the compiler, so caches must keep the two apart.
   'lone-surrogate-then-u10f800'(compile) {
     const file = (text) => H + `export const s = stylex.create({a: {fontFamily: '${text}', ['colo${text}']: 'red'}});\n`;
     return ['a\uD800', 'a\u{10F800}', 'a\uD800'].map((t) => {
@@ -83,7 +78,6 @@ module.exports = {
     });
   },
 
-  // Two env objects alike except where a cycle points back: different options.
   'env-cycles-to-different-objects'(compile) {
     const code = H + 'export const s = stylex.create({x: {color: stylex.env.a.p.c}});\n';
     const one = { a: { c: 'red' } };

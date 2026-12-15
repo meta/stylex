@@ -81,6 +81,8 @@ steps.push(
   ['js: kept styles objects', () => node(['js/test/kept-objects.cjs'])],
   ['js: published files and entry points', () => node(['js/test/package.cjs'])],
   ['@stylexjs/unplugin with compiler: rust', () => node(['tests/unplugin.cjs'])],
+  ['@stylexjs/rollup-plugin with compiler: rust', () => node(['tests/rollup-plugin.cjs'])],
+  ['@stylexjs/cli with compiler: rust', () => node(['tests/cli.cjs'])],
   [
     'fuzzer vs the Babel plugin',
     () => {

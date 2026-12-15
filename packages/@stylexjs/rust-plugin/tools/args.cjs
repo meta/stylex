@@ -7,8 +7,7 @@
 
 'use strict';
 
-// The tools' command lines: `--name value`, `--name=value`, or `--name` alone for 'true'. Other
-// arguments are positional.
+// `--name value`, `--name=value`, or `--name` alone for 'true'. Other arguments are positional.
 function parseArgs(argv = process.argv.slice(2)) {
   const args = {};
   const pos = [];

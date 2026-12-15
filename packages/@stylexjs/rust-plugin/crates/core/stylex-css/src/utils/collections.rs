@@ -1,7 +1,6 @@
 //! Workspace-wide collection types; use these instead of `rustc-hash` or `indexmap` directly.
 //!
-//! Use [`FxHashMap`] and [`FxHashSet`] unless insertion order is observed downstream, in which
-//! case use [`FxIndexMap`] or [`FxIndexSet`] with a `// JS-parity:` comment citing the JS source.
+//! Use the `Fx` maps, or the `FxIndex` ones with a `// JS-parity:` comment when order shows.
 
 pub use indexmap::{IndexMap, IndexSet};
 pub use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet, FxHasher};

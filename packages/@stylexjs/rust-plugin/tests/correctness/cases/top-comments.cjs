@@ -1,8 +1,5 @@
-// Comments above the file's first statement when the compiler adds imports at the top
-// (runtime injection), and when the injection import merges into one the file has. Also a
-// comment left after an unused create() the compiler removes.
-// Only the Babel output's layout is compared, so the transformSync form runs through the
-// package's Babel plugin too.
+// Comments above the first statement when the compiler adds or merges imports at the top.
+// Only the Babel output's layout is compared, so the transformSync form goes through js/babel.js.
 
 const path = require('node:path');
 
@@ -42,8 +39,6 @@ for (const [name, top] of Object.entries(tops)) {
   cases[`${name}-inject-merged`] = (compile, { which }) =>
     printed(compile, which, `${top}\nimport "@stylexjs/stylex/lib/stylex-inject";\n${body}`, { runtimeInjection: true });
 }
-// fuzz2's shapes for the same regression: a named runtime module the file already imports bare,
-// and a CommonJS StyleX import.
 cases['flow-block-inject-named-runtime-merged'] = (compile, { which }) =>
   printed(compile, which, "/* @flow strict */\nimport 'my-runtime';\nconst sx = require('stylex');\nexport const s = sx.create({a: {color: 'red'}});\n", {
     runtimeInjection: { from: 'my-runtime', as: 'inject' },

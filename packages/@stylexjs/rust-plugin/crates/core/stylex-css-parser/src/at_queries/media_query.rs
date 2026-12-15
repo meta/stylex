@@ -15,8 +15,7 @@ use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::fmt::{self, Display};
 
-/// Fraction for media query values like `(aspect-ratio: 16/9)`.
-/// Halves are `f64`: CSS admits `16.5/9`, as does upstream `mediaRuleValueParser`.
+/// Fraction like `16/9`. Halves are `f64` since CSS admits `16.5/9`, as upstream does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fraction {
   pub numerator: f64,
@@ -25,7 +24,7 @@ pub struct Fraction {
 
 impl Display for Fraction {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    // Through `to_js_string` so the halves are spelled the way JavaScript spells them.
+    // Spell the halves the way JavaScript does.
     write!(
       f,
       "{} / {}",
@@ -221,7 +220,7 @@ impl MediaQuery {
     }
   }
 
-  /// Normalize `rule`, consuming each combinator's children instead of deep-cloning them.
+  /// Normalize `rule`, consuming children instead of deep-cloning them.
   pub fn normalize(rule: MediaQueryRule) -> MediaQueryRule {
     match rule {
       MediaQueryRule::And(and_rules) => {
@@ -307,8 +306,7 @@ impl MediaQuery {
       },
       MediaQueryRule::Pair(pair) => match &pair.value {
         MediaRuleValue::Fraction(frac) => {
-          // Through the shared formatter: upstream interpolates a JS `number`, which differs
-          // from Rust's `{}` outside `[1e-6, 1e21)` and at `-0`.
+          // The JS number formatter. Rust's `{}` differs outside `[1e-6, 1e21)` and at `-0`.
           format!(
             "({}: {} / {})",
             pair.key,
@@ -432,11 +430,9 @@ impl MediaQuery {
   }
 }
 
-/// Maximum media query nesting depth; see [`stylex_css::utils::nesting::MAX_NESTING_DEPTH`].
 const MAX_QUERY_NESTING_DEPTH: usize = stylex_css::utils::nesting::MAX_NESTING_DEPTH;
 
-/// Validate a media query string.
-/// The text scan bounds tokenizer recursion; [`TokenList::with_depth`] bounds parser recursion.
+/// Validate a media query. A text scan bounds tokenizer depth, `with_depth` parser depth.
 pub fn validate_media_query(input: &str) -> Result<MediaQuery, String> {
   // Cached by query text; bounded so a long-lived host does not keep every query.
   const CAPACITY: usize = 1024;
@@ -493,7 +489,6 @@ fn scan_query_structure(input: &str) -> QueryStructure {
   let mut max_paren_depth: usize = 0;
   let mut chars = input.chars();
 
-  // Every unbalanced case breaks out here with the depth seen so far.
   let parens_balanced = loop {
     let Some(ch) = chars.next() else {
       break depth == 0;
@@ -515,7 +510,6 @@ fn scan_query_structure(input: &str) -> QueryStructure {
         depth += 1;
         max_paren_depth = max_paren_depth.max(depth);
       },
-      // A close with nothing open is unbalanced.
       ')' => match depth.checked_sub(1) {
         Some(remaining) => depth = remaining,
         None => break false,
@@ -556,15 +550,13 @@ fn new_dimension_intervals() -> [(&'static str, DimensionIntervals); DIMENSIONS.
   DIMENSIONS.map(|dim| (dim, DimensionIntervals::default()))
 }
 
-/// Which side of a dimension a rule bounds: `min-` from below, `max-` from above.
 #[derive(Clone, Copy)]
 enum Bound {
   Min,
   Max,
 }
 
-/// The numeric `min-`/`max-` constraint a rule places on `dim`, and whether it is negated.
-/// `None` means the rule is not interval-mergeable for `dim`.
+/// The `min-`/`max-` constraint a rule places on `dim` and whether it is negated, if mergeable.
 fn dimension_constraint<'a>(
   rule: &'a MediaQueryRule,
   dim: &str,
@@ -590,16 +582,14 @@ fn dimension_constraint<'a>(
   }
 }
 
-/// Nudge that makes a negated or strict bound exclusive: `not (min-height: 600px)` becomes
-/// `max-height: 599.99px`. Negated pixel `min-width` uses [`MAX_WIDTH_EPSILON`] instead.
+/// Nudge that makes a negated or strict bound exclusive.
 const EPSILON: f64 = 0.01;
 
-/// Nudge for a negated pixel `min-width` (matches upstream): `99.98px`, clearing browser
-/// device-pixel rounding that a hundredth does not.
+/// Nudge for a negated pixel `min-width`, as upstream. Clears device-pixel rounding.
 const MAX_WIDTH_EPSILON: f64 = 0.02;
 
 /// The interval a single constraint imposes on its dimension.
-/// Bounds are emitted as the query's `min-`/`max-` text, so they must be `f64` (matches upstream).
+/// Bounds are printed as the query text, so they are `f64` like upstream.
 fn constraint_interval(
   bound: Bound,
   dimension: &str,
@@ -608,7 +598,6 @@ fn constraint_interval(
 ) -> (f64, f64) {
   let value = length.value;
 
-  // A negated pixel `min-width` steps by the wider nudge.
   let negated_min_step = if dimension == "width" && length.unit.eq_ignore_ascii_case("px") {
     MAX_WIDTH_EPSILON
   } else {
@@ -624,8 +613,7 @@ fn constraint_interval(
   }
 }
 
-/// Accumulated numeric constraints on one dimension; a unit differing from the first interval's
-/// sets `unit_conflict`, which makes the whole merge bail out.
+/// Numeric constraints on one dimension. A unit unlike the first one's bails out of the merge.
 #[derive(Default)]
 struct DimensionIntervals {
   intervals: Vec<(f64, f64)>,
@@ -634,7 +622,6 @@ struct DimensionIntervals {
 }
 
 impl DimensionIntervals {
-  /// Add `interval`, flagging a unit that disagrees with the first interval's.
   fn push(&mut self, interval: (f64, f64), unit: &str) {
     match self.intervals.is_empty() {
       true => self.unit = unit.to_string(),
@@ -644,7 +631,7 @@ impl DimensionIntervals {
     self.intervals.push(interval);
   }
 
-  /// Intersect every recorded interval; `None` means the constraints contradict.
+  /// Intersect every interval. `None` means the constraints contradict.
   fn intersect(&self) -> Option<(f64, f64)> {
     let mut lower = f64::NEG_INFINITY;
     let mut upper = f64::INFINITY;
@@ -665,11 +652,10 @@ impl DimensionIntervals {
   }
 }
 
-/// Distribution budget in branch nodes (`2^depth * rules.len()`); past it the merge gives up
-/// and emits the rules as written. Upstream has no cap (it exhausts heap or string length).
+/// Branch-node budget. Past it the rules are emitted as written (upstream has no cap).
 const MAX_DISTRIBUTION_NODES: u64 = 1 << 18;
 
-/// How many times distributing `rules` can split: the sum over the list of each negation's depth.
+/// How many times distributing `rules` can split (the sum of each negation's depth).
 fn distribution_depth(rules: &[MediaQueryRule]) -> u32 {
   rules
     .iter()
@@ -680,7 +666,7 @@ fn distribution_depth(rules: &[MediaQueryRule]) -> u32 {
     .sum()
 }
 
-/// How many splits `not operand` costs: one per binary `and`, recursively.
+/// One split per binary `and` in `operand`, recursively.
 fn negation_depth(operand: &MediaQueryRule) -> u32 {
   match as_binary_and(operand) {
     Some((left, right)) => 1 + negation_depth(left).max(negation_depth(right)),
@@ -699,11 +685,9 @@ fn as_binary_and(rule: &MediaQueryRule) -> Option<(&MediaQueryRule, &MediaQueryR
   }
 }
 
-/// Simplify an `and` list's ranges (upstream `mergeAndSimplifyRanges`); a list too large to
-/// expand is returned unchanged rather than erroring.
+/// Upstream `mergeAndSimplifyRanges`. A list too large to expand is returned unchanged.
 fn merge_and_simplify_ranges(rules: Vec<MediaQueryRule>) -> Vec<MediaQueryRule> {
-  // Checked up front so the result is all-merged or all-as-written; saturating so an absurd
-  // input lands on "too big" rather than overflowing.
+  // Checked up front so the result is all merged or all as written. Saturates on absurd input.
   let branches = 1u64
     .checked_shl(distribution_depth(&rules))
     .unwrap_or(u64::MAX);
@@ -715,8 +699,7 @@ fn merge_and_simplify_ranges(rules: Vec<MediaQueryRule>) -> Vec<MediaQueryRule> 
   merge_intervals_for_and(rules)
 }
 
-/// Merge an `and` list's width/height constraints into one interval per dimension.
-/// Returns empty on contradiction (`not all`), `rules` unchanged if not mergeable, else the merge.
+/// Merge width/height constraints. Empty on contradiction, `rules` unchanged if not mergeable.
 fn merge_intervals_for_and(rules: Vec<MediaQueryRule>) -> Vec<MediaQueryRule> {
   let mut dimensions = new_dimension_intervals();
 
@@ -725,7 +708,7 @@ fn merge_intervals_for_and(rules: Vec<MediaQueryRule>) -> Vec<MediaQueryRule> {
     if let MediaQueryRule::Not(not_rule) = rule
       && let Some((left, right)) = as_binary_and(not_rule.rule.as_ref())
     {
-      // Every rule but this one, plus one negated operand: built at `rules.len()` capacity.
+      // Every rule but this one, plus one negated operand.
       let branch_without_current = |negated: &MediaQueryRule| {
         let mut branch = Vec::with_capacity(rules.len());
         branch.extend_from_slice(&rules[..index]);
@@ -740,8 +723,7 @@ fn merge_intervals_for_and(rules: Vec<MediaQueryRule>) -> Vec<MediaQueryRule> {
       let left_branch = merge_intervals_for_and(left_branch_rules);
       let right_branch = merge_intervals_for_and(right_branch_rules);
 
-      // Empty branches are dropped; a contradictory one survives (an empty `or`, printed as
-      // `not all`). A multi-rule branch is re-wrapped in `and`.
+      // Drop empty branches. A contradictory one survives as an empty `or` (`not all`).
       let or_rules: Vec<MediaQueryRule> = [left_branch, right_branch]
         .into_iter()
         .filter(|branch| !branch.is_empty())
@@ -794,8 +776,7 @@ fn merge_intervals_for_and(rules: Vec<MediaQueryRule>) -> Vec<MediaQueryRule> {
       return Vec::new();
     };
 
-    // Matches upstream `!= ±Infinity` (not `is_finite`): an overflowed bound is kept, printing
-    // invalid CSS the browser drops, rather than dropped to leave a rule that applies.
+    // As upstream, keep an overflowed bound. Dropping it would leave a rule that applies.
     if lower != f64::NEG_INFINITY {
       result.push(MediaQueryRule::Pair(MediaRulePair::new(
         format!("min-{dim}"),
@@ -823,7 +804,6 @@ fn extract_ident_as_media_type(token: SimpleToken) -> String {
   }
 }
 
-/// Extract the ident from a token the parser guarantees is an `Ident` (word rule context).
 fn extract_ident_as_word_rule(token: SimpleToken) -> String {
   if let SimpleToken::Ident(value) = token {
     value
@@ -868,8 +848,7 @@ enum BoundEnd {
   Max,
 }
 
-/// Shift a length bound by one epsilon so a strict inequality becomes inclusive (upstream
-/// `adjustDimension`); non-`Length` values are left alone.
+/// Upstream `adjustDimension`. Moves a `Length` bound by `epsilon` to make it inclusive.
 fn adjust_dimension(value: &mut MediaRuleValue, end: BoundEnd, epsilon: f64) {
   if let MediaRuleValue::Length(length) = value {
     match end {
@@ -914,8 +893,7 @@ fn media_keyword_parser() -> TokenParser<MediaQueryRule> {
         skip_whitespace(tokens);
       }
 
-      // As upstream, `not only screen` keeps both flags and prints as `not screen`;
-      // `(not only screen)` and `only not screen` stay refused.
+      // As upstream, `not only screen` prints as `not screen`. `only not screen` stays refused.
 
       let media_type = (basic_media_type_parser().run)(tokens)?;
 
@@ -1050,7 +1028,7 @@ fn combined_inequality_parser() -> TokenParser<MediaQueryRule> {
   ])
 }
 
-// Steps of the inequality parsers. Each consumes its token, then any whitespace after it.
+// Each step consumes its token, then any whitespace after it.
 
 fn expect_open_paren(tokens: &mut TokenList) -> CssResult<()> {
   let token = tokens.next_or("Expected opening parenthesis")?;
@@ -1069,7 +1047,6 @@ fn expect_close_paren(tokens: &mut TokenList) -> CssResult<()> {
   Ok(())
 }
 
-/// `width` or `height`.
 fn expect_size_key(tokens: &mut TokenList) -> CssResult<String> {
   let key = match tokens.next_or("Expected property name")? {
     SimpleToken::Ident(name) if name == "width" || name == "height" => name,
@@ -1085,7 +1062,7 @@ fn expect_size_key(tokens: &mut TokenList) -> CssResult<String> {
   Ok(key)
 }
 
-/// `<`, `>`, `<=` or `>=`: the operator and whether it is inclusive.
+/// `<`, `>`, `<=` or `>=`, and whether it is inclusive.
 fn expect_comparison(tokens: &mut TokenList, missing: &str) -> CssResult<(char, bool)> {
   let op = match tokens.next_or(missing)? {
     SimpleToken::Delim(op @ ('<' | '>')) => op,
@@ -1181,8 +1158,7 @@ fn double_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
       let (op2, inclusive2) = expect_comparison(tokens, "Expected second comparison operator")?;
       let upper = expect_length(tokens, "Expected upper bound dimension")?;
       expect_close_paren(tokens)?;
-      // As upstream `doubleInequalityRuleParser`: each bound's key follows its own operator, so a
-      // mixed-direction range puts both bounds on one side.
+      // As upstream, each key follows its operator. Mixed directions put both bounds on one side.
       Ok(MediaQueryRule::And(MediaAndRules::new(vec![
         bound_pair(&key, op1, inclusive1, false, lower),
         bound_pair(&key, op2, inclusive2, true, upper),
@@ -1215,7 +1191,7 @@ fn leading_not_parser() -> TokenParser<MediaQueryRule> {
 
       reject_not_only(tokens)?;
 
-      // Through the depth budget: a chain of bare `not`s recurses with no parentheses to count.
+      // Bare `not` chains recurse with no parentheses to count, so use the depth budget.
       let inner_rule = tokens.with_depth(|tokens| (normal_rule_parser().run)(tokens))?;
       Ok(MediaQueryRule::Not(MediaNotRule::new(inner_rule)))
     },
@@ -1263,7 +1239,6 @@ fn parenthesized_not_parser() -> TokenParser<MediaQueryRule> {
   )
 }
 
-/// `not only` is an error.
 fn reject_not_only(tokens: &mut TokenList) -> CssResult<()> {
   if let Ok(Some(SimpleToken::Ident(keyword))) = tokens.peek()
     && keyword == "only"
@@ -1276,7 +1251,7 @@ fn reject_not_only(tokens: &mut TokenList) -> CssResult<()> {
 }
 
 /// Parse a whole media query: a comma-separated list of conditions.
-/// `or` groups inside one comma segment and segments group above it; flattening changes output.
+/// Commas group above `or`. Flattening the two levels changes output.
 fn media_query_rule_parser() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
@@ -1311,7 +1286,6 @@ fn skip_whitespace(tokens: &mut TokenList) {
   }
 }
 
-/// The sole rule when `rules` holds exactly one, otherwise `combine(rules)`.
 fn collapse_single_rule(
   rules: Vec<MediaQueryRule>,
   combine: impl FnOnce(Vec<MediaQueryRule>) -> MediaQueryRule,
@@ -1355,7 +1329,6 @@ fn or_combinator_parser() -> TokenParser<MediaQueryRule> {
           continue;
         }
 
-        // No more `or`: restore position and stop.
         let _ = tokens.restore_position(checkpoint);
         break;
       }
@@ -1399,8 +1372,7 @@ impl Combinability {
   }
 }
 
-/// Whether the next token is a bare `not`; only one that yields a `Not` rule is restricted
-/// (`not screen and ...` is a media type query).
+/// Whether the next token is a bare `not` that yields a `Not` rule (not `not screen and ...`).
 fn peeks_bare_not(tokens: &mut TokenList) -> bool {
   let checkpoint = tokens.save_position();
   skip_whitespace(tokens);
@@ -1432,7 +1404,6 @@ fn parse_and_list(tokens: &mut TokenList) -> Result<AndList, CssParseError> {
   let mut joined_by_and = false;
 
   while let Ok(Some(SimpleToken::Whitespace)) = tokens.peek() {
-    // Check whether the next non-whitespace token is `and`.
     let checkpoint = tokens.save_position();
     skip_whitespace(tokens);
 
@@ -1449,8 +1420,7 @@ fn parse_and_list(tokens: &mut TokenList) -> Result<AndList, CssParseError> {
     let _ = tokens.consume_next_token(); // consume "and"
     skip_whitespace(tokens);
 
-    // A bare negation is allowed only straight after a media type's `and`
-    // (`<media-condition-without-or>`); `screen and (a) and not (b)` is still refused.
+    // A bare negation may only follow a media type's `and`, not `(a) and not (b)`.
     let follows_a_media_type = matches!(rules.as_slice(), [MediaQueryRule::MediaKeyword(_)]);
 
     let operand_leading_not = peeks_bare_not(tokens);
@@ -1491,18 +1461,13 @@ fn normal_rule_parser() -> TokenParser<MediaQueryRule> {
     parenthesized_not_parser(),
     leading_not_parser(),
     parenthesized_expression_parser(),
-    // (500px <= width <= 1000px)
     double_inequality_rule_parser(),
-    // (width <= 1250px) and (1250px >= width)
     combined_inequality_parser(),
-    // (color), (monochrome), (grid), (color-index)
     media_word_rule_parser(),
-    // (min-width: 768px)
     simple_pair_parser(media_rule_value_parser()),
   ])
 }
 
-/// Parse parenthesized expressions, e.g. `(not (max-width: 1024px))`, `((a) and (b))`.
 fn parenthesized_expression_parser() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
@@ -1529,7 +1494,7 @@ fn parenthesized_expression_parser() -> TokenParser<MediaQueryRule> {
           }
         }
 
-        // `or` parser, not `and`: `((a) or (b)) and (c)` is valid CSS and accepted upstream.
+        // `or` parser, since `((a) or (b)) and (c)` is valid CSS and upstream accepts it.
         let inner_expression = tokens.with_depth(|tokens| (or_combinator_parser().run)(tokens))?;
 
         skip_whitespace(tokens);

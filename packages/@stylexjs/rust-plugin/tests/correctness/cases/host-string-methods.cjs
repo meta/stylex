@@ -1,6 +1,5 @@
-// `normalize()` and `localeCompare()` on text past what the compiler's own tables cover fold
-// with the host Node's Unicode and ICU data, as Babel's evaluation does. The compiler asks for
-// a host callback when it needs one.
+// `normalize()` and `localeCompare()` beyond the compiler's tables fold with Node's ICU data,
+// through a host callback.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 

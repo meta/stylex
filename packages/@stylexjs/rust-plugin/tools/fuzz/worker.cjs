@@ -1,7 +1,6 @@
 'use strict';
 
-// Fuzz worker. Loads Babel and one candidate, evaluates specs sent over IPC.
-// A native crash kills only this process; the parent records it and respawns.
+// Fuzz worker. A native crash kills only this process, and the parent respawns it.
 
 const { setup } = require('./compare.cjs');
 

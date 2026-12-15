@@ -74,7 +74,6 @@ impl<'c> Cx<'c> {
 
 pub(crate) const POSITION_TRY_INVALID_PROPERTY: &str = "Invalid property in `positionTry()` call. It may only contain, positionAnchor, positionArea, inset properties (top, left, insetInline etc.), margin properties, size properties (height, inlineSize, etc.), and self-alignment properties (alignSelf, justifySelf, placeSelf)";
 
-/// The properties a top-level `positionTry()` accepts.
 const VALID_PROPERTIES: [&str; 40] = [
   "anchorName",
   "positionAnchor",

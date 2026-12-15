@@ -1,5 +1,4 @@
-//! Output: text edits, inject statements, printing compiled `create` objects, unused-style
-//! elimination, and the final splice.
+//! Output: text edits, injects, printed `create` objects, unused-style removal, the splice.
 
 use crate::fx::{HashMap, HashSet};
 use std::path::Path;
@@ -24,8 +23,7 @@ use stylex_css::utils::number::to_js_string;
 #[derive(Default)]
 pub(crate) struct Edits {
   pub(crate) list: Vec<(u32, u32, String)>,
-  /// Replaced spans whose text is one primary expression with no top-level comma (printed
-  /// objects). The context scan skips scanning their text.
+  /// Replaced spans whose text is one primary expression. The context scan skips them.
   atoms: HashSet<(u32, u32)>,
 }
 
@@ -41,8 +39,7 @@ impl Edits {
   pub(crate) fn insert(&mut self, at: u32, text: String) {
     self.list.push((at, at, text));
   }
-  /// Splices the edits into `code`. Returns the output, the map JSON when `map` is given and,
-  /// with `want_edits`, the edits as applied (sorted, none overlapping, reuse marks taken out).
+  /// Splices the edits into `code`. Returns the output, the map JSON and the applied edits.
   pub(crate) fn apply(mut self, code: &str, map: Option<MapSpec<'_>>, want_edits: bool) -> Applied {
     // Stable sort keeps insertions at one point in the order they were made.
     self.list.sort_by_key(|(s, e, _)| (*s, *e));
@@ -67,7 +64,7 @@ impl Edits {
     for (k, (s, e, t)) in self.list.iter().enumerate() {
       let (s, e) = (*s as usize, *e as usize);
       if s < pos {
-        continue; // overlapping edit: the outer one already replaced this range
+        continue; // the outer edit already replaced this range
       }
       match &mut map {
         Some((m, _)) => {
@@ -111,8 +108,7 @@ impl Edits {
   }
 }
 
-/// One applied edit, for js/babel.js: `code[start..end]` became `text`, in which `reused` runs
-/// (text offset, source offset, length; bytes) are source text put there as it is.
+/// One applied edit for js/babel.js. `reused` runs are source text copied as it is.
 #[derive(Debug, Clone)]
 pub struct Edit {
   pub start: u32,
@@ -121,17 +117,13 @@ pub struct Edit {
   pub reused: Vec<(u32, u32, u32)>,
 }
 
-/// What `Edits::apply` returns.
 pub(crate) struct Applied {
   pub(crate) code: String,
   pub(crate) map: Option<String>,
   pub(crate) edits: Vec<Edit>,
 }
 
-/// The edits in the original source's offsets when the compiler spliced lowered Flow text, or
-/// None when one starts or ends inside text the lowering generated (js/babel.js then reparses
-/// the output). An edit around lowered text replaces the original text it came from. Reused
-/// runs that are not the original's text are left out.
+/// The edits in original source offsets, or None when one touches text the lowering generated.
 fn edits_in_source(edits: Vec<Edit>, lowered: Option<&[crate::parse::Seg]>) -> Option<Vec<Edit>> {
   let Some(segs) = lowered else {
     return Some(edits);
@@ -139,11 +131,7 @@ fn edits_in_source(edits: Vec<Edit>, lowered: Option<&[crate::parse::Seg]>) -> O
   // A lowered offset in copied text, or at the start of generated text (an insertion point).
   let at = |p: u32| -> Option<u32> {
     let i = segs.partition_point(|s| s.out <= p);
-    // At the start of generated text, the end of the copied text before the lowered construct:
-    // original text between them was lowered away (`export default ` of `export default
-    // component C(ref)`), and the construct can be several generated runs (its forwardRef
-    // wrapper, then its function, where a hoist goes). An edit that starts or ends there must
-    // take none of the construct.
+    // At the start of generated text. An edit that starts or ends here takes none of the construct.
     if i >= 1 && segs[i - 1].generated && segs[i - 1].out == p {
       let mut j = i - 1;
       while j >= 1 && segs[j - 1].generated && segs[j - 1].out + segs[j - 1].len == segs[j].out {
@@ -187,17 +175,12 @@ fn edits_in_source(edits: Vec<Edit>, lowered: Option<&[crate::parse::Seg]>) -> O
     .collect()
 }
 
-// Source text the compiler puts into a replacement as it is (an expression or parameter Babel's
-// plugin reuses as the source node) is marked `REUSE_START offset REUSE_TEXT text REUSE_END`,
-// `offset` being where the text starts in the source. `Edits::apply` removes the marks; the map
-// anchors each token of such text at its own source position, as Babel's map marks the source
-// nodes it reuses.
+// Marks source text a replacement reuses, so the map anchors it as Babel maps reused nodes.
 const REUSE_START: char = '\u{2}';
 const REUSE_TEXT: char = '\u{3}';
 const REUSE_END: char = '\u{4}';
 
-/// `code[start..end]`, marked as reused source text. A transform that does not return its edits,
-/// or a file that holds a mark character, gets the plain text.
+/// `code[start..end]`, marked as reused source text when marks are on (see `plain_text`).
 pub(crate) fn reused_text(code: &str, start: usize, end: usize) -> String {
   let Some(text) = code.get(start..end) else {
     return String::new();
@@ -209,15 +192,12 @@ pub(crate) fn reused_text(code: &str, start: usize, end: usize) -> String {
 }
 
 thread_local! {
-  /// For the file being compiled: whether marks are wanted (only the edits js/babel.js asks for
-  /// read them), and the last text `plain_text` scanned (address, length) with its answer. A file
-  /// with many dynamic styles calls `reused_text` thousands of times. `start_marks` resets it.
+  /// Whether marks are wanted, and `plain_text`'s last scan (address, length, answer).
   static MARKS: std::cell::Cell<(bool, usize, usize, bool)> =
     const { std::cell::Cell::new((true, 0, 0, false)) };
 }
 
-/// Whether `reused_text` gives plain text for `code`: marks are not wanted, or `code` holds a
-/// mark character.
+/// True when marks are off or `code` holds a mark character.
 fn plain_text(code: &str) -> bool {
   let (at, len) = (code.as_ptr() as usize, code.len());
   MARKS.with(|m| {
@@ -237,21 +217,18 @@ fn plain_text(code: &str) -> bool {
   })
 }
 
-/// Resets `plain_text` at the start of a transform (a later file's text can reuse the address of
-/// an earlier one). `want`: the transform returns its edits.
+/// Resets `plain_text` per transform, since a later file can reuse an earlier one's address.
 pub(crate) fn start_marks(want: bool) {
   MARKS.with(|m| m.set((want, 0, 0, false)));
 }
 
-/// `t` without reuse marks.
 pub(crate) fn without_reuse_marks(t: &str) -> String {
   let mut t = t.to_string();
   take_reused(&mut t);
   t
 }
 
-/// Removes the reuse marks from `t`. Returns the reused runs: (offset in the new `t`, source
-/// offset, length).
+/// Removes the reuse marks from `t`. Returns (new offset, source offset, length) per run.
 fn take_reused(t: &mut String) -> Vec<(usize, usize, usize)> {
   if !t.contains(REUSE_START) {
     return vec![];
@@ -282,7 +259,6 @@ fn take_reused(t: &mut String) -> Vec<(usize, usize, usize)> {
   runs
 }
 
-/// What `Edits::apply` needs to build a map.
 pub(crate) struct MapSpec<'s> {
   pub(crate) source_name: &'s str,
   pub(crate) info: SourceInfo<'s>,
@@ -300,8 +276,7 @@ fn source_file_name(opts: &Opts) -> String {
   }
 }
 
-/// One walk over the program: identifier spans for map names, and the syntactic context of
-/// every replaced expression, so spliced text never changes how the code around it parses.
+/// One program walk for map names and for the context of every replaced expression.
 struct Scan<'a, 'e> {
   idents: Option<Vec<(u32, u32)>>,
   code: &'e str,
@@ -321,11 +296,9 @@ struct Scan<'a, 'e> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Fix {
-  /// Wrap the text in parentheses.
   Paren,
   /// Prefix `;` so the text does not continue the previous statement.
   Semi,
-  /// Both.
   SemiParen,
   /// Leave an empty line where a statement was removed.
   Newline,
@@ -349,10 +322,7 @@ fn comment_above_and_after(program: &Program<'_>, code: &str, start: u32, end: u
     .is_some_and(|c| c.span.end == prev_end)
 }
 
-/// A removed last statement with a comment after it on its line: Babel moves the comment to the
-/// previous statement and spaces it by the file's lines, so two or more line breaks there print
-/// a blank line. The output keeps only the breaks before the removed text, so it needs one more
-/// when those are fewer than two.
+/// Whether a removed last statement needs one more break for the blank line Babel prints.
 fn far_comment_after_removed_last(program: &Program<'_>, code: &str, start: u32, end: u32) -> bool {
   if program.body.last().is_none_or(|st| st.span().end != end) {
     return false;
@@ -419,8 +389,7 @@ impl<'a> Scan<'a, '_> {
     }
   }
 
-  /// A statement that ends without `;` and could continue into a next line starting with
-  /// `(`, `[`, a template or a unary sign.
+  /// A statement without `;` that the next line could continue (ASI hazard).
   fn may_continue(&self, st: &Statement<'_>) -> bool {
     let text = self.code[st.span().start as usize..st.span().end as usize].trim_end();
     if text.ends_with(';') {
@@ -478,8 +447,7 @@ impl<'a> Visit<'a> for Scan<'a, '_> {
     self.stack.pop();
   }
 
-  /// A replaced expression is checked and not entered: nothing inside it survives, and
-  /// most of a large file's nodes sit inside its StyleX calls.
+  /// A replaced expression is checked, not entered. Nothing inside it survives.
   fn visit_expression(&mut self, it: &Expression<'a>) {
     let span = it.span();
     let st = span.start as usize;
@@ -578,8 +546,7 @@ fn comma_ok(parent: AstKind<'_>) -> bool {
   )
 }
 
-/// Walks `text` at bracket depth 0, skipping strings and templates. Calls `f(i, byte)` for
-/// each depth-0 byte; `f` returns false to stop. Returns false if brackets do not balance.
+/// Calls `f(i, byte)` at bracket depth 0 until it returns false. False if brackets do not balance.
 fn top_level(text: &str, mut f: impl FnMut(usize, u8) -> bool) -> bool {
   let b = text.as_bytes();
   let mut depth = 0i32;
@@ -633,9 +600,7 @@ fn has_top_comma(text: &str) -> bool {
   comma
 }
 
-/// A primary or member/call expression: an identifier, a string, a bracketed literal or a
-/// parenthesized expression, followed only by `.x`, `[...]` or `(...)` suffixes. Numbers are
-/// not (`1.x` does not parse).
+/// A primary or member/call expression. Numbers are not (`1.x` does not parse).
 fn is_primary(text: &str) -> bool {
   let t = text.trim();
   let b = t.as_bytes();
@@ -664,10 +629,6 @@ fn is_primary(text: &str) -> bool {
   ok && balanced && !prev_dot
 }
 
-/// Runs the scan and applies the context fixes to `edits`. Returns identifier spans (sorted)
-/// when `want_idents`.
-/// Collects template literal text spans (`Scan::plain`) inside a replaced expression.
-/// What the scan finds for the map (`SourceInfo`): identifier spans.
 pub(crate) struct ScanInfo {
   idents: Vec<(u32, u32)>,
 }
@@ -719,9 +680,7 @@ pub(crate) fn scan_program(
     (scan.fixes, idents)
   };
   let (mut fixes, idents) = fixes;
-  // Babel moves the comments of a removed statement to its neighbours. With a comment line
-  // above and a same-line comment after it, Babel's printer leaves a blank line between them.
-  // Leaving the removed line empty reproduces that.
+  // Babel leaves a blank line between a comment above and a same-line comment after a removal.
   for (i, (s, e, t)) in edits.list.iter().enumerate() {
     if s < e
       && t.is_empty()
@@ -743,9 +702,7 @@ pub(crate) fn scan_program(
   idents
 }
 
-/// Builds the map inputs for a program, or None when maps are off. With
-/// `inputSourceMap: true`, reads the file's `sourceMappingURL` comment and removes those
-/// comments from the output, as Babel does.
+/// Builds the map inputs, or None when maps are off.
 pub(crate) fn map_spec<'s>(
   program: &Program<'_>,
   code: &str,
@@ -779,8 +736,7 @@ pub(crate) fn map_spec<'s>(
   })
 }
 
-/// Babel's `normalizeFile`: the last inline `sourceMappingURL` data comment, else the last
-/// external one (read next to the file). Matching comments are dropped from the output.
+/// Babel's `normalizeFile`. The last inline `sourceMappingURL` comment wins over external ones.
 fn read_comment_map(
   program: &Program<'_>,
   code: &str,
@@ -861,9 +817,7 @@ pub(crate) fn print_create(
   c: &Created,
   keep: Option<&IndexMap<String, Option<HashSet<String>>>>,
 ) -> String {
-  // Each namespace as (name, entries as (key, class names or null)), from the compiled maps or
-  // from the value they were moved into. In the value, a `$$css` entry that the compiled map did
-  // not have is the one into_val appended: print_compiled_ns adds that one itself.
+  // Each namespace's entries. print_compiled_ns adds the `$$css` entry into_val appended.
   let empty = IndexMap::default();
   type Entries<'e> = Vec<(&'e str, Option<&'e str>)>;
   let namespaces: Vec<(&str, Entries)> = match &c.val {
@@ -906,7 +860,7 @@ pub(crate) fn print_create(
       })
       .collect(),
   };
-  // Room for every entry up front: the text grows by many small pushes otherwise.
+  // Reserve the full size to avoid many small regrowths.
   let cap: usize = namespaces
     .iter()
     .map(|(ns, comp)| {
@@ -950,9 +904,8 @@ pub(crate) fn print_create(
   s
 }
 
-/// `to_js(&compiled_ns_to_val(entries, tag))` without building the value (perf): each entry as
-/// `key: "classes"` or `key: null`, then `$$css` (the tag, or `true`). A `$$css` entry keeps its
-/// place and takes the tag, as an IndexMap insert would.
+/// `to_js(&compiled_ns_to_val(entries, tag))` without building the value (perf).
+/// A `$$css` entry keeps its place and takes the tag, as an IndexMap insert would.
 fn print_compiled_ns<'c>(
   entries: impl Iterator<Item = (&'c str, Option<&'c str>)>,
   tag: Option<&String>,
@@ -1074,8 +1027,7 @@ impl<'c> Cx<'c> {
         let inject = self.injects.remove(&start).unwrap_or_default();
         let pre = self.pre_hoists.remove(&start).unwrap_or_default();
         let text = pre + &inject;
-        // A statement alone on its lines goes with its line break, so no blank line is left
-        // where Babel's removal leaves none.
+        // Remove a statement alone on its lines with its line break, so no blank line is left.
         let mut span = stmt;
         if text.is_empty() {
           let (s, e) = (stmt.start as usize, stmt.end as usize);
@@ -1149,12 +1101,10 @@ impl<'c> Cx<'c> {
     let mut var_at = None;
     if any_inject {
       let ri = self.opts.runtime_injection.clone().unwrap();
-      // Babel's generateUid for the import (hint `inject`) and then for the variable (hint: the
-      // imported name, or `inject`): `_inject` and `_inject2` unless the file has them.
+      // Babel's generateUid for the import, then the variable. `_inject`, `_inject2` unless taken.
       let taken = |n: &str| scope.declared.contains(n) || scope.consts.contains_key(n);
       let imp = self.uid("inject", &taken);
-      // A script (js/babel.js, Babel's sourceType): @babel/helper-module-imports requires the
-      // module into the one variable the calls use.
+      // In a script, helper-module-imports requires the module into the variable the calls use.
       let var = if self.opts.script {
         imp.clone()
       } else {
@@ -1175,8 +1125,7 @@ impl<'c> Cx<'c> {
         };
       } else {
         match merge_inject_import(program, self.code, &ri.from, ri.as_.as_deref(), &imp) {
-          // Babel's addDefault/addNamed added the specifier to the file's first value import of
-          // that module; the variable follows the import its loop stops at.
+          // Babel merges the specifier into the first value import of that module.
           Some((spec_edit, var_after)) => {
             edits.list.push(spec_edit);
             edits.insert(var_after, format!("\nvar {var} = {imp};"));
@@ -1192,8 +1141,7 @@ impl<'c> Cx<'c> {
         }
       }
     }
-    // Babel's block hoisting keeps an sx import added after the inject import between it and
-    // the inject variable (surface tracks the order in `atoms.sx_after_inject`).
+    // Babel's block hoisting keeps an sx import added after the inject import between the two.
     let sx = std::mem::take(&mut self.header);
     match var_at {
       Some(i) if self.atoms.sx_after_inject => header.insert_str(i, &sx),
@@ -1241,10 +1189,7 @@ fn next_token_char(mut s: &str) -> Option<char> {
   }
 }
 
-/// `@babel/helper-module-imports` merges an added import into the file's first value import
-/// when that one has the same source and no namespace specifier. Returns the edit that adds the
-/// specifier and where the `var _inject2 = _inject;` line goes: after the import holding the new
-/// local as a default (or named) specifier, else after the last import (stylex's loop).
+/// Merges the inject import into the first value import of the same source, as Babel does.
 fn merge_inject_import(
   program: &Program,
   code: &str,
@@ -1276,8 +1221,7 @@ fn merge_inject_import(
     })
     .next_back()?;
   let src = &code[first.source.span.start as usize..first.source.span.end as usize];
-  // The braces as written: Flow `type`/`typeof` specifiers are blanked for oxc but are still
-  // specifiers to Babel.
+  // The braces as written. Blanked Flow `type` specifiers are still specifiers to Babel.
   let head = &code[first.span.start as usize..first.source.span.start as usize];
   let braces = head.find('{').zip(head.rfind('}')).map(|(o, c)| {
     let inner = &head[o + 1..c];
@@ -1299,7 +1243,6 @@ fn merge_inject_import(
     };
     return Some(((first.span.start, first.span.end, text), first.span.end));
   }
-  // Appends a named specifier inside the braces, or adds braces after the default.
   let push_named = |spec: String| match braces {
     Some((_, close, needs_comma, _)) => (
       close,
@@ -1341,8 +1284,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         },
         _ => None,
       };
-      // Babel's check is `parentPath.isMemberExpression()`. `styles?.ns` is an
-      // OptionalMemberExpression there, so it keeps the whole object.
+      // Babel checks `parentPath.isMemberExpression()`, which `styles?.ns` is not, so it keeps all.
       let key = if it.optional() { None } else { key };
       if self.in_bail == 0 {
         let k = self.keep.entry(o.name.to_string()).or_default();
@@ -1359,31 +1301,26 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     false
   }
 
-  /// A bare reference to a styles object keeps all of it. Babel's reference scan is by name
-  /// and skips props() calls, so inside a bailed call a name bound to something else (a
-  /// parameter that shadows the object) keeps nothing. The object itself still keeps all of it
-  /// there, where Babel removes it and its output reads an undeclared name.
+  /// A bare reference keeps the whole styles object. Unlike Babel, a reference inside a bailed
+  /// props() call keeps it too (Babel removes it and its output reads an undeclared name).
   pub(crate) fn track_ident(&mut self, it: &IdentifierReference<'a>) {
     let Some(sv) = self.style_vars.get(it.name.as_str()) else {
       return;
     };
-    if self.in_bail > 0
-      && !self
-        .scope
-        .bindings
-        .lookup(it.name.as_str(), it.span.start)
-        .is_some_and(|b| b.decl.0 <= sv.call.start && sv.call.end <= b.decl.1)
-    {
-      return;
+    if self.in_bail > 0 {
+      // The same binding the create() call is assigned to (a `var` declared twice is one).
+      let bindings = &self.scope.bindings;
+      let at_ref = bindings.lookup(it.name.as_str(), it.span.start);
+      let at_def = bindings.lookup(it.name.as_str(), sv.call.start);
+      if !matches!((at_ref, at_def), (Some(r), Some(d)) if std::ptr::eq(r, d)) {
+        return;
+      }
     }
     self.keep.entry(it.name.to_string()).or_default().all = true;
   }
 }
 
-/// Babel's `rewriteAliases` (its Program exit visitor). A top-level import of a `.stylex` file
-/// gets a relative source without its code extension. Only sources that resolve on disk change.
-/// Bare package specifiers are not resolved (Babel would ask node's resolver).
-/// Returns the new source text (quoted) by the old source literal's span.
+/// Babel's `rewriteAliases`. Gives `.stylex` imports that resolve on disk a relative source.
 pub(crate) fn rewrite_stylex_imports(
   program: &Program<'_>,
   opts: &Opts,
@@ -1424,8 +1361,7 @@ pub(crate) fn rewrite_stylex_imports(
   rewritten
 }
 
-/// `getRelativePath` on this OS (`resolve::import_path`). `to` is a resolved file, a real path
-/// like Babel's (`fs.realpathSync`); `from_file` stays as the caller named it, as in Babel.
+/// `getRelativePath` on this OS. `to` is a real path, `from_file` stays as the caller named it.
 fn relative_import_path(from_file: &str, to: &Path) -> String {
   crate::resolve::import_path(
     crate::nodepath::HOST,
@@ -1435,13 +1371,9 @@ fn relative_import_path(from_file: &str, to: &Path) -> String {
   )
 }
 
-/// Where Babel's unshifted imports land in the spliced text. Babel prints them first in the
-/// body: after the hashbang and the directives, and after comments that follow a directive
-/// (those attach to the directive), but before comments at the very top of the file (those
-/// attach to the first statement only).
+/// Where Babel's unshifted imports land (after directives, before the file's top comments).
 fn header_offset(program: &Program<'_>, code: &str) -> u32 {
-  // Blanked Flow syntax (`type T = number;`) before a string statement ends the prologue for
-  // Babel, so that string is not a directive there.
+  // Blanked Flow syntax before a string statement ends Babel's prologue, so it is no directive.
   let real_directives = program
     .directives
     .first()
@@ -1453,7 +1385,6 @@ fn header_offset(program: &Program<'_>, code: &str) -> u32 {
     return program.directives.last().map_or(0, |d| d.span.end);
   }
   if let Some(h) = &program.hashbang {
-    // The start of the line after the hashbang.
     let end = h.span.end as usize;
     return code[end..].find('\n').map_or(code.len(), |i| end + i + 1) as u32;
   }
@@ -1525,9 +1456,7 @@ pub(crate) fn rewrite_only(
   }
 }
 
-/// A JSX attribute value as Babel prints the string literal the StyleX plugin puts there: a
-/// JS string literal (`js_string`), escapes and all, though JSX strings have no escapes. So a
-/// Windows debug path `src\a.js` comes out as `"src\\a.js"`, and `é` as `"\xE9"`, as in Babel.
+/// A JSX attribute value as Babel prints the plugin's string literal, with JS escapes.
 pub(crate) fn jsx_attr(s: &str) -> String {
   js_string(s)
 }

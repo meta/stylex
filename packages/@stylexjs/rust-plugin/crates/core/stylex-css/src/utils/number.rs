@@ -1,7 +1,6 @@
 use std::fmt;
 
-/// Reads the leading number in `input` like JS `parseFloat`, returning `None` where JS gives `NaN`.
-/// Unlike `str::parse`, trailing characters are ignored, so `"10px"` yields `10`.
+/// JS `parseFloat` (trailing text ignored), returning `None` where JS gives `NaN`.
 pub fn parse_js_float(input: &str) -> Option<f64> {
   let rest = input.trim_start_matches(is_js_whitespace);
   let bytes = rest.as_bytes();
@@ -57,8 +56,7 @@ pub fn parse_js_float(input: &str) -> Option<f64> {
   rest[..end].parse::<f64>().ok()
 }
 
-/// ECMA-262 `StrWhiteSpace`, the whitespace JS skips around a numeric literal.
-/// Unlike `char::is_whitespace`, this excludes U+0085 and includes U+FEFF.
+/// ECMA-262 `StrWhiteSpace`. Unlike `char::is_whitespace`, it skips U+0085 and has U+FEFF.
 pub fn is_js_whitespace(ch: char) -> bool {
   match ch {
     // Space separators (Unicode `Zs`).
@@ -116,9 +114,7 @@ pub fn write_js_number(out: &mut impl fmt::Write, value: f64) -> fmt::Result {
     return Ok(());
   }
 
-  // ECMA-262 `Number::toString`. Of two equally short spellings equally near the value, it
-  // takes the even one (107481655713812.125 is "107481655713812.12"), which Rust's `{:e}` does
-  // not. ryu-js follows the spec.
+  // ryu-js follows ECMA-262 `Number::toString` tie-breaking, which Rust's `{:e}` does not.
   out.write_str(ryu_js::Buffer::new().format_finite(value))
 }
 

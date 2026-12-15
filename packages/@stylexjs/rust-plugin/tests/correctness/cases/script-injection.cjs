@@ -1,7 +1,6 @@
-// A file Babel parses as a script (sourceType 'unambiguous' without import/export) requires the
-// runtime injection module, as @babel/helper-module-imports does there, and calls that variable.
-// Only Babel decides the sourceType, so the transformSync form runs through the package's Babel
-// plugin too.
+// A file Babel parses as a script requires the runtime injection module, as
+// @babel/helper-module-imports does. Only Babel decides the sourceType, so the transformSync form
+// goes through js/babel.js too.
 
 const path = require('node:path');
 

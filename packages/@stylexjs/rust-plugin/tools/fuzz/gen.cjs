@@ -3,18 +3,10 @@
 // A string as it appears inside a JSON string literal (a Windows root has backslashes).
 const jsonText = (s) => JSON.stringify(s).slice(1, -1);
 
-// Random but realistic StyleX programs.
-//
-// gen(seed, caseIndex) returns a *spec*: a plain JSON tree describing one
-// program (file kind, syntax, import form, options, items, uses). render(spec)
-// turns a spec into source text plus the Babel call inputs. Every list in the
-// spec is removable element by element, which is what the minimizer relies on,
-// and render() drops references to things that no longer exist.
+// Random StyleX programs. gen() returns a JSON spec and render() turns it into source.
+// Every list in a spec can lose any element, which the minimizer relies on.
 
 const path = require('node:path');
-
-// ---------------------------------------------------------------------------
-// PRNG
 
 function mulberry32(a) {
   return function () {
@@ -57,9 +49,6 @@ function makeRng(seed, i) {
   };
   return rng;
 }
-
-// ---------------------------------------------------------------------------
-// Vocabulary
 
 const PSEUDO_CLASSES = [
   ':hover', ':focus', ':active', ':focus-visible', ':focus-within', ':disabled',
@@ -156,17 +145,15 @@ const PROPS = {
   '--custom-color': () => COLORS,
   '--gap': () => LENGTHS,
 };
-// Every shorthand Babel's application-order expansion knows (from the plugin's
-// own table), with generic values. Values need not be valid CSS for the property.
+// Every shorthand Babel's application-order expansion knows. Values need not be valid CSS.
 const SHORTHANDS = ["all", "animation", "animationRange", "background", "backgroundPosition", "border", "borderInline", "borderBlock", "borderTop", "borderInlineEnd", "borderRight", "borderBottom", "borderInlineStart", "borderLeft", "borderInlineWidth", "borderInlineStyle", "borderInlineColor", "borderBlockWidth", "borderBlockStyle", "borderBlockColor", "borderColor", "borderStyle", "borderWidth", "borderInlineStartColor", "borderInlineEndColor", "borderInlineStartStyle", "borderInlineEndStyle", "borderInlineStartWidth", "borderInlineEndWidth", "borderLeftColor", "borderRightColor", "borderLeftStyle", "borderRightStyle", "borderLeftWidth", "borderRightWidth", "borderRadius", "borderStartStartRadius", "borderStartEndRadius", "borderEndStartRadius", "borderEndEndRadius", "borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius", "borderBottomRightRadius", "cornerShape", "cornerStartStartShape", "cornerStartEndShape", "cornerEndStartShape", "cornerEndEndShape", "cornerTopLeftShape", "cornerTopRightShape", "cornerBottomLeftShape", "cornerBottomRightShape", "borderImage", "columnRule", "columns", "container", "containIntrinsicSize", "flex", "flexFlow", "font", "fontVariant", "gap", "grid", "gridArea", "gridRow", "gridColumn", "gridTemplate", "inset", "insetInline", "insetBlock", "insetInlineStart", "insetInlineEnd", "left", "right", "listStyle", "margin", "marginInline", "marginBlock", "marginInlineStart", "marginInlineEnd", "marginLeft", "marginRight", "mask", "maskBorder", "offset", "outline", "overflow", "padding", "paddingInline", "paddingBlock", "paddingInlineStart", "paddingInlineEnd", "paddingLeft", "paddingRight", "placeContent", "placeItems", "placeSelf", "scrollMargin", "scrollMarginBlock", "scrollMarginInline", "scrollMarginInlineStart", "scrollMarginInlineEnd", "scrollMarginLeft", "scrollMarginRight", "scrollPadding", "scrollPaddingBlock", "scrollPaddingInline", "scrollPaddingInlineStart", "scrollPaddingInlineEnd", "scrollPaddingLeft", "scrollPaddingRight", "scrollSnapType", "scrollTimeline", "textDecoration", "textEmphasis", "transition", "borderHorizontal", "borderVertical", "borderBlockStart", "borderEnd", "borderBlockEnd", "borderStart", "blockSize", "inlineSize", "minBlockSize", "minInlineSize", "maxBlockSize", "maxInlineSize", "borderHorizontalWidth", "borderHorizontalStyle", "borderHorizontalColor", "borderVerticalWidth", "borderVerticalStyle", "borderVerticalColor", "borderBlockStartColor", "borderBlockEndColor", "borderBlockStartStyle", "borderBlockEndStyle", "borderBlockStartWidth", "borderBlockEndWidth", "borderStartColor", "borderEndColor", "borderStartStyle", "borderEndStyle", "borderStartWidth", "borderEndWidth", "borderTopStartRadius", "borderTopEndRadius", "borderBottomStartRadius", "borderBottomEndRadius", "containIntrinsicBlockSize", "containIntrinsicInlineSize", "gridGap", "gridRowGap", "gridColumnGap", "marginBlockStart", "marginBlockEnd", "marginStart", "marginEnd", "marginHorizontal", "marginVertical", "overflowBlock", "overflowInline", "paddingBlockStart", "paddingBlockEnd", "paddingStart", "paddingEnd", "paddingHorizontal", "paddingVertical", "scrollMarginBlockStart", "scrollMarginBlockEnd", "insetBlockStart", "insetBlockEnd", "start", "end"];
 const SHORTHAND_VALUES = ['none', 'auto', '0', 0, 4, '1px solid red', '0 auto', '10px 20px', 'center', 'inherit', 'unset', 'initial', 'revert', '1 / 3', 'span 2', 'red', '50%'];
 for (const p of SHORTHANDS) if (!PROPS[p]) PROPS[p] = () => SHORTHAND_VALUES;
-// Odd but legal values, mixed into any property now and then.
 const EDGE_VALUES = ['RED', '#FFF', 'Rgb(0, 0, 0)', 'var(--x, 10px)', 'var(--a,var(--b))', 'calc(100% - (2 * var(--gap)))',
   'url("a b.png")', "url('x.svg')", 'env(safe-area-inset-top)', 'attr(data-x)', '0.5px', '.5em', '-0px', '1e3px', '+2px',
   '"\\201C"', '"✓"', 'inherit !important', '  spaced  value  ', 'min(1px,2px)', 10.25, -0.5, 1e21, 0.000001];
 const PROP_NAMES = Object.keys(PROPS);
-// Static expressions over GAP, THEME, SCALE (see gen()). All evaluate at compile time in Babel.
+// All evaluate at compile time in Babel.
 const EVAL_EXPRS = [
   '`${GAP}px`', 'GAP * 2', '-GAP', 'GAP / 2', '(GAP + 1) % 3', "GAP + 'px'", "'1px solid ' + THEME.primary",
   'THEME.primary', "THEME['radius']", 'THEME.nested.tone', 'SCALE[1]', 'SCALE.length', "THEME.missing ?? 'red'",
@@ -186,9 +173,6 @@ const TYPE_FNS = {
   integer: [1, 2],
   lengthPercentage: ['10px', '50%'],
 };
-
-// ---------------------------------------------------------------------------
-// Spec generation
 
 const V = {
   lit: (v) => ({ t: 'lit', v }),
@@ -217,7 +201,6 @@ function condKey(rng, ctx, depth) {
     const marker = ctx.markers.length && rng.chance(0.6) ? rng.pick(ctx.markers) : null;
     return { computed: 'when', fn, pseudo: rng.pick([':hover', ':focus', ':active', ':focus-visible']), marker };
   }
-  // computed key from a local constant (media query string)
   const mqConsts = ctx.consts.filter((c) => c.kind === 'mq');
   if (mqConsts.length) return { computed: 'const', name: rng.pick(mqConsts).name };
   return rng.pick(AT_RULES);
@@ -451,7 +434,6 @@ const INVALID_MUTATIONS = [
 ];
 
 function genStylexFile(rng, spec) {
-  // .stylex.js file: defineVars / defineConsts / defineMarker, optionally types.
   const items = [];
   const nv = rng.int(1, 2);
   for (let k = 0; k < nv; k++) {
@@ -473,7 +455,6 @@ function genStylexFile(rng, spec) {
   }
   if (rng.chance(0.5)) {
     const entries = [['sm', V.lit('@media (max-width: 600px)')], ['primary', V.lit(rng.pick(COLORS))], ['size', V.lit(rng.pick([4, 8, '1rem']))]];
-    // non-string constants: booleans, objects, arrays
     if (rng.chance(0.3)) entries.push(['flag', V.lit(rng.pick([true, false]))]);
     if (rng.chance(0.2)) entries.push(['obj', { t: 'obj', entries: [['a', V.lit(1)], ['b', V.lit('x')]] }]);
     if (rng.chance(0.2)) entries.push(['list', { t: 'arr', items: [V.lit(1), V.lit('two')] }]);
@@ -481,7 +462,6 @@ function genStylexFile(rng, spec) {
   }
   if (rng.chance(0.3) && ((spec.options && spec.options.unstable_moduleResolution) || rng.chance(0.1))) items.push({ kind: 'defineMarker', name: 'cardMarker' });
   if (rng.chance(0.3)) {
-    // unstable nested APIs
     const leaf = (prop) => (rng.chance(0.4)
       ? { t: 'uc', entries: [['default', genScalar(rng, prop)], [rng.pick(AT_RULES.slice(0, 5)), genScalar(rng, prop)]] }
       : genScalar(rng, prop));
@@ -497,8 +477,7 @@ function genStylexFile(rng, spec) {
   spec.items = items;
 }
 
-// Corpus mode: a real input (e.g. the Babel suite's recorded inputs) with
-// random option changes on top of its own options.
+// Corpus mode. A real input with random option changes.
 function genCorpus(rng, seed, caseIndex, corpus) {
   const rec = corpus[rng.int(0, corpus.length - 1)];
   const o = genOptions(rng, 'component', rec.filename);
@@ -537,7 +516,6 @@ function gen(seed, caseIndex, opts = {}) {
     return spec;
   }
   if (fileKind === 'theme') {
-    // createTheme over a vars object compiled by Babel at render time.
     const sub = { items: [] };
     genStylexFile(rng, sub);
     const vars = sub.items.find((x) => x.kind === 'defineVars');
@@ -547,7 +525,6 @@ function gen(seed, caseIndex, opts = {}) {
       return [k, genVarValue(rng, prop)];
     });
     spec.items.push({ kind: 'createTheme', name: 'theme', exported: rng.chance(0.8), overrides });
-    // optional create using the theme
     if (rng.chance(0.6)) {
       const ctx = { consts: [], markers: [], keyframes: [], positionTry: [], vtc: [], when: false, jsx: syntax !== 'ts' && syntax !== 'plain', localVars: vars.entries.map(([k]) => k), theme: 'theme' };
       const c = genCreate(rng, ctx, 'styles');
@@ -557,7 +534,6 @@ function gen(seed, caseIndex, opts = {}) {
     if (rng.chance(0.04)) spec.mutation = 'badOptionValue';
     return spec;
   }
-  // component (or tokensUser: imports tokens from a .stylex file)
   const ctx = {
     consts: [], markers: [], keyframes: [], positionTry: [], vtc: [],
     when: rng.chance(0.3), jsx: syntax !== 'ts' && syntax !== 'plain', legacyCall: importForm === 'ns' || importForm === 'default',
@@ -568,20 +544,17 @@ function gen(seed, caseIndex, opts = {}) {
     const mr = mr0;
     let src = mr && mr.type === 'haste' ? 'tokens.stylex' : rng.pick(['./tokens.stylex', '../theme/tokens.stylex.js', './tokens.stylex.js', '@fuzz/theme/tokens.stylex.js']);
     if (mr && mr.type === 'commonJS' && rng.chance(0.15)) {
-      // aliases option
       spec.options.aliases = { '@tokens/*': ['<ROOT>/src/theme/*'] };
       src = '@tokens/tokens.stylex.js';
     }
     ctx.tokens = { src, name: 'tokens', keys: ['color', 'bg', 'radius', 'space'] };
     if (filename && (ctx.when ? rng.chance(0.6) : rng.chance(0.2))) ctx.markers.push('cardMarker');
     if (rng.chance(0.3)) {
-      // createTheme over imported vars
       spec.items.push({ kind: 'createTheme', name: 'importedTheme', exported: true, imported: true, overrides: rng.some(ctx.tokens.keys, 1, 3).map((k) => [k, genVarValue(rng, k === 'color' || k === 'bg' ? 'color' : 'padding')]) });
       ctx.theme = 'importedTheme';
     }
   }
   if (rng.chance(0.12)) {
-    // stylex.env with plain values from the options, and sometimes functions
     spec.options.env = { brandColor: rng.pick(COLORS.slice(0, 4)), spacing: rng.pick([4, 8, '1rem']), mq: '@media (min-width: 900px)' };
     ctx.env = ['brandColor', 'spacing'];
     if (rng.chance(0.5)) {
@@ -606,7 +579,6 @@ function gen(seed, caseIndex, opts = {}) {
     ctx.consts.push(spec.consts[spec.consts.length - 1]);
   }
   if (rng.chance(0.3)) {
-    // objects and arrays for the evaluator: member access, arithmetic, templates, calls
     spec.consts.push({ name: 'GAP', kind: 'num', value: rng.pick([4, 6, 8, 10]) });
     spec.consts.push({ name: 'THEME', kind: 'obj', code: `{ primary: ${q(rng.pick(COLORS.slice(0, 5)))}, radius: ${rng.pick([4, 8])}, nested: { tone: 'dark' } }` });
     spec.consts.push({ name: 'SCALE', kind: 'arr', code: `[${rng.pick(['4, 8, 16', "'sm', 'md'", '1.5, 2'])}]` });
@@ -630,7 +602,7 @@ function gen(seed, caseIndex, opts = {}) {
     spec.items.push({ kind: 'viewTransitionClass', name: 'vt', entries });
     ctx.vtc.push('vt');
   }
-  // defineMarker outside a .stylex file is an error in Babel; keep it rare
+  // defineMarker outside a .stylex file is an error in Babel. Keep it rare.
   if (ctx.when && rng.chance(0.04)) {
     spec.items.push({ kind: 'defineMarker', name: 'localMarker' });
     ctx.markers.push('localMarker');
@@ -645,19 +617,13 @@ function gen(seed, caseIndex, opts = {}) {
     for (let u = 0; u < nUses; u++) spec.uses.push(genUse(rng, ctx, name, c.namespaces));
   }
   if (rng.chance(0.06)) spec.mutation = rng.pick(INVALID_MUTATIONS);
-  // component above the create() it uses (use before define)
   if (rng.chance(0.25)) spec.usesFirst = true;
   return spec;
 }
 
-// ---------------------------------------------------------------------------
-// Rendering
-
 const IDENT = /^[A-Za-z_$][\w$]*$/;
 
-// Literals for generated code. A string gets the same text JSON.stringify gives it, and U+2028
-// and U+2029 are escaped too, so the literal is safe in any JS context. Plain data (arrays,
-// objects, numbers) prints like JSON.
+// A string gets JSON.stringify's text with U+2028 and U+2029 escaped too.
 const ESCAPES = { '"': '\\"', '\\': '\\\\', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\u2028': '\\u2028', '\u2029': '\\u2029' };
 const UNSAFE = /["\\\u0000-\u001f\u2028\u2029]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 const strLit = (s) => `"${s.replace(UNSAFE, (c) => ESCAPES[c] ?? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}"`;
@@ -670,7 +636,6 @@ function q(s) {
     const keys = Object.keys(s).filter((k) => s[k] !== undefined && typeof s[k] !== 'function');
     return `{${keys.map((k) => `${strLit(k)}:${q(s[k])}`).join(',')}}`;
   }
-  // undefined, functions and symbols: no literal, like JSON.stringify
   return undefined;
 }
 
@@ -689,12 +654,10 @@ function apiNamer(spec) {
       return local;
     }
     if (form === 'custom' && typeof spec.customSource === 'object') {
-      // `import {css} from 'react-strict-dom'` -> css.create
       return `${ns}.${name}`;
     }
     return `${ns}.${name}`;
   };
-  // `when` and `types` are namespaces of functions
   const member = (obj, prop) => {
     if (form === 'named' || form === 'renamed') {
       const local = form === 'renamed' ? `sx${obj[0].toUpperCase()}${obj.slice(1)}` : obj;
@@ -950,7 +913,6 @@ function render(spec, env) {
   for (const c of spec.consts) body.push(`const ${c.name} = ${c.code != null ? c.code : q(c.value)};`);
 
   if (spec.fileKind === 'theme') {
-    // Babel compiles the vars file; its output is inlined.
     const varsSpec = { ...spec, decor: [], typeBits: [], fileKind: 'stylex', importForm: 'ns', items: [spec.themeVars], uses: [], consts: [], mutation: null, filename: '<ROOT>/src/components/tokens.stylex<EXT>', syntax: 'plain' };
     const compiled = env.compileVars ? env.compileVars(varsSpec) : null;
     if (compiled == null) return null;
@@ -1016,7 +978,6 @@ function render(spec, env) {
     }
   }
 
-  // uses
   const topLevelUses = [];
   const jsxLines = [];
   const plainLines = [];
@@ -1034,7 +995,6 @@ function render(spec, env) {
     } else {
       const fnName = u.form === 'attrs' ? 'attrs' : 'props';
       const call = `${R.api.fn(fnName)}(${args.join(', ')})`;
-      // module-level call: only arguments that need no component scope
       if (u.topLevel && !u.inJsx && args.every((x) => !/\b(active|isDark|size|x|hidden|w|props|style)\b/.test(x))) {
         topLevelUses.push(`export const top${topLevelUses.length} = ${call};`);
         continue;
@@ -1059,7 +1019,6 @@ function render(spec, env) {
 
   body.push(...topLevelUses);
   if (bodyBefore) {
-    // consts stay on top, the component goes before the StyleX calls
     const constLines = bodyBefore.filter((l) => /^const [A-Z_]+ = /.test(l));
     const rest = bodyBefore.filter((l) => !/^const [A-Z_]+ = /.test(l));
     body.unshift(...constLines);
@@ -1148,9 +1107,6 @@ function render(spec, env) {
     processConfig: spec.processConfig,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Feature tags (for triage and owner assignment)
 
 function features(spec) {
   const tags = new Set();

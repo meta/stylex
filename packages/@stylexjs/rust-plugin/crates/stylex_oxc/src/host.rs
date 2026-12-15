@@ -1,9 +1,5 @@
 //! The host boundary: napi entry points, JS callbacks, panic capture, error transport.
-//!
-//! Node creates one `Compiler` per options object (options are parsed and validated once) and
-//! calls `transform(code, filename, callJs)` per file. `callJs` is passed only when the options
-//! hold functions (env functions, custom resolvers, `debugFilePath`). Without it no caller is
-//! installed and the hooks below return `None` at once, so the no-callback path is free.
+//! `callJs` is passed only when the options hold functions. Without it the hooks return `None`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,8 +18,6 @@ use crate::value::Val;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-// ---------------------------------------------------------------- callbacks
-
 /// The arguments of a JS callback as `callJs` takes them.
 pub fn encode_args(args: &[Val]) -> String {
   let args = Value::Array(args.iter().map(Val::to_bridge_json).collect()).to_string();
@@ -34,8 +28,7 @@ pub fn encode_args(args: &[Val]) -> String {
   }
 }
 
-/// Reads the reply of `callJs(id, argsJson) -> resultJson`. A thrown
-/// callback replies `{"__oxsErr": message}`.
+/// Reads the reply of `callJs`. A thrown callback replies `{"__oxsErr": message}`.
 pub fn decode_reply(reply: &str) -> std::result::Result<Val, String> {
   let j: Value = serde_json::from_str(reply).map_err(|e| e.to_string())?;
   if let Some(m) = j.as_object()
@@ -68,8 +61,7 @@ thread_local! {
   static MAPPED_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// JSON text with each mapped lone surrogate written as a `\uXXXX` escape, which JSON.parse
-/// turns back into the code unit.
+/// JSON text with mapped lone surrogates as `\uXXXX` escapes, which JSON.parse turns back.
 fn escape_lone(json: &str) -> String {
   use std::fmt::Write;
   let mut out = String::with_capacity(json.len());
@@ -93,9 +85,8 @@ pub enum Resolved {
   NotFound,
 }
 
-/// Resolves `import_path` from `source_file` through the JS resolver: the custom
-/// `filePathResolver`, or inside Jest the Babel commonJS algorithm when its `moduleResolve` is
-/// mocked. `None` means there is no JS resolver, so resolve natively.
+/// Resolves `import_path` from `source_file` through the JS resolver (custom or Jest's).
+/// `None` means there is no JS resolver, so resolve natively.
 pub fn resolve_file(opts: &Opts, import_path: &str, source_file: &str) -> Option<Resolved> {
   let id = opts.resolver_fn?;
   let args = [Val::Str(import_path.into()), Val::Str(source_file.into())];
@@ -123,17 +114,12 @@ pub fn debug_file_path(opts: &Opts, abs: &str) -> Option<String> {
   }
 }
 
-// ---------------------------------------------------------------- transform
-
-// ---------------------------------------------------------------- panics
-
 thread_local! {
   /// Panics on this thread are caught and reported as errors while this is above zero.
   static QUIET: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// Runs `f` with panics on this thread kept off stderr. The hook is installed once per process
-/// and defers to the previous hook for every other panic, so threads never race to swap it.
+/// Runs `f` with panics on this thread kept off stderr. The hook is installed once per process.
 pub fn quietly<R>(f: impl FnOnce() -> R) -> R {
   static HOOK: std::sync::Once = std::sync::Once::new();
   HOOK.call_once(|| {
@@ -181,20 +167,16 @@ pub struct Done {
   pub warnings: Vec<String>,
 }
 
-/// The error of a transform that needs a host callback it was not given. js/main.js always
-/// passes one; Rust callers without one get this.
+/// The error of a transform that needs a host callback it was not given.
 pub const NEEDS_HOST: &str = "\u{0}needs-host";
 
-/// Runs one transform with panics captured. `Err` is the message, with
-/// `"\u{0}line:column:endLine:endColumn"` appended when the error has a span. A syntax error
-/// in a file read for cross-file parsing ends in `"\u{0}parse:line:column:index"` instead, its
-/// position in that file.
+/// Runs one transform with panics captured. `Err` is the message, with a `\u{0}`-separated
+/// position appended (`line:column:endLine:endColumn`, or `parse:line:column:index`).
 pub fn run(code: &str, opts: &Opts) -> std::result::Result<Done, String> {
   // A transform nested in a callback keeps the outer transform's warnings apart.
   let outer = crate::diagnostics::take_warnings();
   let outer_wanted = crate::builtins::take_host_wanted();
-  // Rust callers on a small stack get a big one: the parse and the passes recurse per level of
-  // nesting (`limits`, `nesting`). The compiler thread already has one, so nothing is mapped there.
+  // Rust callers on a small stack get a big one. The parse and passes recurse per nesting level.
   let r = quietly(|| {
     stacker::maybe_grow(RUN_RED_ZONE, RUN_STACK, || {
       std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -230,9 +212,8 @@ pub fn run(code: &str, opts: &Opts) -> std::result::Result<Done, String> {
   }
 }
 
-/// A `defineConsts` value as Babel's metadata keeps it: booleans, null, numbers, strings, objects
-/// and arrays keep their JSON types. NaN and the infinities are tagged (`{"__oxs":"NaN"}`), and
-/// js/main.js turns them back into numbers. Other values (undefined, functions) print as strings.
+/// A `defineConsts` value as Babel's metadata keeps it. NaN and the infinities are tagged
+/// (`{"__oxs":"NaN"}`) and other non-JSON values print as strings.
 pub fn const_val_json(v: &Val) -> Value {
   match v {
     Val::Num(n) if n.is_nan() => json!({ "__oxs": "NaN" }),
@@ -284,10 +265,8 @@ const PACK_SEP: char = '\u{0}';
 const PACK_NULL: &str = "\u{1}";
 const PACK_MARK: char = '\u{2}';
 
-/// The rules as one string js/main.js splits instead of parsing JSON (3x faster there):
-/// `\u{2}` then `class \0 ltr \0 rtl \0 priority` per rule, all joined by `\0`, with `\u{1}`
-/// for a null rtl. None when a rule has defineConsts fields, a non-finite priority, or text
-/// with a separator in it. Those use the JSON form.
+/// The rules as one string js/main.js splits instead of parsing JSON (3x faster there).
+/// None when a rule cannot be packed. Those use the JSON form.
 pub fn rules_packed(out: &crate::transform::Output) -> Option<String> {
   use std::fmt::Write;
   let clean = |s: &str| memchr::memchr3(0, 1, 2, s.as_bytes()).is_none();
@@ -315,9 +294,7 @@ pub fn rules_packed(out: &crate::transform::Output) -> Option<String> {
     t.push(PACK_SEP);
     t.push_str(inj.rtl.as_deref().unwrap_or(PACK_NULL));
     t.push(PACK_SEP);
-    // Shortest round-trip text, so JS `+text` gives the same number JSON.parse would. Whole
-    // priorities (most of them) print as integers, which is the same text, without the float
-    // formatter.
+    // Shortest round-trip text, so `+text` in JS matches JSON.parse.
     let p = inj.priority;
     if p.fract() == 0.0 && p.abs() < 1e15 && !(p == 0.0 && p.is_sign_negative()) {
       let _ = write!(t, "{}", p as i64);
@@ -328,8 +305,7 @@ pub fn rules_packed(out: &crate::transform::Output) -> Option<String> {
   Some(t)
 }
 
-/// `rules_json` written straight to text, without building a `Value` tree, and whether it holds
-/// a tagged non-finite number.
+/// `rules_json` written straight to text, and whether it holds a tagged non-finite number.
 pub fn rules_text_tagged(out: &crate::transform::Output) -> (String, bool) {
   let mut tagged = false;
   use std::fmt::Write;
@@ -386,10 +362,8 @@ pub fn transform_json(code: &str, options: &Value) -> std::result::Result<Value,
   }))
 }
 
-/// Runs a transform with the lone surrogate mode (`stylex_css::utils::lone`) set for it: on when the
-/// input or the options have lone surrogates. Folding can turn it on too. It must not meet
-/// characters already in the mapped range. Also returns whether the output strings hold mapped
-/// lone surrogates.
+/// Runs a transform with lone surrogate mode on when the input or options have lone surrogates.
+/// It must not meet characters already in the mapped range.
 pub fn run_lone(
   code: &str,
   opts: &Opts,
@@ -449,36 +423,28 @@ pub fn output_of(code: &str, done: Done, lone: bool) -> TransformOutput {
   }
 }
 
-/// What `Compiler.transform` returns. `rules` is the metadata as JSON text (one `JSON.parse` in
-/// JS beats building the nested objects through napi), `map` is source map JSON text.
+/// What `Compiler.transform` returns. `rules` is metadata JSON text, `map` is source map JSON.
 #[napi(object)]
 pub struct TransformOutput {
   /// Strings hold mapped lone surrogates (`stylex_css::utils::lone`). js/main.js maps them back.
   pub lone: bool,
-  /// The output code, or None when it equals the input (js/main.js reuses the input string,
-  /// which saves a UTF-8 decode and a copy for files without StyleX).
+  /// The output code, or None when unchanged (js/main.js reuses the input string).
   pub code: Option<String>,
   pub map: Option<String>,
   pub rules: String,
-  /// True when `rules` holds tagged non-finite numbers (`const_val_json`), so js/main.js
-  /// knows when to parse with a reviver without searching the text.
+  /// `rules` holds tagged non-finite numbers (`const_val_json`), so js/main.js needs a reviver.
   pub tagged: bool,
   pub warnings: Vec<String>,
-  /// The edits for js/babel.js (`Opts::edits`): [start, end, reused count, (text offset,
-  /// source offset, length) per reused run, ...] in UTF-8 bytes of the source. None when not
-  /// asked for or when they cannot be placed in the source (lowered Flow text).
+  /// The edits for js/babel.js as [start, end, reused count, reused runs...] in source bytes.
+  /// None when not asked for or not placeable in the source.
   pub edits: Option<Vec<u32>>,
   /// The replacement text of each edit.
   pub edit_texts: Option<Vec<String>>,
 }
 
-/// A JS string as UTF-8. Text with U+FFFD is read as UTF-16, so lone surrogates are mapped
-/// (`stylex_css::utils::lone`). The flags say whether there were any, and whether the string already
-/// held characters in the mapped range.
+/// A JS string as UTF-8, with lone surrogates mapped and flags for what it held.
 fn utf8_of(s: JsString<'_>) -> Result<(String, bool, bool)> {
-  // V8's own UTF-8 writer is fast for one-byte strings, which most source files are. It writes
-  // U+FFFD for a lone surrogate, so text without U+FFFD had none and is exact. Text with one
-  // (a lone surrogate or a real U+FFFD) takes the UTF-16 path below.
+  // V8 writes U+FFFD for a lone surrogate, so text without U+FFFD is exact.
   if let Some(text) = utf8_direct(&s)? {
     let mapped = stylex_css::utils::lone::has_mapped_range(&text);
     return Ok((text, false, mapped));
@@ -504,9 +470,7 @@ fn utf8_of(s: JsString<'_>) -> Result<(String, bool, bool)> {
 /// The string through napi's UTF-8 read, or `None` when the result holds U+FFFD.
 fn utf8_direct(s: &JsString<'_>) -> Result<Option<String>> {
   let v = s.value();
-  // A UTF-16 unit takes at most 3 UTF-8 bytes, so a buffer of 3 bytes a unit always fits, and
-  // V8 then writes without first measuring the UTF-8 length (a pass over the whole string). The
-  // unit count is the string's length, read without a pass.
+  // 3 bytes per UTF-16 unit always fits, so V8 skips measuring the UTF-8 length first.
   let mut units = 0usize;
   // SAFETY: a length query with no buffer.
   check(unsafe {
@@ -515,8 +479,7 @@ fn utf8_direct(s: &JsString<'_>) -> Result<Option<String>> {
   let len = units.saturating_mul(3);
   let mut buf: Vec<u8> = Vec::with_capacity(len + 1);
   let mut written = 0usize;
-  // SAFETY: the buffer holds `len + 1` bytes; napi writes at most that many, NUL included,
-  // and reports the bytes written before the NUL.
+  // SAFETY: the buffer holds `len + 1` bytes and napi writes at most that many, NUL included.
   check(unsafe {
     napi::sys::napi_get_value_string_utf8(
       v.env,
@@ -528,8 +491,7 @@ fn utf8_direct(s: &JsString<'_>) -> Result<Option<String>> {
   })?;
   // SAFETY: napi initialized `written` bytes.
   unsafe { buf.set_len(written.min(len)) };
-  // An encoded surrogate (ED A0..ED BF) would mean a Node that does not replace lone ones: the
-  // UTF-16 path handles that too.
+  // An encoded surrogate means Node did not replace lone ones. The UTF-16 path handles it.
   let surrogate = memchr::memchr_iter(0xED, &buf)
     .any(|i| buf.get(i + 1).is_some_and(|b| (0xA0..=0xBF).contains(b)));
   if surrogate || memchr::memmem::find(&buf, "\u{FFFD}".as_bytes()).is_some() {
@@ -579,11 +541,8 @@ impl Compiler {
     })
   }
 
-  /// Compiles one file on this JS thread's compiler thread (`compiler_thread`). `call_js` is
-  /// `callJs(id, argsJson) -> resultJson`, or undefined. `syntax_hint` is a file name that only
-  /// picks the parser dialect of an unnamed file. `prefix` replaces the options'
-  /// `classNamePrefix` for this file (js/main.js shares one compiler between options that
-  /// differ only there).
+  /// Compiles one file. `call_js` is `callJs(id, argsJson) -> resultJson`, or undefined.
+  /// `syntax_hint` picks the dialect of an unnamed file. `prefix` overrides `classNamePrefix`.
   #[napi]
   pub fn transform(
     &self,
@@ -631,17 +590,12 @@ impl Drop for Compiler {
   }
 }
 
-/// Finds the built-ins the evaluator may call (`builtins::builtin_groups`) that this Node lacks
-/// (`String.prototype.isWellFormed` on Node 18, `Math.f16round` before Node 24) and records them
-/// (`builtins::set_missing_builtins`). js/main.js calls it at load. A name is there when every
-/// step of its path from the global object is there and the last one is a function, as the JS
-/// check `typeof globalThis.String.prototype.at === 'function'`.
+/// Records the evaluator built-ins this Node lacks. js/main.js calls it at load.
 #[napi(js_name = "checkBuiltins")]
 pub fn check_builtins(env: Env) -> Result<()> {
   use napi::sys;
   let raw = env.raw();
-  // SAFETY (every napi call below): plain calls on this call's env, on the JS thread, with
-  // values of this call's handle scope.
+  // SAFETY (every napi call below): plain calls on this call's env and handle scope.
   let get = |v: sys::napi_value, name: &str| -> Option<sys::napi_value> {
     let mut kind = 0;
     unsafe { sys::napi_typeof(raw, v, &mut kind) };
@@ -676,7 +630,6 @@ pub fn check_builtins(env: Env) -> Result<()> {
 }
 
 /// Runs a function from the compiled file that a JS callback calls (`eval::call_closure`).
-/// `args` and the result are bridge JSON. `call_js` serves the env functions it calls.
 #[napi(js_name = "callClosure")]
 pub fn call_closure(
   env: Env,
@@ -703,8 +656,7 @@ pub fn call_closure(
   }
 }
 
-/// Per-stage timing for the benchmark (stages.rs). `on` turns it on and clears the totals, or
-/// turns it off. Returns the totals so far in microseconds, by stage name.
+/// Per-stage timing for the benchmark. Returns the totals so far in microseconds.
 #[napi(js_name = "stageTimes")]
 pub fn stage_times(on: bool) -> Value {
   Value::Object(
@@ -715,9 +667,7 @@ pub fn stage_times(on: bool) -> Value {
   )
 }
 
-/// V8 code cache bytes of the package's JS for `key` (`code_cache`), or undefined.
-/// The buffers are V8-owned copies: an external buffer here costs a garbage collection at
-/// startup.
+/// V8 code cache bytes for `key`, as V8-owned copies (external buffers cost a GC at startup).
 #[napi(js_name = "codeCacheRead")]
 pub fn code_cache_read<'env>(
   env: &'env Env,

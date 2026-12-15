@@ -1,7 +1,4 @@
-//! The JS built-ins Babel's evaluator can reach: `VALID_CALLEES` (String, Number, Math, Object,
-//! Array) with their allowed static methods, and prototype methods on evaluated strings,
-//! numbers, arrays and objects (`'a'.toUpperCase()`, `[1, 2].map(f)`). Babel runs these in
-//! Node, so results follow JS semantics, including the TypeErrors Node throws.
+//! JS built-ins Babel's evaluator can call. Results and TypeErrors follow Node, where Babel runs.
 
 use stylex_css::utils::number::{is_js_whitespace, parse_js_float, to_js_string};
 
@@ -11,11 +8,10 @@ use crate::value::{
 };
 
 pub type ProxyStr<'x> = &'x dyn Fn(&str, &str) -> String;
-/// Calls a function value (a closure or a host function) with arguments.
+/// Calls a closure or host function value.
 pub type CallFn<'x> = &'x mut dyn FnMut(&Val, Vec<Val>) -> Res<Val>;
 
-/// An error Node throws while Babel evaluates (a TypeError, a closure's deopt): a plain error
-/// with no code frame.
+/// An error Node throws during Babel's evaluation. A plain error with no code frame.
 pub fn thrown(msg: String) -> StxErr {
   StxErr::new(msg, Some(crate::diagnostics::NO_FRAME))
 }
@@ -37,9 +33,7 @@ fn check_len(n: f64) -> Res<()> {
   Ok(())
 }
 
-/// Throws V8's `Invalid string length` when `parts` joined would pass V8's longest string, as
-/// Babel's evaluation does, before anything is copied. UTF-16 units never outnumber UTF-8
-/// bytes, so units are counted only past the limit in bytes.
+/// Throws V8's `Invalid string length` when `parts` joined would pass V8's limit, as Babel does.
 pub(crate) fn check_joined_len<'s>(parts: impl Iterator<Item = &'s str> + Clone) -> Res<()> {
   let bytes: usize = parts.clone().map(str::len).sum();
   if bytes as f64 <= MAX_STRING_LENGTH {
@@ -54,9 +48,7 @@ pub(crate) fn check_joined_len<'s>(parts: impl Iterator<Item = &'s str> + Clone)
 
 pub const VALID_CALLEES: [&str; 5] = ["String", "Number", "Math", "Object", "Array"];
 
-/// Built-ins the host Node lacks, as `String.prototype.isWellFormed` or `Math.f16round`
-/// (Node 18 has no `isWellFormed`, Node 22 no `f16round`). Babel evaluates in that Node, and a
-/// call to a missing method deopts. `host::check_builtins` sets it at load.
+/// Built-ins the host Node lacks. Babel deopts on calls to them. Set by `host::check_builtins`.
 static MISSING: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 static ANY_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -65,7 +57,6 @@ pub fn set_missing_builtins(names: Vec<String>) {
   *MISSING.write().unwrap() = names;
 }
 
-/// Whether the host has `owner.name` (`owner` is `Math`, `String.prototype`, ...).
 fn host_has(owner: &str, name: &str) -> bool {
   !ANY_MISSING.load(std::sync::atomic::Ordering::Relaxed)
     || !is_listed(&MISSING.read().unwrap(), owner, name)
@@ -80,8 +71,7 @@ fn is_listed(missing: &[String], owner: &str, name: &str) -> bool {
   })
 }
 
-/// Every built-in the evaluator may call, by owner (`Math`, `String.prototype`, ...), for
-/// `host::check_builtins`.
+/// Every built-in the evaluator may call, by owner, for `host::check_builtins`.
 pub fn builtin_groups() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
   VALID_CALLEES
     .iter()
@@ -130,10 +120,7 @@ fn callee_methods(callee: &str) -> &'static [&'static str] {
   }
 }
 
-/// The `Math` functions whose last digit depends on how the host Node was built (V8's fdlibm,
-/// with or without fused multiply-adds, or the C library's `pow`). Folding asks the host Node
-/// for them (`host_math`), as Babel's evaluation runs them in Node. Without a host (Rust-only
-/// callers) they use Rust's `f64` functions.
+/// `Math` functions whose last digit depends on the Node build. They fold in the host if any.
 pub const HOST_MATH_FNS: [&str; 21] = [
   "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "cos", "cosh", "exp",
   "expm1", "log", "log10", "log1p", "log2", "pow", "sin", "sinh", "tan", "tanh",
@@ -144,8 +131,7 @@ thread_local! {
   static HOST_WANTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Whether the transform needed the host (and clears it). js/main.js then compiles the file
-/// again with a host callback.
+/// Takes whether the transform needed the host. js/main.js then recompiles with a host callback.
 pub fn take_host_wanted() -> bool {
   HOST_WANTED.with(|w| w.replace(false))
 }
@@ -154,9 +140,7 @@ pub fn set_host_wanted() {
   HOST_WANTED.with(|w| w.set(true));
 }
 
-/// `String.prototype[name]` called in the host Node, for text whose result needs Unicode or
-/// ICU tables (`normalize`, `localeCompare` beyond ASCII). Without a host callback it records
-/// that the transform needs one and gives `None`.
+/// `String.prototype[name]` in the host Node, for ICU work. Without a host, records the need.
 fn host_string_method(name: &str, this: &str, args: &[Val]) -> Option<Res<Val>> {
   let mut req = vec![
     Val::Str("strmethod".into()),
@@ -264,7 +248,7 @@ fn f16_round(x: f64) -> f64 {
     return f64::INFINITY.copysign(x);
   }
   // Round to an 11-bit significand (10 explicit bits), ties to even, with subnormals below 2^-14.
-  // The binary exponent, from the bits: a host `log2` can round up just below a power of two.
+  // Exponent from the bits. A host `log2` can round up just below a power of two.
   let e = (((a.to_bits() >> 52) & 0x7ff) as i32 - 1023).max(-14);
   let quantum = 2f64.powi(e - 10);
   let q = a / quantum;
@@ -628,7 +612,6 @@ fn parse_int(s: &str, radix: &Val) -> f64 {
   sign * crate::value::digits_to_f64(&t[..end], r as u32)
 }
 
-/// `Number.prototype.toFixed`.
 fn to_fixed(x: f64, digits: &Val) -> Res<String> {
   let f = to_integer(to_number(digits));
   if !(0.0..=100.0).contains(&f) {
@@ -671,8 +654,7 @@ fn to_fixed(x: f64, digits: &Val) -> Res<String> {
   Ok(s)
 }
 
-/// `Number.prototype.toString(radix)`: V8's `DoubleToRadixCString`, so fractions get the digits
-/// Node prints (as many as the double's precision, rounded half to even, with carry).
+/// `Number.prototype.toString(radix)` as V8's `DoubleToRadixCString`, so fractions match Node.
 fn radix_string(x: f64, radix: u32) -> String {
   if radix == 10 || !x.is_finite() {
     return to_js_string(x);
@@ -843,8 +825,7 @@ pub fn has_method(this: &Val, name: &str) -> bool {
   }
 }
 
-/// `Number.prototype` methods called with `this` undefined throw, as `(1.5).toFixed(1)` does
-/// in Babel (it only binds `this` for string literals).
+/// `Number.prototype` methods throw with `this` undefined. Babel binds `this` only for strings.
 pub fn unbound_number_method(name: &str) -> String {
   format!("Number.prototype.{name} requires that 'this' be a Number")
 }
@@ -922,8 +903,7 @@ fn number_method(n: f64, name: &str, args: &[Val]) -> Res<Val> {
   }))
 }
 
-/// `Number.prototype.toPrecision(p)` per the spec: round the exact decimal value to `p`
-/// significant digits, ties to the larger digit string.
+/// `Number.prototype.toPrecision(p)`. Rounds the exact value, ties to the larger digit string.
 fn to_precision(x: f64, p: usize) -> String {
   let neg = x < 0.0;
   let (digits, e): (Vec<u8>, i32) = if x == 0.0 {
@@ -976,9 +956,7 @@ fn to_precision(x: f64, p: usize) -> String {
   if neg { format!("-{body}") } else { body }
 }
 
-/// ICU's root collation (Node's `localeCompare` in en-US) restricted to ASCII: controls are
-/// ignorable; whitespace, punctuation and symbols sort before digits, digits before letters;
-/// letters compare without case first (primary), then lowercase before uppercase (tertiary).
+/// ICU root collation (Node's en-US `localeCompare`) restricted to ASCII.
 fn ascii_locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
   const ORDER: &[u8] =
     b"\t\n\x0b\x0c\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
@@ -1055,8 +1033,7 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
           "The normalization form should be one of NFC, NFD, NFKC, NFKD.".into(),
         ));
       }
-      // Latin-1 text has no combining marks, so NFC leaves it as it is; other forms and other
-      // text need Unicode's tables, which the host has.
+      // NFC leaves Latin-1 as it is. Other forms and text need Unicode tables from the host.
       let latin1 = s.chars().all(|c| (c as u32) < 0x100);
       if !(s.is_ascii() || (latin1 && form == "NFC")) {
         return match host_string_method(name, s, &[Val::Str(form)]) {

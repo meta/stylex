@@ -1,19 +1,5 @@
 //! The pre-parse bound that keeps the parsers within their stack.
-//!
-//! Ported from the previous version's `stylex-frontend-oxc/src/limits.rs`. oxc's parser and Flow's have no
-//! recursion guard, so deeply nested input could overflow the compiler thread's stack before
-//! the post-parse nesting check (`nesting.rs`) sees the tree. [`scan`] runs before parsing on
-//! input long enough to exhaust the stack (each level of recursion takes at least one byte). It
-//! lexes the source roughly (comments, strings, templates, regular expressions and JSX by the
-//! usual heuristics) and bounds the recursion the parser can reach: open brackets, braces,
-//! template substitutions and JSX elements, plus the tokens the parser recurses on without a
-//! delimiter. Prefix and assignment operators, `?`, `:`, `=>` and statement keywords count
-//! until a `;`, a `,` or a new statement on the next line; `<` counts until a `>` or the end of
-//! the statement, and a `,` after it ends nothing; the `else` tokens of an `if … else if …`
-//! chain count until a statement that does not start with `else`.
-//!
-//! The bound sits far above the nesting check's budgets, so that check stays the exact gate for
-//! real input. It shrinks when less stack is left than the budget below.
+//! oxc's and Flow's parsers have no recursion guard, so [`scan`] bounds nesting before parsing.
 
 /// The message of a resource-limit error.
 pub(crate) const MESSAGE: &str =
@@ -21,8 +7,7 @@ pub(crate) const MESSAGE: &str =
 
 /// Most nesting units `scan` lets through.
 const SCAN_LIMIT: usize = 32 * 1024;
-/// Measured worst stack use, with a margin: the parser per scan unit and per
-/// byte of input (a `(` or `[` is one byte and one level).
+/// Measured worst stack use per scan unit and per byte of input, with a margin.
 const PARSE_BYTES: usize = if cfg!(debug_assertions) {
   5 << 10
 } else {
@@ -36,8 +21,7 @@ const PARSE_BYTES_PER_BYTE: usize = if cfg!(debug_assertions) {
 /// The stack the limits above are sized for.
 const STACK_BUDGET: usize = 192 << 20;
 
-/// The stack the checks may plan for: three quarters of what is left, at most
-/// `STACK_BUDGET`.
+/// The stack the checks may plan for: three quarters of what is left, at most `STACK_BUDGET`.
 fn stack_budget() -> usize {
   stacker::remaining_stack().map_or(STACK_BUDGET, |left| (left / 4 * 3).min(STACK_BUDGET))
 }
@@ -59,11 +43,9 @@ struct Frame {
   kind: FrameKind,
   /// Recursion tokens counted in this frame since the run last ended.
   run: usize,
-  /// `else` tokens of the `if … else if …` chain open in this frame, which
-  /// a `;` does not end.
+  /// `else` tokens of the open `if … else if …` chain in this frame. A `;` does not end them.
   chain: usize,
-  /// `<` not yet closed by `>` in this statement: type arguments, whose `,`
-  /// does not end the run, or comparisons.
+  /// Open `<` in this statement (type arguments, whose `,` ends no run, or comparisons).
   angle: usize,
   /// A bracket in JSX text: its contents are text too.
   text: bool,
@@ -80,7 +62,6 @@ enum Prev {
   CloseParen,
 }
 
-/// ASCII letters, digits, `_` and `$`.
 static ASCII_WORD: [bool; 256] = {
   let mut t = [false; 256];
   let mut c = 0;
@@ -103,15 +84,12 @@ const ELSE: u8 = 8;
 /// `case` or `default`, which end the run before them.
 const CASE: u8 = 16;
 
-/// Whether `word` is `keyword`, compared inline (a slice comparison calls
-/// `memcmp`, which costs more than the whole test here).
+/// Compared inline, since a slice comparison calls `memcmp`, which costs more here.
 #[inline(always)]
 fn is<const N: usize>(word: &[u8], keyword: &[u8; N]) -> bool {
   <&[u8; N]>::try_from(word).is_ok_and(|word| word == keyword)
 }
 
-/// What the scan needs to know about a word. Most words are no keyword and
-/// fail on their first letter or length.
 fn word_kind(word: &[u8]) -> u8 {
   const R: u8 = RECURSIVE | OPERATOR;
   const O: u8 = OPERATOR;
@@ -205,9 +183,7 @@ impl Scanner<'_> {
     self.units += 1;
   }
 
-  /// Ends the current run unless the frame is a JSX element, whose text may
-  /// hold `;` and `,`. The end of a statement also closes its `<`s; a `,`
-  /// inside type arguments ends nothing.
+  /// Ends the current run unless in JSX text. A `,` inside type arguments ends nothing.
   fn end_run(&mut self, statement: bool) {
     if self
       .frames
@@ -249,8 +225,6 @@ impl Scanner<'_> {
     self.run_ended = false;
   }
 
-  /// Pops the top frame if `matches` accepts it. Anything else leaves the
-  /// stack as it is, so a closer never undoes more than it matches.
   fn close(&mut self, matches: impl Fn(FrameKind) -> bool) {
     let Some(top) = self.frames.last() else {
       return;
@@ -260,8 +234,7 @@ impl Scanner<'_> {
     }
   }
 
-  /// Closes the innermost JSX element, with any brackets left open in its
-  /// text.
+  /// Closes the innermost JSX element, with any brackets left open in its text.
   fn close_element(&mut self) {
     while self.frames.last().is_some_and(|f| f.text) {
       self.pop();
@@ -269,8 +242,7 @@ impl Scanner<'_> {
     self.close(|k| matches!(k, FrameKind::Jsx { .. }));
   }
 
-  /// A non-ASCII whitespace or line terminator (ECMAScript `WhiteSpace`,
-  /// `LineTerminator`) at `at`: its length, and whether it ends a line.
+  /// A non-ASCII whitespace or line terminator at `at`: its length and whether it ends a line.
   fn unicode_space(&self, at: usize) -> Option<(usize, bool)> {
     let first = *self.src.get(at)?;
     let len = match first {
@@ -413,8 +385,7 @@ impl Scanner<'_> {
     self.prev = Prev::Operand;
   }
 
-  /// Whether `<` at `pos` opens a JSX element rather than type arguments or a
-  /// comparison.
+  /// Whether `<` at `pos` opens a JSX element rather than type arguments or a comparison.
   fn jsx_start(&self) -> bool {
     if !self.jsx || self.prev != Prev::Operator {
       return false;
@@ -426,9 +397,7 @@ impl Scanner<'_> {
     if !(next.is_ascii_alphabetic() || next == b'_' || next == b'$' || next >= 0x80) {
       return false;
     }
-    // `<T,>(…)`, `<T extends U>(…)` and `<const T,>(…)` are generic arrows
-    // in TSX. Reading one as JSX would leave its body uncounted, so any doubt
-    // (a comment, `=`, a `const` modifier) reads as code, which the scan counts.
+    // Generic arrows in TSX (`<T,>(…)`) must not read as JSX, so any doubt reads as code.
     let mut end = self.word_end(self.pos + 1);
     let mut at = self.skip_trivia(end);
     if &self.src[self.pos + 1..end] == b"const" && at > end {
@@ -518,8 +487,7 @@ impl Scanner<'_> {
         self.push(FrameKind::Brace);
         self.prev = Prev::Operator;
       },
-      // Brackets in text count too, so input read as JSX here but parsed as
-      // code is still bounded.
+      // Brackets in text count too, so input read as JSX but parsed as code is still bounded.
       b'(' => {
         self.pos += 1;
         self.push_frame(FrameKind::Paren, true);
@@ -548,8 +516,7 @@ impl Scanner<'_> {
   fn code_step(&mut self) {
     let c = self.src[self.pos];
     let next = self.peek(1);
-    // A word at the start of a line after an operand starts a new statement
-    // in a statement list, which ends the run there.
+    // A word at a line start after an operand starts a new statement, which ends the run.
     let word_start = c.is_ascii_alphabetic() || c == b'_' || c == b'$';
     if self.line_break
       && word_start
@@ -676,8 +643,7 @@ impl Scanner<'_> {
         self.prev = Prev::Operand;
       },
       _ => {
-        // An operator: take the longest run of operator characters that
-        // forms one token in the cases that matter.
+        // An operator. Take the longest run that forms one token in the cases that matter.
         let (len, op) = operator(&self.src[self.pos..]);
         self.pos += len;
         self.after_dot = op == Op::Dot;
@@ -707,14 +673,12 @@ impl Scanner<'_> {
   }
 
   fn run(&mut self) -> Result<(), usize> {
-    // A hashbang line.
     if self.src.starts_with(b"#!") {
       self.skip_line_comment();
     }
     let len = self.src.len();
     while self.pos < len {
-      // Code is most of any file: test for it first, and skip blanks in a
-      // tight loop.
+      // Code is most of any file, so test for it first.
       let text = match self.frames.last() {
         Some(Frame {
           kind: FrameKind::Jsx { in_tag },
@@ -807,9 +771,7 @@ fn operator(rest: &[u8]) -> (usize, Op) {
   }
 }
 
-/// Checks that parsing `source` stays within the stack. `jsx` says whether
-/// the grammar has JSX. On failure, returns the offset where the bound was
-/// passed.
+/// Checks that parsing `source` stays within the stack. Errs with where the bound was passed.
 pub(crate) fn scan(source: &str, jsx: bool) -> Result<(), usize> {
   let budget = stack_budget();
   // Each level takes at least one byte, so short input fits whatever it holds.

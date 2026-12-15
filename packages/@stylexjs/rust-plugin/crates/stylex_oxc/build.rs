@@ -9,8 +9,7 @@ fn main() {
     println!("cargo:rustc-cdylib-link-arg=-Wl,-install_name,@rpath/stylex_oxc.node");
   }
   if os == "windows" && env == "msvc" {
-    // rustc always links MSVC targets with /DEBUG, which records the absolute .pdb path.
-    // Record the file name only, and a content hash instead of the link time.
+    // Record the .pdb file name and a content hash, not the absolute path and link time.
     println!("cargo:rustc-cdylib-link-arg=/PDBALTPATH:%_PDB%");
     println!("cargo:rustc-cdylib-link-arg=/Brepro");
   }

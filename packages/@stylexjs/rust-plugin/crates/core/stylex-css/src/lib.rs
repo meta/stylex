@@ -1,6 +1,4 @@
-//! The StyleX CSS core: value normalization, LTR/RTL, priorities and shorthand tables, plus the
-//! constants, options and helpers they share. Carved from the previous version (see
-//! crates/core/NOTICE.md).
+//! The StyleX CSS core. Value normalization, LTR/RTL, priorities and shorthand tables.
 
 pub mod constants;
 pub mod css;

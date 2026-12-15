@@ -1,8 +1,4 @@
-//! Early errors: the SyntaxErrors Babel's parser raises on code that otherwise parses
-//! (redeclarations, `break` outside a loop, duplicate constructors, strict-mode rules, ...).
-//! oxc's parser leaves most of them to its semantic checker, which `check` runs. Only the
-//! diagnostics Babel also raises count, so a file errors exactly when Babel's parse does, at
-//! Babel's line and column. The message is oxc's (Flow's for Flow parse errors).
+//! Early errors Babel's parser raises on code that otherwise parses, at Babel's line and column.
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
@@ -11,7 +7,7 @@ use oxc_semantic::SemanticBuilder;
 use oxc_span::GetSpan;
 use oxc_syntax::scope::ScopeFlags;
 
-/// What an error is, where a rule depends on it (`hermes_skips`, `strict_only`, parse.rs).
+/// What an error is, where a rule depends on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
   Other,
@@ -27,7 +23,7 @@ pub enum Kind {
   ArgumentClash,
   FunctionInStatement,
   Redeclared,
-  /// A name declared as a Flow enum and as something else: Babel's Flow plugin allows it.
+  /// Declared as a Flow enum and as something else. Babel's Flow plugin allows it.
   RedeclaredEnum,
   DuplicateConstructor,
   /// A plain unexpected token, which Babel and the other parser may place differently.
@@ -36,7 +32,7 @@ pub enum Kind {
   Unterminated,
 }
 
-/// An early error: its message (no position) and the byte offset Babel reports.
+/// An early error message (no position) and the byte offset Babel reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Early {
   pub msg: String,
@@ -54,21 +50,18 @@ impl Early {
   }
 }
 
-/// What to check: the file kind decides which rules apply.
+/// The file kind, which decides which rules apply.
 #[derive(Clone, Copy)]
 pub(crate) struct Mode {
-  /// A Flow file, which Babel reads with hermes-parser: no strict-mode or module checks.
+  /// A Flow file. Babel reads it with hermes-parser, which skips strict-mode and module checks.
   pub hermes: bool,
-  /// A TypeScript file (Babel's TypeScript plugin).
   pub ts_file: bool,
 }
 
-/// Runs oxc's syntax checks over a parsed program and returns the error Babel would raise
-/// first, if any. `original`: the source before Flow types were blanked.
+/// Returns the error Babel would raise first, if any. `original` is the pre-blanking source.
 pub(crate) fn check(program: &Program<'_>, mode: Mode, original: &str) -> Option<Early> {
   let mut extra = extra(program, mode.ts_file);
-  // The semantic checker builds scopes and symbols for the whole file. `gate` is a cheap walk
-  // that finds nothing in most files, and then the checker would find nothing either.
+  // `gate` is a cheap walk that rules out most files before the semantic checker runs.
   let diagnostics = if gate(program) {
     // Capacity hints from the source length, so the builder skips its counting pass.
     let n = program.source_text.len() as u32;
@@ -137,7 +130,7 @@ pub(crate) fn hermes_skips(e: &Early, text: &str) -> bool {
   }
 }
 
-/// Whether the parameter at `at` belongs to an arrow function: `=>` follows its list.
+/// Whether `=>` follows the parameter list holding `at`.
 fn arrow_param(text: &str, at: usize) -> bool {
   let mut depth = 0i32;
   for (i, b) in text.bytes().enumerate().skip(at) {
@@ -156,8 +149,7 @@ pub(crate) fn from_parse_error(d: &OxcDiagnostic, text: &str) -> Option<Early> {
   locate(d, text, None)
 }
 
-/// Babel stops at the first error in source order. `Export 'x' is not defined` comes last, and
-/// at the same place a redeclaration wins over a duplicate export (Babel declares first).
+/// The error Babel reports first. Undefined exports come last, redeclarations before duplicates.
 pub(crate) fn first(it: impl Iterator<Item = Early>) -> Option<Early> {
   it.min_by_key(|e| {
     (
@@ -168,15 +160,14 @@ pub(crate) fn first(it: impl Iterator<Item = Early>) -> Option<Early> {
   })
 }
 
-/// Between `open` and `close` in a message: "Identifier `x` has already been declared".
+/// The text between `open` and `close` in a message.
 fn quoted(msg: &str, open: char, close: char) -> Option<&str> {
   let s = msg.find(open)? + open.len_utf8();
   let e = s + msg[s..].find(close)?;
   Some(&msg[s..e])
 }
 
-/// Where Babel reports a malformed number literal starting at `start`, read the way its
-/// tokenizer reads one: radix prefix and digits, separators, fraction, exponent, BigInt suffix.
+/// Where Babel reports a malformed number literal starting at `start`, read as its tokenizer does.
 fn number_error(text: &str, start: usize) -> Option<u32> {
   let b = text.as_bytes();
   let digit = |i: usize, radix: u32| b.get(i).is_some_and(|&c| (c as char).is_digit(radix));
@@ -228,7 +219,6 @@ fn number_error(text: &str, start: usize) -> Option<u32> {
   if number { read().err() } else { None }
 }
 
-/// The start of the number literal that holds byte `p`.
 fn number_start(text: &str, p: usize) -> usize {
   // An exponent sign belongs to the number.
   let q = if text[..p].ends_with(['+', '-']) && text[..p - 1].ends_with(['e', 'E']) {
@@ -260,7 +250,6 @@ fn let_before_assign(text: &str, pos: u32) -> Option<u32> {
   statement.then_some(start as u32)
 }
 
-/// Start of keyword `kw` at or before `pos`.
 fn keyword_before(text: &str, pos: u32, kw: &str) -> Option<u32> {
   text[..(pos as usize).min(text.len())]
     .rfind(kw)
@@ -281,8 +270,7 @@ fn skip_ws(text: &str, mut i: usize) -> usize {
   i
 }
 
-/// The oxc diagnostics Babel also raises, with Babel's position. `None` for the rest: oxc's
-/// semantic checker raises some errors Babel does not, so an unknown one is dropped.
+/// The oxc diagnostics Babel also raises, at Babel's position. Others are dropped.
 fn locate(d: &OxcDiagnostic, text: &str, program: Option<&Program<'_>>) -> Option<Early> {
   use Kind::*;
   let m = d.message.as_ref();
@@ -475,7 +463,6 @@ fn locate(d: &OxcDiagnostic, text: &str, program: Option<&Program<'_>>) -> Optio
   }
 }
 
-/// Start of an accessor (`get a() {}`, `static set a() {}`) whose params start at `params`.
 fn accessor_start(text: &str, params: u32, kw: &str) -> Option<u32> {
   let k = keyword_before(text, params, kw)?;
   let before = skip_ws_back(text, k as usize);
@@ -486,8 +473,7 @@ fn accessor_start(text: &str, params: u32, kw: &str) -> Option<u32> {
   })
 }
 
-/// Whether byte `at` is in a parameter or starts a class member's key, and the start of the
-/// innermost function around it.
+/// Finds whether `at` is in a parameter or starts a member key, and its innermost function.
 #[derive(Default)]
 struct Finder {
   at: u32,
@@ -548,7 +534,6 @@ fn enclosing_function_start(program: &Program<'_>, at: u32) -> Option<u32> {
   find(program, at).fn_start
 }
 
-/// How often `word` appears in `text` as a whole identifier.
 fn word_count(text: &str, word: &str) -> usize {
   let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80;
   let b = text.as_bytes();
@@ -560,8 +545,7 @@ fn word_count(text: &str, word: &str) -> usize {
     .count()
 }
 
-/// The early error for a Flow parser error (`flow_parser`'s Display text) at byte `at`, when
-/// Babel raises one there. The message stays Flow's.
+/// The early error for a Flow parser error at `at`, when Babel raises one. Keeps Flow's message.
 pub(crate) fn from_flow_error(msg: &str, at: u32, text: &str) -> Option<Early> {
   let early = |at: u32, kind: Kind| Early::new(msg, at, kind);
   if let Some(name) = msg
@@ -606,9 +590,7 @@ pub(crate) fn from_flow_error(msg: &str, at: u32, text: &str) -> Option<Early> {
   }
 }
 
-/// Early errors Babel raises that oxc's checker does not: `'\8'` in strict code, `08` in strict
-/// code, a class declaration without a name, and in TypeScript a private getter and setter that
-/// differ in `static`.
+/// Early errors Babel raises that oxc's checker does not (strict `'\8'` and `08`, ...).
 fn extra(program: &Program<'_>, ts: bool) -> Vec<Early> {
   let text = program.source_text;
   let b = text.as_bytes();
@@ -717,14 +699,11 @@ fn extra(program: &Program<'_>, ts: bool) -> Vec<Early> {
   v.out
 }
 
-/// Errors oxc's checker leaves to TypeScript and Babel's TypeScript plugin raises: two value
-/// declarations of one name (an import, `let`/`const`, a class or a function with a body), and
-/// `export { x }` of a name the module does not declare.
+/// Errors oxc leaves to TypeScript that Babel's TS plugin raises.
 fn ts_checks(program: &Program<'_>, semantic: &oxc_semantic::Semantic<'_>, out: &mut Vec<Early>) {
   use oxc_syntax::symbol::SymbolFlags as F;
   let scoping = semantic.scoping();
-  // Names declared without a value (overloads, `declare`, `import x = require()`, anything in a
-  // `declare module`): they never clash.
+  // Names declared without a value (overloads, `declare`, `import x = require()`) never clash.
   let mut ambient: Option<Vec<u32>> = None;
   for id in scoping.symbol_ids() {
     let decls = scoping.symbol_redeclarations(id);
@@ -827,11 +806,8 @@ fn ts_checks(program: &Program<'_>, semantic: &oxc_semantic::Semantic<'_>, out: 
   }
 }
 
-/// Whether oxc's semantic checker may raise an error `locate` keeps: a cheap walk that stops at
-/// the first construct one could come from (a name declared twice within reach of itself, a
-/// label, `break` or `continue` outside a loop, `super` outside a method, `delete x`, `with`, a
-/// legacy octal, a strict-mode reserved word, `export { x }` of an undeclared name, ...). It may
-/// say yes for valid code, never no for code with such an error.
+/// A cheap walk that says whether oxc's semantic checker may raise an error `locate` keeps.
+/// It may say yes for valid code, never no for code with such an error.
 fn gate(program: &Program<'_>) -> bool {
   let mut g = Gate {
     module: program.source_type.is_module(),
@@ -859,8 +835,7 @@ struct Gate<'a> {
   names: Vec<(&'a str, u8)>,
   /// `var` names (and var-like functions) of the open functions.
   vars: Vec<&'a str>,
-  /// Open scopes: where their names and their function's vars start, and whether it is a
-  /// function (or module) scope.
+  /// Open scopes as (names start, vars start, is a function or module scope).
   scopes: Vec<(usize, usize, bool)>,
   loops: u32,
   breakable: u32,

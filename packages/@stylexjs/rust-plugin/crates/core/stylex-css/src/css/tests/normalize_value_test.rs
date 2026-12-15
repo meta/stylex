@@ -1,9 +1,6 @@
 //! Value normalization asserted against the reference compiler's own output.
 //!
-//! Enters through [`normalize_value`], not `normalize_css_property_value`, so the compiler's extra
-//! guards (unclosed comment, nesting budget, terminators) are excluded; those are covered in
-//! `value_normalization_parity_test.rs`. Reference-compiler defects are reproduced, not corrected:
-//! hash parity outranks local correctness.
+//! Calls [`normalize_value`], skipping the extra guards. Reference defects are reproduced.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -42,8 +39,6 @@ fn rejects(value: &str, key: &str, expected: &str) {
   );
 }
 
-// ── The importance annotation ──
-
 /// The annotation is matched case-sensitively.
 #[test]
 fn leaves_an_annotation_with_nothing_to_remove_before_it() {
@@ -60,8 +55,6 @@ fn rejects_an_annotation_inside_a_function_that_is_not_the_last_token() {
     rejects(value, "color", LINT_IMPORTANT_NOT_LAST);
   }
 }
-
-// ── Numeric spelling: the silent-divergence surface ──
 
 /// `1e400` parses to infinity, not below one; `Infinity` and `NaN` are words.
 #[test]
@@ -83,8 +76,6 @@ fn leaves_values_at_and_past_the_edge_of_a_double_alone() {
     "a number past the range of a double is not re-spelled"
   );
 }
-
-// ── Malformed input ──
 
 /// Empty, whitespace-only, and every whitespace character the scanner recognizes.
 #[test]

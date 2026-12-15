@@ -7,13 +7,8 @@
 
 'use strict';
 
-// Generates the per-platform packages, @stylexjs/rust-plugin-<platform>, in npm/<platform>, and
-// lists them in package.json as optionalDependencies at the same version. Each holds the
-// prebuilt addon for its platform, and npm installs only the one that matches the machine (`os`,
-// `cpu` and `libc`). The publish workflow runs this on the addons its build jobs made
-// (scripts/build.cjs --target), and tools/npm/release.js publishes them before this package.
-// It runs at release time only: the packages are not on the registry before that, so yarn could
-// not install a checkout that lists them.
+// Generates the per-platform packages in npm/<platform> and lists them as optionalDependencies.
+// Runs at release time only, since yarn could not install a checkout that lists unpublished ones.
 //   node scripts/npm-packages.cjs <dir>
 // <dir> has addon-<platform>/stylex_oxc.node for every platform below.
 
@@ -22,7 +17,6 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 
-// Platform package suffix: Rust target, and npm's os, cpu and libc.
 const PLATFORMS = {
   'darwin-arm64': ['aarch64-apple-darwin', 'darwin', 'arm64'],
   'darwin-x64': ['x86_64-apple-darwin', 'darwin', 'x64'],

@@ -1,4 +1,4 @@
-//! `stylex.create`: static and dynamic namespaces, debug tags, nested-create hoisting.
+//! `stylex.create`.
 
 use crate::fx::HashMap;
 
@@ -24,17 +24,14 @@ pub(crate) struct Created {
   pub(crate) tags: HashMap<String, String>,
   /// Arrow-function text for dynamic namespaces.
   pub(crate) dyn_text: HashMap<String, String>,
-  /// The compiled object as a value, when `compiled` was moved into it (`into_val`). The scope
-  /// shares it, and emit prints from it.
+  /// `compiled` as a shared value, once `into_val` moved it. Emit prints from it.
   pub(crate) val: Option<Val>,
   /// For namespaces whose compiled object had its own `$$css` key: that key's compiled value.
   pub(crate) css_orig: HashMap<String, Option<String>>,
 }
 
 impl Created {
-  /// Moves `compiled` into its value form (`compiled_ns_to_val` per namespace, without copying the
-  /// strings) and
-  /// returns a shared handle to it.
+  /// Moves `compiled` into its value form without copying strings. Returns a shared handle.
   #[allow(clippy::wrong_self_convention)]
   pub(crate) fn into_val(&mut self) -> Val {
     let compiled = std::mem::take(&mut self.compiled);
@@ -63,8 +60,7 @@ impl Created {
   }
 }
 
-/// Babel's `convertObjectToAST`: like `to_js`, but every array prints as an index-keyed
-/// object (`Object.entries` of an array).
+/// Babel's `convertObjectToAST`. Like `to_js`, but arrays print as index-keyed objects.
 pub(crate) fn convert_object_to_ast(v: &Val, out: &mut String) {
   let entries: Vec<(std::borrow::Cow<str>, &Val)> = match v {
     Val::Obj(o) => o.iter().map(|(k, v)| (k.as_str().into(), v)).collect(),
@@ -105,7 +101,6 @@ thread_local! {
   static KEY_HASHES: std::cell::RefCell<HashMap<String, String>> = Default::default();
 }
 
-/// The minified key for a flattened style key (`enableMinifiedKeys`).
 fn minified_key(key: &str, debug: bool) -> String {
   // Not cached with lone surrogates on: the same text hashes differently then (css.rs).
   if stylex_css::utils::lone::is_on() {
@@ -117,7 +112,6 @@ fn minified_key(key: &str, debug: bool) -> String {
     if m.len() > 8192 {
       m.clear();
     }
-    // The map holds the finished `k<hash>` text, so a hit is one copy and no formatting.
     let kh = match m.get(key) {
       Some(h) => h,
       None => m
@@ -132,8 +126,7 @@ fn minified_key(key: &str, debug: bool) -> String {
   })
 }
 
-/// `styleXCreateSet`. Class paths are only recorded for the namespaces in `dynamic` (only
-/// dynamic styles read them).
+/// `styleXCreateSet`. Class paths are recorded only for the namespaces in `dynamic`.
 pub fn stylex_create_set_with(
   namespaces: &Obj,
   opts: &Opts,
@@ -200,8 +193,7 @@ pub fn stylex_create_set_with(
   Ok((resolved, injected, class_paths))
 }
 
-/// The text to delete for `name = <call>` inside `const a = 1, name = <call>, b = 2`: the
-/// declarator and one adjacent comma. `None` when the source is not that simple shape.
+/// The declarator `name = <call>` and one adjacent comma, when the source has that simple shape.
 fn declarator_removal(code: &str, name: &str, call: Span) -> Option<Span> {
   let before = code[..call.start as usize].trim_end();
   let before = before.strip_suffix('=')?.trim_end();
@@ -232,15 +224,14 @@ impl<'c> Cx<'c> {
     stmt_start: u32,
     named: bool,
   ) -> Res<()> {
-    // `named`: the call is the declarator's init. Under a sequence or a TypeScript wrapper Babel
-    // does not see the variable, so dev class names leave it out.
+    // Dev class names use the variable only when the call is the declarator's init, as in Babel.
     let mut created = self.compile_create(scope, c, stmt_start, named.then_some(name.as_str()))?;
     self.register(std::mem::take(&mut created.rules), stmt_start);
     let calls: HashMap<String, crate::eval::DynCall> = created
       .dyn_text
       .iter()
       .map(|(ns, text)| {
-        // The evaluator reads the text as code: without the map's marks.
+        // The evaluator reads the text as code, so drop the map's marks.
         let text = crate::emit::without_reuse_marks(text);
         let call = match dyn_call_error(&text) {
           Some(m) => crate::eval::DynCall::Throw(m),
@@ -255,8 +246,7 @@ impl<'c> Cx<'c> {
     scope.values.insert(name.clone(), created.into_val());
     // In a declaration with several declarators, an unused create removes only its own.
     let stmt = stmt.or_else(|| declarator_removal(self.code, &name, c.span));
-    // A name declared again (`var styles` twice): Babel's style map keeps the last create() by
-    // name, and an earlier one is printed in full and never pruned.
+    // Babel keeps the last create() per name. An earlier one is printed in full, never pruned.
     if let Some(mut earlier) = style_vars.shift_remove(&name) {
       earlier.exported = true;
       style_vars.insert(format!("{name}\u{0}{}", earlier.call.start), earlier);
@@ -290,8 +280,7 @@ impl<'c> Cx<'c> {
     Ok(())
   }
 
-  /// Debug data (`file:line`) for each namespace of a `create` argument, with `debug` and
-  /// `enableDebugDataProp`.
+  /// Debug data (`file:line`) per namespace, with `debug` and `enableDebugDataProp`.
   fn debug_tags(&self, arg: &Expression) -> HashMap<String, String> {
     let mut tags = HashMap::default();
     if self.opts.css.debug
@@ -324,9 +313,7 @@ impl<'c> Cx<'c> {
     stmt_start: u32,
     var_name: Option<&str>,
   ) -> Res<Created> {
-    // Babel names dev classes after the variable only when the call is the declarator's init.
-    // Under a Flow cast (`(create(...): T)`, `create(...) as T`), which blanking hides from oxc,
-    // the parent is the cast and the name is left out.
+    // Babel leaves the name out under a Flow cast, which blanking hides from oxc.
     let var_name = var_name.filter(|_| !flow_cast_follows(self.code, c.span.end));
     // A single spread argument passes the count check, then is not an object.
     if c.arguments.len() == 1 && matches!(c.arguments[0], Argument::SpreadElement(_)) {
@@ -387,8 +374,7 @@ impl<'c> Cx<'c> {
       }
     }
     let mut dyn_text = HashMap::default();
-    // Babel walks the namespaces in the object's key order: integer-like keys first,
-    // ascending, then the rest as written. Hoisted `_temp` names follow it.
+    // Babel walks namespaces in JS key order. Hoisted `_temp` names follow it.
     let mut ordered: Vec<_> = fns.iter().collect();
     ordered.sort_by_key(|(ns, _)| {
       if crate::value::is_index_key(ns) {
@@ -428,15 +414,13 @@ impl<'c> Cx<'c> {
       };
       let mut text = text;
       for (i, obj) in hoisted.into_iter().enumerate() {
-        // Babel hoists before it registers this create's rules, so the constant goes right
-        // before them (and after any earlier create in the same statement).
+        // Babel hoists before registering this create's rules, so the constant goes before them.
         let name = self.hoist_const(scope, stmt_start, "temp", &obj);
         text = text.replace(&format!("\u{0}{i}"), &name);
       }
       dyn_text.insert(ns.clone(), text);
     }
-    // Babel injects `Object.entries(injectedStyles)`: integer-like keys (class names with an
-    // empty classNamePrefix, `1648374`) come first, in numeric order.
+    // Babel injects `Object.entries(injectedStyles)`, so integer-like class names come first.
     let rules = js_order_rules(rules);
     Ok(Created {
       compiled,
@@ -450,11 +434,7 @@ impl<'c> Cx<'c> {
 }
 
 impl<'c> Cx<'c> {
-  /// Compiles every `create` call in one top-level statement that pass 1 does not, as Babel's
-  /// main traversal does (in source order, before the atoms and props passes). A call inside
-  /// a function or a nested statement is hoisted to a `_styles` constant before its top-level
-  /// statement. Any other is replaced in place.
-  /// Direct expression statements are left for pass 2's unbound-call error.
+  /// Compiles the `create` calls in a top-level statement that pass 1 skips, in Babel's order.
   pub(crate) fn nested_creates_in<'p, 'a>(
     &mut self,
     stmt: &'p Statement<'a>,
@@ -622,8 +602,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for NestedCreates<'x, 'c, 's, 'p, 'a> {
 }
 
 impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
-  /// A create declarator below the top level was compiled by `nested_creates`. Returns true
-  /// when pass 2 must not walk into it.
+  /// A below-top-level create declarator `nested_creates` compiled. True when pass 2 skips it.
   pub(crate) fn hoist_nested_create(&mut self, d: &VariableDeclarator<'a>) -> bool {
     if let (BindingPattern::BindingIdentifier(_), Some(Expression::CallExpression(c))) =
       (&d.id, d.init.as_ref().map(|e| e.without_parentheses()))
@@ -643,10 +622,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   }
 }
 
-/// What Babel's evaluator throws when it runs a compiled dynamic style arrow (`(v) => [...]`)
-/// whose first element reads a hoisted `_temp` it has no binding for. Other arrows run, in
-/// order: an earlier element can fail before an inline value's unit wrapper `(val => ...)(v)`,
-/// a call the evaluator cannot make.
+/// Babel's error for a compiled dynamic arrow whose first element reads an unbound `_temp`.
 fn dyn_call_error(text: &str) -> Option<&'static str> {
   let body = text.split_once("=> [")?.1.trim_start();
   body
@@ -654,9 +630,7 @@ fn dyn_call_error(text: &str) -> Option<&'static str> {
     .then_some(crate::diagnostics::UNDEFINED_CONST)
 }
 
-/// The `create` call under TypeScript wrappers Babel evaluates through (`as`, `satisfies`; not
-/// `!` or `<T>`) and parentheses,
-/// when `e` is such a wrapper (not the bare call).
+/// The `create` call under parentheses, `as` and `satisfies`, when `e` is such a wrapper.
 pub(crate) fn create_under_ts<'b, 'a>(
   e: &'b Expression<'a>,
   scope: &Scope<'_, 'a>,
@@ -683,8 +657,7 @@ pub(crate) fn create_under_ts<'b, 'a>(
   }
 }
 
-/// Whether the source after `end` (past whitespace and closing parentheses) starts a Flow type
-/// cast: `: T)` or `as T`. hermes-parser drops `as const` in Babel mode, so that is no cast.
+/// Whether a Flow cast (`: T)` or `as T`, not `as const`) follows `end`.
 pub(crate) fn flow_cast_follows(code: &str, end: u32) -> bool {
   let rest = code
     .get(end as usize..)
@@ -701,8 +674,7 @@ pub(crate) fn flow_cast_follows(code: &str, end: u32) -> bool {
   !(ty.starts_with("const") && !ident(&ty[5..]))
 }
 
-/// The file's line of a position in the compiled text: through `Opts::line_map` when the text
-/// is a reprint (the last mapping at or before the position on its line), else the line itself.
+/// The file's line for a position in the compiled text, through `Opts::line_map` for a reprint.
 fn original_line(opts: &Opts, line: usize, col: usize) -> usize {
   let Some(map) = &opts.line_map else {
     return line;

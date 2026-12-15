@@ -1,6 +1,4 @@
-// `__proto__` keys in evaluated object literals. Babel's evaluator builds each literal with
-// `obj[key] = value`, so the key sets the prototype while `Object.prototype`'s setter is on the
-// chain, and makes an own key after the chain loses it. Lookups follow the prototype.
+// Babel's evaluator builds literals with `obj[key] = value`, so `__proto__` sets the prototype.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 

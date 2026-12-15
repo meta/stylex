@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Options parity: Babel's StateManager.setOptions against js/options.js normalizeOptions.
-// Compares the console.error lines and the normalized values for many option inputs.
+// Babel's setOptions against normalizeOptions, comparing errors and values for many inputs.
 //   node js/test/options-parity.cjs
 const path = require('node:path');
 
@@ -127,7 +126,7 @@ for (const input of cases) {
   if (JSON.stringify(babel.env) !== JSON.stringify(ours.native.env)) diffs.push({ env: { babel: babel.env, oxs: ours.native.env } });
   const mrA = babel.unstable_moduleResolution;
   const mrB = ours.native.unstable_moduleResolution;
-  // Every field (type, rootDir, themeFileExtension); functions are compared by presence.
+  // Every field (type, rootDir, themeFileExtension). Functions compare by presence.
   const fields = (mr) => (mr == null ? null : JSON.stringify(mr, (_k, v) => (typeof v === 'function' || (v && v.__oxsFn != null) ? 'fn' : v)));
   if (fields(mrA) !== fields(mrB)) diffs.push({ unstable_moduleResolution: { babel: fields(mrA), oxs: fields(mrB) } });
   if ((babel.debugFilePath == null) !== (ours.native.debugFilePath == null)) diffs.push({ debugFilePath: true });

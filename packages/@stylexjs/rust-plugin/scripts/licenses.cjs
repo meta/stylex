@@ -7,11 +7,8 @@
 
 'use strict';
 
-// Generates THIRD_PARTY_NOTICES.md and LICENSE_PROVENANCE.json from the Cargo packages the addon
-// is built from. `--check` fails when the committed files differ, for example after a Cargo.lock
-// change that was not followed by `node scripts/licenses.cjs`.
+// Generates THIRD_PARTY_NOTICES.md and LICENSE_PROVENANCE.json from the addon's Cargo packages.
 //   node scripts/licenses.cjs [--check]
-// Cargo resolves every target's packages, so the first run may download crates.
 
 const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -56,8 +53,7 @@ const normalize = (text) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-// Splits one license file into copyright paragraphs and the text units the rest consists of (an
-// Apache-2.0 text, its addenda, or the whole remainder).
+// Splits a license file into copyright paragraphs and license text units.
 function decompose(text) {
   const copyright = [];
   const units = [];
@@ -143,7 +139,6 @@ function kind(pkg) {
   return pkg.source;
 }
 
-// The source a package's files are named against in LICENSE_PROVENANCE.json.
 function sourceLabel(pkg) {
   const k = kind(pkg);
   if (k === 'registry') return pkg.source === 'registry+https://github.com/rust-lang/crates.io-index' ? 'crates.io' : pkg.source;

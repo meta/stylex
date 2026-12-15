@@ -23,8 +23,7 @@ fn property_to_rtl<'a>(pair: &'a Pair, options: &StyleXStateOptions) -> Option<P
     "float" | "clear" => logical_to_physical_rtl(pair.value.as_str())
       .map(|value| PairCow::new(pair.key.as_str(), value)),
     "background-position" => {
-      // Only a bare `start`/`end` warrants an `rtl` rule; then camel-case
-      // `insetInlineStart`/`insetInlineEnd` flip too.
+      // Only a bare `start`/`end` gets an `rtl` rule, and then camel-case inset keys flip too.
       if !pair
         .value
         .split_whitespace()

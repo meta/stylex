@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// The package as npm publishes it: the files it ships, its entry points from CommonJS and ESM,
-// and how js/binding.js finds the addon.
+// The package as npm publishes it.
 //   node js/test/package.cjs     (after `yarn build`)
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -19,8 +18,7 @@ function run(command, args, options = {}) {
   return { status: result.status, stdout: result.stdout, out: `${result.stdout}${result.stderr}` };
 }
 
-// The published files: the JS runtime and the notices, no tests, crates, tools or addon (the
-// platform packages carry it).
+// The platform packages carry the addon.
 const pack = run('npm', ['pack', '--dry-run', '--json', '--ignore-scripts']);
 assert.strictEqual(pack.status, 0, pack.out);
 // npm can print warnings (unknown env config in CI) around the JSON, so read stdout only.
@@ -40,7 +38,6 @@ assert.deepStrictEqual(files, [
   'package.json',
 ]);
 
-// Every subpath the docs and the other packages use resolves through `exports`.
 for (const subpath of ['', '/babel', '/package.json']) {
   require.resolve(`@stylexjs/rust-plugin${subpath}`);
 }

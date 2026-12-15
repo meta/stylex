@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 'use strict';
-// Records the Babel plugin's result for every case in cases.cjs into expected.json.
-// The Rust test eval_babel.rs replays them through oxs. Rerun after editing cases.cjs.
+// Records the Babel plugin's results for cases.cjs into expected.json (replayed by eval_babel.rs).
 //   node crates/stylex_oxc/tests/eval/record.cjs [--compare]
-// --compare also runs oxs (js/index.js) and prints the cases that differ, including code
-// reprinted by Babel and cases with JS function options that the Rust test cannot run.
+// --compare also runs oxs and prints the cases that differ.
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
@@ -39,7 +37,7 @@ function bareMessage(message, filename) {
   let msg = String(message);
   if (filename && msg.startsWith(filename + ': ')) msg = msg.slice(filename.length + 2);
   if (msg.startsWith('unknown file: ')) msg = msg.slice('unknown file: '.length);
-  // Drop the code frame: the first line that starts a frame row.
+  // Drop the code frame, from the first line that starts a frame row.
   const lines = msg.split('\n');
   const idx = lines.findIndex((l) => /^[> ] +\d+ \|/.test(l));
   return idx < 0 ? msg : lines.slice(0, idx).join('\n');
@@ -58,7 +56,7 @@ function runBabel(c) {
     return { code: r.code, metadata: r.metadata.stylex };
   } catch (e) {
     const r = { error: bareMessage(e.message, filename), loc: frameLoc(String(e.message)) };
-    // `full`: the whole message, code frame included (errors whose frame Babel builds itself).
+    // `full` keeps the whole message, code frame included.
     if (c.full) r.full = String(e.message).startsWith(filename + ': ') ? String(e.message).slice(filename.length + 2) : String(e.message);
     return r;
   }
@@ -83,8 +81,7 @@ for (const c of cases) {
     expected: { ...babelResult, code: undefined },
   });
 }
-// Paths inside this directory are stored as {{DIR}} so any checkout can replay them.
-// One case per line.
+// Paths in this directory are stored as {{DIR}} so any checkout can replay them.
 const text = `[\n${out.map((c) => JSON.stringify(c)).join(',\n')}\n]\n`;
 fs.writeFileSync(path.join(__dirname, 'expected.json'), text.split(__dirname).join('{{DIR}}'));
 console.log(`recorded ${out.length} cases`);

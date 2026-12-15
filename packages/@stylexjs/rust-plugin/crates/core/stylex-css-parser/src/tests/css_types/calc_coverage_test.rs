@@ -1,8 +1,6 @@
 use super::*;
 use crate::token_types::{SimpleToken, TokenList};
 
-// ── CalcValue::value_parser() ──
-
 #[test]
 fn parse_calc_value_errors_when_nested_calc_close_is_wrong_token() {
   let mut tokens = TokenList {
@@ -18,8 +16,6 @@ fn parse_calc_value_errors_when_nested_calc_close_is_wrong_token() {
   assert!(CalcValue::parse_calc_value(&mut tokens).is_err());
 }
 
-// ── extract_single_calc_value (named extracted fnbranch) ──
-
 #[test]
 #[should_panic]
 fn extract_single_calc_value_panics_for_operator() {
@@ -28,8 +24,6 @@ fn extract_single_calc_value_panics_for_operator() {
   let _ = CalcValue::extract_single_calc_value(&item);
 }
 
-// ── split_by_multiplication_or_division (private fn, direct call) ──
-
 #[test]
 fn split_by_mult_single_operator_returns_err() {
   // A lone operator is not a valid value.
@@ -37,8 +31,6 @@ fn split_by_mult_single_operator_returns_err() {
   let result = CalcValue::split_by_multiplication_or_division(vec);
   assert!(result.is_err());
 }
-
-// ── compose_add_and_subtraction (private fn, direct call) ──
 
 #[test]
 fn compose_add_no_op_returns_err() {
@@ -50,8 +42,6 @@ fn compose_add_no_op_returns_err() {
   let result = CalcValue::compose_add_and_subtraction(vec);
   assert!(result.is_err());
 }
-
-// ── try_parse_parenthesized_group (private fn, crafted TokenList) ──
 
 #[test]
 fn try_parse_group_fails_when_wrong_close_token() {
@@ -67,8 +57,6 @@ fn try_parse_group_fails_when_wrong_close_token() {
   assert!(CalcValue::try_parse_parenthesized_group(&mut tokens).is_err());
 }
 
-// ── apply_operator (covers unreachable arms) ──
-
 #[test]
 #[should_panic]
 fn apply_operator_unknown_operator_panics() {
@@ -83,8 +71,6 @@ fn apply_operator_value_variant_panics() {
   let op = CalcValueOrOperator::Value(CalcValue::Number(5.0));
   let _ = CalcValue::apply_operator(&op, CalcValue::Number(1.0), CalcValue::Number(2.0));
 }
-
-// ── left/right Err paths in compose_add_and_subtraction ──
 
 #[test]
 fn compose_add_err_when_left_slice_is_single_operator() {

@@ -7,8 +7,7 @@
 
 'use strict';
 
-// Records the Babel plugin's inputs from its own Jest suite into a JSONL file, for the
-// profile-guided build's training run.
+// Records the Babel plugin's suite inputs as JSONL for the PGO training run.
 //   node scripts/record-suite-inputs.cjs <out.jsonl>
 
 const fs = require('node:fs');

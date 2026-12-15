@@ -1,9 +1,6 @@
-// The Babel plugin in a pass of its own, before the other plugins and presets of a case: the
-// reference for js/babel.js, which applies all of StyleX's edits at Program enter (the Babel
-// plugin folds props() and adds some declarations at Program exit, after the other plugins).
-// `transformSync(code, options)` runs the plugins up to the StyleX one in a first pass, then the
-// rest of the pipeline on its AST. With `alone`, the plugins before StyleX that do more than
-// parse (hermes-parser's parserOverride) go to the second pass too.
+// Runs the Babel plugin in a pass of its own before the other plugins, the reference for
+// js/babel.js, which applies all StyleX edits at Program enter. With `alone`, plugins before
+// StyleX that do more than parse go to the second pass too.
 
 function stylexFirst(babel, real, alone = false) {
   const fn = (p) => (Array.isArray(p) ? p[0] : p);

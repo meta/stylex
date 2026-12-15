@@ -98,9 +98,7 @@ if (workspaces.length === 0) {
   process.exit(1);
 }
 
-// Workspaces, each after its per-platform packages with prebuilt binaries: npm/<platform>, filled
-// at release time (packages/@stylexjs/rust-plugin/scripts/npm-packages.cjs). Those are not
-// workspaces, and publish right before the workspace that depends on them.
+// Each workspace after its platform packages (npm/<platform>, filled at release time).
 const packages = workspaces.flatMap((workspace) => [
   ...glob
     .sync(path.join(workspace.directory, 'npm/*/package.json'))
@@ -112,9 +110,8 @@ const packages = workspaces.flatMap((workspace) => [
   workspace,
 ]);
 
-// A workspace that ships prebuilt binaries (scripts/npm-packages.cjs) is unusable without its
-// platform packages. Refuse to publish it unless every one was generated for this version, has
-// its binary, and is listed in the workspace's optionalDependencies.
+// A workspace with prebuilt binaries is unusable without its platform packages. Refuse to
+// publish unless each was generated for this version, has its binary and is listed.
 function missingPlatformPackages({ directory, packageJson }) {
   const script = path.join(directory, 'scripts/npm-packages.cjs');
   if (packageJson.private || !fs.existsSync(script)) return [];

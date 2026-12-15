@@ -1,8 +1,6 @@
-// A type-stripping plugin in the same Babel pass (preset-typescript, flow-strip-types, as in
-// Next.js and babel-loader builds) removes `as`, `satisfies`, `!` and Flow casts as the
-// traversal enters them. Babel's StyleX folds props() at Program exit, after they are gone, and
-// compiles create() calls as it enters them (their arguments keep the wrappers). Only Babel
-// runs plugins, so the transformSync form runs through the package's Babel plugin here too.
+// Type-stripping plugins in the same pass remove `as`, `satisfies`, `!` and Flow casts on enter.
+// Babel's StyleX folds props() at Program exit, after they are gone, and compiles create() on
+// enter. Only Babel runs plugins, so the transformSync form goes through js/babel.js here too.
 
 const path = require('node:path');
 
@@ -39,8 +37,8 @@ function run(which, code, kind, stylexFirst = true, options = {}) {
 const programs = {
   'ts-value-inside-create': ['ts', "export const t = stylex.create({c: {color: 'green' as const}});"],
   'flow-cast': ['flow', 'export const x = stylex.props((styles.a: any));'],
-  // A doc comment between a removed create() and an interface: Babel removes the create() at
-  // Program exit, after TypeScript removed the interface, so the comment goes to the next statement.
+  // Babel removes the create() at Program exit, after the interface is gone, so the doc
+  // comment moves to the next statement.
   'ts-doc-comment-on-interface-after-removed-create': ['ts', "import * as stylex from '@stylexjs/stylex';\nconst n = 1;\n\nconst styles = stylex.create({a: {color: 'red'}});\n\n/**\n * doc\n */\ninterface S {\n  a: boolean;\n}\n\nexport const x = stylex.props(styles.a);"],
   'flow-cast-array': ['flow', 'export const x = stylex.props([(styles.a: any), styles.b]);'],
 };

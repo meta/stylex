@@ -1,12 +1,9 @@
-//! Ported normalizer 8 of 9 in upstream's order; `normalize_value.rs` has the run order.
-
 use std::borrow::Cow;
 
 use crate::postcss_value_parser::{NodeKind, ValueParser};
 use crate::utils::string::dashify;
 
-/// Rewrites a camel-cased property name in a value (`transitionProperty: 'backgroundColor'`)
-/// into CSS spelling.
+/// Rewrites a camel-cased property name in a value into CSS spelling.
 ///
 /// Only `transitionProperty` and `willChange`, top-level words only; custom properties keep case.
 pub fn convert_camel_cased_values(ast: &mut ValueParser, key: &str) {

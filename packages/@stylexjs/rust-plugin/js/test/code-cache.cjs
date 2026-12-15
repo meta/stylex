@@ -1,9 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// js/index.js keeps V8's code cache of main.js and options.js in a per-user directory under
-// the temp directory. A fresh process writes it, the next one uses it, output does not change,
-// a changed source or a damaged file is not used, NODE_DISABLE_COMPILE_CACHE=1 turns it off, and
-// loading inside a vm context (as Jest does) falls back to plain require.
+// Checks js/index.js's V8 code cache across processes, edits, damage, env and vm contexts.
 //   node js/test/code-cache.cjs
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -39,8 +36,7 @@ try {
   const plain = run(path.join(JS, 'index.js'), { NODE_DISABLE_COMPILE_CACHE: '1' });
   assert.deepStrictEqual(files(), [], 'NODE_DISABLE_COMPILE_CACHE=1 writes no cache');
 
-  // First process writes the cache. The next three that compile add what they compiled, and
-  // after that a process reads it and leaves it alone.
+  // The first four compiling processes write the cache. Later ones leave it alone.
   assert.strictEqual(run(path.join(JS, 'index.js')), plain);
   const written = files();
   assert.strictEqual(written.length, 1, `one cache file, got ${written}`);
@@ -62,8 +58,7 @@ try {
   assert.deepStrictEqual(files(), written, 'the code of -e is not part of the key');
   assert.strictEqual(fs.statSync(file).mtimeMs, 0);
 
-  // A cache from a process that only loaded the package does not count: four compiling
-  // processes still write it.
+  // A process that only loaded the package does not count toward the four writers.
   fs.rmSync(file);
   run(path.join(JS, 'index.js'), {}, 'require(process.argv[1])');
   assert.deepStrictEqual(files(), written, 'a load-only process writes the cache');

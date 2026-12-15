@@ -1,7 +1,5 @@
 'use strict';
-// Evaluator cases. Each one is compiled by the Babel plugin (record.cjs) and by oxs
-// (eval_babel.rs), and the results must match: the same metadata, or the same error
-// message at the same place.
+// Evaluator cases, compiled by the Babel plugin (record.cjs) and oxs (eval_babel.rs) to match.
 //
 // mode 'consts': `export const c = stylex.defineConsts({ v: <expr> })`. constVal shows the raw value.
 // mode 'create': `export const styles = stylex.create({ a: { <prop>: <expr> } })`. Errors carry
@@ -32,22 +30,18 @@ const add = (id, mode, expr, extra = {}) => cases.push({ id, mode, expr, ...extr
 const consts = (id, expr, extra) => add(id, 'consts', expr, extra);
 const create = (id, expr, extra) => add(id, 'create', expr, extra);
 
-// Literals and number formatting.
 consts('lit/num-tofixed', '(1.005).toFixed(2)');
 consts('lit/bigint', '10n');
 consts('lit/regex', '/a/');
 
-// Template literals.
 consts('tpl/null', '`${null}-${undefined}`');
 consts('tpl/raw', 'String.raw`a\\nb${1}`');
 
-// Unary operators.
 consts('un/plus-null', '+null');
 consts('un/tilde', '~5.7');
 consts('un/typeof-null', 'typeof null');
 consts('un/typeof-fn', 'typeof (() => 1)');
 
-// Binary operators.
 consts('bin/lt-str', "'10' < '9'");
 consts('bin/le-null', 'null <= 0');
 consts('bin/loose-eq-null', 'String(null == undefined)');
@@ -60,16 +54,14 @@ consts('bin/in-obj', "String('a' in {a: 1})");
 consts('bin/in-arr', 'String(0 in [5])');
 create('bin/in-num', "'a' in 5");
 
-// Logical operators. Babel evaluates both sides.
+// Babel evaluates both sides of logical operators.
 consts('log/or-right', "'' || 'b'");
 consts('log/coalesce-str', "'a' ?? 'b'");
 create('log/coalesce-zero', "0 ?? 'red'");
 create('log/or-both-falsy-unknown', "'' || nope");
 
-// Conditional and sequence.
 consts('seq/last', "(nope, 'b')");
 
-// Objects and arrays.
 consts('obj/spread-str', "{...'ab'}");
 consts('obj/spread-null', '{...null, a: 1}');
 consts('obj/spread-arr', '{...[7, 8]}');
@@ -77,16 +69,13 @@ create('obj/method', 'x.m', { pre: 'const x = { m() { return 1; } };' });
 create('arr/hole', '[1, , 2][0]');
 create('arr/spread', '[...[1, 2]][0]');
 
-// Member access.
 create('mem/proto', "({}).constructor");
 create('mem/proto-computed', "({})['__proto__']");
 create('mem/of-undefined', 'x.y.z', { pre: 'const x = {};' });
 
-// Identifiers and bindings.
 create('id/shadow-undefined', 'undefined', { pre: 'const undefined = 1;' });
 create('id/this', 'this');
 
-// Calls.
 consts('call/math-floor', 'Math.floor(-1.5)');
 consts('call/math-pow', 'Math.pow(2, 8)');
 consts('call/math-sqrt', 'Math.sqrt(2)');
@@ -125,18 +114,15 @@ create('call/new', 'new String("a")');
 create('call/constructor-chain', "''.constructor('x')");
 create('call/computed-callee', "x['f'](1)", { pre: 'const x = { f: (a) => a };' });
 
-// TypeScript wrappers.
 consts('ts/satisfies', "'red' satisfies string", { ts: true });
 create('ts/non-null', "c1!", { ts: true, pre: "const c1 = 'red';" });
 
-// Scopes and closures.
 create('scope/function-param-default', 'f(1)', { pre: 'const f = (x = 2) => x;' });
 create('scope/catch-param', '', {
   mode: 'raw',
   code: `${IMPORT}\ntry {} catch (e) {\n  stylex.create({ a: { color: e } });\n}\n`,
 });
 
-// Members, proxies and imports.
 consts('mem/arr-neg', "String([1, 2][-1])");
 consts('mem/num-prop', 'String((5).x)');
 // Hashes depend on the file path relative to rootDir, so root it here.
@@ -151,7 +137,6 @@ create('cross/const', 'brand', { filename: '{{DIR}}/fixtures/app.js', pre: "impo
 create('cross/member', 'sizes.large', { prop: 'width', filename: '{{DIR}}/fixtures/app.js', pre: "import { sizes } from './consts.stylex';", options: CROSS });
 create('cross/unresolved', 'x', { filename: '{{DIR}}/fixtures/app.js', pre: "import { x } from './nothere.stylex';", options: CROSS });
 
-// More operators and coercions.
 consts('more/eq-arr-str', "String([1] == '1')");
 consts('more/eq-null-zero', 'String(null == 0)');
 consts('more/eq-bool-str', "String(true == '1')");
@@ -198,8 +183,7 @@ raw('ctx/consts-first-that-works', "export const c = stylex.defineConsts({ a: st
 raw('ctx/consts-import', "import { tokens } from './vars.stylex';\nexport const c = stylex.defineConsts({ a: tokens.color });", { filename: '{{DIR}}/fixtures/c.stylex.js', options: { unstable_moduleResolution: { type: 'commonJS', rootDir: '{{DIR}}' } } });
 raw('ctx/create-default-marker', "export const s = stylex.create({ a: { color: stylex.defaultMarker() } });");
 
-// Babel's path.resolve() follows constant bindings through their initializers without the
-// evaluator's checks, and its `seen` map remembers failed nodes.
+// Babel's path.resolve() follows constant bindings without the evaluator's checks.
 create('resolve/stops-at-violation', 'a', { pre: "const a = b;\nlet b = 'red';\nb = 'blue';" });
 create('resolve/cycle', 'o1.p', { pre: 'const v1 = v2;\nconst v2 = v1;\nconst o1 = { p: 1, a: v2 };' });
 create('seen/failed-node-again', "o1[k]", {

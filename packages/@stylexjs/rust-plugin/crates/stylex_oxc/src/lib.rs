@@ -1,8 +1,5 @@
-//! oxs: a StyleX compiler on oxc.
-//!
-//! Flow of one file: `parse` -> `imports` (scope) -> `transform` pass 1 (`api/*` for top-level
-//! declarations) -> pass 2 (`api::props`, nested creates, DCE references) -> `emit` (splice,
-//! `sourcemap`). `eval` evaluates expressions. `css` and `crates/core` do the style compilation.
+//! oxs, a StyleX compiler on oxc.
+//! Each file goes through `parse`, `imports`, two `transform` passes and `emit`.
 
 pub mod api;
 pub mod builtins;

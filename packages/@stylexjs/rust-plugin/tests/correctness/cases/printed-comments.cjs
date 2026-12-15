@@ -1,5 +1,5 @@
-// Comments in Babel-printed output. Only Babel prints comments, so the transformSync form runs
-// through the package's Babel plugin here too.
+// Comments in Babel-printed output. Only Babel prints comments, so the transformSync form goes
+// through js/babel.js here too.
 
 const path = require('node:path');
 

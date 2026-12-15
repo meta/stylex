@@ -1,9 +1,4 @@
-//! Shared style compilation (flatten, PreRule, class names, firstThatWorks, last media query
-//! wins). API-specific steps live in `api/*`.
-//!
-//! StyleX's parser-independent compilation steps over `Val`, ported from the Babel plugin's
-//! `shared/` directory. CSS generation itself (`generate_css_rule`, value normalization,
-//! LTR/RTL, priorities, shorthand tables) is reused from the previous version's crates.
+//! Shared style compilation over `Val`, ported from Babel's `shared/`. CSS comes from `stylex_css`.
 
 use std::borrow::Cow;
 
@@ -57,8 +52,7 @@ impl Injectable {
 
 pub type Rule = (String, Injectable);
 
-/// Rules in the order of a JS object keyed by their names (`Object.entries`): integer-like names
-/// first, in numeric order. With an empty classNamePrefix a class or constant name can be one.
+/// Rules in JS object key order. With an empty classNamePrefix a name can be integer-like.
 pub(crate) fn js_order_rules(rules: Vec<Rule>) -> Vec<Rule> {
   if !rules.iter().any(|(k, _)| crate::value::is_index_key(k)) {
     return rules;
@@ -71,8 +65,6 @@ pub(crate) fn js_order_rules(rules: Vec<Rule>) -> Vec<Rule> {
   idx
 }
 
-// ---------------------------------------------------------------- shorthand expansion
-
 pub(crate) fn val_to_raw(v: &Val) -> Option<TRawValue> {
   match v {
     Val::Num(n) => Some(TRawValue::Number(*n)),
@@ -81,7 +73,6 @@ pub(crate) fn val_to_raw(v: &Val) -> Option<TRawValue> {
   }
 }
 
-/// `flatMapExpandedShorthands`: the declarations one authored property stands for.
 /// The key `expand` works on (`var(--x)` becomes `--x`).
 fn expand_key(key: &str) -> &str {
   if key.starts_with("var(") && key.ends_with(')') {
@@ -91,13 +82,11 @@ fn expand_key(key: &str) -> &str {
   }
 }
 
-/// The shorthand expansion for `key` under the style resolution, if it is a shorthand.
 fn expansion(key: &str, opts: &Opts) -> Option<Expansion> {
   let key = expand_key(key);
   match opts.css.style_resolution {
     StyleResolution::ApplicationOrder => application_order::expansion(key),
-    // `crates/core` maps these four to themselves. Babel's legacy table has them commented
-    // out, so they are not shorthands there (fallback arrays are allowed).
+    // Babel's legacy table comments these out, so they are not shorthands (fallbacks allowed).
     StyleResolution::LegacyExpandShorthands => match key {
       "marginInlineStart" | "marginInlineEnd" | "paddingInlineStart" | "paddingInlineEnd" => None,
       _ => legacy_expand_shorthands_order::expansion(key),
@@ -115,17 +104,13 @@ pub(crate) fn expand(key: &str, value: &Val, opts: &Opts) -> Res<Vec<(String, Va
   if matches!(value, Val::Arr(_)) {
     bail("Cannot use fallbacks for shorthands. Use the expansion instead.")?;
   }
-  // Babel's legacy expansions destructure `splitValue(value)`, which is `[]` for blank text, so
-  // `const [top, right = top, ...]` leaves every longhand `undefined` (not `null`): each still
-  // becomes a rule, with an empty value.
-  // splitValue drops postcss-value-parser's space and div nodes (`,`, `/`, `:`), so text of only
-  // those splits to nothing.
+  // Babel's `splitValue` gives `[]` for text of only spaces, `,`, `/` or `:`.
+  // Each destructured longhand is then `undefined` and still becomes a rule with no value.
   let splits_to_nothing = |s: &str| {
     s.chars()
       .all(|c| stylex_css::utils::number::is_js_whitespace(c) || matches!(c, ',' | '/' | ':'))
   };
-  // Only the legacy expansions that destructure `splitValue(rawValue)`; the others pass the
-  // raw text on.
+  // Only the legacy expansions that destructure `splitValue(rawValue)`. Others pass raw text on.
   const SPLIT: [&str; 22] = [
     "borderColor",
     "borderStyle",
@@ -184,8 +169,6 @@ pub(crate) fn expand(key: &str, value: &Val, opts: &Opts) -> Res<Vec<(String, Va
   }
 }
 
-// ---------------------------------------------------------------- PreRule
-
 #[derive(Clone, Debug)]
 pub enum PreRule {
   Null,
@@ -203,8 +186,7 @@ type Computed = Option<(String, Injectable, Vec<String>)>;
 /// A cached rule without its class name prefix: `None` for a rule that compiles to nothing.
 type CachedRule = Option<std::rc::Rc<Prepared>>;
 
-/// The options the prefix-free part of a rule reads (the CSS generation flags). The class name
-/// prefix is not here: it is added when the rule is finished, so a new prefix still hits.
+/// The CSS flags a prefix-free rule reads. The prefix is added later, so a new prefix still hits.
 #[derive(PartialEq, Clone)]
 struct RuleOpts {
   resolution: StyleResolution,
@@ -232,22 +214,19 @@ impl RuleOpts {
   }
 }
 
-/// Option sets kept at once. A build that alternates between a few (dev and prod, two plugins)
-/// keeps each one's rules.
+/// Option sets kept at once, so a build alternating dev and prod keeps each one's rules.
 const RULE_SLOTS: usize = 4;
 /// Rules kept per option set before it starts over.
 const RULE_CAP: usize = 1 << 16;
 
 thread_local! {
-  /// Prefix-free rules across files, per option set, most recently used first. Real apps and
-  /// big files repeat (property, value, conditions) a lot.
+  /// Prefix-free rules across files, per option set, most recently used first.
   static RULES: std::cell::RefCell<Vec<(RuleOpts, crate::fx::HashMap<String, CachedRule>)>> =
     Default::default();
 }
 
 fn rule_cache_get(opts: &Opts, key: &str) -> Option<CachedRule> {
-  // With lone surrogates on, U+10F800.. stand for them and hash as one unit
-  // (`stylex_css::utils::lone`): the same text hashes differently, so it is not cached.
+  // With lone surrogates on, the same text hashes differently (`utils::lone`). Not cached.
   if stylex_css::utils::lone::is_on() {
     return None;
   }
@@ -289,16 +268,13 @@ fn rule_cache_put(opts: &Opts, key: String, rule: CachedRule) {
   })
 }
 
-/// A raw style value as cache-key text (strings, numbers and arrays of them).
-/// A rule cache key part: its byte length, then the text.
+/// A rule cache key part. Its byte length, then the text.
 fn push_key_part(out: &mut String, s: &str) {
   push_key_count(out, s.len());
   out.push_str(s);
 }
 
-/// A count in a rule cache key. Below 64 it is one byte (`@` + n, 0x40..=0x7f). Otherwise `!`
-/// and 16 hex digits. Either way the reader knows where it ends, so the key stays prefix-free,
-/// and the common small counts keep keys short.
+/// A count in a rule cache key, one byte below 64, else `!` and 16 hex digits. Prefix-free.
 fn push_key_count(out: &mut String, n: usize) {
   if n < 0x40 {
     out.push(char::from(0x40 + n as u8));
@@ -371,9 +347,7 @@ impl PreRule {
     })
   }
 
-  /// Pushes each compiled rule (class name, injectable, key path) onto `out`; a null rule pushes
-  /// nothing. The key path is only filled in when `want_paths` (dynamic namespaces need it), so
-  /// the common case clones no path.
+  /// Pushes each compiled rule onto `out`. Key paths only with `want_paths` (dynamic namespaces).
   pub(crate) fn compile_into(
     &self,
     opts: &Opts,
@@ -404,8 +378,7 @@ impl PreRule {
           .filter(|k| k.starts_with("var(--"))
           .cloned()
           .collect();
-        // Same inputs, same rule: big files repeat (property, value, conditions) a lot. Every
-        // part is length-prefixed, so no text inside a value can pass for another part.
+        // Every part is length-prefixed, so no text inside a value can pass for another part.
         let mut key = String::with_capacity(property.len() + 32);
         push_key_part(&mut key, property);
         push_raw(value, &mut key);
@@ -451,8 +424,6 @@ impl PreRule {
     Ok(())
   }
 }
-
-// ---------------------------------------------------------------- validation
 
 const ILLEGAL_PROP_VALUE: &str = "A style value can only contain an array, string or number.";
 const DUPLICATE_CONDITIONAL: &str =
@@ -530,8 +501,7 @@ fn validate_conditional_styles(val: &Obj, conditions: &mut Vec<String>) -> Res<(
 
 pub fn flatten_raw_style_object(style: &Obj, opts: &Opts) -> Res<Vec<(String, PreRule)>> {
   let processed;
-  // last_media_query_wins copies the whole object and only changes it (or fails) where an
-  // object below the top level has `@media ` keys. Skip the copy when none has.
+  // Skip last_media_query_wins's whole-object copy when no nested object has `@media ` keys.
   let style = if opts.css.enable_media_query_order && has_nested_media(style, 0) {
     processed = last_media_query_wins(style, 0)?;
     &processed
@@ -595,8 +565,7 @@ fn flatten_entry(
   flattened: &mut Vec<(String, PreRule)>,
 ) -> Res<()> {
   {
-    // Babel's `key.slice(4, -1)`, in UTF-16 units: the key may hold `var(--x)` anywhere and end
-    // in a multi-byte character.
+    // Babel's `key.slice(4, -1)` in UTF-16 units. The key may end in a multi-byte character.
     let sliced;
     let key: &str = if is_var_key(raw_key) {
       if raw_key.is_ascii() {
@@ -611,7 +580,7 @@ fn flatten_entry(
       raw_key
     };
     match value {
-      // Most properties are no shorthand: one rule, without expand's vector.
+      // Fast path for properties that are not shorthands.
       Val::Str(_) | Val::Num(_) if expansion(key, opts).is_none() => {
         let property = expand_key(key);
         let kp = path_with(key_path, key, property);
@@ -716,8 +685,6 @@ fn flatten_entry(
   Ok(())
 }
 
-// ---------------------------------------------------------------- class names
-
 pub(crate) fn transform_value(key: &str, raw: &Val, opts: &Opts) -> Res<String> {
   let num;
   let value: &str = match raw {
@@ -727,7 +694,6 @@ pub(crate) fn transform_value(key: &str, raw: &Val, opts: &Opts) -> Res<String> 
       num = v;
       &num
     },
-    // Borrowed: every branch below makes its own string, so no copy up front.
     Val::Str(s) => s,
     _ => bail(ILLEGAL_PROP_VALUE)?,
   };
@@ -781,9 +747,7 @@ pub(crate) fn variable_fallbacks(values: &[String], first_var: usize) -> Res<Vec
   Ok(result)
 }
 
-/// A rule before the class name prefix: the hash and the declarations. Everything here depends
-/// only on the style and the CSS flags in `RuleOpts`, so it is cached across option sets that
-/// differ in `classNamePrefix` (or anything else the rule does not read).
+/// A rule before the class name prefix, shared across option sets that differ only in prefix.
 #[derive(Debug)]
 pub struct Prepared {
   hash: String,
@@ -842,8 +806,7 @@ fn prepare_rule(
       Cow::Owned(s)
     }
   };
-  // An `undefined` longhand (a legacy expansion of an empty shorthand): Babel hashes the text
-  // `undefined` and prints the declaration with no value.
+  // Babel hashes an `undefined` longhand as the text `undefined` and prints no value.
   if matches!(raw, Val::Undefined) {
     return Ok(Some(Prepared {
       hash: create_hash(&format!("<>{dashed}undefined{modifier}")),
@@ -876,7 +839,6 @@ fn prepare_rule(
   if value.iter().all(|t| is_blank_css_text(t)) {
     return Ok(None);
   }
-  // `<>` + property + values joined by ", " + modifier, built in one buffer.
   let mut to_hash = String::with_capacity(
     2 + dashed.len() + value.iter().map(|v| v.len() + 2).sum::<usize>() + modifier.len(),
   );
@@ -895,14 +857,10 @@ fn prepare_rule(
   }))
 }
 
-// ---------------------------------------------------------------- stylex.create types
-
 /// One namespace's compiled object: property key -> class names (or null).
 pub type Compiled = IndexMap<String, Option<String>>;
 
 pub type ClassPaths = IndexMap<String, IndexMap<String, Vec<String>>>;
-
-// ---------------------------------------------------------------- firstThatWorks
 
 pub fn first_that_works(args: Vec<Val>) -> Val {
   // Babel: /^var\(--[a-zA-Z0-9-_]+\)$/. A var with its own fallback is not a var here.
@@ -947,10 +905,9 @@ pub fn first_that_works(args: Vec<Val>) -> Val {
   }
 }
 
-// ---------------------------------------------------------------- last media query wins
 // Upstream `lastMediaQueryWinsTransform` (style-value-parser src/at-queries/media-query-transform.js).
 
-/// True when an object at depth 1 or deeper has an `@media ` key (what last_media_query_wins acts on).
+/// True when an object at depth 1 or deeper has an `@media ` key.
 fn has_nested_media(obj: &Obj, depth: u32) -> bool {
   obj.iter().any(|(k, v)| {
     (depth >= 1 && k.starts_with("@media "))
@@ -1035,8 +992,6 @@ pub(crate) fn combine(current: MediaQuery, negations: Vec<MediaQuery>) -> MediaQ
   MediaQuery::new(ast)
 }
 
-// ---------------------------------------------------------------- flat style preprocessing (positionTry, viewTransitionClass)
-
 /// Expands shorthands, keeps string and number values, then dashes keys and transforms values.
 pub(crate) fn preprocess_flat(
   style: &Obj,
@@ -1045,8 +1000,7 @@ pub(crate) fn preprocess_flat(
 ) -> Res<IndexMap<String, String>> {
   let mut pairs: IndexMap<String, Val> = IndexMap::default();
   for (k, v) in style {
-    // As in keyframes: Babel expands a null or boolean shorthand to nulls or booleans and drops
-    // them, where `crates/core` would give empty strings. The expansion still validates.
+    // As in keyframes, Babel drops null or boolean shorthands after validating the expansion.
     if matches!(v, Val::Null | Val::Undefined | Val::Bool(_)) {
       expand(k, v, opts)?;
       continue;
@@ -1060,8 +1014,7 @@ pub(crate) fn preprocess_flat(
   let mut out = IndexMap::default();
   for (k, v) in pairs {
     let dashed = dashify(&k).into_owned();
-    // positionTry dashes before transforming; viewTransitionClass transforms first. The
-    // value transform keys on the property name either way.
+    // positionTry dashes before transforming. viewTransitionClass transforms first.
     let t = if dash_first {
       transform_value(&dashed, &v, opts)?
     } else {

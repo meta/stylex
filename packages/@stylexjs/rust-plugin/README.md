@@ -24,6 +24,8 @@ module.exports = {
 ```
 
 With `@stylexjs/unplugin/vite`, use `stylex({ compiler: 'rust' })`.
+With `@stylexjs/rollup-plugin`, use `stylexPlugin({ compiler: 'rust' })`.
+With `@stylexjs/cli`, pass `--compiler rust`.
 
 Or call it directly:
 

@@ -1,14 +1,10 @@
-//! Optional per-stage timing of transforms, for the benchmark's stage breakdown
-//! (`tools/bench`). Off by default: each stage boundary then costs one relaxed atomic load.
-//! `stageTimes(true)` turns it on and clears the totals; `stageTimes(false)` turns it off and
-//! returns the totals in microseconds, summed over threads.
+//! Optional per-stage transform timing for `tools/bench`, toggled by `stageTimes`. Off by default.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 static ON: AtomicBool = AtomicBool::new(false);
 
-/// The stages, in order.
 pub const NAMES: [&str; 7] = [
   "napi in",
   "parse",

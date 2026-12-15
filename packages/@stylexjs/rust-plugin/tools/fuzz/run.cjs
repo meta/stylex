@@ -1,18 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
-// Differential fuzzer: random StyleX programs through Babel and a candidate.
-//
+// Differential fuzzer for random StyleX programs through Babel and a candidate.
 //   node tools/fuzz/run.cjs --candidate <cjs> --count N --seed S --out DIR
 //        [--jobs 8] [--repo DIR] [--minimize 150] [--per-sig 2] [--timeout 20000]
 //        [--name label] [--case i]   (--case reruns one case and prints it)
-//
-// Buckets (one primary per program): identical, both-throw-same,
-// both-throw-diff, candidate-only-error, babel-only-error, metadata-diff,
-// css-diff, code-diff, babel-crash (does not count against the candidate),
-// candidate-crash (process died or timed out), invalid-input (generator bug).
-// Secondary kinds: format-only (quoted keys, comments), metadata-order,
-// cssproc-diff (candidate processStylexRules on Babel's own metadata).
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -31,7 +23,7 @@ const perSig = Number(args['per-sig'] || 1);
 const timeout = Number(args.timeout || 20000);
 const root = path.resolve(args.root || path.join(__dirname, 'root'));
 const name = args.name || (candidate ? path.basename(candidate).replace(/\.c?js$/, '') : 'babel');
-// --corpus <jsonl>: mutate real inputs (records as scripts/record-suite-inputs.cjs writes them)
+// --corpus <jsonl> mutates recorded inputs from scripts/record-suite-inputs.cjs.
 const corpus = args.corpus
   ? fs.readFileSync(path.resolve(args.corpus), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
       .filter((r) => !/"__(function|regexp|unserializable)"/.test(JSON.stringify(r.options || {})))
@@ -40,9 +32,6 @@ const genOpts = corpus ? { corpus } : {};
 const out = path.resolve(args.out || path.join(process.cwd(), `fuzz-${name}-${seed}`));
 
 const AGAINST = ['undefined-ref', 'error-loc-diff', 'warning-diff', 'candidate-only-error', 'babel-only-error', 'both-throw-diff', 'metadata-diff', 'css-diff', 'code-diff', 'candidate-crash', 'harness-error'];
-
-// ---------------------------------------------------------------------------
-// worker pool
 
 class Pool {
   constructor(n) {
@@ -115,9 +104,6 @@ class Pool {
     for (const w of this.workers) w.proc.kill();
   }
 }
-
-// ---------------------------------------------------------------------------
-// signatures
 
 function maskMsg(s) {
   return String(s ?? '')
@@ -211,8 +197,6 @@ function sigId(sig) {
   return (h >>> 0).toString(36);
 }
 
-// ---------------------------------------------------------------------------
-
 async function runOne(pool, i) {
   const spec = gen(seed, i, genOpts);
   const r = await pool.eval(spec, true);
@@ -286,7 +270,6 @@ async function main() {
   });
   cases.end();
 
-  // minimize up to perSig examples per pre-signature, biggest groups first
   const t1 = Date.now();
   const failures = new Map();
   const creditedGroups = new Set();

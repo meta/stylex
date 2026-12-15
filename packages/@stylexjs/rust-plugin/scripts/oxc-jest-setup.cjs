@@ -7,8 +7,7 @@
 
 'use strict';
 
-// Jest setup for the oxc run of the Babel plugin's suite. Every import of the Babel plugin
-// resolves to js/babel.js, the drop-in this package ships.
+// Jest setup for the oxc run of the Babel plugin's suite. The plugin resolves to js/babel.js.
 
 const path = require('node:path');
 

@@ -13,8 +13,7 @@ name = "flow_blank"
 path = "src/main.rs"
 
 [dependencies]
-# Flow's Rust parser (facebook/flow, MIT), not on crates.io yet. Builds on stable Rust since
-# flow dropped `#![feature(never_type)]` (0079fba28f).
+# Flow's Rust parser (facebook/flow, MIT). Not on crates.io yet.
 flow_parser = { git = "https://github.com/facebook/flow", rev = "8347447596419ca63823082b8c54862da68e910a" }
 oxc_allocator.workspace = true
 oxc_parser.workspace = true

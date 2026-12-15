@@ -1,5 +1,4 @@
-//! Module resolution and file naming: `.stylex` import resolution, the file names vars are
-//! hashed with, and Babel's short file names for debug data.
+//! Module resolution and file naming for `.stylex` imports, var hashing and debug data.
 
 use std::path::{Path, PathBuf};
 
@@ -17,17 +16,14 @@ pub(crate) fn matches_file_suffix(suffix: &str, name: &str) -> bool {
     })
 }
 
-/// Whether an import names a theme file: `<ext>`, `<ext>.const` or `.transformed`, with or
-/// without a JS extension after it.
+/// Whether an import names a theme file (`<ext>`, `<ext>.const` or `.transformed`).
 pub(crate) fn is_theme_import(source: &str, ext: &str) -> bool {
   matches_file_suffix(ext, source)
     || matches_file_suffix(".transformed", source)
     || matches_file_suffix(&format!("{ext}.const"), source)
 }
 
-/// Babel's `getPackageNameAndPath`: the nearest package.json's name and directory. A package.json
-/// without a name gives "undefined", as JS string interpolation does. Cached while the
-/// package.json files it looked at are unchanged.
+/// Babel's `getPackageNameAndPath`. A nameless package.json gives "undefined", as in JS. Cached.
 pub(crate) fn package_name_and_path(file: &Path) -> Option<(String, PathBuf)> {
   let dir = file.parent()?.to_path_buf();
   fresh(|c| &mut c.pkg_name, dir, |dir| package_name_in(dir))
@@ -56,9 +52,7 @@ fn package_name_in(dir: &Path) -> Option<(String, PathBuf)> {
   }
 }
 
-/// Babel's `getRelativePath(from, to)`: `path.relative(path.parse(from).dir, to)` with `/`
-/// separators and a `./` prefix unless it starts with a dot. `to` may come from
-/// `std::fs::canonicalize` (verbatim on Windows); Babel's comes from `fs.realpathSync`.
+/// Babel's `getRelativePath`. `/` separators, with `./` unless the result starts with a dot.
 pub(crate) fn import_path(win: nodepath::Win, cwd: &str, from_file: &str, to: &str) -> String {
   let dir = nodepath::dirname(win, from_file);
   let to = nodepath::strip_verbatim(to);
@@ -70,10 +64,7 @@ pub(crate) fn import_path(win: nodepath::Win, cwd: &str, from_file: &str, to: &s
   }
 }
 
-/// `path.relative` with the platform separator (`path.sep`), as Babel writes canonical file paths
-/// (the input of defineVars hashes) and debug file names: `\` on Windows. Node's own algorithm,
-/// so paths on one drive compare without case on Windows and POSIX-style paths resolve against
-/// the working directory's drive, as Babel's do.
+/// `path.relative` with `path.sep` by Node's algorithm, as Babel writes canonical and debug paths.
 pub(crate) fn relative_native(from_dir: &Path, to: &Path) -> String {
   nodepath::relative(
     HOST,
@@ -158,8 +149,7 @@ fn push_root(key: &mut String, root: Option<&str>) {
   }
 }
 
-/// Babel's `importPathResolver` for `themeNameRef` results: resolves a `.stylex` (or
-/// `.stylex.const`, `.transformed`) import to the file name its vars were hashed with.
+/// Babel's `importPathResolver`. The file name a theme import's vars were hashed with.
 pub(crate) fn resolve_vars_import(source: &str, opts: &Opts) -> Option<String> {
   let mr = opts.module_resolution.as_ref()?;
   let ext = &mr.theme_file_extension;
@@ -196,8 +186,7 @@ pub(crate) fn resolve_vars_import(source: &str, opts: &Opts) -> Option<String> {
       }
     },
     "commonJS" => {
-      // The canonical name depends on the source, the importing directory, rootDir and the
-      // aliases only. Cache it whole: this runs for every theme import of every file.
+      // The canonical name depends only on the source, directory, rootDir and aliases, so cache it.
       let dir = Path::new(filename).parent().unwrap_or(Path::new(""));
       let mut key = String::with_capacity(source.len() + filename.len() + 32);
       key.push_str(source);
@@ -313,12 +302,7 @@ fn short_filename_uncached(abs: &str, opts: &Opts, cwd: &Path) -> String {
   short_path(p)
 }
 
-// ---- Babel's `filePathResolver` and the ESM resolver it calls ----
-//
-// Babel resolves `.stylex` imports with `moduleResolve` from `@dual-bundle/import-meta-resolve`
-// (Node's ESM algorithm, conditions `node` and `import`). This is a native port of the parts that
-// matter for files on disk: relative and absolute specifiers, `file:` URLs, bare packages through
-// `node_modules` (`exports`, `main` and index fallbacks, self references) and `#` imports.
+// A port of the ESM `moduleResolve` Babel's `filePathResolver` uses (conditions node, import).
 
 use crate::fscache::{self, FreshMap, Kind, Mode};
 use crate::fx::HashMap;
@@ -326,14 +310,10 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value as J;
 
-/// Per-process caches of resolution results and package.json reads. Babel reads the file
-/// system on every transform, so watch mode sees renamed packages and added or removed files.
-/// Each entry keeps the file-system facts it was computed from (`fscache`) and is used only
-/// while they hold, which costs one `stat` per fact.
+/// Per-process resolution caches. Each entry holds only while its `fscache` facts hold.
 struct Caches {
   resolved: FreshMap<(String, String, String, String), Option<PathBuf>>,
-  /// package.json contents by path, with the stamp they were read at.
-  /// A read whose stamp was racy (`fscache`) is never reused.
+  /// package.json contents by path, with their stamp. Reads with a racy stamp are never reused.
   pkg_json: HashMap<PathBuf, (fscache::Stamp, bool, Option<std::sync::Arc<J>>)>,
   pkg_name: FreshMap<PathBuf, Option<(String, PathBuf)>>,
   /// `resolve_vars_import` results for commonJS.
@@ -612,8 +592,7 @@ fn join_url_path(base_file: &Path, spec: &str) -> PathBuf {
   }
   let dir = base_file.parent().unwrap_or(Path::new("/"));
   let mut p = normalize(&dir.join(&spec));
-  // `new URL('./dir/', base)` keeps the trailing slash; a file path cannot, which only matters
-  // for the directory check below, and a directory is rejected either way.
+  // A file path drops `new URL('./dir/', base)`'s trailing slash. Directories are rejected anyway.
   if p.as_os_str().is_empty() {
     p = PathBuf::from("/");
   }
@@ -646,9 +625,7 @@ pub(crate) fn module_resolve(spec: &str, base: &Path) -> Option<PathBuf> {
   finalize(resolved)
 }
 
-/// `url.fileURLToPath` for the part after `file://` (already percent-decoded): `None` where Node
-/// throws. On Windows `/C:/x` is `C:\x` and a host names a UNC share; elsewhere only an empty host
-/// or `localhost` is allowed.
+/// `url.fileURLToPath` for the part after `file://`, `None` where Node throws.
 fn file_url_path(rest: &str, windows: bool) -> Option<String> {
   let (host, path) = match rest.find('/') {
     Some(i) => (&rest[..i], &rest[i..]),
