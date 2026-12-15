@@ -195,7 +195,7 @@ fn is_keyword(w: &str) -> bool {
 
 /// Position in the original text. Lines follow JavaScript line terminators.
 #[derive(Clone, Copy, Default)]
-struct Cursor {
+pub(crate) struct Cursor {
   off: usize,
   line: u32,
   col: u32,
@@ -203,6 +203,16 @@ struct Cursor {
 }
 
 impl Cursor {
+  pub(crate) fn line_col(&mut self, code: &str, off: usize) -> (usize, usize) {
+    if off < self.off {
+      *self = Self::default();
+    }
+    while self.off < off.min(code.len()) {
+      self.step(code.as_bytes());
+    }
+    (self.line as usize + 1, self.col as usize)
+  }
+
   #[inline]
   fn step(&mut self, code: &[u8]) {
     let b = code[self.off];
@@ -655,8 +665,22 @@ impl<'c> MapWriter<'c> {
         if let Some(k) = found {
           anchor = start + index.toks[k].1;
           search_from = k + 1;
+          // A backward match can repeatedly rewind to the start of a large span.
+          if anchor < self.cur.off && self.cur.off - start > 256 && index.cursors.is_empty() {
+            let mut cursor = self.mark;
+            for &(_, offset) in &index.toks {
+              while cursor.off < start + offset {
+                cursor.step(self.code.as_bytes());
+              }
+              index.cursors.push(cursor);
+            }
+          }
+          if let Some(&cursor) = index.cursors.get(k) {
+            self.cur = cursor;
+          } else {
+            self.seek(anchor);
+          }
         }
-        self.seek(anchor);
         // Spans are not walked for identifiers, so an anchored non-keyword word counts as one.
         let name = if found.is_some() && c == Class::Word && !is_keyword(tok) {
           Some(&self.code[anchor..anchor + tok.len()])
@@ -748,12 +772,16 @@ fn json_str(out: &mut String, s: &str) {
 }
 
 /// Word and string tokens of a replaced span, for anchoring generated tokens.
+///
+/// A token's first occurrence identifies it in short scans and the repeat index.
 #[derive(Default)]
 struct SpanIndex<'s> {
-  /// (token, offset in span, is string). Strings hold their content without quotes.
-  toks: Vec<(&'s str, usize, bool)>,
+  /// (first occurrence, byte offset in span).
+  toks: Vec<(usize, usize)>,
   first: HashMap<(&'s str, bool), usize>,
-  first_built: bool,
+  repeats: HashMap<usize, Vec<usize>>,
+  repeats_built: bool,
+  cursors: Vec<Cursor>,
 }
 
 const SCAN_AHEAD: usize = 24;
@@ -791,36 +819,90 @@ fn tokens(src: &str, mut f: impl FnMut(usize, usize, bool)) {
 impl<'s> SpanIndex<'s> {
   fn reset(&mut self, src: &'s str) {
     self.toks.clear();
-    self.first.clear();
-    self.first_built = false;
+    if self.first.capacity() > 4096 && src.len() < self.first.capacity() / 4 {
+      self.first = HashMap::default();
+      self.repeats = HashMap::default();
+    } else {
+      self.first.clear();
+      self.repeats.clear();
+    }
+    self.repeats_built = false;
+    self.cursors.clear();
     let toks = &mut self.toks;
     tokens(src, |a, b, is_str| {
-      if is_str {
-        toks.push((&src[a + 1..b - 1], a, true));
+      let raw = if is_str {
+        &src[a + 1..b - 1]
       } else {
-        toks.push((&src[a..b], a, false));
-      }
+        &src[a..b]
+      };
+      let first = *self.first.entry((raw, is_str)).or_insert(toks.len());
+      toks.push((first, a));
     });
   }
 
   /// The token index of `raw` at or after token `from`, else its first occurrence.
   fn find_tok(&mut self, raw: &str, string: bool, from: usize) -> Option<usize> {
-    if !self.first_built {
-      for (k, &(t, _, st)) in self.toks.iter().enumerate() {
-        self.first.entry((t, st)).or_insert(k);
-      }
-      self.first_built = true;
-    }
     let k = *self.first.get(&(raw, string))?;
     if k >= from {
       return Some(k);
     }
     let end = (from + SCAN_AHEAD).min(self.toks.len());
-    (from..end)
-      .find(|&j| self.toks[j].2 == string && self.toks[j].0 == raw)
-      .or_else(|| {
-        (end..self.toks.len()).find(|&j| self.toks[j].2 == string && self.toks[j].0 == raw)
-      })
+    let matches = |&j: &usize| self.toks[j].0 == k;
+    if let Some(j) = (from..end).find(matches) {
+      return Some(j);
+    }
+    if self.toks.len() - end <= SCAN_AHEAD {
+      return (end..self.toks.len()).find(matches).or(Some(k));
+    }
+    if !self.repeats_built {
+      for (j, &(first, _)) in self.toks.iter().enumerate() {
+        if j != first {
+          self.repeats.entry(first).or_default().push(j);
+        }
+      }
+      self.repeats_built = true;
+    }
+    let Some(js) = self.repeats.get(&k) else {
+      return Some(k);
+    };
+    js.get(js.partition_point(|&j| j < end))
+      .copied()
       .or(Some(k))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn distant_repeats_keep_word_and_string_anchors_separate_and_wrap_to_the_first() {
+    let source = format!("a 'a' {} a 'a' a", "b ".repeat(128));
+    let mut index = SpanIndex::default();
+    index.reset(&source);
+    assert_eq!(index.find_tok("a", false, 1), Some(130));
+    assert_eq!(index.find_tok("a", true, 2), Some(131));
+    assert_eq!(index.find_tok("a", false, 131), Some(132));
+    assert_eq!(index.find_tok("a", true, 132), Some(1));
+    assert_eq!(index.find_tok("a", false, 133), Some(0));
+    index.reset("b a");
+    assert_eq!(index.find_tok("a", false, 0), Some(1));
+    assert_eq!(index.find_tok("a", true, 0), None);
+  }
+
+  #[test]
+  fn debug_positions_count_utf16_columns_even_after_a_rewind() {
+    let source = "a😀\r\nb\u{2028}c\rx\u{2029}z";
+    let mut cursor = Cursor::default();
+    for off in source
+      .char_indices()
+      .map(|(i, _)| i)
+      .chain([source.len(), 5, 0])
+    {
+      assert_eq!(
+        cursor.line_col(source, off),
+        crate::code_frame::line_col(source, off)
+      );
+    }
   }
 }

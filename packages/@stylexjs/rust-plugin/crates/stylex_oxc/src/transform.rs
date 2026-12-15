@@ -99,6 +99,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
     lowered: parsed.lowered.as_deref(),
     has_create_text: memchr::memmem::find(parsed.code.as_bytes(), b"create").is_some(),
     comments: &program.comments,
+    debug_cursor: Default::default(),
   };
   let scope = build_scope(program, opts);
   clock.lap(crate::stages::SCOPE);
@@ -130,6 +131,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
 
 pub(crate) struct Cx<'c> {
   pub(crate) code: &'c str,
+  pub(crate) debug_cursor: crate::sourcemap::Cursor,
   pub(crate) opts: &'c Opts,
   pub(crate) rules: Vec<Rule>,
   /// Inject statements to insert before a top-level statement, keyed by its start.

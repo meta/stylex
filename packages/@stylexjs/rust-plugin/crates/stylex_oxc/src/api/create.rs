@@ -281,7 +281,7 @@ impl<'c> Cx<'c> {
   }
 
   /// Debug data (`file:line`) per namespace, with `debug` and `enableDebugDataProp`.
-  fn debug_tags(&self, arg: &Expression) -> HashMap<String, String> {
+  fn debug_tags(&mut self, arg: &Expression) -> HashMap<String, String> {
     let mut tags = HashMap::default();
     if self.opts.css.debug
       && self.opts.debug_data_prop
@@ -292,7 +292,7 @@ impl<'c> Cx<'c> {
         if let ObjectPropertyKind::ObjectProperty(p) = p
           && let Some(k) = p.key.static_name()
         {
-          let (line, col) = crate::code_frame::line_col(self.code, p.span.start as usize);
+          let (line, col) = self.debug_cursor.line_col(self.code, p.span.start as usize);
           let line = original_line(self.opts, line, col);
           if !short.is_empty() {
             tags.insert(
