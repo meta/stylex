@@ -68,6 +68,11 @@ const shorthandAliases: $ReadOnly<{
   paddingInline: createBlockInlineTransformer('padding', 'Inline'),
 };
 
+// Ignores keys inherited from Object.prototype, such as `constructor`.
+function own<T>(map: $ReadOnly<{ [string]: ?T }>, key: string): ?T {
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null;
+}
+
 const stylexValidShorthands = {
   meta: {
     type: 'error',
@@ -132,47 +137,65 @@ const stylexValidShorthands = {
       );
     }
 
-    function validateObject(obj: ObjectExpression) {
+    function getKeyName(property: Property): ?string {
+      if (property.computed) {
+        // can't resolve computed keys
+        return null;
+      }
+      if (property.key.type === 'Identifier') {
+        return property.key.name;
+      }
+      if (
+        property.key.type === 'Literal' &&
+        typeof property.key.value === 'string'
+      ) {
+        return property.key.value;
+      }
+      return null;
+    }
+
+    function reportLegacyName(property: Property, key: string) {
+      const replacement = own(legacyNameMapping, key);
+      if (replacement != null) {
+        context.report({
+          node: property,
+          message: `Use "${replacement}" instead of legacy formats like "${key}" to adhere to logical property naming.`,
+          fix: (fixer) => fixer.replaceText(property.key, replacement),
+        });
+      }
+    }
+
+    // `propName` is set inside a property's conditional value, where the keys
+    // are conditions rather than properties.
+    function validateObject(obj: ObjectExpression, propName: ?string) {
       for (const prop of obj.properties) {
         if (prop.type === 'SpreadElement') {
           continue;
         }
-        if (prop.value.type === 'ObjectExpression') {
-          validateObject(prop.value);
+        if (prop.value.type !== 'ObjectExpression') {
+          validateProperty(prop, propName);
+          continue;
+        }
+        const key = getKeyName(prop);
+        if (propName == null && key != null && !/^[:@[]/.test(key)) {
+          reportLegacyName(prop, key);
+          validateObject(prop.value, key);
         } else {
-          validateProperty(prop);
+          validateObject(prop.value, propName);
         }
       }
     }
 
-    function validateProperty(property: Property) {
-      if (property.computed) {
-        // can't resolve computed keys
+    function validateProperty(property: Property, propName: ?string) {
+      const key = propName ?? getKeyName(property);
+      if (key == null) {
         return;
       }
-
-      let key;
-      if (property.key.type === 'Identifier') {
-        key = property.key.name;
-      } else if (property.key.type === 'Literal') {
-        key = property.key.value;
+      if (propName == null) {
+        reportLegacyName(property, key);
       }
 
-      if (typeof key === 'string' && legacyNameMapping[key] != null) {
-        context.report({
-          node: property,
-          message: `Use "${legacyNameMapping[key]}" instead of legacy formats like "${key}" to adhere to logical property naming.`,
-          fix: (fixer) => {
-            // $FlowFixMe[incompatible-type] - We've already checked that key is a string and in legacyNameMapping
-            return fixer.replaceText(property.key, legacyNameMapping[key]);
-          },
-        });
-      }
-      if (typeof key !== 'string') {
-        return;
-      }
-
-      const shorthandAliasesForKey = shorthandAliases[key];
+      const shorthandAliasesForKey = own(shorthandAliases, key);
 
       if (
         typeof key !== 'string' ||
@@ -226,26 +249,28 @@ const stylexValidShorthands = {
         data: {
           property: key,
         },
-        fix: !isUnfixableError
-          ? (fixer) => {
-              const sourceCode = getSourceCode(context);
+        // A conditional value can't be split in place.
+        fix:
+          !isUnfixableError && propName == null
+            ? (fixer) => {
+                const sourceCode = getSourceCode(context);
 
-              const startNodeIndentation = getNodeIndentation(
-                sourceCode,
-                property,
-              );
-              const newLineAndIndent = `\n${startNodeIndentation}`;
+                const startNodeIndentation = getNodeIndentation(
+                  sourceCode,
+                  property,
+                );
+                const newLineAndIndent = `\n${startNodeIndentation}`;
 
-              const newPropertiesText = newValues
-                .map(
-                  ([key, value], index) =>
-                    `${index > 0 ? newLineAndIndent : ''}${key as $FlowFixMe}: ${typeof value === 'string' ? `'${value}'` : value}`,
-                )
-                .join(',');
+                const newPropertiesText = newValues
+                  .map(
+                    ([key, value], index) =>
+                      `${index > 0 ? newLineAndIndent : ''}${key as $FlowFixMe}: ${typeof value === 'string' ? `'${value}'` : value}`,
+                  )
+                  .join(',');
 
-              return fixer.replaceText(property, newPropertiesText);
-            }
-          : null,
+                return fixer.replaceText(property, newPropertiesText);
+              }
+            : null,
       });
     }
 
@@ -271,7 +296,7 @@ const stylexValidShorthands = {
           }
 
           if (namespaceProp.value.type === 'ObjectExpression') {
-            validateObject(namespaceProp.value);
+            validateObject(namespaceProp.value, null);
           }
         }
       },
