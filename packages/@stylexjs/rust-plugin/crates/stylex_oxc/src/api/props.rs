@@ -1124,7 +1124,7 @@ fn may_name_attribute(text: &str, name: &str) -> bool {
 }
 
 /// The first lowercase JSX element with an `sx` expression attribute, in Babel's order.
-fn first_sx_prop(program: &Program<'_>, sx: &str) -> Option<u32> {
+pub(crate) fn first_sx_prop(program: &Program<'_>, sx: &str) -> Option<u32> {
   struct Find<'s> {
     sx: &'s str,
     at: Option<u32>,

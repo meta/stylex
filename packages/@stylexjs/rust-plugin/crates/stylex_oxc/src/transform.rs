@@ -69,16 +69,24 @@ pub fn transform(code: &str, opts: &Opts) -> Res<Output> {
 fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
   let mut clock = crate::stages::Clock::start();
   crate::emit::start_marks(opts.edits);
-  if parse::cannot_use_stylex(code, opts) {
-    return Ok(Output {
+  let unchanged = || {
+    Ok(Output {
       code: code.to_string(),
       rules: vec![],
       map: None,
       edits: None,
-    });
+    })
+  };
+  let probe_sx = parse::no_stylex_marker(code, opts);
+  if probe_sx && !parse::may_have_spaced_sx(code, opts) {
+    return unchanged();
   }
   let allocator = Arena::take();
-  let parsed = parse::parse(&allocator, code, opts)?;
+  // A comment can look like an sx prop. Don't surface parser errors for an unconfirmed match.
+  let parsed = match parse::parse(&allocator, code, opts) {
+    Err(_) if probe_sx => return unchanged(),
+    result => result?,
+  };
   clock.lap(crate::stages::PARSE);
   let program = &parsed.ret.program;
   let cx = Cx {
@@ -102,12 +110,13 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
   };
   let scope = build_scope(program, opts);
   clock.lap(crate::stages::SCOPE);
-  let sx_possible = opts
-    .sx_prop_name
-    .as_ref()
-    .is_some_and(|n| memchr::memmem::find(code.as_bytes(), format!("{n}=").as_bytes()).is_some());
-  if scope.imports.is_empty()
-    && !sx_possible
+  if (scope.imports.is_empty() || probe_sx)
+    && !opts.sx_prop_name.as_deref().is_some_and(|name| {
+      // Preserve direct matches. A spaced assignment can also be an unrelated JS binding.
+      memchr::memmem::find(code.as_bytes(), format!("{name}=").as_bytes()).is_some()
+        || ((probe_sx || parse::may_have_spaced_sx(code, opts))
+          && crate::api::props::first_sx_prop(program, name).is_some())
+    })
     && memchr::memmem::find(code.as_bytes(), crate::api::atoms::ATOMS_SOURCE.as_bytes()).is_none()
   {
     if opts.rewrite_aliases {
@@ -115,12 +124,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
         crate::emit::rewrite_only(parsed.code, program, opts, code, parsed.lowered.as_deref());
       return parse::finish(Ok(out), &parsed, code);
     }
-    return Ok(Output {
-      code: code.to_string(),
-      rules: vec![],
-      map: None,
-      edits: None,
-    });
+    return unchanged();
   }
   // Spans index `parsed.code`, which is lowered text when the file had Flow runtime syntax.
   let out = parse::finish(cx.run(program, scope, &mut clock), &parsed, code);

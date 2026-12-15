@@ -267,16 +267,34 @@ fn may_have_type_args(code: &str, ret: &ParserReturn) -> bool {
 
 /// True when the transform would return the file unchanged. Such files skip both parsers.
 pub fn cannot_use_stylex(code: &str, opts: &Opts) -> bool {
+  no_stylex_marker(code, opts) && !may_have_spaced_sx(code, opts)
+}
+
+pub(crate) fn may_have_spaced_sx(code: &str, opts: &Opts) -> bool {
+  let Some(name) = opts.sx_prop_name.as_deref() else {
+    return false;
+  };
+  if name.is_empty() || !code.contains('<') || !code.contains('=') {
+    return false;
+  }
+  memchr::memmem::find_iter(code.as_bytes(), name.as_bytes()).any(|i| {
+    let tail =
+      code[i + name.len()..].trim_start_matches(stylex_css::utils::number::is_js_whitespace);
+    tail.starts_with('=') || tail.starts_with("/*") || tail.starts_with("//")
+  })
+}
+
+/// Files without an import or assignment marker may still use JSX comments or a BOM before `=`.
+pub(crate) fn no_stylex_marker(code: &str, opts: &Opts) -> bool {
   use crate::options::ImportSource;
   if opts.rewrite_aliases || code.contains(crate::api::atoms::ATOMS_SOURCE) {
     return false;
   }
   // `sx={...}`, with any whitespace before the `=`.
-  // memmem finds the same matches as `match_indices` (even for an empty name), faster.
   let sx_assigned = |n: &str| {
     let at = |i: usize| code[i + n.len()..].trim_start().starts_with('=');
     if n.is_empty() {
-      code.match_indices(n).any(|(i, _)| at(i))
+      code.contains('=')
     } else {
       memchr::memmem::find_iter(code.as_bytes(), n.as_bytes()).any(at)
     }
