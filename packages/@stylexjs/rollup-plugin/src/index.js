@@ -112,8 +112,21 @@ export default function stylexPlugin({
       }
     },
     shouldTransformCachedModule({ code: _code, id, meta }) {
-      stylexRules[id] = meta.stylex;
+      if (meta.stylex != null) {
+        stylexRules[id] = meta.stylex;
+      }
       return false;
+    },
+    // Also runs for cached modules when an earlier plugin answered
+    // shouldTransformCachedModule.
+    moduleParsed({ id, meta }) {
+      if (
+        !options.runtimeInjection &&
+        !(id in stylexRules) &&
+        meta.stylex?.length > 0
+      ) {
+        stylexRules[id] = meta.stylex;
+      }
     },
     async transform(
       this: TransformPluginContext,
@@ -127,6 +140,7 @@ export default function stylexPlugin({
             : inputCode.includes(importName.from),
         )
       ) {
+        stylexRules[id] = [];
         // In rollup, returning null from any plugin phase means
         // "no changes made".
         return null;
@@ -191,6 +205,8 @@ export default function stylexPlugin({
         (metadata as $FlowFixMe).stylex.length > 0
       ) {
         stylexRules[id] = (metadata as $FlowFixMe).stylex;
+      } else {
+        stylexRules[id] = [];
       }
 
       return { code, map: map as $FlowFixMe, meta: metadata as $FlowFixMe };
