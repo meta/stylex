@@ -119,7 +119,5 @@ export default function getPropertyName(
   node: $ReadOnly<{ ...Property, ... }>,
 ): string | null {
   // $FlowFixMe[incompatible-type]
-  const staticName = getStaticPropertyName(node);
-
-  return staticName !== null ? staticName : node.key.name || null;
+  return getStaticPropertyName(node);
 }
