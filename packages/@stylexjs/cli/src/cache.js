@@ -126,8 +126,14 @@ export function computeStyleXConfigHash(config) {
     configOptions,
     Object.keys(configOptions).sort(),
   );
+  // The array replacer above also drops every nested key. `env` may hold
+  // values JSON.stringify throws on, such as a cycle or a BigInt.
+  let styleXConfig = '';
+  try {
+    styleXConfig = JSON.stringify(config.styleXConfig ?? {});
+  } catch {}
 
-  return hash(jsonRepresentation);
+  return hash(jsonRepresentation + styleXConfig);
 }
 
 export async function computeFilePathHash(filePath) {

@@ -389,6 +389,20 @@ describe('cache mechanism works as expected', () => {
     }
   });
 
+  test('recompiles when styleXConfig changes', async () => {
+    config.styleXConfig = { classNamePrefix: 'y' };
+    await compileDirectory(config);
+    writeSpy.mockClear();
+
+    config.styleXConfig = { classNamePrefix: 'z' };
+    await compileDirectory(config);
+
+    expect(writeSpy).toHaveBeenCalledTimes(3);
+    const css = await fs.readFile(config.state.compiledCSSDir ?? '', 'utf-8');
+    expect(css).toContain('.z78zum5');
+    expect(css).not.toContain('.y78zum5');
+  });
+
   test('recompiles when input changes', async () => {
     const mockFilePath = path.join(config.input, 'index.js');
     const mockFileOutputPath = path.join(config.output, 'index.js');
