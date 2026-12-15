@@ -2361,6 +2361,9 @@ export const pseudoElements: RuleCheck = makeUnionRule(
   makeLiteralRule('::slotted'),
   makeLiteralRule('::part'),
   makeLiteralRule('::thumb'),
+  makeLiteralRule('::details-content'),
+  // For hiding the <summary> marker in Safari
+  makeLiteralRule('::-webkit-details-marker'),
   // For styling input[type=number]
   makeLiteralRule('::-webkit-inner-spin-button'),
   makeLiteralRule('::-webkit-outer-spin-button'),
