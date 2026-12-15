@@ -16,4 +16,12 @@ const code = transformSync(
 ).code;
 assert.match(code, /const styles = \{/);
 assert.match(code, /stylex\.props\(x\.y, c \? styles : null\)/);
+// A `var` declared again with the styles object: the reference is still the object.
+const redeclared = transformSync(
+  "import * as stylex from '@stylexjs/stylex';\n" +
+    'var styles; var styles = stylex.create({a: {padding: 0}});\n' +
+    'export function F(x, pick) { return stylex.props(x.y, pick(styles)); }\n',
+  { filename: '/app/b.js' },
+).code;
+assert.match(redeclared, /var styles = \{/);
 console.log('kept-objects: ok');

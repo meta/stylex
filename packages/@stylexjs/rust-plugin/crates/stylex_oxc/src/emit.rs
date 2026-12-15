@@ -1367,14 +1367,14 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     let Some(sv) = self.style_vars.get(it.name.as_str()) else {
       return;
     };
-    if self.in_bail > 0
-      && !self
-        .scope
-        .bindings
-        .lookup(it.name.as_str(), it.span.start)
-        .is_some_and(|b| b.decl.0 <= sv.call.start && sv.call.end <= b.decl.1)
-    {
-      return;
+    if self.in_bail > 0 {
+      // The same binding the create() call is assigned to (a `var` declared twice is one).
+      let bindings = &self.scope.bindings;
+      let at_ref = bindings.lookup(it.name.as_str(), it.span.start);
+      let at_def = bindings.lookup(it.name.as_str(), sv.call.start);
+      if !matches!((at_ref, at_def), (Some(r), Some(d)) if std::ptr::eq(r, d)) {
+        return;
+      }
     }
     self.keep.entry(it.name.to_string()).or_default().all = true;
   }
