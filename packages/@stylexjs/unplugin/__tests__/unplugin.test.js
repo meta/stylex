@@ -818,4 +818,152 @@ export const styles = stylex.create({
       expect(plugin.load('\0virtual:stylex:css-only')).toBeNull();
     });
   });
+
+  // Regression: https://github.com/facebook/stylex/issues/1497
+  // In Vite dev mode, consumer modules using `defineConsts` computed keys can
+  // be transformed before the `defineConsts` file itself, leaving unresolved
+  // `var(--hash){...}` blocks in the collected CSS until HMR refreshes.
+  describe('unresolved defineConsts during dev CSS collection', () => {
+    const CONSTS_SOURCE = `import * as stylex from '@stylexjs/stylex';
+export const mediaQueries = stylex.defineConsts({
+  desktop: '@media (min-width: 64rem)',
+});
+`;
+    const CONSUMER_SOURCE = `import * as stylex from '@stylexjs/stylex';
+import { mediaQueries } from './mediaQueries.stylex.js';
+export const styles = stylex.create({
+  container: {
+    color: 'red',
+    display: {
+      default: 'none',
+      [mediaQueries.desktop]: 'block',
+    },
+  },
+});
+`;
+
+    function withTempFixture(fn) {
+      const prevStore = globalThis.__stylex_unplugin_store;
+      delete globalThis.__stylex_unplugin_store;
+      const tmpDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'stylex-unplugin-consts-'),
+      );
+      const constsFile = path.join(tmpDir, 'mediaQueries.stylex.js');
+      const consumerFile = path.join(tmpDir, 'App.js');
+      fs.writeFileSync(constsFile, CONSTS_SOURCE);
+      fs.writeFileSync(consumerFile, CONSUMER_SOURCE);
+      return Promise.resolve()
+        .then(() => fn({ tmpDir, constsFile, consumerFile }))
+        .finally(() => {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+          if (prevStore === undefined) {
+            delete globalThis.__stylex_unplugin_store;
+          } else {
+            globalThis.__stylex_unplugin_store = prevStore;
+          }
+        });
+    }
+
+    test.each([false, true])(
+      'recovers valid rules in dev mode until defineConsts is transformed (useCSSLayers=%s)',
+      async (useCSSLayers) => {
+        await withTempFixture(async ({ tmpDir, constsFile, consumerFile }) => {
+          const plugin = unpluginFactory(
+            {
+              dev: true,
+              useCSSLayers,
+              runtimeInjection: false,
+              devPersistToDisk: false,
+              unstable_moduleResolution: { type: 'commonJS', rootDir: tmpDir },
+            },
+            { framework: 'vite' },
+          );
+          plugin.buildStart();
+
+          await plugin.transform.call({}, CONSUMER_SOURCE, consumerFile);
+          const partialCss = plugin.__stylexCollectCss();
+          expect(partialCss).toContain('color: red;');
+          expect(partialCss).toContain('display: none;');
+          expect(partialCss).not.toContain('var(--');
+
+          await plugin.transform.call({}, CONSTS_SOURCE, constsFile);
+          const fullCss = plugin.__stylexCollectCss();
+          expect(fullCss).toContain('64rem');
+          expect(fullCss).toContain('display: block;');
+        });
+      },
+    );
+
+    test('Vite dev CSS middleware recovers even when dev option is false, while build collection still throws', async () => {
+      await withTempFixture(async ({ tmpDir, consumerFile }) => {
+        const plugin = unplugin.vite({
+          dev: false,
+          runtimeInjection: false,
+          devPersistToDisk: false,
+          unstable_moduleResolution: { type: 'commonJS', rootDir: tmpDir },
+        });
+        plugin.buildStart();
+        await plugin.transform.call({}, CONSUMER_SOURCE, consumerFile);
+
+        // Production collection must still fail loudly on missing defineConsts.
+        expect(() => plugin.__stylexCollectCss()).toThrow(
+          /Invalid empty selector/,
+        );
+
+        // Vite dev server middleware serves valid rules without crashing.
+        const middlewares = [];
+        const server = {
+          middlewares: { use: (mw) => middlewares.push(mw) },
+          ws: { send: () => {} },
+          httpServer: null,
+        };
+        plugin.configureServer(server);
+        clearInterval(server.__stylexSharedPollingInterval);
+
+        let body = '';
+        let statusCode = 0;
+        const headers = {};
+        const req = { url: '/virtual:stylex.css' };
+        const res = {
+          set statusCode(code) {
+            statusCode = code;
+          },
+          setHeader: (k, v) => {
+            headers[k] = v;
+          },
+          end: (chunk) => {
+            body = chunk;
+          },
+        };
+        const cssMiddleware = middlewares[middlewares.length - 1];
+        cssMiddleware(req, res, () => {});
+
+        expect(statusCode).toBe(200);
+        expect(headers['Content-Type']).toBe('text/css');
+        expect(body).toContain('color: red;');
+        expect(body).toContain('display: none;');
+      });
+    });
+
+    test('respects explicit lightningcssOptions.errorRecovery: false in dev mode', async () => {
+      await withTempFixture(async ({ tmpDir, consumerFile }) => {
+        const plugin = unpluginFactory(
+          {
+            dev: true,
+            runtimeInjection: false,
+            devPersistToDisk: false,
+            lightningcssOptions: { errorRecovery: false },
+            unstable_moduleResolution: { type: 'commonJS', rootDir: tmpDir },
+          },
+          { framework: 'vite' },
+        );
+        plugin.buildStart();
+        await plugin.transform.call({}, CONSUMER_SOURCE, consumerFile);
+
+        expect(() => plugin.__stylexCollectCss()).toThrow(
+          /Invalid empty selector/,
+        );
+      });
+    });
+  });
 });
