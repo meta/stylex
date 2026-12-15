@@ -59,4 +59,11 @@ cases['reassigned-styles-object'] = (compile) => {
   ).code;
   return code.slice(code.indexOf('export function F'));
 };
+cases['repeated-dynamic-keys-keep-the-first-slot-and-last-expression'] = (compile) => {
+  const values = Array.from({ length: 20 }, (_, i) => '"--k' + i + '": b').join(', ');
+  const out = compile(
+    H + 'export const styles = stylex.create({x: (a, b) => ({width: a, ' + values + ', width: b, height: a})});',
+  );
+  return { code: out.code, rules: out.metadata.stylex.map((r) => r[0]) };
+};
 module.exports = cases;
