@@ -1,19 +1,5 @@
-//! Fast path for Flow files that only use syntax TypeScript shares with Flow.
-//!
-//! Flow's parser is about ten times slower than oxc's. Many Flow files only use annotations,
-//! generics, `import type`, type aliases and interfaces, which oxc's TypeScript parser reads with
-//! the same spans. For those, `fast_prepare` parses with oxc (TSX), finds the same type-only byte
-//! ranges `blank` finds on Flow's AST, and blanks them with the same rules (`Blanker`). The
-//! result must equal `prepare_flow_parser`'s byte for byte; `flow_blank fastcheck` and
-//! tests/flow check that over the corpora.
-//!
-//! Flow maybe types (`: ?T`) and empty type args (`T<>`) are read with the `?` or `<>` as spaces.
-//! Anything else that is not plain shared syntax returns `None` and the caller uses Flow's parser:
-//! a TS parse error (every other Flow-only construct: `{| |}`, `(x: T)` casts, `opaque`,
-//! `import typeof`, object type spreads, variance, `component`, `hook`, `match`, Flow enums), any
-//! TS-only construct (enums, namespaces, `declare`, decorators, modifiers, `satisfies`, `!`,
-//! `keyof` and other type operators, mapped, conditional and template types, predicates, ...),
-//! and arrows with return types in a conditional branch, where the two parsers may disagree.
+//! Fast path for Flow files that only use syntax TypeScript shares with Flow (oxc is ~10x
+//! faster). The result must equal `prepare_flow_parser`'s byte for byte, or be `None`.
 
 use std::collections::BTreeSet;
 
@@ -36,18 +22,14 @@ pub(crate) fn fast_prepare_with(src: &str, untyped_calls: bool) -> Option<Prepar
     if src.len() >= u32::MAX as usize {
         return None;
     }
-    // Skip the TS parse when the text already shows Flow-only syntax. Only a shortcut: a hit in
-    // a comment or string just sends the file to Flow's parser.
+    // Skip the TS parse on Flow-only syntax. A false hit only sends the file to Flow's parser.
     const FLOW_ONLY: [&str; 4] = ["opaque type", "import typeof", "%checks", "{|"];
     if FLOW_ONLY.iter().any(|p| memchr::memmem::find(src.as_bytes(), p.as_bytes()).is_some())
         || has_flow_declaration(src)
     {
         return None;
     }
-    // Flow maybe types (`: ?T`) and empty type args (`StyleXStyles<>`) are the most common syntax
-    // TS rejects. Their `?` or `<>` is read as spaces: TS then sees `: T`, whose span the blanking
-    // covers, so they are blanked with it. Output is copied from `src`. A look-alike in a string,
-    // comment, regex literal or JSX is not blanked, and then the file goes to Flow's parser.
+    // Maybe types and empty type args are read as spaces, so TS sees a plain type to blank.
     let mut maybes = maybe_type_marks(src);
     maybes.extend(empty_type_args(src));
     let masked;
@@ -94,10 +76,7 @@ pub(crate) fn fast_prepare_with(src: &str, untyped_calls: bool) -> Option<Prepar
     })
 }
 
-/// A line that starts a Flow-only declaration: `component`, `hook`, `enum`, `record` or `declare`,
-/// maybe after `export` or `export default`. Most product Flow files declare a component, and the TS parse
-/// would read up to it before failing. Only a shortcut: a hit inside a template literal or comment
-/// just sends the file to Flow's parser.
+/// A line starting a Flow-only declaration. A false hit only sends the file to Flow's parser.
 fn has_flow_declaration(src: &str) -> bool {
     const KEYWORDS: [&str; 5] = ["component ", "hook ", "enum ", "record ", "declare "];
     let starts_declaration = |line: &str| {
@@ -107,8 +86,7 @@ fn has_flow_declaration(src: &str) -> bool {
         }
         KEYWORDS.iter().any(|k| l.starts_with(k))
     };
-    // Only a line holding a keyword can start one: check the lines around each keyword's
-    // occurrences (the same lines `str::lines` gives) instead of every line.
+    // Only lines holding a keyword can start one, so check the lines around each occurrence.
     let b = src.as_bytes();
     KEYWORDS.iter().any(|k| {
         let mut from = 0;
@@ -129,9 +107,7 @@ fn has_flow_declaration(src: &str) -> bool {
     })
 }
 
-/// Flow's empty type args (`StyleXStyles<>`), which TS rejects: `<>` right after a name. JSX
-/// fragments follow `(`, `=`, `>` or a keyword such as `return`; if one is hit anyway it is not
-/// blanked and the file goes to Flow's parser.
+/// Offsets of Flow's empty type args (`StyleXStyles<>`), which TS rejects.
 fn empty_type_args(src: &str) -> Vec<usize> {
     let b = src.as_bytes();
     let mut out = vec![];
@@ -145,9 +121,7 @@ fn empty_type_args(src: &str) -> Vec<usize> {
     out
 }
 
-/// The `?` of each Flow maybe type (`: ?T`, `<?T>`, `(?T)`, `, ?T`): a `?` right after `:`, `<`,
-/// `(` or `,` and before a type. No JavaScript or TypeScript code has that shape, only strings,
-/// comments and regex literals can.
+/// The `?` of each Flow maybe type (`: ?T`). Only strings, comments and regexes look alike.
 fn maybe_type_marks(src: &str) -> Vec<usize> {
     let b = src.as_bytes();
     memchr_iter(b'?', b)
@@ -254,12 +228,11 @@ impl<'s> Fast<'s> {
         }
     }
 
-    /// `x?` or `x?: T`: blank the `?`.
+    /// `x?` or `x?: T`. Blank the `?`.
     fn optional_q(&mut self, pattern_end: u32, annot: Option<&TSTypeAnnotation<'_>>) {
         let before = match annot {
             Some(a) => a.span.start,
             None => {
-                // The `?` follows the pattern.
                 let b = self.b.src.as_bytes();
                 let mut i = pattern_end as usize;
                 while i < b.len() && (b[i] as char).is_ascii_whitespace() {
@@ -404,7 +377,6 @@ impl<'a, 's> Visit<'a> for Fast<'s> {
         self.visit_ts_type(&it.type_annotation);
     }
 
-    // TS-only expressions and declarations.
     fn visit_ts_satisfies_expression(&mut self, _: &TSSatisfiesExpression<'a>) {
         self.fail();
     }
@@ -436,10 +408,9 @@ impl<'a, 's> Visit<'a> for Fast<'s> {
         self.fail();
     }
 
-    // Types: only kinds Flow reads the same way.
+    // Only type kinds Flow reads the same way.
     fn visit_ts_type(&mut self, it: &TSType<'a>) {
-        // `T` then a line starting with `<` or `[`: TS ends the type at the line break, Flow
-        // reads type args or an array type.
+        // A line starting with `<` or `[` after `T`. TS ends the type there, Flow reads on.
         let b = self.b.src.as_bytes();
         let mut i = it.span().end as usize;
         let mut newline = false;
@@ -461,9 +432,7 @@ impl<'a, 's> Visit<'a> for Fast<'s> {
             | TSType::TSTypeOperatorType(_)
             | TSType::TSTypePredicate(_)
             | TSType::TSIntrinsicKeyword(_)
-            // Names Flow may read as identifiers or as different keywords. `unknown`, `never` and
-            // `undefined` are Flow primitives too (Flow's `TUnknownType`, `TNeverType` and
-            // `TUndefinedType`): the same span, and no type reference in either tree.
+            // Names Flow reads differently. `unknown`, `never`, `undefined` are Flow types too.
             | TSType::TSObjectKeyword(_)
             | TSType::JSDocNullableType(_)
             | TSType::JSDocNonNullableType(_)
@@ -709,8 +678,7 @@ impl<'a, 's> Visit<'a> for Fast<'s> {
     }
 }
 
-/// Function type params that are plain names (Flow and TS agree on those).
-/// `Foo` but not `A.B` (heritage names Flow and our reference collector may treat differently).
+/// A plain name (`Foo`, not `A.B`, which Flow and our reference collector may treat differently).
 fn plain_type_name(n: &TSTypeName<'_>) -> bool {
     matches!(n, TSTypeName::IdentifierReference(i) if !reserved(&i.name))
 }
@@ -720,9 +688,7 @@ fn simple_params(p: &FormalParameters<'_>) -> bool {
         && p.rest.as_ref().is_none_or(|r| matches!(r.rest.argument, BindingPattern::BindingIdentifier(_)))
 }
 
-/// Names in type positions, as `lower::TypeRefs` collects them from Flow's AST: every name inside
-/// a type or a type parameter list, indexer names, interface `extends` and class `implements`
-/// names, but not object type keys.
+/// Names in type positions, collected as `lower::TypeRefs` does from Flow's AST.
 #[derive(Default)]
 struct Refs {
     names: BTreeSet<String>,
@@ -762,8 +728,7 @@ impl<'a> Visit<'a> for Refs {
         self.depth -= 1;
     }
     fn visit_formal_parameter(&mut self, it: &FormalParameter<'a>) {
-        // An unannotated function type param is a type in Flow: `(string) => void`. Flow keyword
-        // types are not names.
+        // An unannotated function type param is a type in Flow (`(string) => void`).
         if self.depth > 0
             && it.type_annotation.is_none()
             && let BindingPattern::BindingIdentifier(id) = &it.pattern

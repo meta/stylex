@@ -1,6 +1,5 @@
-// Options that differ only in a string classNamePrefix share one cached compiler (js/main.js), and
-// each transform passes its own prefix. Eight prefixes in a row reach that compiler through the
-// recent-options slots and, once a prefix has left them, through the cache key.
+// Options that differ only in classNamePrefix share one cached compiler. Eight prefixes in a
+// row also reach it through the cache key once a prefix leaves the recent-options slots.
 
 const code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {color: 'red', padding: 4}});\n";
 

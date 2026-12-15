@@ -1,6 +1,4 @@
-//! Replays the evaluator cases in tests/eval/expected.json (recorded from the Babel plugin by
-//! tests/eval/record.cjs) through oxs. Each case must give the same metadata, or the same error
-//! message at the same line and column. Cases listed in tests/eval/known-diffs.txt may differ.
+//! Replays the Babel-recorded tests/eval/expected.json through oxs, except known-diffs.txt.
 
 use serde_json::Value;
 
@@ -19,7 +17,6 @@ fn line_col(code: &str, loc: &str) -> (u64, u64) {
   (it.next().unwrap_or(0), it.next().unwrap_or(0))
 }
 
-/// Whether the options name a file in a directory below its rootDir.
 fn hashes_a_relative_path(options: &Value) -> bool {
   let root = options["unstable_moduleResolution"]["rootDir"].as_str();
   let file = options["filename"].as_str();
@@ -35,7 +32,7 @@ fn hashes_a_relative_path(options: &Value) -> bool {
 fn evaluator_matches_babel() {
   let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eval");
   let text = std::fs::read_to_string(dir.join("expected.json")).unwrap();
-  // The directory goes inside JSON strings: escape it (a Windows path has backslashes).
+  // The directory goes inside JSON strings, so escape it (Windows paths have backslashes).
   let dir_json = serde_json::to_string(&dir.to_string_lossy()).unwrap();
   let dir_json = &dir_json[1..dir_json.len() - 1];
   let cases: Vec<Value> = serde_json::from_str(&text.replace("{{DIR}}", dir_json)).unwrap();
@@ -52,9 +49,7 @@ fn evaluator_matches_babel() {
     if c["jsOnly"].as_bool() == Some(true) {
       continue;
     }
-    // Babel hashes vars and consts by `path.relative(rootDir, file)`, which has `\` on
-    // Windows, so for a file below its rootDir the hashes recorded on Linux are not Babel's
-    // there. Every case has such a file, so Windows replays the error cases only (no hashes).
+    // Babel's relative paths use `\` on Windows, so Linux-recorded hashes differ. Errors only.
     if cfg!(windows)
       && c["expected"].get("error").is_none()
       && hashes_a_relative_path(&c["options"])
@@ -124,8 +119,7 @@ fn evaluator_matches_babel() {
   );
 }
 
-/// A parse error's words are the parser's, not StyleX's: two match when they point at the same
-/// place. Keeps the `unknown: ` prefix, the `(line:column)` and the code frame (tests/syntax-error.cjs).
+/// Parse error words are the parser's, so two match when they point at the same place.
 fn place(m: &str) -> String {
   let (first, rest) = m.split_once('\n').map_or((m, None), |(f, r)| (f, Some(r)));
   let Some((head, pos)) = first.rsplit_once(" (") else {

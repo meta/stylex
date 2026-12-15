@@ -1,5 +1,4 @@
-// Values thrown by the caller's callbacks reach the caller as thrown, with @babel/core's
-// `filename: ` prefix and code, like Babel.
+// Errors thrown by callbacks reach the caller with @babel/core's `filename: ` prefix, like Babel.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 
@@ -12,7 +11,6 @@ function describe(e, boom) {
   };
 }
 
-// Runs `fn` and describes what it threw, or the CSS it produced.
 function outcome(fn, boom) {
   try {
     const r = fn();

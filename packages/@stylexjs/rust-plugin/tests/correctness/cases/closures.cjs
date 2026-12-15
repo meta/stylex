@@ -1,5 +1,4 @@
-// Arrow functions from the compiled file passed to `env` functions are real functions the
-// callback can call while the transform runs, as with Babel.
+// Arrow functions passed to `env` functions can be called while the transform runs, as in Babel.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 
@@ -44,6 +43,5 @@ module.exports = {
       env: { same: (l, r) => String(l === r), compareInside: (fn, reference) => `"${fn(reference)}"` },
     });
   },
-  // Not covered: Babel's functions still work after the transform returns. oxs's throw once the
-  // file has compiled, since the syntax tree is gone.
+  // Not covered. Babel's functions still work after the transform. oxs's throw once it is done.
 };

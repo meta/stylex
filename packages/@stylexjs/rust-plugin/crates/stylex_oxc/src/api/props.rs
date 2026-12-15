@@ -1,4 +1,4 @@
-//! `props`, `attrs`, legacy `stylex()`, the `sx` prop, and the bail-out bookkeeping.
+//! `props`, `attrs`, legacy `stylex()` and the `sx` prop.
 
 use crate::fx::{HashMap, HashSet};
 
@@ -16,8 +16,7 @@ use crate::transform::Pass2;
 use crate::value::{Obj, Val, js_string, to_js};
 use stylex_css::utils::number::to_js_string;
 
-/// A folded props() value as a JSX attribute: Babel's plugin keeps a string and writes
-/// `String(node)` for anything else, which is `[object Object]` (an inline `style` object).
+/// A folded props() value as a JSX attribute. Babel stringifies non-strings (`[object Object]`).
 fn attr_text(v: &Val) -> String {
   match v {
     Val::Str(s) => s.clone(),
@@ -94,8 +93,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     false
   }
 
-  /// An `sx` prop that stays a runtime `props()` call: `sx={...}` becomes `{...ns.props(...)}`
-  /// around the value, so edits inside it (atoms, hoists) still apply.
+  /// An `sx` prop kept as a runtime `props()` call, spliced around the value so its edits apply.
   fn sx_prop_at_runtime(
     &mut self,
     it: &JSXOpeningElement<'a>,
@@ -106,14 +104,12 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     ns: &str,
     bail_index: Option<usize>,
   ) {
-    // Babel compiles the element's props() spreads in attribute order, the sx one at its
-    // place: earlier attributes hoist first.
+    // Babel compiles props() spreads in attribute order, so earlier attributes hoist first.
     for attr in &it.attributes[..attr_index] {
       self.visit_jsx_attribute_item(attr);
     }
     self.record_bailed_exprs(&[Some(e)], bail_index);
-    // Splice around the value so edits inside it (atoms, hoists) still apply. Comments
-    // between the braces and the value are the value's in Babel, so they stay.
+    // Comments between the braces and the value belong to the value in Babel, so they stay.
     let code = self.cx.code;
     let open = (container.start + 1) as usize;
     let close = (container.end - 1) as usize;
@@ -175,8 +171,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     false
   }
 
-  /// A call with no arguments keeps the comments between its parentheses (Babel's
-  /// `innerComments`) in the empty object it folds to: `props(/* a */)` is `{/* a */}`.
+  /// Keeps an empty call's inner comments in its folded object (`props(/* a */)` is `{/* a */}`).
   fn keep_inner_comments(&self, c: &CallExpression<'a>, text: String) -> String {
     if !c.arguments.is_empty() || text.split_whitespace().collect::<String>() != "({})" {
       return text;
@@ -197,7 +192,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     }
   }
 
-  /// `props`, `attrs` and legacy `stylex()` calls. Returns true when handled (walked or replaced).
+  /// `props`, `attrs` and legacy `stylex()` calls. Returns true when handled.
   pub(crate) fn props_call(&mut self, c: &CallExpression<'a>) -> bool {
     if let Some(kind @ ("props" | "attrs" | "default")) = self.scope.imports.api(&c.callee) {
       let merge = kind == "default";
@@ -232,9 +227,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     false
   }
 
-  /// Babel's `getStylexRuntimeBinding`: a value namespace import, or a new one.
-  /// At `pos`, a StyleX namespace import is used only where that import is the binding in
-  /// scope (not shadowed); otherwise a new `import * as` is added once.
+  /// Babel's `getStylexRuntimeBinding`. Reuses the namespace import in scope, else adds one.
   pub(crate) fn runtime_binding(&mut self, pos: u32) -> String {
     if let Some(n) = existing_runtime_ns(self.scope, self.cx.code.len(), pos) {
       return n;
@@ -276,8 +269,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     crate::emit::reused_text(self.cx.code, span.start as usize, span.end as usize)
   }
 
-  /// `transformStyleXMerge`'s argument loop for legacy `stylex(...)` calls: no array
-  /// flattening, only member, conditional and `&&` arguments, stopping at the first bail.
+  /// `transformStyleXMerge`'s loop for legacy `stylex()`. No flattening. Stops at the first bail.
   pub(crate) fn resolve_merge_args(
     &mut self,
     c: &CallExpression<'a>,
@@ -334,8 +326,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     Ok(Ok(out))
   }
 
-  /// `parseNullableStyle` in `stylex-merge.js`: null, undefined, or a namespace of a
-  /// top-level `create` (`styleMap`). `None` means "other".
+  /// `parseNullableStyle`. Null, undefined, or a top-level `create` namespace. `None` is "other".
   fn merge_nullable(&self, e: &Expression<'a>) -> Option<Option<Val>> {
     let e = e.without_parentheses();
     match e {
@@ -347,8 +338,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     let Expression::Identifier(o) = m.object() else {
       return None;
     };
-    // Only creates that are a declarator's init are in Babel's `styleMap`; others (under a
-    // sequence or `as const`) are evaluated, which respects shadowing.
+    // Only declarator-init creates are in Babel's `styleMap`. Others are evaluated.
     if !self
       .style_vars
       .get(o.name.as_str())
@@ -399,8 +389,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     {
       return Ok(Some(v));
     }
-    // A dynamic namespace read through `evaluate` (a create Babel's `styleMap` lacks) is the
-    // compiled arrow function: not a style object.
+    // Through `evaluate`, a dynamic namespace is the compiled arrow, not a style object.
     if let Some(m) = e.as_member_expression()
       && let Expression::Identifier(o) = m.object().without_parentheses()
       && let Some(sv) = self.style_vars.get(o.name.as_str())
@@ -417,8 +406,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     {
       return Ok(None);
     }
-    // Anything else goes through `evaluate`, which deopts on a binding used before its
-    // declaration.
+    // `evaluate` deopts on a binding used before its declaration.
     if used_before_declaration(self.scope, e) {
       return Ok(None);
     }
@@ -436,8 +424,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   ) -> Res<Result<Vec<Arg>, Option<usize>>> {
     let mut flat: Vec<Option<&Expression<'a>>> = Vec::with_capacity(c.arguments.len());
     for a in &c.arguments {
-      // `(s.root: any)`: Babel sees a TypeCastExpression, which it cannot resolve, and bails.
-      // With Flow types blanked it reads as a parenthesized member, so check the source.
+      // Babel bails on `(s.root: any)`. Blanked types hide the cast, so check the source.
       if let Some(Expression::ParenthesizedExpression(p)) = a.as_expression()
         && self.flow_cast_after(p.expression.span().end)
       {
@@ -449,8 +436,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     self.resolve_flat(flat)
   }
 
-  /// Whether `e` is a Flow cast `(x: T)` under any parentheses (blanked types leave a
-  /// parenthesized `x`).
+  /// Whether `e` is a Flow cast `(x: T)` under any parentheses.
   fn is_flow_cast(&self, mut e: &Expression<'a>) -> bool {
     while let Expression::ParenthesizedExpression(p) = e {
       if self.flow_cast_after(p.expression.span().end) {
@@ -483,8 +469,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     self.resolve_opt(flat)
   }
 
-  /// Babel's bail-out bookkeeping: which namespaces (and which of their nulls) a call that
-  /// could not be inlined still needs.
+  /// Babel's bail-out bookkeeping. Which namespaces (and nulls) a bailed call still needs.
   pub(crate) fn record_bailed(&mut self, c: &CallExpression<'a>, bail_index: Option<usize>) {
     // A spread argument is traversed like any non-member argument.
     let exprs: Vec<(Option<&Expression<'a>>, bool)> = c
@@ -533,8 +518,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     }
   }
 
-  /// Babel's argument loop: the first bail sets `bailOutIndex`, except a `||`/`??` argument,
-  /// which overrides it and stops the loop. `None` entries (spreads, holes) bail.
+  /// Babel's argument loop. A `||`/`??` argument overrides `bailOutIndex` and stops the loop.
   fn resolve_opt(
     &mut self,
     flat: Vec<Option<&Expression<'a>>>,
@@ -554,8 +538,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         first_bail = Some(index);
         break;
       }
-      // Babel keeps resolving the later arguments after a bail (its `continue` is the loop's
-      // last statement); only their throws matter then.
+      // Babel keeps resolving later arguments after a bail. Only their throws matter then.
       if first_bail.is_some() {
         let mut ignored = 0;
         self.resolve_one(e, &mut ignored)?;
@@ -583,8 +566,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     e: &Expression<'a>,
     conditional: &mut usize,
   ) -> Res<Option<Arg>> {
-    // An argument that is a Flow cast (an array element, the sx value) is a TypeCastExpression
-    // for Babel, which it does not resolve.
+    // A Flow cast argument is a TypeCastExpression for Babel, which it does not resolve.
     if self.is_flow_cast(e) {
       return Ok(None);
     }
@@ -626,8 +608,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   }
 }
 
-/// Whether `e` reads a top-level constant before its declaration ends (Babel's
-/// `USED_BEFORE_DECLARATION` deopt). Function bodies inside `e` are not evaluated, so skipped.
+/// Whether `e` reads a top-level constant before its declaration (`USED_BEFORE_DECLARATION`).
 pub(crate) fn used_before_declaration(scope: &Scope, e: &Expression) -> bool {
   struct V<'s, 'p, 'a> {
     scope: &'s Scope<'p, 'a>,
@@ -665,9 +646,7 @@ fn flatten_arg<'b, 'a>(e: Option<&'b Expression<'a>>, out: &mut Vec<Option<&'b E
   }
 }
 
-/// `styleq` (the runtime's `merge`): merges style objects, later arguments winning. Compiled
-/// objects (with `$$css`) give class names; other objects are inline styles. Returns the class
-/// name, the inline style and the debug string.
+/// `styleq` (the runtime `merge`). Returns the class name, inline style and debug string.
 pub(crate) fn styleq(styles: &[&Obj]) -> (String, Option<Obj>, String) {
   let compiled =
     |s: &Obj| matches!(s.get("$$css"), Some(v) if !matches!(v, Val::Null | Val::Undefined));
@@ -683,7 +662,7 @@ pub(crate) fn styleq(styles: &[&Obj]) -> (String, Option<Obj>, String) {
   }
   let mut class_name = String::new();
   let mut inline: Option<Obj> = None;
-  // One compiled object has unique keys, so it needs no set. Otherwise size the set once.
+  // One compiled object has unique keys and needs no set.
   let single = styles.len() <= 1 && styles.iter().all(|s| compiled(s));
   let mut defined: HashSet<&str> = if single {
     HashSet::default()
@@ -747,8 +726,7 @@ pub(crate) fn flatten_styles<'v>(v: &'v Val, out: &mut Vec<&'v Obj>) {
   }
 }
 
-/// A folded result as Babel prints it (`convertObjectToAST`): an array, such as an inline style
-/// value a dynamic style passed through, becomes an object keyed by index.
+/// A folded result as Babel prints it (`convertObjectToAST`). Arrays become index-keyed objects.
 fn as_object_literal(v: Val) -> Val {
   match v {
     Val::Arr(a) => Val::Obj(
@@ -789,8 +767,7 @@ pub(crate) fn props_val(kind: &str, styles: &[Option<&Val>]) -> Val {
         );
       }
       if let Some(style) = inline {
-        // attrs() prints the inline style as text: `key:value` joined by `;`, kebab-cased
-        // unless the key is a custom property.
+        // attrs() prints the inline style as `key:value;` text, kebab-casing non-custom properties.
         let v = if kind == "attrs" {
           let mut text = String::new();
           for (k, v) in style.iter() {
@@ -826,7 +803,6 @@ pub(crate) fn props_val(kind: &str, styles: &[Option<&Val>]) -> Val {
   }
 }
 
-/// The styles of `args`, all `Arg::Style`.
 fn style_values(args: &[Arg]) -> Vec<Option<&Val>> {
   args
     .iter()
@@ -910,8 +886,7 @@ pub(crate) struct BailCollector<'k, 's, 'p, 'a> {
 }
 
 impl<'k, 's, 'p, 'a> Visit<'a> for BailCollector<'k, 's, 'p, 'a> {
-  // Babel compiles `defaultMarker()` to an object as its traversal enters the call, before it
-  // folds props() at Program exit, so there is no member expression left in it to evaluate.
+  // Babel compiles `defaultMarker()` before props() folds, so no member is left to evaluate.
   fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
     if it.arguments.is_empty() && self.scope.imports.api(&it.callee) == Some("defaultMarker") {
       return;
@@ -928,9 +903,7 @@ impl<'k, 's, 'p, 'a> Visit<'a> for BailCollector<'k, 's, 'p, 'a> {
     walk::walk_member_expression(self, it);
   }
 
-  // Babel's MemberExpression visitor skips the links of a chain from its first `?.` on
-  // (OptionalMemberExpression). What comes before that `?.`, `x.y` in `x.y?.()`, is a plain
-  // MemberExpression, which it visits.
+  // Babel visits only the part of a chain before its first `?.` (`x.y` in `x.y?.()`).
   fn visit_chain_expression(&mut self, it: &ChainExpression<'a>) {
     // Whether a link is an optional one in Babel's AST: it or a link below it has `?.`.
     fn in_chain(e: &Expression<'_>) -> bool {
@@ -1015,8 +988,7 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
     if self.past_bail {
       *self.non_null = None;
     }
-    // A computed key Babel's evaluate resolves (`styles[k]` with a const `k`), for the dynamic
-    // namespace check below; the kept entry still names no property, as in Babel.
+    // A computed key Babel's evaluate resolves, used only for the dynamic namespace check below.
     let evaluated_key = match it {
       MemberExpression::ComputedMemberExpression(m) if prop.is_none() && obj.is_some() => {
         let mut ev = Eval::new(self.scope, self.opts);
@@ -1029,8 +1001,7 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       },
       _ => None,
     };
-    // Babel cannot evaluate a dynamic namespace (`styles.fn`) here, nor a styles object read
-    // before its declaration (`USED_BEFORE_DECLARATION`).
+    // Babel cannot evaluate a dynamic namespace or a styles object read before its declaration.
     if let Some(o) = &obj
       && let Some(sv) = self.style_vars.get(o.as_str())
       && (it.span().start < sv.call.end
@@ -1055,8 +1026,7 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       Some(nn) => {
         let mut ev = Eval::new(self.scope, self.opts);
         ev.disable_imports = true;
-        // Babel adds `Object.keys(value)` with a non-null value, for any value it evaluates
-        // that is not null or undefined (`ITEMS.length` adds nothing).
+        // Babel adds `Object.keys(value)` for any evaluated value that is not null or undefined.
         let keys: Option<Vec<String>> = match ev.eval_member(it) {
           Ok(Some(Val::Obj(o))) => Some(
             o.iter()
@@ -1132,7 +1102,6 @@ fn existing_runtime_ns(scope: &Scope<'_, '_>, len: usize, pos: u32) -> Option<St
   names.into_iter().find(|n| imported_here(n)).cloned()
 }
 
-/// The local name of a new namespace import at `pos`.
 fn new_runtime_name(scope: &Scope<'_, '_>, pos: u32) -> String {
   if scope.imports.any_source.is_some() || scope.bindings.is_bound("stylex", pos) {
     "_stylex"
@@ -1142,9 +1111,7 @@ fn new_runtime_name(scope: &Scope<'_, '_>, pos: u32) -> String {
   .to_string()
 }
 
-/// Whether `text` may hold a JSX attribute named `name`: an occurrence of it that no ASCII name
-/// character (letters, digits, `_`, `$`, `-`, `:`) touches on either side. Only a shortcut
-/// around the tree walk below: anything else, comments and strings included, keeps the walk.
+/// Whether `text` may hold a JSX attribute `name`. A shortcut around the tree walk below.
 fn may_name_attribute(text: &str, name: &str) -> bool {
   if name.is_empty() {
     return text.contains(name);
@@ -1156,8 +1123,7 @@ fn may_name_attribute(text: &str, name: &str) -> bool {
   })
 }
 
-/// The start of the first lowercase JSX element with an `sx` expression attribute, in Babel's
-/// visiting order.
+/// The first lowercase JSX element with an `sx` expression attribute, in Babel's order.
 fn first_sx_prop(program: &Program<'_>, sx: &str) -> Option<u32> {
   struct Find<'s> {
     sx: &'s str,

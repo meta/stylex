@@ -1,14 +1,9 @@
 'use strict';
-// Node entry for @stylexjs/rust-plugin. The API is in main.js.
-//
-// Compiling main.js and options.js is most of the first call in a fresh process, so this file
-// compiles them with V8's code cache. The cache lives in a per-user directory under the temp
-// directory, keyed by the Node build, its flags and the sources. A process without a usable
-// cache writes one when it exits. NODE_DISABLE_COMPILE_CACHE=1 (Node's switch for its own
-// cache) turns it off, and anything unexpected falls back to plain `require`.
+// Node entry for @stylexjs/rust-plugin (API in main.js). Compiles main.js and options.js with
+// V8's code cache in a per-user temp dir. NODE_DISABLE_COMPILE_CACHE=1 turns it off.
 const path = require('node:path');
 
-// Loaded first: the addon starts its compiler thread, which warms up while the JS compiles.
+// Loaded first, so the addon's compiler thread warms up while the JS compiles.
 const native = require(path.join(__dirname, 'binding.js'));
 
 const FILES = ['options.js', 'main.js'];
@@ -16,8 +11,7 @@ const WRAP = '(function (exports, require, module, __filename, __dirname) {\n';
 // Processes that compiled a file and wrote the cache, after which it stays as it is.
 const WRITERS = 4;
 
-// Node's flags, which V8's cached data must match, without the code of `-e` or `-p` (every eval
-// script would get its own cache file).
+// Node's flags, which V8's cached data must match, minus `-e`/`-p` code.
 function nodeFlags() {
   const out = [];
   const argv = process.execArgv;
@@ -31,8 +25,7 @@ function nodeFlags() {
 
 function loadCached() {
   if (process.env.NODE_DISABLE_COMPILE_CACHE || typeof native.codeCacheRead !== 'function') return null;
-  // Under Jest (or any vm context) the code must run in that context, with its require: a
-  // require made outside this context says so before any work.
+  // Under Jest (or any vm context) the code must run in that context, with its require.
   if (!(require instanceof Function)) return null;
   const fs = require('node:fs');
   const os = require('node:os');
@@ -50,10 +43,7 @@ function loadCached() {
   const exportsOf = {};
   const req = (id) => (id === './options.js' ? exportsOf['options.js'] : require(id));
   req.resolve = require.resolve;
-  // The first blob is one byte: how many processes that compiled a file wrote the cache. A
-  // process writes the functions it loaded from the cache plus those it compiled since, so the
-  // first few such processes together cover the paths a transform takes (one process may only
-  // have compiled a small file, with other options).
+  // The first blob counts the compiling processes that wrote the cache (the first few add to it).
   if (blobs != null && blobs.length !== files.length + 1) blobs = null;
   const writers = blobs != null ? blobs[0][0] : 0;
   const complete = writers >= WRITERS;

@@ -1,9 +1,7 @@
 //! Spells a `content` value as the CSS text that gets injected.
 //!
-//! A value passes through when it contains a content function, is one keyword, or scans (via
-//! [value scanner] node kinds) as closed strings/functions/keywords with at least one string;
-//! anything else is wrapped in one quoted string. The function test is a substring match, as
-//! upstream's is.
+//! A value passes through when it has a content function, is one keyword, or scans via the
+//! [value scanner] as closed tokens with a string. Anything else is quoted.
 //!
 //! [value scanner]: postcss_value_parser
 
@@ -56,8 +54,7 @@ fn is_quoted_content_list(val: &str) -> bool {
 
 /// `val` as the body of a double-quoted CSS string.
 ///
-/// Authored escapes (`\2014`) are kept; only an unescaped `"`, a trailing backslash and line
-/// breaks (as `\A`) are escaped.
+/// Keeps authored escapes. Only an unescaped `"`, a trailing backslash and line breaks are escaped.
 fn escape_content_string(val: &str) -> String {
   let mut escaped = String::with_capacity(val.len());
   let mut chars = val.chars().peekable();

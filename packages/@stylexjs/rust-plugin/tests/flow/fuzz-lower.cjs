@@ -1,13 +1,8 @@
 #!/usr/bin/env node
 'use strict';
-// Random differential test of the Flow runtime-syntax lowering against hermes-parser.
-//
+// Random differential test of Flow runtime-syntax lowering against hermes-parser.
 //   node tests/flow/fuzz-lower.cjs <flow_blank binary> [count=300] [seed=1]
-//
-// Generates files with random `match` expressions and statements, components and hooks, lowers
-// each with `flow_blank lower`, and checks that the lowered text normalizes (hermes parse, strip
-// types, Babel generator) to the same program as hermes-parser's own lowering of the original.
-// Inputs hermes rejects are skipped; flow_blank must then reject them too, or it is reported.
+// Inputs hermes rejects are skipped. flow_blank must reject them too.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -194,6 +189,5 @@ for (let i = 0; i < count; i++) {
 }
 console.log(JSON.stringify(tally));
 for (const x of bad.slice(0, 12)) console.log(`  ${x.f}: ${x.why}`);
-// A flow_blank that rejects every file (a missing binary) or a hermes-parser that rejects them
-// fails, and at least half the programs must lower.
+// Fail when either side rejects every file, and require at least half to lower.
 process.exit(tally.differs + tally.oxsRejects + tally.hermesRejects || tally.same < count / 2 ? 1 : 0);

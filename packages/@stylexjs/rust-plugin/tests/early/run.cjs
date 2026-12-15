@@ -1,19 +1,8 @@
-// Early errors: oxs against Babel on every snippet in cases.cjs. Both must throw a SyntaxError
-// at the same line and column, or neither. Messages may differ: they are the parser's, not
-// StyleX's. Each snippet runs in five forms:
-//   plain   after a StyleX import, as a .js file (Babel's flow and jsx plugins)
-//   ts      the same as a .ts file (Babel's typescript plugin)
-//   flow    `// @flow` plus a type annotation (Flow's parser, then blanking)
-//   flowp   `// @flow` plus Flow-only syntax (Flow's parser, then blanking)
-//           A Flow file follows hermes-parser, which Babel runs for Flow: where hermes-parser
-//           accepts the file (it applies no strict-mode or module checks), oxs must too. Other
-//           errors are Babel's flow plugin's, and so is a repeated regex flag, an error in every
-//           mode that hermes-parser does not check.
-//   lower   `// @flow` plus a `match` (lowered text, hermes-parser on Babel's side). hermes has
-//           its own messages, so only "both throw or neither" counts here.
-//
+// Early errors. oxs and Babel must throw a SyntaxError at the same line and column, or
+// neither. Messages may differ. Each snippet runs as plain .js, .ts, Flow with a type, Flow-only
+// syntax, and lowered Flow `match`. Flow follows hermes-parser, which applies no strict-mode or
+// module checks. Lowered Flow only checks that both throw or neither.
 //   node tests/early/run.cjs [--show] [--json out.json]
-// Exits 1 when a case differs that is not in KNOWN.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -37,10 +26,8 @@ const forms = {
   flowp: {pre: '// @flow\n' + IMP + 'type __T = ?number;\n', file: '/t/x.js', plugins: ['flow', 'jsx'], asHermes: true},
   lower: {pre: '// @flow\n' + IMP + "const __m = match (1) { 1 => 'a', _ => 'b' };\n", file: '/t/x.js', hermes: true},
 };
-// Babel names the file as path.resolve gives it (`D:\t\x.js` on Windows).
-// Babel colors its code frames when CI or the terminal asks for color (a colored frame keeps
-// trailing spaces). Colors are not output: they are taken off here, instead of forcing NO_COLOR,
-// so the test runs in the environment it is given, CI included.
+// Babel names the file as path.resolve gives it. Colors are stripped instead of forcing
+// NO_COLOR so the test runs in the environment it is given.
 const plain = (m) => String(m).replace(/\u001b\[[0-9;]*m/g, '').replace(/[ \t]+$/gm, '');
 const strip = (m) => plain(m).replace(/^(?:[A-Za-z]:)?[\\/]t[\\/]x\.(js|ts): /, '').split('\n')[0];
 const tally = {};
@@ -84,8 +71,7 @@ for (const [form, f] of Object.entries(forms)) {
     }
   }
 }
-// Cross-file: an imported .stylex file with an early error. Babel reports the imported file's
-// error (`unknown: <message> (line:column)` and its code frame) at the import.
+// An imported .stylex file with an early error. Babel reports that file's error at the import.
 {
   const os = require('node:os');
   const pluginRoot = path.join(SM, 'packages/@stylexjs/babel-plugin');
@@ -109,7 +95,6 @@ for (const [form, f] of Object.entries(forms)) {
     ['cross-radix-digit', 'export const a = 0b2;\n'],
     ['cross-let-as-identifier', 'let = ;\nexport const a = "red";\n'],
   ];
-  // The position in the first line, and the code frame below it.
   const where = (m) => m && m.replace(/^[^\n]*?(\(\d+:\d+\))\n/, '$1\n');
   for (const [id, body] of bodies) {
     fs.writeFileSync(path.join(dir, 't.stylex.js'), body);

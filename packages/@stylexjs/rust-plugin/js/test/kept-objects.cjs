@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// A styles object that a bailed props() call reads by name stays in the output. Babel's
-// reference scan skips props() calls, so it removes the object and its output reads an
-// undeclared name (DIFFERENCES.md).
+// A styles object a bailed props() reads by name stays. Babel removes it (DIFFERENCES.md).
 //   node js/test/kept-objects.cjs
 const assert = require('node:assert');
 const { transformSync } = require('../index.js');

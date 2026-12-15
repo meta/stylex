@@ -1,5 +1,4 @@
-// Watch mode: a long-lived process sees package.json and file changes between transforms, as
-// Babel does (it reads the file system on every transform).
+// Babel reads the file system on every transform, so watch mode sees package.json and file edits.
 
 const fs = require('node:fs');
 const os = require('node:os');

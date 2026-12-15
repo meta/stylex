@@ -1,5 +1,4 @@
-//! Parity with the JavaScript: every expectation comes from
-//! `scripts/generate-value-parser-cases.mjs` via `cases.rs`; never edit them by hand.
+//! Parity with the JavaScript. Expectations come from `cases.rs`. Never edit them by hand.
 
 use crate::postcss_value_parser::{
   Node, NodeKind, ValueParser, parse, stringify, stringify_node_with, stringify_with,

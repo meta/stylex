@@ -1,9 +1,7 @@
 //! Splits a shorthand value into the parts its expansion hands out.
 //!
-//! Ports `splitValue` from upstream `shared/utils/split-css-value.js`, cutting on the
-//! [value scanner]'s node kinds so `10px/1.5` is two parts but `calc(100% / 3)` is one.
-//! Parts are echoed verbatim, a trailing `!important` is applied to every part, and an empty
-//! part (e.g. from `padding: '1px /*'`) is kept; upstream throws on that input.
+//! Ports upstream `splitValue`, cutting on [value scanner] node kinds. Parts are echoed verbatim,
+//! a trailing `!important` goes on every part, and empty parts are kept.
 //!
 //! [value scanner]: postcss_value_parser
 
@@ -14,8 +12,7 @@ use crate::postcss_value_parser::{Node, NodeKind, ValueParser};
 pub fn split_value_parts(css_string: &str) -> Vec<String> {
   let trimmed = js_trim(css_string);
 
-  // Nested past the depth budget: hand the value on whole so normalization raises the
-  // nesting-depth diagnostic (scanning it would overflow the stack in the tree's destructor).
+  // Too deep to scan safely. Hand it on whole so normalization raises the depth error.
   if trimmed.contains('(') && nests_too_deeply(trimmed) {
     return vec![trimmed.to_string()];
   }

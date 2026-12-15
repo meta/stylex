@@ -1,6 +1,5 @@
-// Which namespaces and null values of a `create` object stay in the output. Babel keeps a
-// namespace that is read outside a compiled `props()` call, and keeps the null values of one
-// that a bailed-out `props()` call cannot evaluate.
+// Babel keeps a namespace read outside a compiled `props()` call, and the null values of one
+// that a bailed `props()` call cannot evaluate.
 
 const path = require('node:path');
 
@@ -42,8 +41,7 @@ const cases = {
   'mutated-delete-bail'(compile) {
     return kept(compile, S + BAIL + 'delete styles.c;\n');
   },
-  // A member expression that evaluates to a number, string or array adds its keys, as
-  // `Object.keys` gives them, and keeps the null bookkeeping going (`ITEMS.length`).
+  // A member expression that evaluates to a number, string or array adds its keys.
   ...Object.fromEntries(
     [
       ['number-member-bail', 'const ITEMS = [];\n', 'i < ITEMS.length - 1'],
@@ -63,8 +61,7 @@ const cases = {
   ),
 };
 
-// A name that is only assigned to is not a reference for Babel, so it does not keep the object.
-// `styles++` and a `for...in` target still are.
+// A name that is only assigned to is not a reference for Babel. `styles++` and `for...in` are.
 const writes = {
   'array-rest': '[...styles] = x;',
   'object-shorthand-default': '({styles = 1} = x);',
@@ -81,8 +78,8 @@ for (const [name, stmt] of Object.entries(writes)) {
 cases['redeclared-var'] = (compile) =>
   kept(compile, "var styles = stylex.create({x: {color: 'red'}});\nvar styles = stylex.create({y: {color: 'blue'}});\nexport const p = stylex.props(styles.y);\n");
 
-// Babel's MemberExpression visitor skips the optional links of a chain, but not a plain member
-// before the first `?.`: `x.y` in `x.y?.()` is evaluated, fails, and keeps the later nulls.
+// Babel's MemberExpression visitor skips optional links but not a plain member before the
+// first `?.`. So `x.y` in `x.y?.()` is evaluated, fails, and keeps the later nulls.
 for (const [name, read] of [
   ['optional-call-member-callee', 'x.y?.()'],
   ['optional-call-deep-callee', 'x.y.z?.()'],
@@ -97,9 +94,8 @@ for (const [name, read] of [
     });
 }
 
-// Babel's reference scan does not enter props() calls, so a parameter that shadows the styles
-// object inside a bailed call does not keep all of it (js/test/kept-objects.cjs has the object
-// itself, where Babel's output is broken).
+// Babel's reference scan does not enter props() calls, so a shadowing parameter inside a
+// bailed call does not keep the whole object (see js/test/kept-objects.cjs).
 for (const [name, fn] of [
   ['shadowing-param-in-bailed-props', 'function f(styles) { return stylex.props(x.y, styles); }'],
   ['shadowing-rest-param-in-bailed-props', 'function f(...styles) { return stylex.props(x.y, ...styles); }'],

@@ -7,15 +7,11 @@
 
 'use strict';
 
-// Runs the Babel plugin's own Jest suite twice, once with the real plugin and once with every
-// import of it mocked to js/babel.js, and compares the two runs test by test.
+// Runs the Babel plugin's Jest suite with the real plugin and with js/babel.js, and compares
+// the runs test by test.
 //   node scripts/parity.cjs [--tests substr,substr] [--json out.json]
-// Exit code 1 when any test's status or normalized failure differs.
-// Env: STYLEX_PARITY_WORKERS=N runs Jest with N workers instead of in band.
-//      STYLEX_PARITY_BABEL_CACHE=dir reuses the Babel run while the Babel plugin, its sources,
-//      tests and the packages it bundles are unchanged.
-// --json writes the suite counts and `ok`, the stable ids (`parity > <file> > <test>`) of every
-// test whose status and normalized failure match Babel's.
+// STYLEX_PARITY_WORKERS=N runs Jest with N workers instead of in band.
+// STYLEX_PARITY_BABEL_CACHE=dir reuses the Babel run while its inputs are unchanged.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -73,8 +69,7 @@ if (!fs.existsSync(path.join(babelRoot, 'lib/index.js'))) {
 }
 const config = require(path.join(babelRoot, 'jest.config.js'));
 
-// Everything the Babel run reads: the plugin package (sources, tests, built lib), the packages
-// it bundles or imports, Jest's config and the Node version.
+// Everything the Babel run reads, for the cache key.
 function babelKey() {
   const hash = crypto.createHash('sha256');
   hash.update(process.version + '\n' + tests.join('\n') + '\n');
@@ -270,16 +265,15 @@ if (jsonOut) {
     ),
   );
 }
-// Both runs agreeing proves nothing when they ran the same plugin, or failed the same way: every
-// test the Babel plugin runs must pass on both sides, and the oxc run must have used js/babel.js.
+// Agreement proves nothing if both ran the same plugin or failed the same way.
+// So every test must pass on both sides, and the oxc run must have used js/babel.js.
 const mocked = new Set(fs.existsSync(mockLog) ? fs.readFileSync(mockLog, 'utf8').split('\n').filter(Boolean) : []);
 const babelFailed = [...babel.values()].filter((o) => o.status !== 'passed' && o.status !== 'pending').length;
 const minMocked = only ? 1 : 33;
 // Test files that never load the plugin (its internal utilities) pass on both sides regardless.
 const viaOxc = [...oxc].filter(([key, o]) => o.status === 'passed' && mocked.has(path.join(repo, key.split(' > ')[0]))).length;
 console.log(`js/babel.js stood in for the plugin in ${mocked.size} test files (${viaOxc} passing tests); Babel's own run failed ${babelFailed}`);
-// Babel's own suite fails some path tests on Windows (31 of 1109 at 0.19.2). Those fail on both
-// sides, and the rest must pass.
+// Babel's own suite fails some path tests on Windows (31 of 1109 at 0.19.2).
 const allowedFailures = process.platform === 'win32' ? Math.floor(babel.size / 20) : 0;
 const vacuous = babelFailed > allowedFailures || bothPassed !== babelPassed.length || mocked.size < minMocked || (!only && babelPassed.length < 1000);
 process.exitCode = differences.length === 0 && !vacuous ? 0 : 1;

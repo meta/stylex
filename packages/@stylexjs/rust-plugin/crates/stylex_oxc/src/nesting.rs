@@ -1,10 +1,4 @@
-//! The compiler's nesting budgets over a parsed program.
-//!
-//! Ported from the previous version's `src/utils/nesting.rs`. The parse is bounded by stack (`limits.rs`), but
-//! the compiler walks the tree recursively, so it refuses trees nested past fixed budgets before
-//! any pass runs. The count stops descending at a budget, so the check itself stays shallow. What
-//! counts toward each budget is the previous version's (statement depth, recursive expression and delimiter
-//! depth, and a combined complexity).
+//! Nesting budgets. The compiler recurses, so over-deep trees are refused before any pass runs.
 
 use oxc_ast::ast::{
   ArrayAssignmentTarget, BindingPattern, BlockStatement, Class, Expression, FunctionBody,
@@ -14,13 +8,11 @@ use oxc_ast::ast::{
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
 
-/// Babel itself throws "Maximum call stack size exceeded" between about 1.1k and 2k levels on
-/// Node's main thread, so the budgets sit at or above that.
+/// Babel overflows its stack at about 1.1k to 2k levels, so the budgets sit at or above that.
 pub const MAX_SYNTAX_COMPLEXITY: usize = 4096;
 pub const MAX_RECURSIVE_DEPTH: usize = 2048;
 pub const MAX_STATEMENT_DEPTH: usize = 8192;
 
-/// A tree over one of the budgets: where, and the message.
 pub(crate) struct NestingExceeded {
   pub span: Span,
   budget: &'static str,
@@ -36,13 +28,10 @@ impl NestingExceeded {
   }
 }
 
-/// Files at most this long skip the check. Each level of nesting takes at least one byte, and
-/// the compiler thread's stack holds far more levels than that (every stress shape compiles
-/// or fails cleanly at 100k levels on it), so only longer files can nest deep enough to matter.
-/// The walk costs about 2.5% of a transform, which most files no longer pay.
+/// Shorter files skip the check. Each level takes a byte, and the stack handles 100k levels.
 pub const CHECK_MIN_LEN: usize = 64 * 1024;
 
-/// `check` for a file of `code`, which skips files of at most `CHECK_MIN_LEN` bytes.
+/// `check`, skipped for files of at most `CHECK_MIN_LEN` bytes.
 pub(crate) fn check_long(
   code: &str,
   program: &oxc_ast::ast::Program<'_>,

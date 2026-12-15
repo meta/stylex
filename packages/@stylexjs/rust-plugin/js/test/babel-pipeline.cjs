@@ -1,10 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// js/babel.js with other plugins in its pass, as in Next.js (next/babel): the code means what
-// @stylexjs/babel-plugin's does (comments and layout aside), or what it does with the Babel
-// plugin run first, in a pass of its own. js/babel.js applies StyleX's edits at Program enter,
-// where Babel's plugin folds props at Program exit, after the JSX transform. TypeScript's import
-// elision still sees the source's references at Program enter.
+// js/babel.js with other plugins in its pass (as in next/babel) means what Babel's plugin does.
 //   node js/test/babel-pipeline.cjs     (from any directory)
 const assert = require('node:assert');
 const path = require('node:path');
@@ -67,8 +63,7 @@ for (const [name, code, filename, plugins] of cases) {
   same((p) => run(p, code, filename, plugins), name);
 }
 
-// Option diagnostics are logged for every file, also when the file then throws (fuzz3: an
-// invalid option and a create() Babel rejects printed nothing).
+// Option diagnostics are logged for every file, also when the file then throws.
 function logged(plugin, code) {
   const lines = [];
   const saved = [console.error, console.warn];
@@ -94,9 +89,7 @@ for (const [name, code] of warnCases) {
 }
 console.log(`ok ${cases.length + warnCases.length} cases`);
 
-// With babel-plugin-syntax-hermes-parser (a parserOverride), a Flow file with component syntax
-// and explicit call type arguments (`useState<?string>(null)`) compiles: Babel parses it as
-// Flow throughout, so reading the compiled text back must too.
+// With hermes-parser, Flow component syntax and call type arguments compile and read back.
 {
   const hermes = req('babel-plugin-syntax-hermes-parser');
   const code = "/**\n * @flow strict\n */\nimport stylex from '@stylexjs/stylex';\nconst styles = stylex.create({ a: { color: 'red' } });\ncomponent C() {\n  const [a, b] = useState<?string>(null);\n  return <div {...stylex.props(styles.a)} />;\n}\n";
@@ -129,8 +122,7 @@ console.log('ok hermes annotated catch parameter');
 }
 console.log('ok hermes annotated catch parameter, call type arguments');
 
-// Call type arguments that also read as comparisons (`f<T>(x)` is `f < T > x` in plain
-// JavaScript) stay type arguments when the compiled text is read back.
+// Call type arguments that also read as comparisons stay type arguments when read back.
 {
   const hermes = req('babel-plugin-syntax-hermes-parser');
   const strip = req('@babel/plugin-transform-flow-strip-types');
@@ -143,8 +135,7 @@ console.log('ok hermes annotated catch parameter, call type arguments');
 }
 console.log('ok hermes call type arguments that read as comparisons');
 
-// hermes-parser reads a file whose only imports are type imports as a script under
-// `sourceType: 'unambiguous'` (react-strict-dom's types/styles.js).
+// hermes-parser reads a file with only type imports as a script under `unambiguous`.
 {
   const hermes = req('babel-plugin-syntax-hermes-parser');
   const strip = req('@babel/plugin-transform-flow-strip-types');
@@ -154,8 +145,7 @@ console.log('ok hermes call type arguments that read as comparisons');
 }
 console.log('ok hermes script with only type imports');
 
-// A removed create() right before `export default component C(ref)`: hermes-parser lowers the
-// component to a forwardRef wrapper, and the removal must keep `export default`.
+// A removed create() before `export default component C(ref)` keeps the `export default`.
 {
   const hermes = req('babel-plugin-syntax-hermes-parser');
   const code = "/**\n * @flow\n */\nimport * as React from 'react';\nimport * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}});\nexport default component Drawer(ref: React.RefSetter<HTMLDivElement>, label: string) {\n  return <div ref={ref} {...stylex.props(styles.a)}>{label}</div>;\n}\n";
@@ -164,8 +154,7 @@ console.log('ok hermes script with only type imports');
 }
 console.log('ok hermes export default component with a ref');
 
-// An edit inside a `match` in such a component goes through a reparse of its statements, whose
-// generated names share the component's range (`Drawer`, `Drawer_withRef`).
+// An edit in a `match` in such a component reparses statements sharing the component's range.
 {
   const hermes = req('babel-plugin-syntax-hermes-parser');
   const code = "/**\n * @flow\n */\nimport * as React from 'react';\nimport * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({b: {color: 'blue'}});\nexport default component Drawer(ref: React.RefSetter<HTMLDivElement>, busy: boolean) {\n  return (\n    <Header\n      ref={ref}\n      right={\n        match (busy) {\n          true => <div {...stylex.props(styles.b)} />,\n          false => null,\n        }\n      }\n    />\n  );\n}\n";
@@ -174,8 +163,7 @@ console.log('ok hermes export default component with a ref');
 }
 console.log('ok hermes match in a component with a ref');
 
-// A create() inside `export component C(ref)`: its hoisted object goes before the whole lowered
-// component, not between `export` and the component, and the JSX keeps its source line.
+// A create() in `export component C(ref)` hoists before the whole component, keeping JSX lines.
 {
   const hermes = req('babel-plugin-syntax-hermes-parser');
   const strip = req('@babel/plugin-transform-flow-strip-types');
@@ -189,8 +177,7 @@ console.log('ok hermes match in a component with a ref');
 }
 console.log('ok hermes nested create in export component with a ref');
 
-// A props() call that uses a private method: the JSX development transform still finds the
-// element's source position (the snippet with `this.#on()` is parsed outside its class).
+// A props() call using a private method keeps the element's source position for JSX dev.
 {
   const jsxDev = req('@babel/plugin-transform-react-jsx-development');
   const code = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport class C {\n  #on() {\n    return true;\n  }\n  render() {\n    return (\n      <div {...stylex.props(styles.a, this.#on() && styles.b)} id=\"x\">\n        <span />\n      </div>\n    );\n  }\n}\n";
@@ -199,8 +186,7 @@ console.log('ok hermes nested create in export component with a ref');
 }
 console.log('ok private method in props() with the JSX development transform');
 
-// A Flow file (the flow parser plugin, an @flow comment first) whose compiled text gains an import
-// above that comment (sx): call type arguments stay type arguments when it is read back.
+// Call type arguments stay type arguments when an import lands above the @flow comment.
 {
   const code = "// @flow\nexport function C() {\n  const [a, b] = useState<string>(x);\n  const m = new Map<string, number>();\n  return <span sx={[]} />;\n}\n";
   const run7 = (plugin) => B.transformSync(code, { babelrc: false, configFile: false, filename: '/app/f.js', parserOpts: { plugins: ['jsx', 'flow'] }, plugins: [[plugin, {}]] }).code;
@@ -208,9 +194,7 @@ console.log('ok private method in props() with the JSX development transform');
 }
 console.log('ok @flow call type arguments with an added import');
 
-// An error in a reprint (hermes-parser lowers component syntax) keeps its position in the file
-// when the reprint has Flow only hermes-parser reads (an annotated catch parameter). fuzz3 tx-2
-// case 569, comments dropped.
+// An error in a reprint with hermes-only Flow keeps its file position (fuzz3 tx-2 case 569).
 {
   const hermes = req('babel-plugin-syntax-hermes-parser');
   const code = "import { \nattrs as attrs_, create, props as props_\n} from '@stylexjs/stylex';\nconst styles\n=  create( { \n\"active\" \n:{\nborderRadius:\n`${8}px`,\n  'borderWidth' : \n'50%',\npadding:12.5,},dyn:(size)  =>({\n  width:size, color: 'var(--x)'}),\n'my-ns'\n:{  'height':\nC1, borderColor  :{\ndefault:\n\"transparent\",\":hover\": 'blue',[consts.wide]: 'transparent' },\nborderWidth :  `${4}px`}\n} ); \nexport function Comp0(props: any) {\n  return (\n    <>\n    <div {...(props_(styles.dyn(size)))}\n  {...(active ? props_(styles['my-ns']) : {})}>\n</div>\n  </>\n  );\n}\nexport component Comp1(active?: boolean, isDark?: boolean, size?: number, label?: string, ...rest: Props) {\n  try {\n  } catch (e: mixed) {\n  }\n  return (\n    <>\n    <Button \n  { ...props_( \nstyles.dyn(props.w))}  {...attrs_( styles.dyn(props.w)  )} sx={!active || styles['my-ns']}>\n</Button>\n  </>\n  );\n}\nconst C1 = ('oklch(0.7 0.1 200)': string);\n";
@@ -228,9 +212,7 @@ console.log('ok @flow call type arguments with an added import');
 }
 console.log('ok error position in a hermes reprint');
 
-// hermes-parser leaves a comment inside a style value unattached, so Babel prints none in the
-// compiled arrow. The compiler copies the value's text, comment included, once per use: those
-// copies go too, directly and in a reprint (component syntax).
+// Comments inside style values that Babel drops are dropped from the copies too.
 {
   const hermes = req('babel-plugin-syntax-hermes-parser');
   const base = 'import * as stylex from "@stylexjs/stylex";\nexport const s = stylex.create({ b: (w) => ({ width: /* c */ w }), d: (h) => ({ height: h /* e */ }) });\n';
@@ -241,8 +223,7 @@ console.log('ok error position in a hermes reprint');
 }
 console.log('ok hermes comment inside a dynamic style value');
 
-// TypeScript elides an import used only in types (`interface P extends B`). The stand-in that
-// keeps imports the source referenced must not count type references.
+// The stand-in that keeps referenced imports must not count type references.
 {
   const ts = req('@babel/preset-typescript');
   const code = "import * as stylex from '@stylexjs/stylex';\nimport { B } from './shared';\nexport interface P extends B {}\nexport type Q = typeof B;\nexport const x = 1;\nconst styles = stylex.create({ a: { color: 'red' } });\n";
@@ -251,9 +232,7 @@ console.log('ok hermes comment inside a dynamic style value');
 }
 console.log('ok type-only import elision');
 
-// A .tsx file whose shared parser options lose `jsx` after Babel parsed it (the StyleX PostCSS
-// plugin reuses one babelConfig for concurrent transforms, and preset-typescript removes `jsx`
-// from that shared array for each .ts file): reading the compiled text back still reads JSX.
+// A .tsx file whose shared parser options lose `jsx` still reads JSX when read back.
 {
   const code = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({ a: { color: 'red' } });\nexport default function C() {\n  return <div {...stylex.props(styles.a)} />;\n}\n";
   const dropJsx = () => ({ pre(file) { const p = file.opts.parserOpts.plugins; const i = p.indexOf('jsx'); if (i >= 0) p.splice(i, 1); } });

@@ -1,5 +1,5 @@
-// The namespace import an `sx` prop adds to a file without one joins the StyleX imports, so
-// Babel also compiles the file's other `stylex.props()` and `stylex.attrs()` calls.
+// The namespace import an `sx` prop adds joins the StyleX imports, so Babel also compiles the
+// file's other `stylex.props()` and `stylex.attrs()` calls.
 
 const path = require('node:path');
 
@@ -7,7 +7,6 @@ const SM = process.env.STYLEX_MAIN || path.resolve(__dirname, '../../../../../..
 const parser = require(require.resolve('@babel/parser', { paths: [SM] }));
 const generate = require(require.resolve('@babel/generator', { paths: [SM] })).default;
 
-// The output printed without comments or layout.
 function canonical(compile, code, opts = {}) {
   try {
     const r = compile(code, { sxPropName: 'sx', ...opts });

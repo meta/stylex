@@ -28,8 +28,7 @@ pub enum SimpleToken {
   Unknown(String),
 }
 
-/// The number at the start of `text`, re-read at `f64` (`cssparser` stores `f32`, so `1.2`
-/// would widen to `1.2000000476837158`). `None` if there is no number; callers fall back.
+/// The leading number of `text` re-read as `f64`, since `cssparser` stores `f32`.
 pub(crate) fn leading_f64(text: &str) -> Option<f64> {
   let end = leading_number_len(text)?;
 
@@ -37,7 +36,6 @@ pub(crate) fn leading_f64(text: &str) -> Option<f64> {
   text.get(..end).unwrap_or("").parse::<f64>().ok()
 }
 
-/// Length in bytes of the numeric literal at the start of `text`, or `None` if there is none.
 fn leading_number_len(text: &str) -> Option<usize> {
   let bytes = text.as_bytes();
   let mut end = 0;
@@ -86,9 +84,7 @@ fn leading_number_len(text: &str) -> Option<usize> {
   Some(end)
 }
 
-// Total: unknown tokens map to `SimpleToken::Unknown`. `text` runs from the token's first byte,
-// where numeric arms re-read the authored digits; their `unwrap_or` fallbacks are unreachable
-// and keep `cssparser`'s value. Do not make the fallback cleverer.
+// Total. Numeric arms re-read the authored digits. Keep the unreachable fallbacks simple.
 fn map_css_token(token: &CssToken, text: &str) -> SimpleToken {
   use SimpleToken as T;
   match token {
@@ -124,7 +120,6 @@ fn map_css_token(token: &CssToken, text: &str) -> SimpleToken {
     CssToken::CDC => T::Delim('>'), // --> CSS comment close
     CssToken::CDO => T::Delim('<'), // <!-- CSS comment open
 
-    // Remaining tokens (e.g. future cssparser additions)
     _ => T::Unknown(format!("{:?}", token)),
   }
 }
@@ -134,7 +129,7 @@ fn parse_nested_or_panic<'i, F>(parser: &mut Parser<'i>, parse: F)
 where
   F: FnOnce(&mut Parser<'i>) -> Result<(), cssparser::ParseError<()>>,
 {
-  // Error handling lives in a non-generic helper so it monomorphizes once (coverage).
+  // A non-generic helper so it monomorphizes once.
   handle_nested_block_result(parser.parse_nested_block(parse));
 }
 
@@ -150,8 +145,7 @@ fn next_token_offset(parser: &Parser) -> usize {
   parser.position().byte_index()
 }
 
-/// The input from `start` onward, or `""` if `start` is not a char boundary (a slice panic
-/// would abort the NAPI host).
+/// The input from `start` on, or `""` if `start` is not a char boundary (a panic aborts NAPI).
 fn from_offset(input: &str, start: usize) -> &str {
   input.get(start..).unwrap_or_default()
 }
@@ -219,8 +213,7 @@ impl TokenList {
     }
   }
 
-  /// Run `parse` one frame deeper, refusing past the nesting budget (a stack overflow would
-  /// abort the process). Counts parser frames, which bare `not` chains add without parens.
+  /// Run `parse` one frame deeper, refusing past the nesting budget (overflow aborts).
   pub(crate) fn with_depth<T, F>(&mut self, parse: F) -> CssResult<T>
   where
     F: FnOnce(&mut Self) -> CssResult<T>,

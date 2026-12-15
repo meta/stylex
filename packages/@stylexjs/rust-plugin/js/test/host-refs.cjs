@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Host values in options (a Map, a class instance) are read live by the compiler, so a cached
-// compiler must not be reused for a different object with the same contents, and references a
-// transform's callbacks add must not outlive it.
+// Host values in options are read live, so the compiler cache keys them by identity.
 //   node --expose-gc js/test/host-refs.cjs     (from any directory; fails without --expose-gc)
 const assert = require('node:assert');
 const { transformSync, createCompiler } = require('../index.js');
@@ -25,8 +23,7 @@ const read = (expr) =>
   assert.strictEqual(transformSync(read("'red'"), { ...options }).errors.length, 1);
 }
 
-// Two Maps with the same keys and different values, as the only difference: the cache sees
-// them as different options, through the recent-options fast path and through the cache key.
+// Two Maps differing only in values are different options, by both cache paths.
 const env = (color) => ({ m: new Map([['color', color]]) });
 assert.match(css(read("stylex.env.m.get('color')"), { env: env('red') }), /color:red/);
 assert.match(css(read("stylex.env.m.get('color')"), { env: env('blue') }), /color:blue/);
@@ -39,8 +36,7 @@ assert.match(css(read("stylex.env.m.get('color')"), { env: { m: live } }), /colo
 live.set('color', 'green');
 assert.match(css(read("stylex.env.m.get('color')"), { env: { m: live } }), /color:green/);
 
-// Objects an env callback returns are released when the transform ends.
-// scripts/test.cjs runs this with --expose-gc: without it the release check below would not run.
+// Objects an env callback returns are released when the transform ends (needs --expose-gc).
 assert.strictEqual(typeof global.gc, 'function', 'run with --expose-gc');
 {
   const made = [];

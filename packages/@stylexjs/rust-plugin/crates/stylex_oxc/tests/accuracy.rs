@@ -1,7 +1,6 @@
 use serde_json::{Value, json};
 
-// Fixes found by corpus2008 and fuzz2. Expected values are Babel's output for the
-// same input.
+// Fixes found by corpus2008 and fuzz2. Expected values are Babel's output.
 
 fn compile(code: &str, options: Value) -> Value {
   stylex_oxc::transform_json(code, &options).expect("compiles")
@@ -26,8 +25,7 @@ fn destructured_require_binds_named_apis() {
   );
 }
 
-// A named import source's `from` counts for require too, and a require with two arguments
-// does not.
+// A named import's `from` counts for require too. A require with two arguments does not.
 #[test]
 fn require_of_a_named_source_and_extra_arguments() {
   let code = "const { create } = require('rsd');\nexport const s = create({a: {color: 'red'}});\n";
@@ -41,8 +39,7 @@ fn require_of_a_named_source_and_extra_arguments() {
   assert_eq!(out["metadata"]["stylex"].as_array().unwrap().len(), 0);
 }
 
-// fuzz2 b02899cd, corpus2008 6022b049b2da. Flow types are blanked before oxc parses the file;
-// a dynamic style function keeps its parameters as written, annotations and comments included.
+// fuzz2 b02899cd, corpus2008 6022b049b2da. Dynamic style params keep their Flow types.
 #[test]
 fn flow_dynamic_style_parameters_keep_their_annotations() {
   let code = "// @flow\nimport * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: (v: number, w /* c, d */: ?{a: string, b: (x: number) => void}) => ({width: v, color: w}), b: (x: Array<string>, y: 'a,b') => ({width: 1})});\n";
@@ -58,8 +55,7 @@ fn flow_dynamic_style_parameters_keep_their_annotations() {
   );
 }
 
-// corpus2008 cf0b1c426f33. Coverage instrumentation wraps the call in a sequence; Babel
-// evaluates a sequence to its last expression, so props() still folds.
+// corpus2008 cf0b1c426f33. Babel evaluates a coverage sequence to its last item.
 #[test]
 fn create_inside_a_sequence_still_folds_props() {
   let code = "import * as stylex from '@stylexjs/stylex';\nconst styles = (c(), stylex.create({root: {color: 'red'}}));\nexport function f() { return stylex.props(styles.root); }\n";
@@ -69,8 +65,7 @@ fn create_inside_a_sequence_still_folds_props() {
   assert!(text.contains("className: \"x1e2nbdu\""), "{text}");
 }
 
-// corpus2008 677503fc2f41. Babel's `value[key] = v` makes `__proto__` the prototype, so it is
-// never a namespace, static or dynamic.
+// corpus2008 677503fc2f41. Babel's `value[key] = v` makes `__proto__` the prototype.
 #[test]
 fn proto_key_is_not_a_namespace() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({__proto__: {color: 'red'}, root: {color: 'blue'}, ['__proto__']: (v) => ({width: v})});\n";
@@ -123,8 +118,7 @@ fn an_own_constructor_key_fails_like_babel() {
   );
 }
 
-// fuzz2 d5da2afc. An imported nested group is Babel's proxy: only its hash is known, and an
-// empty override compiles to the theme class.
+// fuzz2 d5da2afc. An empty override of an imported nested group compiles to the theme class.
 #[test]
 fn create_theme_nested_on_an_imported_group_with_no_overrides() {
   let dir = std::env::temp_dir().join(format!("oxs-accuracy-ctn-{}", std::process::id()));
@@ -159,8 +153,7 @@ fn dynamic_body_failure_reports_the_generic_message() {
   );
 }
 
-// corpus2008 04b2934b75ac. defineConsts keys whose ids collide keep the first slot and the last
-// value, like Babel's `injectableStyles[constKey] = ...`.
+// corpus2008 04b2934b75ac. Colliding defineConsts ids keep the first slot and the last value.
 #[test]
 fn define_consts_colliding_ids_keep_the_last_value() {
   let code = "import * as stylex from \"@stylexjs/stylex\"; export const output = stylex.defineConsts({\"aĀ\":1,\"aȀ\":2});";
@@ -173,8 +166,7 @@ fn define_consts_colliding_ids_keep_the_last_value() {
   assert_eq!(rules[0][1]["constVal"].as_f64(), Some(2.0));
 }
 
-// fuzz2 9348365e (1,110 of 20k programs). Babel calls a replacement function with (match,
-// offset in UTF-16 units, string).
+// fuzz2 9348365e. Babel calls a replacement function with (match, UTF-16 offset, string).
 #[test]
 fn replace_with_a_function_folds() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {content: 'abcab'.replace('b', (m) => m.toUpperCase())}, b: {content: '😀a'.replaceAll('a', (m, i) => String(i))}, c: {content: 'ab'.replaceAll('', (m, i) => '-' + i)}});\n";
@@ -190,8 +182,7 @@ fn replace_with_a_function_folds() {
   assert!(ltr[2].contains("content:\"-0a-1b-2\""), "{ltr:?}");
 }
 
-// fuzz2 bi1. Built-ins Babel calls on Node: V8's Math.hypot (scaled, Kahan-summed), the Annex B
-// trimLeft/trimRight, and normalize() on ASCII text.
+// fuzz2 bi1. Built-ins Babel calls on Node (Math.hypot, trimLeft/trimRight, normalize).
 #[test]
 fn hypot_trim_aliases_and_ascii_normalize_match_node() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {content: String(Math.hypot(1000, 16))}, b: {content: String(Math.hypot(1e200, 1e200))}, c: {content: ' x'.trimLeft() + 'y '.trimRight() + 'z'.normalize('NFD')}});\n";
@@ -210,8 +201,7 @@ fn hypot_trim_aliases_and_ascii_normalize_match_node() {
   assert!(ltr[2].contains("content:\"xyz\""), "{ltr:?}");
 }
 
-// fuzz2 sc1. A create under `as const` is not in Babel's styleMap: props() evaluates, which
-// respects a shadowing parameter, and a dynamic namespace reads as a function (no fold).
+// fuzz2 sc1. A create under `as const` is not in Babel's styleMap, so props() evaluates.
 #[test]
 fn wrapped_create_respects_shadowing_and_dynamic_namespaces() {
   let head = "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({a: {color: 'red'}, d: (v) => ({width: v})}) as const;\n";
@@ -264,8 +254,7 @@ fn to_precision_ties_round_up() {
   assert!(ltr.contains("22.313 1.00e+3 1e+1"), "{ltr}");
 }
 
-// Under legacy-expand-shorthands a blank shorthand splits to nothing, so Babel's longhands
-// are `undefined`: each is still a rule, hashed as `undefined`, printed with no value.
+// Under legacy-expand-shorthands a blank shorthand gives `undefined` longhands, still as rules.
 #[test]
 fn legacy_blank_shorthand_expands_to_empty_longhands() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {margin: '', color: 'red'}, b: {borderWidth: ' '}, c: {padding: ','}});\n";
@@ -279,8 +268,7 @@ fn legacy_blank_shorthand_expands_to_empty_longhands() {
   assert_eq!(rules.len(), 13, "{rules:?}");
 }
 
-// defineVars function values that a call returned (closures over the call's parameters)
-// are called, `stylex.types` calls included, and `tokens.__IS_PROXY` is Babel's proxy flag.
+// defineVars function values from a call are called. `tokens.__IS_PROXY` is Babel's proxy flag.
 #[test]
 fn define_vars_closure_values_from_a_call() {
   let opts =
@@ -294,9 +282,7 @@ fn define_vars_closure_values_from_a_call() {
   assert!(out["metadata"]["stylex"].to_string().contains(":red;"));
 }
 
-// Babel's helper-module-imports adds the injection import to the file's first value import
-// of that module (not a namespace import); the inject variable follows the import stylex's loop
-// stops at.
+// The injection import joins the file's first value import of that module, as in Babel.
 #[test]
 fn inject_import_merges_into_an_existing_import() {
   let opts = json!({"filename": "/app/a.js", "runtimeInjection": true});
@@ -320,8 +306,7 @@ fn inject_import_merges_into_an_existing_import() {
   );
 }
 
-// fuzz2 cycle 0233Z. An empty legacy shadow flip (`text-shadow: ','`) gives no RTL rule, as
-// Babel's `rtlVal ? [key, rtlVal] : null`.
+// fuzz2 cycle 0233Z. An empty legacy shadow flip (`text-shadow: ','`) gives no RTL rule.
 #[test]
 fn empty_shadow_flip_has_no_rtl() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {textShadow: ','}});\n";
@@ -348,8 +333,7 @@ fn object_equality_is_identity() {
   );
 }
 
-// fuzz2 big-3 088dd0fa. A property key like `var(--x)ü` (not a var reference) must not slice
-// inside a multi-byte character.
+// fuzz2 big-3 088dd0fa. A key like `var(--x)ü` must not slice inside a multi-byte character.
 #[test]
 fn var_like_key_with_a_trailing_non_ascii_character() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: {['var(--x)ü']: '1'}});\n";
@@ -357,8 +341,7 @@ fn var_like_key_with_a_trailing_non_ascii_character() {
   assert!(out["metadata"]["stylex"].as_array().is_some());
 }
 
-// localeCompare on ASCII follows ICU's root collation; NFC of Latin-1 text is the
-// text itself.
+// localeCompare on ASCII follows ICU's root collation. NFC of Latin-1 text is the text itself.
 #[test]
 fn ascii_locale_compare_and_latin1_nfc() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {content: String('a'.localeCompare('B')) + String('ab'.localeCompare('Ab')) + String('_'.localeCompare('-')) + 'é'.normalize()}});\n";
@@ -370,8 +353,7 @@ fn ascii_locale_compare_and_latin1_nfc() {
   assert!(ltr.contains("content:\"-1-1-1é\""), "{ltr}");
 }
 
-// fuzz2 big-3 b139feb8. A repeated dynamic key keeps one inline variable: its first slot, the
-// last expression (Babel's `inlineStyles[varName] = ...`).
+// fuzz2 big-3 b139feb8. A repeated dynamic key keeps its first slot and last expression.
 #[test]
 fn repeated_dynamic_key_has_one_inline_variable() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({b: (v, w) => ({ ['--a']: v, ['--a']: w })});\n";
@@ -384,8 +366,7 @@ fn repeated_dynamic_key_has_one_inline_variable() {
   );
 }
 
-// In dev, an integer-like property key enumerates before the dev class name, as in
-// Babel's object.
+// In dev, an integer-like key enumerates before the dev class name, as in Babel's object.
 #[test]
 fn dev_class_name_follows_integer_keys() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const styles = stylex.create({a: {['0']: 'x', color: 'red'}});\n";
@@ -399,9 +380,7 @@ fn dev_class_name_follows_integer_keys() {
   assert!(zero < dev, "{text}");
 }
 
-// props()/attrs() with inline style objects: Babel's compile-time merge (styleq) keeps objects
-// without `$$css` as the inline style; oxs used their values as class names. A props() branch
-// that calls a compiled dynamic style runs the arrow and merges its inline variables too.
+// props()/attrs() keep objects without `$$css` as inline style, as Babel's styleq merge does.
 #[test]
 fn inline_style_objects_in_props() {
   let head = "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({a: {color: 'red'}, f: (v) => ({color: v})});\n";
@@ -427,7 +406,7 @@ fn inline_style_objects_in_props() {
   assert!(text.contains("\"--x-color\": \"red\""), "{text}");
 }
 
-// A file the host parsed as a script is sloppy: legacy octal literals and `with` compile.
+// A file the host parsed as a script is sloppy. Legacy octal literals and `with` compile.
 #[test]
 fn script_files_are_sloppy() {
   let code = "// stylex\nconst legacy = 010; with (obj) { read(value); }\n";
@@ -439,8 +418,7 @@ fn script_files_are_sloppy() {
   );
 }
 
-// An unused create alone on its lines is removed with its line break, unless the
-// next line could continue the previous statement.
+// An unused create is removed with its line break, unless the next line could continue.
 #[test]
 fn removed_create_takes_its_line() {
   let code = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}});\n// a comment\nexport const x = 1;\n";
@@ -459,8 +437,7 @@ fn removed_create_takes_its_line() {
   );
 }
 
-// fuzz2 big-4 60ea58d1. With an empty classNamePrefix a class name can be integer-like; Babel
-// injects Object.entries(injectedStyles), so such names come first.
+// fuzz2 big-4 60ea58d1. Integer-like class names (empty classNamePrefix) are injected first.
 #[test]
 fn integer_like_class_names_are_injected_first() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const styles = stylex.create({a: {color: 'blue', textAlign: {default: 'abc', '@media (-webkit-min-device-pixel-ratio: 2)': 'red'}}});\n";
@@ -476,8 +453,7 @@ fn integer_like_class_names_are_injected_first() {
   assert!(first_int.is_none_or(|i| i == 0), "{names:?}");
 }
 
-// fuzz2 87413c29. sort and toSorted with a comparator move undefined to the end without
-// calling the comparator on it, as the spec's SortIndexedProperties does.
+// fuzz2 87413c29. sort and toSorted move undefined to the end without calling the comparator.
 #[test]
 fn sort_with_a_comparator_puts_undefined_last() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: {width: [undefined, 0.5].sort((x, y) => y - x)[0], height: [3, undefined, 1].toSorted((x, y) => x - y).join('-')}});\n";
@@ -491,8 +467,7 @@ fn sort_with_a_comparator_puts_undefined_last() {
   assert_eq!(ltr, [".x197jcof{width:.5px}", ".x15lzjd2{height:1-3-}"]);
 }
 
-// fuzz3 (tests/repros/parenthesized-props-spread). Babel has no parenthesized nodes, so `{...(stylex.props(x))}` folds
-// to attributes like `{...stylex.props(x)}`.
+// fuzz3 parenthesized-props-spread. `{...(stylex.props(x))}` folds like `{...stylex.props(x)}`.
 #[test]
 fn parenthesized_props_spread_folds() {
   let code = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {padding: 4}});\nexport function C() { return <div {...((stylex.props(styles.a)))} />; }\n";
@@ -504,8 +479,7 @@ fn parenthesized_props_spread_folds() {
   );
 }
 
-// fuzz3 (tests/repros/dynamic-temp-key-order). Babel hoists dynamic styles' `_temp` objects in the namespace
-// object's key order: integer-like keys first, ascending, then the rest as written.
+// fuzz3 dynamic-temp-key-order. Babel hoists `_temp` objects in the namespace's key order.
 #[test]
 fn dynamic_temps_follow_js_key_order() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const styles = stylex.create({\n  dyn: () => ({ color: 'blue' }),\n  b: (x) => ({ color: 'green' }),\n  '10': () => ({ color: 'red' }),\n  '2': () => ({ color: 'pink' }),\n});\n";
@@ -549,9 +523,7 @@ fn position_try_and_view_transition_drop_null_and_boolean_shorthands() {
   );
 }
 
-// fuzz2 650db130. A bailed props() call whose first array element calls a dynamic style through
-// a computed key (`st2[k3]()`): Babel cannot evaluate the dynamic namespace there, as with
-// `st2.active`, so the later namespace keeps its null longhands.
+// fuzz2 650db130. Babel cannot evaluate `st2[k3]()` in a bailed props(), so null longhands stay.
 #[test]
 fn computed_dynamic_namespace_before_a_kept_namespace_keeps_nulls() {
   let code = "import { create, props } from '@stylexjs/stylex';\nconst k3 = 'active';\nconst styles = create({ b2: { flex: 1 } });\nexport const st2 = create({ active: () => ({}) });\nexport function C() {\n  return props([st2[k3](), styles.b2]);\n}\n";
@@ -568,8 +540,7 @@ fn computed_dynamic_namespace_before_a_kept_namespace_keeps_nulls() {
   );
 }
 
-// fuzz2 34a8bf71. Babel evaluates an arrow function to its `evaluatedFn` closure,
-// `(...args) => {...}`: its length is 0 and its name "evaluatedFn".
+// fuzz2 34a8bf71. Babel evaluates an arrow to `evaluatedFn` (length 0, name "evaluatedFn").
 #[test]
 fn evaluated_arrow_length_and_name() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({ a: { content: typeof (() => 1).length, zIndex: ((a, b) => 1).length, fontFamily: ((a) => 1).name } });\n";

@@ -1,8 +1,6 @@
 use crate::structures::order::Expansion::{self, Resets, Unsupported};
 
-/// The expansion of `property` under `application-order`
-/// (babel-plugin/src/shared/preprocess-rules/application-order.js): the shorthand keeps its
-/// value, and every longhand it covers is reset, in Babel's order.
+/// `property` under `application-order`. The shorthand keeps its value and its longhands reset.
 #[rustfmt::skip]
 pub fn expansion(property: &str) -> Option<Expansion> {
   Some(match property {

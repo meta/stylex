@@ -1,4 +1,4 @@
-# The formatting of the vendored core (upstream rustfmt.toml, stable options).
+# Upstream rustfmt.toml, stable options only.
 edition = "2024"
 max_width = 100
 newline_style = "Unix"

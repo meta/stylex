@@ -6,8 +6,7 @@ fn compile(code: &str, options: Value) -> Value {
   stylex_oxc::transform_json(code, &options).expect("compiles")
 }
 
-// Fuzz 11fdp8l. Runtime injection prints constVal as a number or String(value), and leaves
-// constKey/constVal out for null.
+// Fuzz 11fdp8l. Injection prints constVal as a number or String(value), and omits null.
 #[test]
 fn runtime_injected_const_vals_use_js_string() {
   let code = r#"import * as stylex from "@stylexjs/stylex";
@@ -24,9 +23,7 @@ export const consts = stylex.defineConsts({ list: [1, [2, null], "x"], n: null, 
   assert!(!text.contains("constVal: \"null\""), "{text}");
 }
 
-// Fuzz 1kmvx43 (accuracy). Babel maps each frame's entries through generateRtl and then builds an
-// object, so two properties that flip to the same key collapse to one (first position, last
-// value). borderStartStyle under the logical polyfill becomes border-right-style in RTL.
+// Fuzz 1kmvx43. Properties that flip to the same RTL key collapse to one, as in Babel.
 #[test]
 fn keyframes_rtl_collapses_duplicate_keys() {
   let code = r#"import * as stylex from "@stylexjs/stylex";

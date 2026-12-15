@@ -1,13 +1,5 @@
-//! File-system facts for caches that outlive one transform. Every check a cached computation
-//! makes on the file system goes through `probe`, which records it. A cache entry keeps the
-//! list, and a later hit is used only while each recorded path still looks the same: one
-//! `stat` per path, no reads.
-//!
-//! A file changed again within the file system's timestamp granularity can keep its stamp, so a
-//! content stamp taken less than `RACY` after the file's last change is never trusted (git's
-//! "racy clean" rule). The computation then runs again until the file has aged.
-//!
-//! Inside one transform (`scope`) each path is stat'ed at most once.
+//! File-system facts for caches that outlive one transform, recorded by `probe` and re-stat'ed.
+//! Stamps younger than `RACY` are never trusted (git's "racy clean" rule).
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -99,7 +91,6 @@ impl Stamp {
     self.racy(SystemTime::now())
   }
 
-  /// True when the file changed so recently that a later change could keep this stamp.
   fn racy(&self, now: SystemTime) -> bool {
     if self.kind == Kind::Missing {
       return false;
@@ -142,8 +133,7 @@ pub type Deps = Arc<[Dep]>;
 
 thread_local! {
   static FRAMES: RefCell<Vec<Vec<Dep>>> = const { RefCell::new(Vec::new()) };
-  /// Stamps seen in the current transform, by path, for `Exists` and `Content`. Keyed by the
-  /// path's bytes, which hash much faster than `Path`'s components.
+  /// Stamps seen in the current transform, keyed by path bytes (faster to hash than `Path`).
   static MEMO: RefCell<Option<crate::fx::HashMap<OsString, [Stamp; 2]>>> =
     const { RefCell::new(None) };
 }
@@ -239,8 +229,7 @@ pub fn still_valid(deps: &Deps) -> bool {
   ok
 }
 
-/// A map whose entries hold only while the file-system facts they were computed from hold.
-/// Bounded: past `cap` entries it starts over.
+/// A map whose entries hold while their file-system facts hold. Starts over past `cap` entries.
 pub struct FreshMap<K, V> {
   map: crate::fx::HashMap<K, (Deps, V)>,
   cap: usize,

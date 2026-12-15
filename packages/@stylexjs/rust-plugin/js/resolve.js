@@ -6,9 +6,8 @@
  */
 'use strict';
 
-// Babel's commonJS file resolution (`filePathResolver` in
-// @stylexjs/babel-plugin src/utils/state-manager.js, MIT), for the host resolver
-// callback. Used when `moduleResolve` is a Jest mock, which native code cannot see.
+// Babel's commonJS file resolution (@stylexjs/babel-plugin state-manager.js, MIT).
+// Used when `moduleResolve` is a Jest mock, which native code cannot see.
 
 const fs = require('node:fs');
 const path = require('node:path');

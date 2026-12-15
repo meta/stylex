@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 'use strict';
-// Runs the repo's compiler-conformance golden fixtures straight through oxs
-// (no Babel in the loop) and prints one line per fixture.
+// Runs the compiler-conformance golden fixtures through oxs, without Babel.
 //   node tests/golden.cjs [--json out.json]
-// Exit code is 0 even when fixtures fail. scripts/test.cjs reads the JSON.
+// Always exits 0. scripts/test.cjs reads the JSON.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -34,9 +33,8 @@ function transform(fixture) {
   }
 }
 
-// The Babel plugin on this machine, as its conformance adapter runs it. The recordings come
-// from Linux: on Windows, hashes of `path.relative` names (`fixtures\x.stylex.js`) differ, for
-// Babel too. Where Babel here disagrees with a recording, oxs is held to what Babel does here.
+// The recordings come from Linux. On Windows, hashes of `path.relative` names differ for Babel
+// too, so oxs is held to what Babel does on this machine.
 function transformWithBabel(fixture) {
   const babel = require(require.resolve('@babel/core', { paths: [REPO] }));
   const mod = require(path.join(REPO, 'packages/@stylexjs/babel-plugin/lib/index.js'));

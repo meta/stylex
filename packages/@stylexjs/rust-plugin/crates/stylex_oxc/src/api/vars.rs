@@ -1,4 +1,4 @@
-//! `defineVars`, `createTheme` and the nested variants. `stylex.types` lands here too.
+//! `defineVars`, `createTheme`, their nested variants and `stylex.types`.
 
 use crate::fx::IndexMap;
 use oxc_ast::ast::*;
@@ -350,8 +350,7 @@ impl<'c> Cx<'c> {
     Ok(())
   }
 
-  /// Like `bind_object`, for an API that returns a name (`keyframes`, `positionTry`,
-  /// `viewTransitionClass`).
+  /// Like `bind_object`, for an API that returns a name.
   pub(crate) fn bind_name(
     &mut self,
     scope: &mut Scope,
@@ -439,7 +438,6 @@ impl<'c> Cx<'c> {
     self.bind_object(scope, c.span, name, obj, all, stmt_start)
   }
 
-  /// Compiles a `createTheme()` call bound to `name`: the theme object and its rules.
   pub(crate) fn compile_create_theme<'p, 'a>(
     &self,
     scope: &Scope<'p, 'a>,
@@ -543,9 +541,7 @@ impl<'c> Cx<'c> {
     let mut ev = Eval::new(scope, self.opts);
     let theme = match ev.eval(c.arguments[0].as_expression().unwrap())? {
       Some(Val::Obj(o)) => o,
-      // An imported group is Babel's var-group proxy: `{__varGroupHash__, ...rest}` reads the
-      // hash and spreads no keys, so only the hash is known (and any override key is a Babel
-      // crash).
+      // An imported group is Babel's var-group proxy. It spreads no keys and only its hash is known.
       Some(p @ Val::VarsProxy(..)) => {
         let mut o = Obj::default();
         if let Some(h) = ev.get_member(&p, "__varGroupHash__") {
@@ -584,10 +580,7 @@ impl<'c> Cx<'c> {
   }
 }
 
-// ---- `stylex.types` values and defineVars function values ----
-
-/// Marks a `stylex.types.*` value. The value model has no CSS type variant, so a typed value is
-/// an object with this key holding the syntax and `value` holding the converted value.
+/// Marks a `stylex.types.*` value, an object holding the syntax here and the value in `value`.
 pub(crate) const TYPE_KEY: &str = "\u{0}stylex.cssType";
 
 pub(crate) fn typed(syntax: &str, value: Val) -> Val {
@@ -698,8 +691,7 @@ pub(crate) fn types_callee<'b>(callee: &'b Expression, scope: &Scope) -> Option<
   is_types.then(|| m.property.name.as_str())
 }
 
-/// A defineVars argument evaluated up to its function values (Babel evaluates the object first
-/// and calls the functions while normalizing).
+/// A defineVars argument evaluated up to its function values, which Babel calls later.
 enum Pre<'b, 'a> {
   V(Val),
   Fn(&'b ArrowFunctionExpression<'a>),
@@ -742,7 +734,7 @@ fn pre_eval_at<'b, 'p: 'b, 'a>(
       }
       Ok(None)
     },
-    // A top-level constant holding an object or a function: evaluate its initializer the same way.
+    // Evaluate a top-level constant's initializer the same way.
     Expression::Identifier(id)
       if !ev.scope.values.contains_key(id.name.as_str())
         && let Some(init) = ev.scope.consts.get(id.name.as_str()).copied()
@@ -757,8 +749,7 @@ fn pre_eval_at<'b, 'p: 'b, 'a>(
       pre_eval_at(ev, init, depth + 1)
     },
     Expression::CallExpression(c) => {
-      // Babel's defineVars and createTheme only know keyframes, positionTry, types,
-      // unstable_conditional and env functions.
+      // defineVars and createTheme know keyframes, positionTry, types, unstable_conditional, env.
       if matches!(
         ev.scope.imports.api(&c.callee),
         Some("firstThatWorks" | "defaultMarker")
@@ -810,8 +801,7 @@ fn pre_eval_at<'b, 'p: 'b, 'a>(
   }
 }
 
-/// A `Pre` as a plain value. Babel's vars helpers skip function values, so they become
-/// `undefined`, which every consumer here ignores the same way.
+/// A `Pre` as a plain value. Babel's vars helpers skip functions, so they become `undefined`.
 fn pre_to_val(p: Pre) -> Option<Val> {
   match p {
     Pre::V(v) => Some(v),
@@ -834,8 +824,7 @@ pub(crate) fn eval_typed<'a>(ev: &mut Eval<'_, '_, 'a>, e: &Expression<'a>) -> R
 /// Keys Babel's var-group proxy answers without resolving a variable.
 const PROXY_OWN_KEYS: [&str; 3] = ["__IS_PROXY", "toString", "__varGroupHash__"];
 
-/// `name.key` reads inside a function body: its same-group dependencies. Babel records the
-/// reads its proxy sees while the body runs, so branches that do not run are skipped.
+/// Same-group `name.key` reads in a function body, as Babel's proxy records them when it runs.
 struct SelfRefs<'n, 'e, 'p, 'a> {
   name: &'n str,
   ev: Eval<'e, 'p, 'a>,
@@ -1021,8 +1010,7 @@ fn resolve_closures<'b, 'a>(ev: &mut Eval<'_, '_, 'a>, p: Pre<'b, 'a>) -> Res<Pr
   })
 }
 
-/// Every same-group reference in a defineVars() call names a variable of the group, and the
-/// references have no cycle.
+/// Checks that same-group references name group variables and have no cycle.
 fn check_same_group_refs(
   vars: &Obj,
   mut deps: IndexMap<String, crate::fx::IndexSet<String>>,

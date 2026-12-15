@@ -1,8 +1,4 @@
-//! Plugin options, read from the JSON object Node passes in.
-//!
-//! `js/options.js` validates options with Babel's messages and defaults and sends every option
-//! explicitly. `from_json` still applies Babel's defaults so Rust callers can pass partial JSON.
-//! Function options arrive as `{"__oxsFn": id}` markers.
+//! Plugin options from the JSON object Node passes in. `from_json` fills Babel's defaults.
 
 use serde_json::Value as J;
 use stylex_css::enums::{
@@ -34,11 +30,9 @@ pub struct ModuleResolution {
 #[derive(Clone)]
 pub struct Opts {
   pub filename: Option<String>,
-  /// A file name that only picks the parser dialect (for example `input.tsx`) when the file
-  /// has no name. Never used for hashing, resolution or debug paths.
+  /// Picks the parser dialect (`input.tsx`) for an unnamed file. Never used for paths or hashes.
   pub syntax_hint: Option<String>,
-  /// Babel parsed this text and raised its early errors already (js/babel.js), so `parse` skips
-  /// the early-error check. Per file, never for files read for cross-file parsing.
+  /// Babel already parsed this text and raised its early errors, so `parse` skips that check.
   pub host_parsed: bool,
   pub import_sources: Vec<ImportSource>,
   pub runtime_injection: Option<RuntimeInjection>,
@@ -46,14 +40,12 @@ pub struct Opts {
   pub debug_data_prop: bool,
   pub inlined_conditional_merge: bool,
   pub module_resolution: Option<ModuleResolution>,
-  /// `stylex.env`: plain data, or an object the host reads live (getters, proxies, class
-  /// instances).
+  /// `stylex.env`, as plain data or a live host object (getters, proxies, class instances).
   pub env: Val,
   pub sx_prop_name: Option<String>,
   pub treeshake_compensation: bool,
   pub css: StyleXStateOptions,
-  /// JS callbacks by id (`crate::eval::call_js`). The custom `filePathResolver` (or the Jest
-  /// commonJS resolver the host adds), `getCanonicalFilePath`, `debugFilePath`.
+  /// JS callback ids (`crate::eval::call_js`) for the resolver, canonical path and debug path.
   pub resolver_fn: Option<u32>,
   pub canonical_fn: Option<u32>,
   pub debug_file_path_fn: Option<u32>,
@@ -61,20 +53,15 @@ pub struct Opts {
   pub rewrite_aliases: bool,
   /// `aliases`, normalized to lists like Babel does.
   pub aliases: Vec<(String, Vec<String>)>,
-  /// `sourceMaps: true` asks for a map (emit). Off by default, as in Babel, unless an
-  /// `inputSourceMap` is given.
+  /// `sourceMaps: true` asks for a map. Off by default unless an `inputSourceMap` is given.
   pub source_maps: bool,
-  /// `inputSourceMap`: a map object or JSON string to compose with, or `true` to read the
-  /// file's own `sourceMappingURL` comment like Babel does (emit).
+  /// `inputSourceMap`. A map object or JSON, or `true` to read the file's `sourceMappingURL`.
   pub input_source_map: Option<J>,
-  /// Per file, from js/babel.js when it compiles a reprint of the AST: (printed line, printed
-  /// column, original line) at each mapping, sorted. Debug `file:line` data reads the
-  /// original line through it, as Babel's nodes keep their source lines.
+  /// Printed-to-original line map from js/babel.js, so debug `file:line` data uses source lines.
   pub line_map: Option<Vec<(u32, u32, u32)>>,
   /// When to parse as Flow (`flow` option). See `parse.rs`.
   pub flow: crate::parse::FlowOptions,
-  /// oxs only, set by js/babel.js: the output reports the edits (`Output::edits`), which the
-  /// adapter applies to Babel's AST.
+  /// Set by js/babel.js. The output reports edits (`Output::edits`) to apply to Babel's AST.
   pub edits: bool,
   /// The host parsed the file as a script (`js/babel.js` with sourceType `script`).
   pub script: bool,
@@ -129,7 +116,6 @@ fn runtime_injection(o: &J) -> Option<RuntimeInjection> {
   }
 }
 
-/// `aliases`, each a list of paths.
 fn aliases(o: &J) -> Vec<(String, Vec<String>)> {
   let Some(J::Object(m)) = o.get("aliases") else {
     return vec![];

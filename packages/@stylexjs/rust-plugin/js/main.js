@@ -6,30 +6,19 @@
 //   processStylexRules(rules, config) -> css
 //   babelPlugin                  -> the Babel plugin (babel.js)
 //
-// `options` are the Babel plugin options plus `filename`. Options are validated once per
-// distinct options value (Babel's messages and fall-back defaults, see options.js) and turned
-// into one native Compiler, so a build pays the option cost once, not per file.
+// `options` are the Babel plugin options plus `filename`. Each distinct value makes one Compiler.
 const path = require('node:path');
 const { normalizeOptions, encodeValue, decodeValue, withStringFlags, encodeString: encodeLoneString, isPlainData, PREFIX } = require('./options.js');
 
-// Loaded with this module, as napi packages usually do: loading the native code (about 1 ms)
-// is part of startup, not of the first file's transform.
+// Loaded with the module, so loading native code (about 1 ms) is not part of the first transform.
 const native = require('./binding.js');
-// Math functions and `**` fold with this Node's own Math (crate::builtins::host_math): their
-// last digit depends on how Node was built. Every compiler gets a callback for these folds
-// (`makeCallJs`). Built-ins this Node lacks (String.prototype.isWellFormed on Node 18,
-// Math.f16round before Node 24) deopt, as Babel's evaluation does here.
+// Math folds use this Node's own Math, since the last digit depends on the Node build.
 native.checkBuiltins();
 
-// Per-file data never keys a compiler. `__parserPlugins` is Babel's parser plugins, which test
-// harnesses pass to transformSync.
+// Per-file data never keys a compiler. Test harnesses pass `__parserPlugins` to transformSync.
 const SKIP_KEYS = new Set(['__parserPlugins', 'filename', 'inputSourceMap']);
 
-// ---------------------------------------------------------------- JS callbacks
-
-// Babel resolves commonJS imports with `moduleResolve` from @dual-bundle/import-meta-resolve.
-// Native resolution cannot see a Jest mock of that module, so when it is mocked the commonJS
-// resolver runs here, with Babel's algorithm. Outside Jest this costs nothing.
+// Babel's commonJS `moduleResolve` may be a Jest mock native code cannot see. Then resolve here.
 function mockedModuleResolve() {
   if (typeof jest === 'undefined') return null;
   for (const from of [__dirname, process.cwd()]) {
@@ -42,30 +31,14 @@ function mockedModuleResolve() {
   return null;
 }
 
-// callJs(id, argsJson) -> resultJson, the one callback Rust uses. It is left out when the
-// options hold no functions and no host values.
-//
-// `id` indexes `fns`, which encodeValue fills while it encodes the options. HOST_OP asks about
-// a host value instead: ["get", id, key], ["string", id], ["static", name, ...args] for an
-// `Object` static, or ["math", name, ...args]. `argsJson` is a JSON array of bridge values
-// (see encodeValue in options.js). The reply is one bridge value, or
-// {__oxsStrings: value, lone, mapped} when its strings needed surrogate mapping, or
-// {__oxsErr: message} when the call failed.
-//
-// A throw from a caller's function (env function, resolver, getCanonicalFilePath,
-// debugFilePath) is kept here as thrown, and `run` throws that value when the transform
-// returns, as Babel does. Rust only sees a marker. Once one has thrown, later callbacks in the
-// same transform throw the marker without calling the caller's code, because Babel would have
-// stopped at the first throw.
+// callJs(id, argsJson) -> resultJson, the one Rust callback. `id` indexes `fns`, or is HOST_OP.
+// A caller's throw is rethrown by `run` after the transform. Later callbacks skip caller code.
 const NO_THROW = Symbol('no throw');
 const errText = (e) => String(e && e.message !== undefined ? e.message : e);
 // The callJs id of a request on a host value (crate::eval::HOST_OP).
 const HOST_OP = 0xffffffff;
 function makeCallJs(fns, state) {
-  // A function from the compiled file, passed to a callback. Calling it runs it on the waiting
-  // compiler thread, as Babel's evaluated functions run. A callback it calls that throws throws
-  // through it as thrown.
-  // One function per closure, so the same closure passed twice is the same function.
+  // Compiled-file functions given to callbacks run on the compiler thread, one per closure.
   const made = new Map();
   const closure = ([owner, idx]) => {
     const key = `${owner}:${idx}`;
@@ -94,8 +67,7 @@ function makeCallJs(fns, state) {
   };
   const target = (id) => (fns[id] ? (fns[id].fn !== undefined ? fns[id].fn : fns[id].obj) : undefined);
   const refs = { closure, fn: target, obj: target };
-  // A request on a host value (crate::eval::host_op): [result, the object a function read off
-  // it is called on]. A throw goes out as the callback's.
+  // A request on a host value (crate::eval::host_op). A throw goes out as the callback's.
   const hostOp = (args) => {
     switch (args[0]) {
       case 'get': {
@@ -151,16 +123,12 @@ class HostThrow {
   }
 }
 
-// What @babel/core does with an error thrown during a transform, in strict mode like Babel:
-// prefix the message with the file name and set a code. A thrown string or null then fails
-// with Babel's TypeError.
+// Rethrows like @babel/core. The file name prefixes the message, and a code is set.
 function babelRethrow(e, filename) {
   e.message = `${filename != null ? path.resolve(String(filename)) : 'unknown file'}: ${e.message}`;
   if (!e.code) e.code = 'BABEL_TRANSFORM_ERROR';
   throw e;
 }
-
-// ---------------------------------------------------------------- compilers
 
 const fnIds = new WeakMap();
 const symbolIds = new Map();
@@ -169,17 +137,14 @@ const idOf = (v) => {
   const ids = typeof v === 'symbol' ? symbolIds : fnIds;
   let id = ids.get(v);
   if (id === undefined) {
-    // Symbols are WeakMap keys only from Node 20, so their Map is bounded. Ids are never reused:
-    // a symbol seen again after a clear only keys a new compiler.
+    // Symbols are WeakMap keys only from Node 20, so their Map is bounded. Ids are never reused.
     if (ids === symbolIds && ids.size >= 1024) ids.clear();
     id = ++nextFnId;
     ids.set(v, id);
   }
   return id;
 };
-// Whether encodeValue sends `v` as data. Any other object (a Map, class instance, proxy, object
-// with getters) crosses as a reference that the compiler reads live, so it counts by identity.
-// Cached per object: options are usually the same objects for every file.
+// Whether encodeValue sends `v` as data. Others cross as live references and key by identity.
 const plain = new WeakMap();
 function isPlain(v) {
   let p = plain.get(v);
@@ -189,8 +154,7 @@ function isPlain(v) {
   }
   return p;
 }
-// A string that is equal for equal options. Functions, symbols and host objects count by
-// identity.
+// A string that is equal for equal options. Functions, symbols and host objects key by identity.
 function keyOf(v, seen) {
   switch (typeof v) {
     case 'string':
@@ -210,7 +174,7 @@ function keyOf(v, seen) {
   if (v === null) return 'n';
   if (v instanceof RegExp) return `r${String(v)}`;
   if (!isPlain(v)) return `o${idOf(v)}`;
-  // A cycle crosses as a reference to the object it meets again (encodeValue): its identity.
+  // A cycle crosses as a reference to the object it meets again (encodeValue), so key its identity.
   if (seen.has(v)) return `o${idOf(v)}`;
   seen.add(v);
   let out;
@@ -256,8 +220,7 @@ function build(options) {
     errors,
     host,
     fns,
-    // The functions and host objects the options hold. Callbacks add more while a transform
-    // runs, and those are released when it ends (releaseTransient).
+    // The options' own functions and host objects. Callbacks add more, released per transform.
     ownFns: fns.length,
     depth: 0,
     callJs: makeCallJs(fns, host),
@@ -270,12 +233,8 @@ function stripKeys(options) {
   return out;
 }
 
-// Babel reads the plugin options for every file, so an options object changed in place between
-// files takes effect. Compilers are cached, so each cache hit is confirmed against a snapshot of
-// the options' contents: a flat list of every key and leaf value, compared with Object.is in one walk.
-// Functions compare by identity. This allocates nothing and costs well under a microsecond for
-// usual options. Options with plain data nested deeper than SNAP_DEPTH (or a cycle) get no
-// snapshot, and are keyed on every file instead.
+// Babel reads plugin options for every file, so in-place changes count. Each cache hit is checked
+// against a snapshot of the options' keys and leaves. Data deeper than SNAP_DEPTH gets none.
 const SNAP_DEPTH = 8;
 const OPEN = Symbol('open');
 const CLOSE = Symbol('close');
@@ -335,11 +294,8 @@ function matchValue(v, snap, i) {
   return snap[i] === CLOSE ? i + 1 : -1;
 }
 
-// Options that differ only in a string `classNamePrefix` share one compiler, and the prefix
-// goes with each transform (the compiler thread swaps it in). A string prefix is always valid,
-// so the option diagnostics are the same. A prefix with surrogates is part of the key instead
-// (options.js encodes lone ones).
-// It runs for every file: a loop, since V8 compiles a regex to machine code on its second use.
+// Options that differ only in a string `classNamePrefix` share a compiler. The prefix goes with
+// each transform. This runs per file, so it is a loop (V8 compiles a regex on its second use).
 function sharedPrefix(opts) {
   const prefix = opts.classNamePrefix;
   if (typeof prefix !== 'string') return undefined;
@@ -350,8 +306,7 @@ function sharedPrefix(opts) {
   return prefix;
 }
 
-// `matches` for a snapshot: true when `opts` has the same contents. With `shared`, the
-// snapshot's string prefix may differ from another string prefix that can be shared.
+// Whether `opts` matches the snapshot. With `shared`, a shareable string prefix may differ.
 function matches(snap, opts, shared) {
   let i = 0;
   for (const k in opts) {
@@ -368,10 +323,7 @@ function matches(snap, opts, shared) {
   return i === snap.length;
 }
 
-// The last few option sets seen. Callers that pass one options object for every file, or
-// spread one per file (`{...base, filename}`), hit this without building a key. A few slots
-// cover a tool that alternates between a handful of option sets (dev and prod builds, several
-// plugins).
+// The last few option sets seen, so callers reusing options skip building a key.
 const RECENT_SLOTS = 4;
 const recent = [];
 
@@ -431,16 +383,14 @@ function toError(e) {
   return err;
 }
 
-// `inputSourceMap`: a map object or JSON text to compose with, or `true` to read the file's own
-// sourceMappingURL comment (emit). Passed per file as text.
+// `inputSourceMap` as text. A map object or JSON, or `true` for the file's sourceMappingURL.
 function inputMapText(m) {
   if (m == null || m === false) return undefined;
   if (m === true) return 'true';
   return typeof m === 'string' ? m : JSON.stringify(m);
 }
 
-// Strings from the compiler hold lone surrogates as U+10F800 + (unit - 0xD800) when `lone` is
-// set (stylex_css::utils::lone). Map them back to code units.
+// Maps the compiler's lone surrogates (U+10F800 + (unit - 0xD800)) back to code units.
 const MAPPED = /[\u{10F800}-\u{10FFFF}]/gu;
 const unmapChar = (c) => String.fromCharCode(c.codePointAt(0) - 0x10f800 + 0xd800);
 const unmap = (t) => (t == null ? t : t.replace(MAPPED, unmapChar));
@@ -461,10 +411,8 @@ function untag(_key, v) {
   }
   return v;
 }
-// The packed form (host.rs rules_packed): \u0002, then class \0 ltr \0 rtl \0 priority per
-// rule, joined by \0, with \u0001 for a null rtl. Splitting is about 3x faster than JSON.parse.
-// One split is fastest before the JIT warms up (a first call); on large rule sets its array of
-// every field is garbage the collector promotes, so those are read field by field.
+// The packed form (host.rs rules_packed): \u0002, then class \0 ltr \0 rtl \0 priority per rule,
+// joined by \0, with \u0001 for a null rtl. About 3x faster than JSON.parse.
 function unpackRules(text) {
   if (text.length > 1 << 20) return unpackLargeRules(text);
   const f = text.slice(1).split('\u0000');
@@ -505,8 +453,7 @@ function parseRules(text, tagged) {
 // Transforms run in this process (js/index.js keeps a code cache that covers them).
 let transforms = 0;
 
-// Drops the references callbacks added during a transform, so a cached compiler does not keep
-// every callback result alive. The options' own references stay.
+// Drops references callbacks added during a transform, so a cached compiler does not keep them.
 function releaseTransient(entry) {
   const { fns, ownFns } = entry;
   if (fns.length <= ownFns) return;
@@ -514,10 +461,8 @@ function releaseTransient(entry) {
   fns.length = ownFns;
 }
 
-// `prefixHostThrows`: a value thrown by a caller's callback gets Babel's file name prefix
-// (transformSync and createCompiler). js/babel.js runs inside Babel, which adds it itself.
-// `lineMap` (js/babel.js, a reprint): [printed line, printed column, original line, ...] for
-// debug data lines (Opts::line_map).
+// `prefixHostThrows` adds Babel's file name prefix to callback throws (Babel adds it in babel.js).
+// `lineMap` maps reprint lines for debug data (Opts::line_map).
 function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHostThrows = true, lineMap = undefined) {
   transforms++;
   let out;
@@ -529,8 +474,7 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
   try {
     out = entry.compiler.transform(
       code,
-      // @babel/core resolves the file name against the working directory before plugins see
-      // it (`D:\app\src\a.js` for `D:/app/src/a.js` on Windows, absolute for a relative one).
+      // @babel/core resolves the file name against the working directory before plugins see it.
       filename == null ? undefined : typeof filename === 'string' ? path.resolve(filename) : String(filename),
       entry.callJs,
       filename == null ? syntaxHint : undefined,
@@ -559,7 +503,7 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
     map: null,
     metadata: { stylex: parseRules(out.rules, out.tagged) },
     warnings: out.warnings,
-    // A copy: the compiler's list outlives this file.
+    // A copy, since the compiler's list outlives this file.
     errors: entry.errors.slice(),
   };
   if (mapText != null) {
@@ -570,25 +514,21 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
       get: () => (parsed === undefined ? (parsed = JSON.parse(mapText)) : parsed),
     });
   }
-  // The edits as applied (js/babel.js): [start, end, reused count, (text offset, source offset,
-  // length) per reused run, ...] in UTF-8 bytes, and each edit's text.
+  // The edits as applied, for js/babel.js (UTF-8 byte offsets and each edit's text).
   if (out.edits != null) Object.defineProperty(result, 'edits', { value: { list: out.edits, texts: out.editTexts } });
   return result;
 }
 
 /**
  * transformSync(code, options) -> { code, map, metadata: { stylex }, warnings, errors }
- * Errors carry `loc` ({line, column}) and `endLoc` when the compiler has a span.
- * `errors` are Babel's option diagnostics (it logs them with console.error for every file).
+ * Errors carry `loc` ({line, column}) and `endLoc`. `errors` are Babel's option diagnostics.
  */
 function transformSync(code, options = {}) {
   const get = (k) => options && options[k];
   return transformWith(options || {}, code, get('filename'), get('__parserPlugins'), get('inputSourceMap'), true);
 }
 
-// The `flow` mode Babel's parser plugins imply. `['flow', { all: true }]` parses every file as
-// Flow, pragma or not. `typescript` without `flow` reads `f<T>(x)` in a .js file as a call, not
-// as the comparisons Flow's detect mode sees without a pragma.
+// The `flow` mode Babel's parser plugins imply. `typescript` without `flow` turns Flow off.
 function flowModeOf(plugins) {
   if (!Array.isArray(plugins)) return null;
   if (plugins.some((p) => Array.isArray(p) && p[0] === 'flow' && p[1] != null && p[1].all === true)) return 'all';
@@ -603,9 +543,7 @@ function syntaxHint(plugins) {
 
 /**
  * createCompiler(options) -> { transform(code, filename, parserPlugins?, inputSourceMap?), errors }.
- * Reuse it across files. `parserPlugins` are Babel's: `['flow', { all: true }]` turns on
- * `flow: 'all'`, and `typescript` (without `flow`) turns Flow off and picks the dialect of an
- * unnamed file.
+ * Reuse it across files. `parserPlugins` are Babel's and set the Flow mode.
  */
 function createCompiler(options = {}) {
   return {
@@ -619,7 +557,6 @@ function createCompiler(options = {}) {
 
 function transformWith(options, code, filename, plugins, inputSourceMap, prefixHostThrows, lineMap) {
   // Options are re-checked per file (cheap), so changes made in place take effect.
-  // The parser plugins' Flow mode, unless the caller set `flow` itself.
   const mode = options.flow == null ? flowModeOf(plugins) : null;
   const opts = mode != null ? { ...options, flow: mode } : options;
   const e = entryFor(opts);
@@ -639,8 +576,7 @@ function processStylexRules(rules, config = {}) {
       Number.isFinite(priority) ? priority : String(priority),
     ];
   });
-  // JSON.stringify writes lone surrogates as `\udxxx` escapes. Only text with one needs its
-  // strings mapped, which the replacer does (much slower over thousands of rules).
+  // Only text with lone surrogates needs the (much slower) replacer.
   const json = JSON.stringify(normalized);
   const text = /\\ud[89a-f]/.test(json)
     ? withStringFlags(() => JSON.stringify(normalized, (_k, v) => (typeof v === 'string' ? encodeLoneString(v) : v)))
@@ -659,8 +595,7 @@ Object.defineProperty(module.exports, 'transformCount', { value: () => transform
 Object.defineProperty(module.exports, 'PREFIX', { value: PREFIX });
 // For js/babel.js: Babel's option diagnostics for these options, logged before a file's error.
 Object.defineProperty(module.exports, 'optionErrors', { value: (options) => entryFor(options).errors });
-// The Babel plugin (babel.js). The harness uses it in place of its generic adapter, so the suite
-// runs the same adapter users get. Lazy: babel.js requires this file.
+// The Babel plugin, lazy since babel.js requires this file.
 Object.defineProperty(module.exports, 'babelPlugin', {
   enumerable: true,
   get: () => require('./babel.js'),

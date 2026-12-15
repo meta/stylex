@@ -1,5 +1,3 @@
-//! Ported normalizer 9 of 9 in upstream's order; `normalize_value.rs` has the run order.
-
 use crate::constants::common::ROOT_FONT_SIZE;
 use crate::postcss_value_parser::ValueParser;
 use crate::utils::number::{parse_js_float, to_js_string};

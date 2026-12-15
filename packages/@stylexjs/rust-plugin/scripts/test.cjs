@@ -7,8 +7,7 @@
 
 'use strict';
 
-// The package's test run. Build first (`yarn build`) and build the Babel plugin, which the
-// comparisons use as the reference.
+// The package test. Build the addon and the Babel plugin first.
 //   node scripts/test.cjs [--skip-cargo] [--skip-parity]
 // Runs every step so one failure does not hide the others.
 
@@ -39,7 +38,6 @@ if (!argv.includes('--skip-cargo')) {
   steps.push(['cargo test', () => cargo(['test', '--release', '--workspace', '--no-fail-fast'])]);
 }
 steps.push(
-  // Fails when Cargo.lock changed and THIRD_PARTY_NOTICES.md was not regenerated.
   ['license inventory is current', () => node(['scripts/licenses.cjs', '--check'])],
   ['addon embeds no build-machine paths', () => node(['scripts/check-binary-paths.cjs'])],
   [
@@ -59,8 +57,7 @@ steps.push(
       const json = path.join(scratch, 'flow.json');
       const status = node(['tests/flow/run.cjs', 'fixtures', 'stylex', '--json', json]);
       if (status !== 0) return status;
-      // Every run must match Babel outright (run.cjs alone accepts both-error, differs-also-plain
-      // and any difference in the stylex corpus), and the corpora must be found.
+      // Every run must match Babel outright, and the corpora must be found.
       const { fixtures, stylex } = JSON.parse(fs.readFileSync(json, 'utf8'));
       const all = (t, min) => t.same === t.runs && t.runs >= min;
       return all(fixtures.tally, 21) && all(stylex.tally, 250) ? 0 : 1;
@@ -103,8 +100,7 @@ steps.push(
       ]);
       if (status !== 0) return status;
       const summary = JSON.parse(fs.readFileSync(path.join(out, 'summary.json'), 'utf8'));
-      // Every program must agree with Babel. Invalid inputs and Babel crashes do not count against
-      // the candidate, so they must not stand in for agreement either.
+      // Invalid inputs and Babel crashes do not count against oxs, so they cannot count as agreement.
       const agree = (summary.counts.identical || 0) + (summary.counts['both-throw-same'] || 0);
       return summary.against === 0 && agree === summary.count && summary.counts.identical >= 800 ? 0 : 1;
     },

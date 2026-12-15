@@ -1,6 +1,5 @@
-// A .js file with Flow types and no @flow comment: Babel's flow plugin (without `all`) reads
-// `f<T>(x)` and `new C<T>(x)` as comparisons there, not as calls with type args. With an @flow
-// comment, or under the typescript parser plugin, they are calls.
+// In a .js file without @flow, Babel's flow plugin reads `f<T>(x)` and `new C<T>(x)` as
+// comparisons. With @flow, or under the typescript plugin, they are calls.
 
 const path = require('node:path');
 
@@ -17,18 +16,16 @@ const H = "import * as stylex from '@stylexjs/stylex';\nconst a = 1, b = 2, c = 
 const TYPED = 'function f(x: number): number { return x; }\n';
 const Z = "const s = stylex.create({x: {zIndex: z ? 1 : 2}});\nexport const p = stylex.props(s.x);\n";
 
-// Whether props() folded. The code itself is source text for transformSync.
+// Whether props() folded.
 const result = (r) => ({ folded: /className/.test(r.code), stylex: r.metadata.stylex });
 const thrown = (e) => ({ threw: String(e && e.message).split('\n')[0].replace(/^[^:]*\.js: /, '') });
 
 const programs = {
-  // TypeScript's parser, the fast path for type syntax both languages share.
   comparison: H + TYPED + 'const z = a<b>(c);\n' + Z,
   'props-not-called': H + TYPED + "const s = stylex.create({x: {zIndex: 1}});\nexport const p = stylex.props<T>(s.x);\n",
   // A Flow cast sends the file to Flow's parser.
   'comparison-flow-parser': H + 'const q = (a: any);\nconst z = a<b>(c);\n' + Z,
   'props-not-called-flow-parser': H + "const q = (a: any);\nconst s = stylex.create({x: {zIndex: 1}});\nexport const p = stylex.props<T>(s.x);\n",
-  // With the comment it is a call.
   'pragma-call': '// @flow\n' + H + TYPED + "const s = stylex.create({x: {zIndex: 1}});\nexport const p = stylex.props<T>(s.x);\n",
 };
 
@@ -52,8 +49,7 @@ cases['typescript-plugin-call'] = (_compile, { which }) => {
     return thrown(e);
   }
 };
-// flow-strip-types first in the pass removes the @flow comment, and an edit before StyleX makes
-// js/babel.js compile a print of the file: it is still read as it was with the comment.
+// flow-strip-types drops the @flow comment first. The file is still read as it was with it.
 cases['pragma-call-after-flow-strip'] = (_compile, { which }) => {
   const plugin = which === 'babel' ? real.default ?? real : oxsBabel;
   const code = '// @flow\n' + H + TYPED + "const s = stylex.create({x: {zIndex: 1}});\nexport const p = stylex.props<T>(s.x);\n";

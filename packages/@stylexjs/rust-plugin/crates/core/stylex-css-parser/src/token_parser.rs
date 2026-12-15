@@ -66,7 +66,6 @@ impl<T: Clone + Debug + 'static> TokenParser<T> {
     parse_to_end_error(&mut tokens, initial_index, &self.label, parse_error).map_or(output, Err)
   }
 
-  /// Map the output of this parser using a function.
   pub fn map<U, F>(&self, f: F, label: Option<&str>) -> TokenParser<U>
   where
     U: Clone + Debug + 'static,
@@ -86,7 +85,6 @@ impl<T: Clone + Debug + 'static> TokenParser<T> {
     )
   }
 
-  /// Flat map operation for chaining parsers.
   pub fn flat_map<U, F>(&self, f: F, label: Option<&str>) -> TokenParser<U>
   where
     U: Clone + Debug + 'static,
@@ -128,7 +126,6 @@ impl<T: Clone + Debug + 'static> TokenParser<T> {
     )
   }
 
-  /// Parse with prefix and suffix parsers.
   pub fn surrounded_by<P, S>(
     &self,
     prefix: TokenParser<P>,
@@ -223,8 +220,7 @@ impl<T: Clone + Debug + 'static> TokenParser<T> {}
 
 impl<T: Clone + Debug + 'static> TokenParser<T> {}
 
-/// Consume the next token and check its discriminant matches `expected_token`; on mismatch or
-/// end of input, rewind to `saved_index` and return `Err`.
+/// Consume the next token if it matches `expected_token`, else rewind to `saved_index` and fail.
 pub fn match_next_token(
   tokens: &mut TokenList,
   saved_index: usize,
@@ -251,8 +247,7 @@ pub fn match_next_token(
   }
 }
 
-/// The error a `parse_to_end` run surfaces, or `None` if all input was consumed.
-/// Non-generic so its branches monomorphize once.
+/// The `parse_to_end` error, if any. Non-generic so it monomorphizes once.
 fn parse_to_end_error(
   tokens: &mut TokenList,
   initial_index: usize,
@@ -270,7 +265,6 @@ fn parse_to_end_error(
     });
   }
 
-  // No parse error: ensure all input was consumed.
   if let Some(token) = tokens.peek_infallible() {
     let consumed_tokens = tokens.slice(initial_index, Some(tokens.current_index));
     return Some(CssParseError::ParseError {

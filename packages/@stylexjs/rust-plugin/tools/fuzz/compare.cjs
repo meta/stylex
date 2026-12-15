@@ -1,8 +1,6 @@
 'use strict';
 
-// Compare one rendered program between the real Babel plugin and a candidate.
-// Both run through @babel/core with the same parser options. The candidate
-// runs behind the harness adapter, so both outputs are printed by Babel.
+// Compares one program between the Babel plugin and a candidate, both printed by Babel.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,7 +11,6 @@ const { where } = require('../../tests/syntax-error.cjs');
 // Differences that cannot change behavior: quoting, comments, generated names.
 const HARMLESS = new Set(['format-only', 'uid-rename', 'metadata-order']);
 
-// Babel-style generated names (_temp, _styles2, ...) renamed by first use.
 function renameUids(code) {
   const map = new Map();
   return code.replace(/\b_[A-Za-z$][\w$]*\b/g, (m) => {
@@ -33,8 +30,7 @@ function setup({ repo, candidate, root }) {
   const t = req('@babel/types');
   const traverse = req('@babel/traverse').default;
 
-  // Free identifiers of a program (referenced, never declared). If oxs output
-  // has one Babel's output lacks, it would throw a ReferenceError at runtime.
+  // A free identifier in oxs output that Babel's lacks would throw a ReferenceError at runtime.
   function globalsOf(code, input, what = 'globals') {
     try {
       const ast = parser.parse(code, { sourceType: 'module', plugins: input.parserPlugins ?? [] });
@@ -76,7 +72,6 @@ function setup({ repo, candidate, root }) {
       });
       const ms = Number(process.hrtime.bigint() - t0) / 1e6;
       const metadata = r.metadata?.stylex ?? [];
-      // other files of the "app" (the imported .stylex file), compiled by the same side
       let allRules = metadata;
       for (const extra of input.extraFiles || []) {
         const e = babel.transformSync(extra.code, {
@@ -98,7 +93,6 @@ function setup({ repo, candidate, root }) {
       return {
         ok: false,
         error: msg,
-        // the code frame's marked line ("> 12 | ..."), when Babel printed one
         errorLine: (raw.match(/^> +(\d+) \|/m) || [])[1] ?? (raw.match(/\((\d+):\d+\)/) || [])[1] ?? null,
         errorType: e && e.constructor ? e.constructor.name : 'unknown',
         errorCode: e && e.code,
@@ -112,8 +106,7 @@ function setup({ repo, candidate, root }) {
     }
   }
 
-  // Formatting-insensitive form. Reparse, drop comments, unquote keys that are
-  // valid identifiers (quoted vs unquoted keys are known harmless).
+  // Reparse, drop comments and unquote keys that are valid identifiers.
   function canon(code, input) {
     try {
       const ast = parser.parse(code, {
@@ -157,7 +150,6 @@ function setup({ repo, candidate, root }) {
     return v;
   }
 
-  // Babel's vars output, used to build createTheme inputs.
   const varsCache = new Map();
   function compileVars(varsSpec) {
     const k = JSON.stringify(varsSpec.items);
@@ -196,7 +188,6 @@ function setup({ repo, candidate, root }) {
       if (kinds.includes('code-diff')) {
         const ga = globalsOf(a.code, input);
         const gb = globalsOf(b.code, input);
-        // only names the input itself declares at top level (not undefined, window, ...)
         const declared = globalsOf(input.code, input, 'bindings');
         const extra = ga && gb && declared ? [...gb].filter((n) => !ga.has(n) && declared.has(n)) : [];
         if (extra.length) {
@@ -270,7 +261,7 @@ function setup({ repo, candidate, root }) {
     return r;
   }
 
-  // First differing line, with hashes masked. Feeds the failure signature.
+  // First differing line, with hashes masked.
   function diffHead(a, b, primary, input) {
     let la;
     let lb;

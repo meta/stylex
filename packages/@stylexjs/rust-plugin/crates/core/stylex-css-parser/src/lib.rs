@@ -1,5 +1,4 @@
-//! CSS value parser for StyleX: token parser combinators, parsers for CSS value types, and media
-//! query parsing and validation.
+//! StyleX CSS value parser with token combinators, CSS value types and media queries.
 
 pub mod at_queries;
 mod css_types;
@@ -21,7 +20,6 @@ impl std::fmt::Display for CssParseError {
 
 impl std::error::Error for CssParseError {}
 
-/// A [`CssParseError`] with `message`.
 pub(crate) fn perr(message: impl Into<String>) -> CssParseError {
   CssParseError::ParseError {
     message: message.into(),

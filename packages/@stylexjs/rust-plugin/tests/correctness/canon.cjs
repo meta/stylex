@@ -1,4 +1,4 @@
-// Code compared for meaning, not layout: tests/correctness/run.cjs and js/test/babel-pipeline.cjs.
+// Compares code by meaning, not layout.
 
 const path = require('node:path');
 
@@ -8,8 +8,7 @@ const parser = need('@babel/parser');
 const generate = need('@babel/generator').default;
 const t = need('@babel/types');
 const isProto = (k) => (k.type === 'Identifier' && k.name === '__proto__') || (k.type === 'StringLiteral' && k.value === '__proto__');
-// JS text reprinted without comments, `{...{a: 1}, b}` as `{a: 1, b}` and without JSX text JSX
-// drops; null when it does not parse.
+// Reprints code without comments, with spreads of object literals inlined. null if it fails.
 function canonCode(code) {
   for (const plugins of [['jsx', ['flow', { all: true }]], ['jsx', 'typescript'], ['typescript']]) {
     let ast;

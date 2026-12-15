@@ -261,8 +261,6 @@ fn number_to_media_rule_value_else_returns_zero() {
   }
 }
 
-// Negating a contradictory range is a tautology, normalized away before DeMorgan sees it.
-
 // A TokenList built directly, bypassing the tokenizer's auto-closing.
 fn token_list_from(tokens: Vec<SimpleToken>) -> crate::token_types::TokenList {
   crate::token_types::TokenList {
@@ -423,8 +421,7 @@ fn a_query_past_the_bound_prints_as_it_was_written() {
   assert_eq!(parsed(&authored).to_string(), authored);
 }
 
-/// An overflowed bound (`1e400`) is kept as infinity rather than dropped, as upstream keeps it;
-/// expectations quoted from 0.19.0.
+/// An overflowed bound (`1e400`) is kept as infinity, as upstream. Expectations from 0.19.0.
 #[test]
 fn an_overflowed_bound_is_kept_beside_another_dimension() {
   assert_eq!(
@@ -437,7 +434,7 @@ fn an_overflowed_bound_is_kept_beside_another_dimension() {
     "@media (max-width: -Infinitypx) and (min-height: 10px)"
   );
 
-  // A bound contradicting a finite one still collapses: the intersection is empty.
+  // A bound contradicting a finite one still collapses to an empty intersection.
   assert_eq!(
     parsed("@media (min-width: 1e400px) and (max-width: 500px)").to_string(),
     "@media not all"

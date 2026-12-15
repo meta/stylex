@@ -1,3 +1,2 @@
-# Every text file in this package is LF in the working tree, on Windows as well: rustfmt, the
-# golden and Flow fixtures and the license hashes expect LF. Git decides what is text by content.
+# rustfmt, the fixtures and the license hashes expect LF, on Windows too.
 * text=auto eol=lf

@@ -1,5 +1,4 @@
-// Values that cross the host boundary behave as the live JS values Babel evaluates: class
-// instances, Maps, Dates, proxies, getters, symbols, cycles, holes and function properties.
+// Values that cross the host boundary behave like the live JS values Babel evaluates.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 

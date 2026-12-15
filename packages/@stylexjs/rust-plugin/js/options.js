@@ -7,8 +7,7 @@
 'use strict';
 const nodeUtil = require('node:util');
 
-// Plugin options: the Babel plugin's validation, defaults and fall-back-and-warn
-// behavior (@stylexjs/babel-plugin src/utils/state-manager.js `setOptions`).
+// Plugin options with the Babel plugin's validation, defaults and warnings (setOptions).
 //
 // normalizeOptions(options) -> {
 //   native,   // plain JSON object for the Rust side, every option validated and defaulted
@@ -19,19 +18,9 @@ const nodeUtil = require('node:util');
 //
 // Unknown options are ignored, as Babel ignores them.
 
-// ---------------------------------------------------------------- checks
-//
-// Option checks with the Babel plugin's exact messages. Ported from
-// @stylexjs/babel-plugin src/utils/validate.js (MIT). Messages must not drift:
-// tests and the golden fixtures compare them byte for byte. They live in this file, not in
-// their own module: each extra module costs a fresh process about 0.4 ms to load.
+// Option checks with the Babel plugin's exact messages (validate.js, MIT). Tests compare them.
 
-// A failed check. Babel's validators return `new Error(message)`, and unions and objects build and
-// drop several for every valid options object, which is slow with stack traces. A CheckError
-// keeps only the message, and builds the parts that depend only on the checks (an object's shape,
-// a union's branches) when the message is read. `JSON.stringify(value)` still runs when a check
-// fails, as in Babel, so a value JSON cannot print throws where it did. `isFail` also accepts a
-// real Error.
+// A failed check. Keeps only the message and builds it lazily, since Babel's Errors are slow.
 class CheckError {
   constructor(message) {
     this.text = message;
@@ -145,7 +134,7 @@ const objectOf =
     return result;
   };
 
-// unionOf, unionOf3 and unionOf4 in the original: one variadic helper, same messages.
+// One variadic helper for the original unionOf, unionOf3 and unionOf4, with the same messages.
 const unionOf =
   (...checks) =>
   (value, name) => {
@@ -162,9 +151,7 @@ const unionOf =
 
 const PREFIX = '[@stylexjs/babel-plugin]';
 
-// Babel logs `console.error(PREFIX, message)` and falls back to the default.
-// Here the message is collected (prefix joined with a space, as the console
-// would print it) so callers decide where it goes.
+// Babel logs `console.error(PREFIX, message)` and falls back. Here the message is collected.
 function logAndDefault(check, value, def, name, errors) {
   const result = check(value, name);
   if (isFail(result)) {
@@ -173,8 +160,6 @@ function logAndDefault(check, value, def, name, errors) {
   }
   return result;
 }
-
-// ---------------------------------------------------------------- options
 
 const DEFAULT_INJECT_PATH = '@stylexjs/stylex/lib/stylex-inject';
 
@@ -235,8 +220,7 @@ const checkEnv = (value, name = 'options.env') => {
 
 const checkAliases = unionOf(nullish(), objectOf(unionOf(string(), array(string()))));
 
-// Lone surrogates (see the bridge JSON format above encodeValue). `stringFlags` records whether a
-// value needed mapping, or already held the mapped range.
+// Lone surrogates. `stringFlags` records whether a value needed mapping or held the mapped range.
 const SURROGATE = /[\uD800-\uDFFF]/;
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const MAPPED_RANGE = /[\u{10F800}-\u{10FFFF}]/u;
@@ -256,9 +240,7 @@ function withStringFlags(encode) {
   return { value, lone: stringFlags.lone, mapped: stringFlags.mapped };
 }
 
-// Plain data crosses as JSON. Any other object (a class instance, Map, Date, proxy, object with
-// getters, or one met again in a cycle) and symbols cross as a reference into `fns`
-// ({__oxsRef, t}), which the compiler reads from live, as Babel does.
+// Plain data crosses as JSON. Other objects and symbols cross as live references into `fns`.
 function isPlainData(value) {
   if (nodeUtil.types.isProxy(value)) return false;
   const proto = Object.getPrototypeOf(value);
@@ -278,19 +260,15 @@ function hostRef(value, fns) {
   return { __oxsRef: id, t: typeof value === 'symbol' ? 'symbol' : 'object' };
 }
 
-// JSON nesting the compiler reads back (serde_json stops at 128 levels, and a reply wraps the
-// value in two more). Deeper objects and arrays cross as references and are read live.
+// serde_json stops at 128 levels and a reply adds two. Deeper values cross as references.
 const MAX_JSON_DEPTH = 100;
 
-// Bridge JSON, the format of values that cross between JS and Rust. It is plain JSON plus
-// single-key objects for what JSON cannot hold:
+// Bridge JSON between JS and Rust is plain JSON plus these single-key objects.
 //   {__oxsFn: id}                   a JS function, `fns[id]` is {fn, self}
 //   {__oxsRef: id, t}               a value read live through HOST_OP, `t` is 'object' or 'symbol'
 //   {__oxsClosure: [owner, index]}  a function from the compiled file (see runClosure in main.js)
 //   {__oxs: 'undefined'}            also 'NaN', 'Infinity', '-Infinity' and '-0'
-// Lone surrogates cannot cross as JSON text. encodeString maps each lone UTF-16 unit to
-// U+10F800 + (unit - 0xD800), and Rust maps it back (stylex_css::utils::lone).
-// The Rust side is Val::to_bridge_json and from_bridge_json in crates/stylex_oxc/src/value.rs.
+// Lone surrogates map to U+10F800 + (unit - 0xD800). Rust side is value.rs Val::to_bridge_json.
 function encodeValue(value, fns, self = undefined, seen = new Set(), depth = 0) {
   switch (typeof value) {
     case 'string':
@@ -331,8 +309,7 @@ function encodeValue(value, fns, self = undefined, seen = new Set(), depth = 0) 
   return out;
 }
 
-// `refs.closure([owner, idx])` gives the function for a function from the compiled file, and
-// `refs.fn(id)` the caller's function an `env` value handed over.
+// `refs.closure` gives compiled-file functions, `refs.fn` the caller's `env` functions.
 function decodeValue(value, refs) {
   if (value == null || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map((v) => decodeValue(v, refs));

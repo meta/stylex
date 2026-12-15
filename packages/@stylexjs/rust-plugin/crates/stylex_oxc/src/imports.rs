@@ -1,7 +1,4 @@
-//! Import discovery, top-level constants and a light binding table: which locals name StyleX,
-//! which name `.stylex` exports, and for every name the declarations evaluation can resolve,
-//! with Babel's scoping (var/function vs block scope), constant violations and mutations.
-//!
+//! Import discovery and a binding table with Babel's scoping, violations and mutations.
 
 use crate::fx::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -29,9 +26,7 @@ pub struct Imports {
   pub any_source: Option<String>,
   /// `.stylex` import local -> (import declaration start, source literal span).
   pub var_sources: HashMap<String, (u32, (u32, u32))>,
-  /// The namespace an `sx` prop adds when the file has none (`import * as stylex`). Babel adds
-  /// its name to the StyleX imports, so every `stylex.props()` and `stylex.attrs()` call in the
-  /// file counts, as Babel compiles those after the `sx` props.
+  /// The namespace an `sx` prop adds when the file has none. Babel counts it for props() calls.
   pub sx_ns: Option<String>,
 }
 
@@ -96,8 +91,7 @@ pub struct Binding<'p, 'a> {
   pub decl: (u32, u32),
   /// Reassigned or redeclared: Babel's `constantViolations` (the binding is not `constant`).
   pub violated: bool,
-  /// Mutated through a property write, `delete`, a mutating array method or
-  /// `Object.assign`: Babel's `isMutated`. Only checked on the name being evaluated.
+  /// Babel's `isMutated` (property writes, `delete`, mutating calls). Only checked when evaluated.
   pub mutated: bool,
 }
 
@@ -233,8 +227,7 @@ fn read_declaration<'p, 'a>(
   consts: &mut HashMap<String, &'p Expression<'a>>,
 ) {
   for v in &d.declarations {
-    // Babel's `readRequires`: `require('<source>')` with exactly one string argument,
-    // where `<source>` is a plain import source or the `from` of a named one.
+    // Babel's `readRequires`. `require('<source>')` with exactly one string argument.
     let stylex_require = matches!(&v.init, Some(Expression::CallExpression(c))
     if matches!(&c.callee, Expression::Identifier(r) if r.name == "require")
       && c.arguments.len() == 1
@@ -248,8 +241,7 @@ fn read_declaration<'p, 'a>(
       (BindingPattern::BindingIdentifier(id), Some(_)) if stylex_require => {
         imports.ns.insert(id.name.to_string());
       },
-      // `const { create, props: p } = require('stylex')`: each plain `key: name`
-      // property, like Babel (no defaults, nested patterns or computed keys).
+      // `const { create, props: p } = require('stylex')`, plain `key: name` only, as Babel.
       (BindingPattern::ObjectPattern(o), Some(_)) if stylex_require => {
         for prop in &o.properties {
           if prop.computed {
@@ -272,8 +264,7 @@ fn read_declaration<'p, 'a>(
   }
 }
 
-/// Binds each named import of a theme file to (`file`, imported name), and records where the
-/// import declaration and its source are.
+/// Binds each named import of a theme file and records the declaration and source spans.
 fn bind_theme_imports<F: Clone>(
   d: &ImportDeclaration,
   specs: &[ImportDeclarationSpecifier],
@@ -347,8 +338,7 @@ pub(crate) struct Names<'p, 'a> {
   var_kind: Option<VariableDeclarationKind>,
 }
 
-/// The AST is arena-allocated and outlives the borrow of the program the visitor walks, so a
-/// node reference from the visitor is valid for `'p`. `Visit` only hides that lifetime.
+/// The AST arena outlives the visitor's borrow, so its node references are valid for `'p`.
 fn extend<'p, T>(r: &T) -> &'p T {
   unsafe { &*(r as *const T) }
 }
@@ -446,8 +436,7 @@ impl<'p, 'a> Names<'p, 'a> {
   }
 
   fn finish(mut self) -> Bindings<'p, 'a> {
-    // Redeclaring a name in the same scope (`var x; var x;`) is a constant violation.
-    // Babel keeps the first declaration as `binding.path`.
+    // Redeclaring in one scope is a constant violation. Babel keeps the first as `binding.path`.
     let mut seen: HashMap<(&str, (u32, u32)), usize> = HashMap::default();
     let mut dup = vec![false; self.list.len()];
     for i in 0..self.list.len() {

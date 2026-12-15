@@ -1,11 +1,4 @@
-//! `@stylexjs/atoms`: inline utility styles such as `css.display.flex` and `css.color(value)`.
-//! Ports `@stylexjs/atoms/src/babel-transform.js` and the atom handling in `stylex-props.js`.
-//!
-//! Babel runs the atoms visitor over the whole program before `props` calls compile. Here
-//! `Cx::atoms_pass` does the same: it compiles every atom, registers its CSS and hoists
-//! dynamic atom functions in source order, and records the results by span. Pass 2 then emits
-//! the replacements (`Pass2::atom_member`, `Pass2::atom_call`) wherever an atom survives, and
-//! `props` evaluation reads static atoms through `Atoms::statics`.
+//! `@stylexjs/atoms`. `Cx::atoms_pass` compiles atoms before pass 2, as Babel's visitor does.
 
 use crate::fx::HashMap;
 
@@ -30,8 +23,7 @@ pub(crate) struct Atoms {
   pub(crate) statics: HashMap<(u32, u32), Val>,
   /// Dynamic atoms by call span: the callee span and its replacement (`_temp.color`).
   pub(crate) dynamics: HashMap<(u32, u32), (Span, String)>,
-  /// One entry per bailed call being walked: whether it hoists `$$css` objects (`props` and
-  /// `attrs` do, legacy `stylex()` does not).
+  /// Per bailed call being walked, whether it hoists `$$css` objects. Legacy `stylex()` does not.
   pub(crate) bail_hoists: Vec<bool>,
   /// Statements that got injects in Babel's main traversal (before the atoms pass).
   pub(crate) main_inject_starts: Vec<u32>,
@@ -82,7 +74,7 @@ pub(crate) fn dev_class_name(namespace: &str, var_name: Option<&str>, filename: 
     .collect()
 }
 
-/// Reads atom imports and top-level requires, as `readImportDeclarations`/`readRequires` do.
+/// Reads atom imports and top-level requires.
 fn read_imports(program: &Program, out: &mut HashMap<String, String>) {
   for stmt in &program.body {
     match stmt {
@@ -143,7 +135,7 @@ impl Atoms {
     matches!(e, Expression::Identifier(i) if self.imports.contains_key(i.name.as_str()))
   }
 
-  /// `getStaticStyleFromPath` (the callee check is the caller's job): (property, value).
+  /// `getStaticStyleFromPath`. The caller checks the callee.
   fn static_style(&self, m: &MemberExpression) -> Option<(String, String)> {
     let value_key = prop_key(m)?;
     let parent = m.object();
@@ -188,7 +180,7 @@ impl Atoms {
 }
 
 impl<'c> Cx<'c> {
-  /// Compiles `{ __inline__: { [property]: value } }`. Returns the namespace and its rules.
+  /// Compiles `{ __inline__: { [property]: value } }`.
   fn compile_atom(
     &mut self,
     property: &str,
@@ -370,7 +362,6 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for AtomsVisitor<'x, 'c, 's, 'p, 'a> {
   fn visit_chain_expression(&mut self, _it: &ChainExpression<'a>) {}
 }
 
-/// An object literal with `$$css: true` (identifier or string key, boolean `true` value).
 fn has_css_marker(o: &ObjectExpression) -> bool {
   o.properties.iter().any(|p| {
     let ObjectPropertyKind::ObjectProperty(p) = p else {
@@ -421,9 +412,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     let Some((callee, text)) = self.cx.atoms.dynamics.get(&key(c.span)) else {
       return false;
     };
-    // Babel replaces the whole call with a new one around the same arguments, so for the Babel
-    // adapter (`Opts::edits`) the call's parentheses are replaced too: the call then gets no
-    // position, as Babel's has none. Edits inside the arguments still apply.
+    // Babel replaces the whole call, so `Opts::edits` replaces its parentheses too.
     let code = self.cx.code;
     let close = c.span.end - 1;
     let (first, last) = match (c.arguments.first(), c.arguments.last()) {
@@ -468,8 +457,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       .hoist_const(self.scope, self.stmt_start, "temp", text)
   }
 
-  /// `defaultMarker()` becomes a `$$css` object before props runs, so a bailed props call
-  /// hoists it like any other.
+  /// `defaultMarker()` becomes a `$$css` object before props runs, so a bailed call hoists it.
   fn hoist_default_marker(&mut self, c: &CallExpression<'a>) -> bool {
     if !self.hoisting() || self.scope.imports.api(&c.callee) != Some("defaultMarker") {
       return false;
@@ -485,8 +473,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     true
   }
 
-  /// Babel hoists `$$css: true` object literals inside the arguments of a `props` call that
-  /// bailed out to runtime. Returns true when the object was hoisted (and walked).
+  /// Hoists a `$$css: true` object in a bailed `props` call, as Babel does. True when hoisted.
   pub(crate) fn hoist_css_object(&mut self, it: &ObjectExpression<'a>) -> bool {
     if !self.hoisting() || !has_css_marker(it) || !self.can_hoist(it) {
       return false;
@@ -498,8 +485,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     true
   }
 
-  /// `canHoistObject`. Bindings are approximated: a top-level constant or a name bound nowhere
-  /// (a global) is safe, any other bound name may be local.
+  /// `canHoistObject`, approximated. Only top-level constants and globals are safe.
   fn can_hoist(&self, it: &ObjectExpression<'a>) -> bool {
     let program_level =
       |n: &str| self.scope.consts.contains_key(n) || !self.scope.declared.contains(n);

@@ -1,6 +1,4 @@
-// Real Babel behaviors that the previous version had and this compiler once missed:
-// empty `[]` fallbacks, the `<length-percentage>` syntax name, `defaultMarker()`, and the
-// legacy `stylex()` call.
+// Babel behaviors this compiler once missed.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 

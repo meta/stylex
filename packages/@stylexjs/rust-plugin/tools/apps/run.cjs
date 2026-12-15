@@ -8,17 +8,9 @@
 
 'use strict';
 
-// The example apps through the Babel plugin and this package's Babel drop-in (js/babel.js),
-// with the exact calls each app's build makes.
-//
+// Replays the example apps' calls through the Babel plugin and js/babel.js, and compares them.
 //   node tools/apps/run.cjs [--record] [--calls DIR] [--apps a,b] [--json out.json] [--no-dev]
-//
-// --record builds each app once with the Babel plugin wrapped by a recorder
-// (tools/bench/record-apps.cjs) and keeps its calls in DIR (default .build/apps), with the
-// checkout path replaced by $REPO so a recording replays in any checkout. Without --record the
-// calls in DIR are replayed. Each unique call runs with the app's options and, unless --no-dev,
-// once more with dev mode on (dev builds). Compared: Babel-printed code, metadata.stylex, CSS
-// (two processStylexRules configs), warnings and errors. Exit code 1 on any difference.
+// --record builds each app once with tools/bench/record-apps.cjs and keeps the calls in DIR.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -29,7 +21,7 @@ const PKG = path.resolve(__dirname, '../..');
 const REPO = path.resolve(PKG, '../../..');
 const { args } = require('../args.cjs').parseArgs();
 const callsDir = path.resolve(args.calls ?? path.join(PKG, '.build/apps'));
-// The apps whose production build runs here. react-router's build fails before StyleX runs.
+// react-router's build fails before StyleX runs.
 const APPS = (args.apps ?? 'vite,vite-react,vite-rsc,webpack,esbuild,rspack,nextjs').split(',');
 const jsonOut = args.json ?? null;
 const withDev = args['no-dev'] == null;

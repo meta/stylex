@@ -1,4 +1,4 @@
-// Early-error snippets for tests/early/run.cjs. Each is a whole module after a StyleX import.
+// Early-error snippets for tests/early/run.cjs. Each is a module after a StyleX import.
 module.exports = [
   ['continue-switch', 'switch (x) { case 1: continue; }'],
   ['break-label-missing', 'while (1) { break foo; }'],

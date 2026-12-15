@@ -1,7 +1,5 @@
-// A file parsed by hermes-parser's syntax plugin (component syntax), or edited by an earlier
-// plugin, is reprinted for the compiler. JSX text keeps its own indentation in the output, and
-// children an earlier plugin left without whitespace between them stay that way. Only Babel
-// runs plugins, so the transformSync form runs through the package's Babel plugin here too.
+// Files parsed by hermes-parser or edited by an earlier plugin are reprinted for the compiler.
+// Only Babel runs plugins, so the transformSync form goes through js/babel.js here too.
 
 const path = require('node:path');
 
@@ -33,19 +31,17 @@ const programs = {
 
 const cases = {};
 for (const [name, code] of Object.entries(programs)) cases[name] = (_compile, { which }) => run(which, code);
-// Comment edits an earlier plugin made (flow-strip-types drops the @flow pragma) and comments
-// hermes-parser leaves unattached (the docblock) carry over to the compiled program.
+// Comment edits by earlier plugins and comments hermes-parser leaves unattached carry over.
 const flowStrip = require.resolve('@babel/plugin-transform-flow-strip-types', { paths: [SM] });
-// A reprint (the annotation makes the program differ from a parse of the file once
-// flow-strip-types ran) keeps the pragma comment flow-strip-types emptied and marked ignored.
+// A reprint keeps the pragma comment flow-strip-types emptied and marked ignored.
 {
   const jsx = require.resolve('@babel/plugin-transform-react-jsx', { paths: [SM] });
   const jsxDev = require.resolve('@babel/plugin-transform-react-jsx-development', { paths: [SM] });
   const code = "// @flow\nimport * as stylex from '@stylexjs/stylex';\nexport const styles: $FlowFixMe = stylex.create({title: {opacity: (0: number)}});\nexport function C() {\n  return <Button />;\n}\n";
 }
 const S = "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({b: {color: 'red'}});\n";
-// hermes-parser reads a getter in a declared class as a property with a function type, which
-// Babel's printer prints as `get x: () => number`, a syntax error: the file's own text compiles.
+// Babel prints hermes-parser's declared getter as `get x: () => number`, a syntax error, so the
+// file's own text compiles.
 for (const [name, decl] of [
 ]) {
   cases[name] = (_compile, { which }) => {

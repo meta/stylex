@@ -11,8 +11,7 @@ pub enum Expansion {
   Resets(&'static [&'static str]),
   /// Every property takes the value.
   Copies(&'static [&'static str]),
-  /// The properties take the value's sides in CSS order (top, right, bottom, left), a missing
-  /// side repeating its opposite, as Babel's `splitValue`.
+  /// The properties take the value's sides in CSS order, as Babel's `splitValue`.
   Splits(&'static [&'static str]),
   /// The property is not supported, with this error.
   Unsupported(&'static str),

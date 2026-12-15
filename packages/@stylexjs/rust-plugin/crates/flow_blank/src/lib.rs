@@ -1,14 +1,5 @@
-//! Flow type blanking on top of Flow's Rust parser (`flow_parser`).
-//!
-//! `blank(src)` parses `src` with `flow_parser`, collects every type-only byte
-//! range, and replaces those bytes with spaces. Line terminators inside a range
-//! are kept, so byte offsets and line/column positions of all remaining code
-//! are unchanged (the same idea as `flow-remove-types`). The result is plain
-//! JS/JSX that any ES parser (here oxc) can read.
-//!
-//! Constructs with runtime semantics (enums, `match`, component and hook
-//! syntax, records) cannot be blanked. They are reported in
-//! `BlankOutput::unsupported` and left in place.
+//! Flow type blanking on top of `flow_parser`. Type-only bytes become spaces and line breaks stay,
+//! so offsets do not move. Runtime syntax is reported in `BlankOutput::unsupported`.
 
 use std::convert::Infallible;
 
@@ -24,10 +15,7 @@ use flow_parser::ast_visitor::{self, AstVisitor, TypeParamsContext};
 use flow_parser::loc::{Loc, Position};
 use flow_parser::parse_error::ParseError;
 
-/// Byte-offset index for Flow `Position`s. Flow lines are 1-based and break on
-/// `\r\n`, `\r`, `\n`, U+2028 and U+2029. Columns are 0-based UTF-8 byte
-/// offsets within the line (as `flow_parser::loc` documents; this differs from
-/// `offset_utils::OffsetTable`, which indexes columns by code point).
+/// Byte-offset index for Flow `Position`s (1-based lines, 0-based UTF-8 byte columns).
 pub struct LineIndex {
     len: u32,
     starts: Vec<u32>,
@@ -105,26 +93,19 @@ pub fn parse_options() -> ParseOptions {
     }
 }
 
-/// Parse with flow_parser. Returns the AST and parse errors.
 pub fn flow_parse(src: &str) -> (ast::Program<Loc, Loc>, Vec<(Loc, ParseError)>) {
     flow_parser::parse_program_without_file(false, None, Some(parse_options()), Ok(src))
 }
 
-/// Blanking options.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Options {
-    /// Turn type-only imports into `import '<source>';` instead of removing them. `prepare`
-    /// turns this on so the compiler sees every import source, as Babel does.
+    /// Keep type-only imports as `import '<source>';` so the compiler sees every source.
     pub keep_type_import_sources: bool,
-    /// Lower enums to `flow-enums-runtime` calls, like hermes-parser's
-    /// `transformOptions.TransformEnumSyntax.enable` and babel-plugin-transform-flow-enums.
-    /// Off: enums stay in the output, as Babel prints them.
+    /// Lower enums to `flow-enums-runtime` calls. Off keeps them in the output, as Babel does.
     pub lower_enums: bool,
-    /// hermes-parser's `reactRuntimeTarget: '19'`: a `ref` component param is a plain prop.
-    /// Off (React 18, hermes' default): `ref` goes through `React.forwardRef`.
+    /// React 19 target. A `ref` component param is a plain prop instead of `React.forwardRef`.
     pub react_19: bool,
-    /// Babel's flow plugin in a file without `@flow` (`all: false`): `f<T>(x)` and `new C<T>(x)`
-    /// are comparisons, so their type args are left for the JS parser to read as such.
+    /// Babel's flow plugin without `@flow`. `f<T>(x)` and `new C<T>(x)` are comparisons.
     pub untyped_calls: bool,
 }
 
@@ -145,8 +126,7 @@ pub fn blank(src: &str) -> Result<BlankOutput, Vec<String>> {
 pub struct Prepared {
     /// Plain JS/JSX for an ES parser. Types blanked, runtime syntax lowered.
     pub parse: String,
-    /// Same length as `parse`. The original with runtime syntax lowered and types kept, which is
-    /// the text a compiler should splice its output from. `None` when it equals the source.
+    /// The source with runtime syntax lowered and types kept, for splicing. `None` if unchanged.
     pub splice: Option<String>,
     /// Offsets in `parse`/`splice` back to the source. `None` when they are the identity.
     pub map: Option<OffsetMap>,
@@ -161,15 +141,12 @@ pub struct Prepared {
 
 const LOWERED: [&str; 5] = ["enum", "component", "hook", "match", "record"];
 
-/// Blank types and lower runtime syntax (`component`, `hook`, `match`; enums get a parse-only
-/// stand-in). Errors are Flow parse errors or lowering errors (hermes-parser's syntax errors).
+/// Blank types and lower runtime syntax. Errors are Flow parse or lowering errors.
 pub fn prepare(src: &str) -> Result<Prepared, Vec<String>> {
     prepare_with(src, Options::default())
 }
 
-/// `prepare` with options. `keep_type_import_sources` is always on here. Files that only use
-/// syntax TypeScript shares with Flow go through oxc (`fast_prepare`), the rest through Flow's
-/// parser (`prepare_flow_parser`). Both give the same result.
+/// `prepare` with options. Uses oxc (`fast_prepare`) when it can, else Flow's parser.
 pub fn prepare_with(src: &str, opts: Options) -> Result<Prepared, Vec<String>> {
     if let Some(p) = ts_fast::fast_prepare_with(src, opts.untyped_calls) {
         return Ok(p);
@@ -177,11 +154,8 @@ pub fn prepare_with(src: &str, opts: Options) -> Result<Prepared, Vec<String>> {
     prepare_flow_parser(src, opts)
 }
 
-/// Babel 7 and hermes-parser read a raw `>` or `}` in JSX text as text. Flow's parser refuses
-/// `}` (and, in some positions, `>`). The JSX text a refused character starts runs to the next `<`
-/// or `{`, so every `>` and `}` up to there is masked as `x` (same width) and the source parses
-/// again, once per such text. Returns the masked source and the masked offsets, or `None` when
-/// the first error is not one of these.
+/// Flow's parser refuses a raw `>` or `}` in JSX text, which Babel and hermes-parser accept.
+/// Masks each such text with `x` and reparses. `None` for other errors.
 fn mask_raw_jsx_text(
     src: &str,
     errors: &[(Loc, ParseError)],
@@ -204,8 +178,7 @@ fn mask_raw_jsx_text(
             }
             i += 1;
         }
-        // ASCII bytes replaced by an ASCII byte: still UTF-8, and line starts are unchanged, so
-        // `idx` still maps positions.
+        // ASCII for ASCII keeps UTF-8 and line starts, so `idx` still maps positions.
         let masked = String::from_utf8(text.clone()).ok()?;
         let (program, errors) = flow_parse(&masked);
         match refused(&errors, &text) {
@@ -249,10 +222,7 @@ fn unmask(p: &mut Prepared, src: &str, masks: &[usize]) -> Result<(), Vec<String
     Ok(())
 }
 
-/// Takes out the errors of Flow's parser that hermes-parser does not raise, on a tree that is
-/// whole: a name exported twice (hermes-parser applies no module checks; the compiler's own
-/// checks still report it outside Flow files), and an optional rest parameter (`...rest?: T`),
-/// whose `?` hermes-parser drops and Flow's parser skips. Returns the `?` offsets.
+/// Drops Flow parser errors hermes-parser does not raise. Returns the optional rest `?` offsets.
 fn optional_rest_marks(src: &str, errors: &mut Vec<(Loc, ParseError)>) -> Vec<u32> {
     errors.retain(|(_, e)| !matches!(e, ParseError::DuplicateExport(_)));
     let idx = LineIndex::new(src);
@@ -383,7 +353,7 @@ struct Blanker<'s> {
     has_enums: bool,
     gen_r: u32,
     src: &'s str,
-    /// Built on first use: the TS fast path (`ts_fast`) has offsets already and never needs it.
+    /// Built on first use. The TS fast path never needs it.
     idx: std::cell::OnceCell<LineIndex>,
     ranges: Vec<(u32, u32)>,
     inserts: Vec<(u32, u8)>,
@@ -434,9 +404,7 @@ impl<'s> Blanker<'s> {
         self.unsupported.push((kind, s));
     }
 
-    /// A class field `x: T` (or `#x: T`) without a value, followed by a line starting with `[`,
-    /// `(` or `*`, would become `x` + `[...]` (a member access) once blanked: put a `;` where the
-    /// annotation was.
+    /// Puts a `;` after a valueless field `x: T` when the next line would continue it once blanked.
     fn guard_field_asi(&mut self, field: &Loc, annot: &Loc) {
         let e = self.end(field) as usize;
         if let Some(at) = self.next_significant(e)
@@ -447,9 +415,7 @@ impl<'s> Blanker<'s> {
         }
     }
 
-    /// Blanks from the keyword `kw` before the type at `a` through the type's end `e`. The
-    /// inner expression's loc excludes its own parens (`(x) as T`), so this starts at the
-    /// keyword, not at the end of the expression.
+    /// Starts at the keyword, since the inner expression's loc excludes its parens (`(x) as T`).
     fn blank_from_keyword(&mut self, kw: &str, a: u32, e: u32) {
         match self.keyword_at_or_before(a, kw) {
             Some(s) => self.blank(s, e),
@@ -482,15 +448,12 @@ impl<'s> Blanker<'s> {
         }
     }
 
-    /// Blank a whole type-only statement. If the next statement starts with a
-    /// token that would continue the previous expression once this statement
-    /// is gone (ASI hazard), put a `;` where the statement started.
+    /// Blank a type-only statement. Puts a `;` in its place when ASI would join its neighbors.
     fn blank_stmt(&mut self, l: &Loc) {
         let (s, e) = (self.start(l), self.end(l));
         self.blank_stmt_range(s, e);
     }
 
-    /// `blank_stmt` over byte offsets.
     fn blank_stmt_range(&mut self, s: u32, e: u32) {
         self.blank(s, e);
         if let Some(at) = self.next_significant(e as usize) {
@@ -527,9 +490,7 @@ impl<'s> Blanker<'s> {
         }
     }
 
-    /// Blank a type-only import. With `keep_type_import_sources`, keep `import '<source>';` so a
-    /// compiler still sees which modules the file imports from (Babel keeps the declaration in its
-    /// AST with `importKind: 'type'`).
+    /// With `keep_type_import_sources`, keeps `import '<source>';` as Babel keeps the declaration.
     fn blank_type_import(&mut self, loc: &Loc, decl: &ast::statement::ImportDeclaration<Loc, Loc>) {
         let s = self.start(loc);
         if self.opts.keep_type_import_sources && self.src[s as usize..].starts_with("import") {
@@ -554,11 +515,10 @@ impl<'s> Blanker<'s> {
         }
     }
 
-    /// Blank type-only specifiers in a `{ ... }` list, keeping the commas valid.
-    /// `items` is (start, end, typed) in source order.
+    /// Blank type-only specifiers in `{ ... }`, keeping commas valid. `items`: (start, end, typed).
     fn blank_specifiers(&mut self, items: &[(u32, u32, bool)]) {
         let Some(last_kept) = items.iter().rposition(|i| !i.2) else {
-            // Nothing kept inside the braces (e.g. `import D, {type T}`): blank up to `}`.
+            // Nothing kept inside the braces (`import D, {type T}`). Blank up to `}`.
             if let (Some(first), Some(last)) = (items.first(), items.last()) {
                 match self.src[last.1 as usize..].find('}') {
                     Some(k) => self.blank(first.0, last.1 + k as u32),
@@ -572,16 +532,16 @@ impl<'s> Blanker<'s> {
                 continue;
             }
             if k < last_kept {
-                // A kept specifier follows: remove this one and its trailing comma.
+                // A kept specifier follows. Remove this one and its trailing comma.
                 self.blank(s, items[k + 1].0);
             } else {
-                // Trailing run of typed specifiers: remove the comma before each.
+                // Trailing run of typed specifiers. Remove the comma before each.
                 self.blank(items[k - 1].1, e);
             }
         }
     }
 
-    /// Widens `s..e` over parens around it: a type's loc excludes them (`x as (T)`).
+    /// Widens `s..e` over parens around it. A type's loc excludes them (`x as (T)`).
     fn unparen(&self, mut s: u32, mut e: u32) -> (u32, u32) {
         let b = self.src.as_bytes();
         loop {
@@ -609,8 +569,7 @@ impl<'s> Blanker<'s> {
         if self.src[p..].starts_with(kw) {
             return Some(pos);
         }
-        // Comments can sit between the keyword and the type (`x as // $FlowFixMe` and the type on
-        // the next line).
+        // Comments can sit between the keyword and the type (`x as // $FlowFixMe`).
         let mut i = p;
         loop {
             while i > 0 && (b[i - 1] as char).is_ascii_whitespace() {
@@ -646,10 +605,9 @@ impl<'s> Blanker<'s> {
                     && out[i + 1] == 0x80
                     && (out[i + 2] == 0xA8 || out[i + 2] == 0xA9)
                 {
-                    i += 3; // keep U+2028 / U+2029, they are JS line terminators
+                    i += 3; // keep U+2028/U+2029 (JS line terminators)
                 } else {
-                    // Blanks every byte, including continuation bytes of
-                    // multi-byte characters, so byte offsets are unchanged.
+                    // Every byte, continuation bytes included, so byte offsets are unchanged.
                     out[i] = b' ';
                     i += 1;
                 }
@@ -1031,8 +989,7 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
     fn arrow_function(&mut self, loc: &'ast Loc, f: &'ast ast::function::Function<Loc, Loc>) -> Result<(), E> {
         use ast::function::ReturnAnnot;
         self.function_(loc, f)?;
-        // `(x)\n: T => x` would become `(x)\n    => x`, and a line break before
-        // `=>` is a syntax error. Move the `)` to the end of the blanked area.
+        // `(x)\n: T => x` would put a line break before `=>`. Move the `)` to the blank's end.
         let mut ann_end = match &f.return_ {
             ReturnAnnot::Available(a) => Some(self.end(&a.loc)),
             ReturnAnnot::TypeGuard(g) => Some(self.end(&g.loc)),
@@ -1064,8 +1021,7 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
         m: &'ast ast::expression::MatchExpression<Loc, Loc>,
     ) -> Result<(), E> {
         self.unsupported("match", loc);
-        // Visit in hermes-parser's order, so generated names are numbered the same: the cases
-        // that survive (guard, then body), then the argument (it ends up last in the IIFE).
+        // Visit in hermes-parser's order so generated names are numbered the same.
         let kept = self.plan_match_expression(loc, m);
         for c in m.cases.iter().take(kept) {
             if let Some(g) = &c.guard {

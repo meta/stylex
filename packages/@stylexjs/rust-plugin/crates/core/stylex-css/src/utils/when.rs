@@ -1,7 +1,6 @@
 use crate::utils::pseudo::{is_pseudo_element, is_pseudo_selector};
 
-/// The second argument of a `when.*` call, as the compiler evaluated it, or the StyleX options
-/// when there is none.
+/// The second argument of a `when.*` call, or the StyleX options when there is none.
 #[derive(Default)]
 pub struct Marker {
   /// A string: the marker class name, used as it is.
@@ -14,8 +13,7 @@ pub struct Marker {
   pub class_name_prefix: Option<String>,
 }
 
-/// The marker class name: a literal as it is, else one derived from the value, else the
-/// default marker.
+/// A literal marker as is, else one derived from the value, else the default marker.
 fn resolve_marker(marker: &Marker) -> String {
   if let Some(literal) = &marker.literal {
     return literal.clone();
@@ -58,7 +56,6 @@ fn validate_pseudo_selector(pseudo: &str) -> Result<(), String> {
   Ok(())
 }
 
-/// Validates that an attribute selector has proper bracket and quote matching.
 fn is_valid_attribute_selector(selector: &str) -> bool {
   if !selector.starts_with('[') || !selector.ends_with(']') {
     return false;

@@ -1,8 +1,6 @@
 use crate::structures::order::Expansion::{self, Resets, Unsupported};
 
-/// The expansion of `property` under `property-specificity`
-/// (babel-plugin/src/shared/preprocess-rules/property-specificity.js): shorthands with several
-/// longhands are not supported, and aliases rename.
+/// `property` under `property-specificity`. Aliases rename. Multi-longhand shorthands fail.
 #[rustfmt::skip]
 pub fn expansion(property: &str) -> Option<Expansion> {
   Some(match property {

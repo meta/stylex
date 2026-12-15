@@ -1,13 +1,7 @@
 #!/usr/bin/env node
 'use strict';
-// Training run for a profile-guided build (scripts/build-pgo.cjs). Compiles every input it is given
-// a few times through js/index.js, with and without source maps, and runs processStylexRules on
-// the results. Errors are expected (the suite has error cases) and ignored.
-//
+// Training run for scripts/build-pgo.cjs. Errors are expected and ignored.
 //   OXS_ADDON=<instrumented addon> node tools/perf/pgo-train.cjs <inputs.jsonl | dir>...
-//
-// A .jsonl holds records like the harness writes ({code, filename, options, parserPlugins}).
-// A directory contributes every .js, .jsx, .ts and .tsx file under it (default options).
 const fs = require('node:fs');
 const path = require('node:path');
 const oxs = require(path.join(__dirname, '../../js/index.js'));

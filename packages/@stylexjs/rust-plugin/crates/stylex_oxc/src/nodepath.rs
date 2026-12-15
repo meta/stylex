@@ -1,7 +1,4 @@
-//! Node's `path` module (`lib/path.js`) on strings: `path.posix` and `path.win32`, so file names
-//! Babel computes with `path.relative`, `path.resolve` and `path.sep` come out the same here, on
-//! every OS. `Win` picks the flavor; `HOST` is the one Node uses on this OS. Both flavors run in
-//! tests on any OS.
+//! Node's `path` module (posix and win32) on strings, so Babel's paths match on every OS.
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +9,6 @@ pub(crate) struct Win(pub bool);
 pub(crate) const HOST: Win = Win(cfg!(windows));
 
 impl Win {
-  /// `path.sep`.
   pub(crate) fn sep(self) -> char {
     if self.0 { '\\' } else { '/' }
   }
@@ -50,7 +46,6 @@ fn normalize_string(
     }
     if is_sep(code) {
       if last_slash == i - 1 || dots == 1 {
-        // nothing
       } else if dots == 2 {
         let ends_dotdot = res.len() >= 2
           && last_segment_length == 2
@@ -121,8 +116,7 @@ pub(crate) fn cwd() -> String {
   )
 }
 
-/// `path.resolve(...paths)` against `cwd`. On Windows, a path on another drive resolves against
-/// that drive's working directory (`=D:` in the environment) or its root.
+/// `path.resolve(...paths)` against `cwd`, with Windows' per-drive working directories.
 pub(crate) fn resolve(win: Win, cwd: &str, paths: &[&str]) -> String {
   if !win.0 {
     let mut resolved = String::new();
@@ -279,7 +273,6 @@ fn lower(c: char) -> char {
   }
 }
 
-/// `path.relative(from, to)`.
 pub(crate) fn relative(win: Win, cwd: &str, from: &str, to: &str) -> String {
   if from == to {
     return String::new();
@@ -417,7 +410,6 @@ pub(crate) fn relative(win: Win, cwd: &str, from: &str, to: &str) -> String {
   to_chars[to_start..to_end].iter().collect()
 }
 
-/// `path.dirname(path)`.
 pub(crate) fn dirname(win: Win, path: &str) -> String {
   let p: Vec<char> = path.chars().collect();
   let len = p.len();
@@ -512,7 +504,6 @@ pub(crate) fn dirname(win: Win, path: &str) -> String {
   p[..end as usize].iter().collect()
 }
 
-/// `path.isAbsolute(path)`.
 pub(crate) fn is_absolute(win: Win, path: &str) -> bool {
   let p: Vec<char> = path.chars().take(3).collect();
   match p.as_slice() {
@@ -528,8 +519,7 @@ pub(crate) fn split_sep(win: Win, p: &str) -> Vec<&str> {
   p.split(win.sep()).collect()
 }
 
-/// A path from `std::fs::canonicalize` as Node's `fs.realpathSync` gives it: without Windows'
-/// verbatim prefix (`\\?\C:\x` is `C:\x`, `\\?\UNC\server\share` is `\\server\share`).
+/// A canonical path as `fs.realpathSync` gives it, without Windows' verbatim `\\?\` prefix.
 pub(crate) fn strip_verbatim(p: &str) -> String {
   if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
     return format!(r"\\{rest}");
@@ -543,8 +533,7 @@ pub(crate) fn strip_verbatim(p: &str) -> String {
   p.to_string()
 }
 
-/// What `realpath_with` learns of one path: `None` when it does not exist, `Some(None)` when it
-/// is not a link, `Some(Some(target))` for a symlink (or a Windows junction) and its target.
+/// One path for `realpath_with`. `None` if missing, `Some(None)` if not a link, else its target.
 pub(crate) type Probe<'a> = &'a dyn Fn(&str) -> Option<Option<String>>;
 
 fn fs_probe(p: &str) -> Option<Option<String>> {
@@ -558,11 +547,7 @@ fn fs_probe(p: &str) -> Option<Option<String>> {
   Some(Some(strip_verbatim(&target.to_string_lossy())))
 }
 
-/// `fs.realpathSync(p)` as Node's JavaScript implementation computes it, the one Babel's
-/// `moduleResolve` calls: `path.resolve(p)`, then each component in turn, a symlink (or a
-/// junction) replaced by its target. Other components stay as written, so Windows short names
-/// (`RUNNER~1`) and letter case are kept, where `std::fs::canonicalize` expands and normalizes
-/// them. `None` when a component is missing.
+/// `fs.realpathSync` as Node's JS computes it. Unlike `canonicalize`, keeps short names and case.
 pub(crate) fn realpath(p: &Path) -> Option<PathBuf> {
   realpath_with(HOST, &cwd(), &p.to_string_lossy(), &fs_probe).map(PathBuf::from)
 }

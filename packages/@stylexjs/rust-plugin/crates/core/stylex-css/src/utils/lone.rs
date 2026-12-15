@@ -1,10 +1,5 @@
-//! Lone surrogates. JS strings can hold UTF-16 code units that are not part of a pair, and Rust
-//! strings cannot. While a transform needs them (`is_on`), each lone surrogate U+D800..U+DFFF
-//! is stored as the private-use character `BASE + (unit - 0xD800)` (U+10F800..U+10FFFF), one
-//! `char` for one code unit. Code that measures, indexes, hashes or orders JS strings reads
-//! code units through `units`, which maps them back. The host converts them back to code units
-//! when strings cross into JS. Input that already holds characters in that range is refused
-//! while lone surrogates are in use, so the mapping is never ambiguous.
+//! JS lone surrogates, stored as private-use chars U+10F800..U+10FFFF while the mode is on.
+//! Read JS strings through `units`. Input already in that range is refused while it is on.
 
 use std::cell::Cell;
 
@@ -40,8 +35,7 @@ pub fn unit(c: char) -> Option<u16> {
 
 /// True when `s` holds a character in the mapped range, whatever the mode.
 pub fn has_mapped_range(s: &str) -> bool {
-  // U+10F800..U+10FFFF is F4 8F A0..BF xx in UTF-8.
-  // memchr jumps between the F4 bytes, which most text has none of.
+  // The mapped range is F4 8F A0..BF xx in UTF-8, so memchr can skip to the F4 bytes.
   let b = s.as_bytes();
   b.len() >= 4
     && memchr::memchr_iter(0xF4, &b[..b.len() - 2]).any(|i| b[i + 1] == 0x8F && b[i + 2] >= 0xA0)

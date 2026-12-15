@@ -1,5 +1,5 @@
-// A props() branch that calls a compiled dynamic style: Babel's evaluator runs the arrow's
-// elements in order, so an earlier element can fail before an inline value's unit wrapper.
+// Babel evaluates a dynamic style's elements in order, so an earlier one can fail before an
+// inline value's unit wrapper.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 
@@ -15,7 +15,6 @@ function outcome(compile, code) {
 const use = (call) => `export function C({p}) { return <div {...stylex.props(p ? [${call}] : null)} />; }\n`;
 const programs = {
   'static-part-first': "export const styles = stylex.create({root: (v) => ({color: 'red', width: v})});\n" + use('styles.root(1)'),
-  // Typed parameters: the arrow still runs.
   'typed-unit-wrapper': 'export const styles = stylex.create({root: (v: number) => ({height: v})});\n' + use('styles.root()'),
 };
 
@@ -36,8 +35,7 @@ cases['array-value-printed'] = (compile) => {
   walk(parser.parse(code, { sourceType: 'module', plugins: ['jsx'] }).program);
   return found;
 };
-// A dynamic namespace named like a mutating array method: Babel's `isMutated` counts
-// `styles.fill(...)` as a mutation of `styles`, so it cannot evaluate the call and props() stays.
+// Babel's `isMutated` counts `styles.fill(...)` as a mutation, so props() stays.
 for (const [name, key] of [
   ['mutating-method-name', 'fill'],
   ['mutating-method-name-push', 'push'],

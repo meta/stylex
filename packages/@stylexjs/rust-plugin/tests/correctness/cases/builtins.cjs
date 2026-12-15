@@ -1,5 +1,4 @@
-// Folded builtins give what Node gives: long digit strings round to nearest, well-formed
-// string methods, and Math methods this Node has.
+// Folded builtins give what Node gives.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 

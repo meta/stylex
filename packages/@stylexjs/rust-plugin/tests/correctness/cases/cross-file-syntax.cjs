@@ -1,5 +1,4 @@
-// A syntax error in a file read for cross-file parsing: Babel throws its parser's SyntaxError,
-// with that file's position as `loc` and code BABEL_PARSE_ERROR.
+// A syntax error in an imported file. Babel throws its parser's SyntaxError with that file's `loc`.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -38,8 +37,8 @@ const bodies = {
 
 const cases = {};
 for (const [name, body] of Object.entries(bodies)) cases[name] = (compile) => thrown(compile, body);
-// Babel deopts on any imported file that parses, before it evaluates anything there: an env
-// function the file calls is never called.
+// Babel deopts on any imported file that parses before evaluating it, so env functions there
+// are never called.
 cases['env-call-in-parsed-file'] = (compile) => {
   let calls = 0;
   const boom = () => {

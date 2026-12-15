@@ -1,5 +1,4 @@
-//! The oxc fast path (`fast_prepare`) must give exactly what Flow's parser gives, or decline.
-//! tests/flow/fuzz-types.cjs and `flow_blank fastcheck` run the same check over large corpora.
+//! The oxc fast path must give exactly what Flow's parser gives, or decline.
 
 use flow_blank::{Options, fast_prepare, prepare_flow_parser};
 
@@ -40,8 +39,7 @@ fn maybe_types_and_empty_type_args_take_the_fast_path() {
     ] {
         assert!(same_as_flow(c), "fast path declined\n{c}");
     }
-    // The same text in a string, a regex literal or a fragment right after a keyword is masked too,
-    // but not blanked, so the fast path declines and Flow's parser runs.
+    // Look-alikes in strings, regexes or fragments are not blanked, so the fast path declines.
     for c in [
         "// @flow\nconst a = 'x: ?y';\n",
         "// @flow\nconst r = /a(?b)/;\n",

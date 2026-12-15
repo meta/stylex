@@ -60,7 +60,6 @@ pub fn process_stylex_rules_checked(
     .iter()
     .map(|rule| {
       let ltr = rule.1.ltr.as_str();
-      // Only at-rules have a width key.
       let width = if ltr.starts_with('@') {
         chains
           .entry(super::media::width_chain_key(ltr))
@@ -183,8 +182,7 @@ fn value_text(value: &Value) -> String {
     value => value.to_string(),
   }
 }
-/// A `--<key>` custom property name, up to the first CSS delimiter. The whitespace class is
-/// JavaScript's `\\s`, as in Babel's `CUSTOM_PROPERTY_KEY`.
+/// A `--<key>` custom property name. The whitespace class is JS `\\s`, as in Babel.
 const CUSTOM_PROPERTY_KEY: &str = r#"--[^\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF},:;)(}{'"]+"#;
 fn var_usage_pattern() -> &'static Regex {
   static RE: OnceLock<Regex> = OnceLock::new();
@@ -195,9 +193,8 @@ fn override_key_pattern() -> &'static Regex {
   static RE: OnceLock<Regex> = OnceLock::new();
   RE.get_or_init(|| Regex::new(&format!("({CUSTOM_PROPERTY_KEY}):")).unwrap())
 }
-/// Substitutes only the constants a rule references. Constants are already resolved, so one
-/// pass is enough. A `--key:` override (#1219) is rewritten to the variable its constant
-/// aliases, one step per declaration, so rewrites cannot cascade.
+/// Substitutes the constants a rule references in one pass. A `--key:` override (#1219) is
+/// rewritten to the variable its constant aliases, one step only, so rewrites cannot cascade.
 fn replace_constants(input: &str, constants: &IndexMap<String, Value>) -> String {
   if constants.is_empty() || !input.contains("--") {
     return input.to_owned();
@@ -218,8 +215,7 @@ fn replace_constants(input: &str, constants: &IndexMap<String, Value>) -> String
   })
   .into_owned()
 }
-/// `re.replace_all(text, f)` without capture groups, where `f` returning `None` keeps the
-/// match. Borrows `text` when nothing is replaced.
+/// `replace_all` where `f` returning `None` keeps the match. Borrows `text` if nothing changes.
 fn replace_found<'t>(
   re: &Regex,
   text: &'t str,
@@ -307,7 +303,6 @@ fn collect<'r>(
       Cow::Owned(replaced) => replaced,
     }
   };
-  // The rules joined by newlines.
   let mut out = String::new();
   let mut first = true;
   let mut push = |line: &str| {

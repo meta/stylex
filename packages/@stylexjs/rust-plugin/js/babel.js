@@ -1,29 +1,13 @@
 'use strict';
-// Babel plugin adapter: a drop-in for @stylexjs/babel-plugin.
-//
-//   plugins: [['@stylexjs/babel-plugin', opts]]  ->  plugins: [['@stylexjs/rust-plugin/babel', opts]]
-//
-// At Program enter it compiles the file's text with oxs and applies the compiler's edits to
-// Babel's own AST: each replaced span becomes new nodes in place of the nodes it covered,
-// removed statements are removed, and inserted statements (hoists, injects, imports) go in
-// between. Nodes the edits do not touch keep their positions and comments, so Babel prints the
-// file, its comments and its source map itself, and later plugins see the file's positions.
-//
-// Contract: the same CSS, metadata, class names and errors as @stylexjs/babel-plugin, and JS
-// with the same runtime behavior. With StyleX alone in its pass the printed JS matches too.
-// With other plugins in the pass StyleX's edits all happen at Program enter, so the JS can be
-// shaped differently from Babel's plugin (which folds props() at Program exit, for example).
-//
-// When an earlier plugin edited the AST before this Program enter, positions no longer match
-// the file's text: the adapter prints the AST (keeping lines) and reparses it first. When an
-// edit has a shape the AST walk cannot place, the compiled text is reparsed whole.
+// Babel plugin adapter, a drop-in for @stylexjs/babel-plugin.
+//   plugins: [['@stylexjs/babel-plugin', opts]] -> plugins: [['@stylexjs/rust-plugin/babel', opts]]
+// At Program enter it compiles the file with oxs and applies the edits to Babel's AST in place.
 const { createRequire } = require('node:module');
 const nodePath = require('node:path');
 const { processStylexRules, transformInBabel, HostThrow, PREFIX, optionErrors } = require('./index.js');
 
 let deps;
-// Where the running @babel/core lives. Babel calls this plugin, so its core is already loaded:
-// find it in the module cache first, then resolve from the usual places.
+// Where the running @babel/core lives, from the module cache first.
 function babelCorePaths() {
   const out = [];
   const marker = `${nodePath.sep}@babel${nodePath.sep}core${nodePath.sep}`;
@@ -52,8 +36,6 @@ function babelDeps() {
   }
   throw new Error('oxs/babel needs @babel/core, @babel/parser and @babel/generator');
 }
-
-// ---------------------------------------------------------------- did an earlier plugin edit?
 
 function passesOf(opts) {
   return [opts.plugins || [], ...(opts.presets || []).map((p) => p.plugins || [])];
@@ -115,8 +97,6 @@ function sameTree(a, b) {
   return true;
 }
 
-// ---------------------------------------------------------------- parsing
-
 function pluginName(p) {
   return Array.isArray(p) ? p[0] : p;
 }
@@ -126,12 +106,8 @@ const sourceTypeOf = (file) => parserOptsOf(file).sourceType ?? file.opts.source
 // A plugin with a parserOverride (babel-plugin-syntax-hermes-parser) parses the file.
 const parserOverrides = (file) => (file.opts.plugins || []).filter((p) => p != null && typeof p.parserOverride === 'function');
 
-// The parser plugins for compiled text. A parserOverride (hermes-parser) leaves parserOpts.plugins
-// empty, and hermes-parser reads every file as Flow, so then it is Flow throughout. Flow with
-// `all` too in a Flow file with an @flow comment: Babel's Flow plugin needs that comment first to
-// read `f<T>(x)` as type arguments, and a snippet does not start with it. A .tsx file always has
-// JSX: a caller that shares one parserOpts between files (the StyleX PostCSS plugin) can lose
-// `jsx` there.
+// Parser plugins for compiled text. Flow throughout under hermes-parser, Flow `all` in an
+// @flow file (snippets lack the pragma), and `jsx` in a .tsx file (shared parserOpts lose it).
 function parserPlugins(file) {
   const plugins = [...(parserOptsOf(file).plugins || [])];
   const names = plugins.map(pluginName);
@@ -172,7 +148,7 @@ function snippetOptions(plugins, sourceType) {
     allowYieldOutsideFunction: true,
     // For private names used outside their class (checkSnippet).
     errorRecovery: true,
-    // Generated nodes carry no comments: the snippet's are dropped anyway.
+    // Generated nodes carry no comments. The snippet's are dropped anyway.
     attachComment: false,
   };
 }
@@ -189,8 +165,7 @@ function parseOriginal(file) {
   return parser.parse(file.code, parserOptions(file, parserOptsOf(file).plugins || []));
 }
 
-// Whole compiled text, with hermes-parser as a last resort (Flow only it reads, such as an
-// annotated catch parameter).
+// Whole compiled text, with hermes-parser as a last resort for Flow only it reads.
 function parseWhole(code, file) {
   const { parser } = babelDeps();
   try {
@@ -222,8 +197,6 @@ function hermesPlugin(file) {
   return plugin.options != null && plugin.options.parseLangTypes === 'flow' && !/@flow/.test(file.code) ? null : plugin;
 }
 
-// ---------------------------------------------------------------- the compiler's edits
-
 // UTF-8 byte offsets (sorted) to string indexes (UTF-16 units).
 function toIndexes(code, offsets) {
   if (Buffer.byteLength(code) === code.length) return offsets;
@@ -244,8 +217,7 @@ function toIndexes(code, offsets) {
   return out;
 }
 
-// The compiler's edits in string indexes: {s, e, text, reused}, `reused` holding [start in
-// text, source start, length] for source text the compiler put into the replacement as it is.
+// The compiler's edits in string indexes. `reused` lists [text start, source start, length].
 function editsOf(result, source) {
   const { list, texts } = result.edits;
   const edits = [];
@@ -258,7 +230,7 @@ function editsOf(result, source) {
     offsets.push(list[i], list[i + 1]);
     i += 3 + 3 * n;
   }
-  // ASCII throughout: bytes are indexes.
+  // ASCII throughout, so bytes are indexes.
   if (Buffer.byteLength(source) === source.length && edits.every((ed) => Buffer.byteLength(ed.text) === ed.text.length)) return edits;
   const idx = toIndexes(source, offsets);
   const sources = [...new Set(edits.flatMap((ed) => ed.reused.map((r) => r[1])))].sort((a, b) => a - b);
@@ -291,14 +263,12 @@ function forEachChild(n, fn) {
   }
 }
 
-// Whether a child node holds the edit: an insertion only strictly inside it, so an insertion
-// between statements belongs to their list.
+// Whether a child holds the edit. An insertion must be strictly inside, else it is the list's.
 function holds(n, s, e) {
   return n != null && typeof n.type === 'string' && n.start != null && (s === e ? n.start < s && s < n.end : n.start <= s && e <= n.end);
 }
 
-// A list element's path. `path.get('list.i')` makes Babel build a path for every element of the
-// list first, which makes edits in a long list quadratic.
+// A list element's path. `path.get('list.i')` builds every element's path, which is quadratic.
 function child(path, key, index) {
   if (index == null) return path.get(key);
   const NodePath = path.constructor;
@@ -306,11 +276,8 @@ function child(path, key, index) {
   return NodePath.get({ parentPath: path, parent: path.node, container: path.node[key], listKey: key, key: index }).setContext(path.context);
 }
 
-// The path of the node that holds [s, e) most tightly, for one plan (the AST does not change
-// while it locates). Usually one child holds it. hermes-parser gives the nodes it builds when it
-// lowers Flow syntax (a component's forwardRef wrapper) the whole construct's range, so several
-// can: the chain to the smallest node wins, then the deepest. A list whose elements are in source
-// order is searched by bisection, so a file with thousands of calls in one array stays linear.
+// The path of the node that holds [s, e) most tightly (smallest, then deepest, since
+// hermes-parser nodes can share a range). Ordered lists are bisected to stay linear.
 function locator(root) {
   const ordered = new WeakMap();
   const inOrder = (list) => {
@@ -344,8 +311,7 @@ function locator(root) {
         }
         let i = 0;
         if (inOrder(v)) {
-          // Elements before the first one ending at or after `s` cannot hold it, nor can any
-          // starting after `s`.
+          // Only elements ending at or after `s` and starting at or before `s` can hold it.
           let hi = v.length;
           while (i < hi) {
             const mid = (i + hi) >> 1;
@@ -386,8 +352,7 @@ function splice(source, from, to, edits) {
   return { text, runs };
 }
 
-// Parses the new text of a node in its slot, as the nodes that replace it, or null when this
-// kind of slot is not handled (the caller then rewrites the parent).
+// Parses a node's new text in its slot, or null for an unhandled slot (the parent is rewritten).
 function parseSlot(path, text, snippet) {
   const { parser } = babelDeps();
   const t = babelTypes;
@@ -407,9 +372,8 @@ function parseSlot(path, text, snippet) {
     try {
       return { nodes: parseExpression(`${prefix}${text} />`).openingElement.attributes, offset: -prefix.length };
     } catch {
-      // A JSX string cannot hold the escapes Babel's printer gives an attribute's string (a debug
-      // path with a quote in it): read those as JS strings. Positions then move, so nothing is
-      // put back from the source.
+      // Babel's attribute strings can hold escapes JSX strings cannot, so read them as JS strings.
+      // Positions then move, so nothing is put back from the source.
       const attrs = parseExpression(`${prefix}${jsStringAttributes(text)} />`).openingElement.attributes;
       for (const a of attrs) {
         if (a.type === 'JSXAttribute' && a.value != null && a.value.type === 'JSXExpressionContainer' && a.value.expression.type === 'StringLiteral') a.value = t.stringLiteral(a.value.expression.value);
@@ -428,8 +392,7 @@ function parseSlot(path, text, snippet) {
   return null;
 }
 
-// The length of the `;` (and space before it) the compiler puts before a replacement that starts
-// a statement.
+// The length of the `;` (and space) the compiler puts before a replacement starting a statement.
 function leadLength(text) {
   const lead = text.match(/^\s*;/);
   return lead ? lead[0].length : 0;
@@ -454,8 +417,7 @@ function jsStringAttributes(text) {
   return out;
 }
 
-// The original nodes under `root` that lie in the source ranges of `runs`, by start: they go
-// back where the new text holds the source's own text.
+// The original nodes under `root` in the source ranges of `runs`, by start.
 function indexNodes(root, runs) {
   const byStart = new Map();
   if (runs.length === 0) return byStart;
@@ -471,11 +433,8 @@ function indexNodes(root, runs) {
   return byStart;
 }
 
-// Replaces nodes of the parsed text that cover source text with the source's own nodes (their
-// positions and comments come along), and gives the rest no position and no comments, as
-// Babel's plugin builds its replacements. A position in the parse plus `shift` is one in the text.
-// With `place` (a parse of the text at its place in the file), the rest that start in source
-// text take their place in the file from it, and only nodes in generated text lose theirs.
+// Puts the source's own nodes back where the text holds source text. The rest get no position
+// or comments, as Babel's plugin builds them (with `place`, only generated nodes lose theirs).
 function adopt(nodes, runs, shift, byStart, place = null) {
   const used = new Set();
   const original = (n) => {
@@ -487,8 +446,7 @@ function adopt(nodes, runs, shift, byStart, place = null) {
         const list = byStart.get(src + (s - a));
         if (list == null) return null;
         for (const o of list) {
-          // hermes-parser gives the names it makes for a lowered component the component's range
-          // (`Drawer` and `Drawer_withRef`): names must match too.
+          // hermes-parser gives a lowered component's names its range, so names must match.
           if (o.end === src + (e - a) && o.type === n.type && o.name === n.name) {
             if (!used.has(o)) {
               used.add(o);
@@ -533,8 +491,7 @@ function adopt(nodes, runs, shift, byStart, place = null) {
   });
 }
 
-// Applies `edits` (sorted, not overlapping) to the program at `programPath`, whose positions
-// are those of `source`.
+// Applies sorted, non-overlapping `edits` to the program, whose positions are those of `source`.
 function applyEdits(programPath, source, edits, snippet, file) {
   let steps;
   try {
@@ -546,11 +503,9 @@ function applyEdits(programPath, source, edits, snippet, file) {
   for (const step of steps) step.apply();
 }
 
-// What to do for each edit, before anything changes: the steps, later edits first, so the
-// positions of earlier statements stay valid.
+// Plans each edit before anything changes. Later edits first, so earlier positions stay valid.
 function plan(programPath, source, edits, snippet, file) {
-  // Each edit goes to the node that holds it most tightly. A statement list takes insertions
-  // between its statements and the removal of whole ones.
+  // Each edit goes to its tightest node. Statement lists take insertions and whole removals.
   const groups = [];
   const byNode = new Map();
   const locate = locator(programPath);
@@ -565,8 +520,7 @@ function plan(programPath, source, edits, snippet, file) {
     if (!list) byNode.set(path.node, g);
     groups.push(g);
   }
-  // An edit inside another edit's node is rewritten with that node: each group goes to its
-  // outermost ancestor that another edit located.
+  // An edit inside another edit's node goes with it, to the outermost located ancestor.
   const owners = groups.filter((g) => !g.list);
   const roots = [];
   for (const g of groups) {
@@ -614,12 +568,11 @@ function plan(programPath, source, edits, snippet, file) {
     steps.push({ at: from, order: edits.indexOf(all[0]), apply: planStatementEdit(programPath, source, from, to, all, file) });
   }
   for (const g of roots) if (!g.done) steps.push({ at: g.edits[0].s, order: edits.indexOf(g.edits[0]), apply: g.plan.apply });
-  // At one place, later edits first too: insertions there then keep their order.
+  // At one place, later edits first too, so insertions there keep their order.
   return steps.sort((a, b) => b.at - a.at || b.order - a.order);
 }
 
-// A snippet of a class body can use the class's private names (`this.#on()` in a props() call).
-// Out of the class they are the one error a snippet may have: anything else throws.
+// Private names from the enclosing class are the one error a snippet may have.
 function checkSnippet(ast) {
   const bad = (ast.errors || []).find((e) => e.reasonCode !== 'InvalidPrivateFieldResolution');
   if (bad != null) throw bad;
@@ -662,9 +615,7 @@ function planListEdit(listPath, source, ed, snippet) {
     return { top: topStatement(listPath) };
   }
   for (const n of nodes) {
-    // @babel/helper-module-imports marks the import it adds for Babel's block hoisting (the
-    // final sort puts it above unmarked statements), and a script's interop helper prints
-    // compact, as Babel's helpers do.
+    // Babel's helpers mark an added import for block hoisting and print interop helpers compact.
     if (n.type === 'ImportDeclaration' && n.specifiers.length > 0 && n.specifiers[0].type !== 'ImportNamespaceSpecifier') n._blockHoist = 3;
     if (n.type === 'FunctionDeclaration' && n.id != null && n.id.name.startsWith('_interopRequireDefault')) n._compact = true;
   }
@@ -688,9 +639,7 @@ function applyList(listPath, covered, at, nodes) {
   track(at < list.length ? child(listPath, 'body', at).insertBefore(nodes) : listPath.pushContainer('body', nodes));
 }
 
-// The edits that replace an expression or JSX attributes, parsed in one go (a parse costs more
-// than its text): `[(a\n), <x b\n/>, ...]`. Each element replaces its node. Nothing is planned
-// when the batch does not parse.
+// Expression and JSX attribute edits, parsed in one batch. Nothing is planned if it fails.
 function planExpressions(groups, source, snippet) {
   const batch = [];
   for (const g of groups) {
@@ -731,8 +680,7 @@ function topStatement(path) {
   return top;
 }
 
-// Edits inside one node: the node's text with the edits spliced in, parsed in its slot, or in
-// the slot of the nearest ancestor where it parses.
+// Edits inside one node, spliced into its text and parsed in the nearest slot where it parses.
 function planNodeEdit(path, source, edits, snippet) {
   const first = edits[0].s;
   const last = Math.max(...edits.map((ed) => ed.e));
@@ -762,11 +710,8 @@ function replaceWith(p, nodes) {
   else throw new Unplaceable('several nodes for one slot');
 }
 
-// The last resort for edits no snippet parse places (syntax only the file's own parser reads,
-// such as Flow's match expressions under hermes-parser): the top-level statements around them,
-// parsed with the file's parser at their place in the file (the text before them blanked), so
-// nodes it cannot adopt keep positions in the file. hermes-parser gives one lowered component
-// several statements with its range: they go together.
+// Last resort for edits no snippet places. Reparse the surrounding top-level statements with
+// the file's own parser at their place in the file.
 function planStatementEdit(programPath, source, from, to, edits, file) {
   const body = programPath.node.body;
   const keys = [];
@@ -801,9 +746,7 @@ function planStatementEdit(programPath, source, from, to, edits, file) {
   };
 }
 
-// The edit with as many lines as the text it replaces, so the nodes after it keep their lines:
-// line breaks added after it, or taken out of its generated text (outside source text it reused,
-// the only place a string can hold one).
+// Keeps the edit's line count equal to the text it replaces, so later nodes keep their lines.
 function keepLines(source, ed) {
   const lines = (t) => t.split('\n').length - 1;
   let missing = lines(source.slice(ed.s, ed.e)) - lines(ed.text);
@@ -834,8 +777,7 @@ function positionIn(source) {
   };
 }
 
-// hermes-parser numbers the names it makes when it lowers Flow syntax (`$$gen$m0`) per parse:
-// the statements parsed again take the names they had.
+// hermes-parser numbers generated names per parse. Reparsed statements keep the old names.
 function sameGeneratedNames(before, after) {
   const names = (roots) => {
     const out = [];
@@ -857,8 +799,7 @@ function sameGeneratedNames(before, after) {
   }
 }
 
-// `code` parsed with the file's own parser (hermes-parser for one, with Flow on throughout: the
-// blanked text has no @flow comment).
+// `code` parsed with the file's own parser, with Flow on throughout (no @flow comment left).
 function parseFile(code, file) {
   const plugin = hermesPlugin(file);
   const hermes = plugin != null ? hermesParser(file) : null;
@@ -866,8 +807,7 @@ function parseFile(code, file) {
   return babelDeps().parser.parse(code, parserOptions(file, parserPlugins(file)));
 }
 
-// The bindings a replaced declaration made: its replacement declares them again (a new class
-// scope registers its name as Babel builds it, which would otherwise be a duplicate).
+// Forgets a replaced declaration's bindings, which its replacement declares again.
 function forgetBindings(p) {
   if (!p.isDeclaration() && !p.isStatement()) return;
   for (const name of Object.keys(babelTypes.getBindingIdentifiers(p.node, false, true))) {
@@ -876,10 +816,8 @@ function forgetBindings(p) {
   }
 }
 
-// Babel's plugin does not re-crawl the scope after its edits, and neither does the adapter (a
-// crawl costs a whole traversal). New declarations get bindings, so later plugins' generated
-// names avoid them, and names the new code reads count as references (TypeScript's import
-// elision keeps an import that is still read, the injected runtime's among them).
+// Registers bindings and references for new code without a full scope crawl, so later plugins
+// avoid the new names and TypeScript keeps imports still read.
 function track(paths) {
   const t = babelTypes;
   for (const p of [].concat(paths ?? [])) {
@@ -901,14 +839,8 @@ function track(paths) {
   }
 }
 
-// ---------------------------------------------------------------- import elision
-
-// Babel's plugin compiles later than oxs. A later plugin's Program enter in the same pass
-// (TypeScript's import elision) still sees every reference the source had. After the edits, an
-// import that only fed stylex.create (a .stylex tokens import) has no references, so TypeScript
-// would drop it, and with it the bundler's path to the tokens' CSS. So imports referenced in the
-// source but not now get a stand-in statement that references them, `(a, b);`, at the end of the
-// body. It is removed when the first statement is visited, which is after every Program enter.
+// Imports the source referenced but the edits left unreferenced get a stand-in `(a, b);`, so
+// TypeScript's import elision keeps them. It is removed when the first statement is visited.
 const HELD = '__oxs_held_imports__';
 
 function referencedImports(path) {
@@ -964,8 +896,6 @@ function releaseImports(programPath, stmt) {
   if (held != null) held.remove();
 }
 
-// ---------------------------------------------------------------- errors
-
 function toBabelError(error, file) {
   if (error == null || typeof error !== 'object') return error;
   // An imported file's syntax error already has that file's frame and position.
@@ -983,8 +913,7 @@ function toBabelError(error, file) {
   return wrapped;
 }
 
-// A lookup of a reprint's mappings: (line, column) in the print -> the last mapping at or before
-// it on its line, or null.
+// Looks up the last mapping at or before (line, column) of a reprint, or null.
 function mappingAt(mappings) {
   const byLine = [];
   for (const m of mappings) if (m.original != null) (byLine[m.generated.line] ??= []).push(m);
@@ -1016,8 +945,7 @@ function logError(line) {
   else console.error(line);
 }
 
-// Debug data (`file:line` on namespaces and data-style-src) of a reprint: the compiler maps the
-// printed lines back through the generator's mappings, as Babel's nodes keep the file's lines.
+// Maps a reprint's debug data lines back to the file through the generator's mappings.
 function lineMapOf(printMap, options) {
   if (printMap == null || !(options.debug || options.dev)) return undefined;
   const out = [];
@@ -1028,10 +956,7 @@ function lineMapOf(printMap, options) {
   return out.length > 0 ? out : undefined;
 }
 
-// ---------------------------------------------------------------- the plugin
-
-// The program's text: the file's own, or (after an earlier plugin edited the AST) a print of it
-// with the file's lines, which then replaces the program so positions match the text.
+// The program's text, or a line-keeping print of an AST an earlier plugin edited.
 function sourceOf(path, state) {
   const file = state.file;
   if (!mayBeEdited(state)) return { code: file.code };
@@ -1053,10 +978,7 @@ function aloneInPass(state) {
   return pass.every((p) => p.key === state.key || Object.keys(p.visitor || {}).every((k) => k[0] === '_'));
 }
 
-// Nodes parsed from a reprint take the file's lines and columns from the reprint's mappings (the
-// last mark at or before their start on its line), so later plugins (the JSX development
-// transform, coverage) and the source map read the file's positions. A node on a line with no
-// mark gets none.
+// Gives nodes parsed from a reprint the file's positions, from the reprint's mappings.
 function toFileLines(program, mappings, source) {
   const lookup = mappingAt(mappings);
   const lengths = source.split('\n').map((l) => l.length);
@@ -1087,14 +1009,10 @@ function swapProgram(path, file, program, comments) {
   file.ast.comments = comments;
 }
 
-// Compiles the program's text (`source`, from sourceOf). Returns the result and the text it
-// compiled, with the print it came from if any. Throws what Babel's plugin would, after the
-// option diagnostics.
+// Compiles `source`. Returns the result and the compiled text, with its print if any.
 function compileProgram(path, file, options, hermes, source) {
   let { code, printed } = source;
-  // Babel's Flow plugin and hermes-parser read `f<T>(x)` as a call only in a file with an @flow
-  // comment. A print can lose it (flow-strip-types removes it), so a print of such a file
-  // compiles as Flow `all`.
+  // A print can lose the @flow comment that makes `f<T>(x)` a call, so it compiles as Flow `all`.
   const plugins = () => {
     const own = parserOptsOf(file).plugins || [];
     if (printed == null || own.some((p) => pluginName(p) === 'typescript') || !/@flow\b/.test(file.code)) return own;
@@ -1106,8 +1024,7 @@ function compileProgram(path, file, options, hermes, source) {
     try {
       return { result: compile(), code, printed };
     } catch (error) {
-      // hermes-parser reads some Flow the compiler's own lowering rejects (a key repeated in
-      // a match pattern): Babel's AST has it lowered already, so its print compiles.
+      // hermes-parser lowers Flow the compiler rejects, so a print of Babel's AST may compile.
       if (printed != null || error instanceof HostThrow || !hermes) throw error;
       const first = [code, printed];
       ({ code, printed } = printOf(path, file));
@@ -1123,8 +1040,7 @@ function compileProgram(path, file, options, hermes, source) {
       }
     }
   } catch (error) {
-    // Babel logs its option diagnostics before it visits the file, so they show even when the
-    // file then throws.
+    // Babel logs option diagnostics before visiting, so they show even when the file throws.
     let lines = [];
     try {
       lines = optionErrors(options);
@@ -1147,8 +1063,7 @@ function stylexOxsPlugin(api, rawOptions) {
           const source = sourceOf(path, state);
           // Babel reads the plugin options for every file, so changes made in place count.
           const options = { ...(state.opts ?? rawOptions ?? {}), __oxsEdits: true };
-          // A file Babel parsed as a script (sourceType 'script', or 'unambiguous' without
-          // import/export) allows legacy octal literals and `with`: parse it as a script too.
+          // A file Babel parsed as a script allows legacy octal and `with`, so parse it as one.
           if (path.node.sourceType === 'script') options.__oxsScript = true;
           // hermes-parser applies no strict-mode or module checks, so neither does the compiler.
           const hermes = hermesPlugin(file) != null;
@@ -1179,12 +1094,11 @@ function stylexOxsPlugin(api, rawOptions) {
             swapProgram(path, file, ast.program, ast.comments);
           }
           if (printed != null) toFileLines(path.node, printed.rawMappings, file.code);
-          // Alone in its pass, no later Program enter can see the imports, and the plugin has
-          // nothing left to visit.
+          // Alone in its pass, no later plugin sees the imports and nothing is left to visit.
           const alone = aloneInPass(state);
           const held = wasReferenced.length > 0 && !alone ? holdImports(path, wasReferenced) : null;
           if (held != null) state.set(HELD, held);
-          // The whole program changed: its scope starts over.
+          // The whole program changed, so its scope starts over.
           if (!placed || printed != null) path.scope.crawl();
           if (alone) path.skip();
         },

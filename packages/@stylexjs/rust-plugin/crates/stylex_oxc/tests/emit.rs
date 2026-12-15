@@ -15,8 +15,7 @@ fn code_of(out: &Value) -> String {
   out["code"].as_str().unwrap().to_string()
 }
 
-/// A fresh directory, named by its real path as bundlers name files (macOS's temp dir is under
-/// `/var`, a symlink to `/private/var`; Windows' canonical form is verbatim, `\\?\C:\`).
+/// A fresh directory, named by its canonical path as bundlers name files.
 fn temp_dir(name: &str) -> std::path::PathBuf {
   let d = std::env::temp_dir().join(format!("oxs-emit-{name}-{}", std::process::id()));
   let _ = std::fs::remove_dir_all(&d);
@@ -66,8 +65,6 @@ export { t, c, d, e, f, g };
   assert_eq!(code_of(&same), code);
 }
 
-// ---------- source maps ----------
-
 /// Decoded mappings: per generated line, (column, source, line, column, name).
 fn decode(map: &Value) -> Vec<Vec<(i64, i64, i64, i64, Option<i64>)>> {
   let mut out = vec![];
@@ -106,8 +103,7 @@ fn decode(map: &Value) -> Vec<Vec<(i64, i64, i64, i64, Option<i64>)>> {
   out
 }
 
-/// Greatest-lower-bound lookup, like browsers: (source line, column, name) for a generated
-/// position, 0-based.
+/// Greatest-lower-bound lookup, like browsers. 0-based (source line, column, name).
 fn lookup(map: &Value, line: usize, col: i64) -> Option<(i64, i64, Option<String>)> {
   let lines = decode(map);
   let seg = lines.get(line)?.iter().rev().find(|s| s.0 <= col)?;
@@ -285,8 +281,6 @@ fn base64(b: &[u8]) -> String {
   s
 }
 
-// ---------- output fidelity: splicing hazards ----------
-
 fn out_of(code: &str) -> String {
   code_of(&compile(code, json!({})))
 }
@@ -349,7 +343,7 @@ fn hazard_expression_positions_stay_valid() {
 
 #[test]
 fn hazard_primary_and_comma_checks() {
-  // Not used by today's APIs, but kept honest: the classifier the wrapper relies on.
+  // Not used by today's APIs. Checks the classifier the wrapper relies on.
   let out = out_of(&format!(
     "{HDR}export const k = q ? stylex.props(styles.a) : null;\n"
   ));
@@ -358,8 +352,7 @@ fn hazard_primary_and_comma_checks() {
 
 const FLOW_LOWERED: &str = "// @flow\nimport * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({ a: { color: 'red' } });\nexport component Foo(x: number, y?: string = 'q') {\n  return <div {...stylex.props(styles.a)}>{x}</div>;\n}\nexport const after = 1;\n";
 
-/// An upstream map over `text` that moved every character down `dl` lines and right `dc`
-/// columns (one segment per column, ASCII text).
+/// An upstream map over `text` that shifts every character `dl` lines down and `dc` right.
 fn shifted_map(text: &str, dl: i64, dc: i64) -> Value {
   let lines: Vec<Vec<(i64, i64, i64)>> = text
     .split('\n')
