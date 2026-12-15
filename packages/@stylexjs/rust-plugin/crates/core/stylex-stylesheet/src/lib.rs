@@ -151,12 +151,11 @@ fn add_ancestor_selector(selector: &str, ancestor_selector: &str) -> String {
   }
 
   let last_at_rule = selector.rfind('@').expect("at-rule");
-  let at_rule_bracket_index = selector[last_at_rule..]
+  // The final '@' can be in a value. Babel splits at zero when no brace follows it.
+  let split = selector[last_at_rule..]
     .find('{')
-    .map(|index| index + last_at_rule)
-    .expect("at-rule opening brace");
-  let media_query_part = &selector[..=at_rule_bracket_index];
-  let rest = &selector[at_rule_bracket_index + 1..];
+    .map_or(0, |index| last_at_rule + index + 1);
+  let (media_query_part, rest) = selector.split_at(split);
   format!("{}{} {}", media_query_part, ancestor_selector, rest)
 }
 
@@ -178,4 +177,28 @@ fn add_specificity_level(selector: &str, index: usize) -> String {
     pseudo,
     &selector[insertion_index..]
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn at_in_an_image_url_does_not_panic_when_adding_direction_selectors() {
+    let ltr = r#"@media (min-width: 1px){.x{background-image:url("icon@2x.png")}}"#;
+    let rtl = r#"@media (min-width: 1px){.x{background-image:url("icon-rtl@2x.png")}}"#;
+    let rule = RuleEntry(
+      "x".into(),
+      RuleFields {
+        ltr: ltr.into(),
+        rtl: Some(rtl.into()),
+        ..Default::default()
+      },
+      3000.0,
+    );
+    assert_eq!(
+      process_stylex_rules_checked(&[rule], None).unwrap(),
+      format!("html:not([dir='rtl']) {ltr}\nhtml[dir='rtl'] {rtl}")
+    );
+  }
 }
