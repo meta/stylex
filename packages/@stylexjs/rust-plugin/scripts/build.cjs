@@ -11,7 +11,7 @@
 //   node scripts/build.cjs [--lto]
 //   node scripts/build.cjs --target <triple> [--zig]
 // --lto builds the shipped addon (the `addon` profile in Cargo.toml). --target builds it for one
-// target, as the publish workflow does. --zig cross-links with cargo-zigbuild against glibc 2.17.
+// target. --zig cross-links with cargo-zigbuild against glibc 2.17.
 
 const fs = require('node:fs');
 const path = require('node:path');

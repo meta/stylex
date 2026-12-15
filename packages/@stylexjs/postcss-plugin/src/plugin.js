@@ -38,8 +38,6 @@ module.exports = function createPlugin() {
       styleResolution = 'application-order',
       importSources,
     } = options;
-    // With `compiler` set, the plugin compiles StyleX itself with the StyleX
-    // options given here, instead of the Babel config's StyleX plugin.
     const compiler = options.compiler == null ? null : createCompiler(options);
 
     const effectiveBabelConfig = getEffectiveBabelConfig({

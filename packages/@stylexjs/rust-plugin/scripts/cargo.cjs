@@ -56,7 +56,6 @@ function cargoEnv(extraEnv = {}) {
   return env;
 }
 
-// `program` is cargo, or cargo-zigbuild for a cross-build.
 function cargo(args, extraEnv = {}, program = 'cargo') {
   const result = spawnSync(program, args, { cwd: root, env: cargoEnv(extraEnv), stdio: 'inherit' });
   if (result.error) throw result.error;

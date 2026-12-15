@@ -62,7 +62,6 @@ export type PluginOptions = $ReadOnly<{
   ...
 }>;
 
-// The parts of @stylexjs/rust-plugin this plugin uses.
 type RustCompiler = $ReadOnly<{
   transformSync: (
     code: string,
@@ -117,8 +116,7 @@ export default function stylexPlugin({
       `@stylexjs/rollup-plugin: compiler must be 'babel' or 'rust', got ${String(JSON.stringify(compiler))}`,
     );
   }
-  // @stylexjs/rust-plugin is an optional peer dependency, loaded from the
-  // project on first use when `compiler: 'rust'` is set.
+  // An optional peer dependency, loaded from the project on first use.
   const requireFromCwd = createRequire(
     path.join(process.cwd(), 'package.json'),
   );
@@ -144,11 +142,8 @@ export default function stylexPlugin({
       ? loadRust('@stylexjs/rust-plugin/babel')
       : stylexBabelPlugin;
 
-  // Whether Babel finds a project babel.config. The Babel path applies it, so
-  // the direct Rust path can only run without one. With `babelrc: false` the
-  // answer is the same for every file (a file the config ignores gives null,
-  // and also has a config), so it is looked up once per build.
-  // `babelConfig.configFile: false` turns the project config off for both.
+  // Whether Babel finds a project babel.config, which rules out the direct path.
+  // With `babelrc: false` the answer is the same for every file, so it is looked up once per build.
   let projectBabelConfig: ?Promise<boolean> = null;
   function hasProjectBabelConfig(
     filename: string,
@@ -164,7 +159,6 @@ export default function stylexPlugin({
     return projectBabelConfig;
   }
 
-  // The Rust compiler's direct API, with the options the Babel path passes.
   function runRustTransform(inputCode: string, filename: string) {
     const result = getRust().transformSync(inputCode, {
       ...options,
@@ -173,9 +167,7 @@ export default function stylexPlugin({
       unstable_moduleResolution,
       filename,
       sourceMaps: true,
-      // Parse like the Babel path: `.js` and `.jsx` files read Flow types
-      // even without a pragma, as Babel's flow plugin does. Other files
-      // parse as TSX.
+      // `.js` and `.jsx` files read Flow types even without a pragma, as Babel's flow plugin does.
       flow: /\.jsx?/.test(path.extname(filename)) ? 'detect' : false,
     });
     for (const warning of result.warnings ?? []) console.warn(warning);
@@ -266,8 +258,7 @@ export default function stylexPlugin({
         try {
           result = runRustTransform(inputCode, id);
         } catch {
-          // The Babel path below fails the same way, with Babel's message
-          // and code frame for syntax and StyleX errors.
+          // The Babel path below fails the same way, with Babel's message and code frame.
         }
       }
       result ??= await transformAsync(inputCode, {

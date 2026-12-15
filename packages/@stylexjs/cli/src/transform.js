@@ -38,7 +38,6 @@ import {
   createModuleImportModifierPlugin,
 } from './plugins';
 
-// The parts of @stylexjs/rust-plugin the CLI uses.
 type RustCompiler = $ReadOnly<{
   transformSync: (
     code: string,
@@ -63,8 +62,7 @@ function getCompiler(config: TransformConfig): 'babel' | 'rust' {
   return compiler;
 }
 
-// @stylexjs/rust-plugin is an optional peer dependency, loaded from the
-// project on first use when `compiler: 'rust'` is set.
+// An optional peer dependency, loaded from the project on first use.
 function loadRust(request: string): $FlowFixMe {
   try {
     return createRequire(path.join(process.cwd(), 'package.json'))(request);
@@ -227,8 +225,7 @@ export async function transformFile(
     ...(config.styleXConfig as $FlowFixMe),
     rewriteAliases: true,
   };
-  // The direct path, when no Babel plugins, presets or project babel.config
-  // apply. modules_EXPERIMENTAL rewrites imports with a Babel plugin.
+  // The direct path, when no Babel plugins, presets or project babel.config apply.
   if (
     compiler === 'rust' &&
     config.babelPresets.length === 0 &&
@@ -244,9 +241,7 @@ export async function transformFile(
         relativeImport,
       );
     } catch {
-      // The Babel path below fails the same way, with Babel's message and
-      // code frame: StyleX errors, and TypeScript, Flow or JSX that Babel
-      // cannot parse without presets (which must not reach a .js file).
+      // The Babel path below fails the same way, with Babel's message and code frame.
     }
   }
 
@@ -276,11 +271,8 @@ export async function transformFile(
   return [code, styleXRules];
 }
 
-// Whether Babel finds a project babel.config. The Babel path applies it, so
-// the direct Rust path can only run without one. With `babelrc: false` the
-// answer is the same for every file in a working directory (a file the config
-// ignores gives null, and also has a config), so it is looked up once per
-// working directory.
+// Whether Babel finds a project babel.config, which rules out the direct path.
+// With `babelrc: false` the answer is the same per working directory, so it is cached.
 const projectBabelConfigs: Map<string, Promise<boolean>> = new Map();
 function hasProjectBabelConfig(filename: string): Promise<boolean> {
   const cwd = process.cwd();
@@ -294,8 +286,7 @@ function hasProjectBabelConfig(filename: string): Promise<boolean> {
   return found;
 }
 
-// The Rust compiler's direct API, with the options the Babel path passes, and
-// the CSS bundle import where the Babel path's createImportPlugin puts it.
+// The Babel path's options, and the CSS bundle import where createImportPlugin puts it.
 async function transformFileDirect(
   inputFilePath: string,
   styleXOptions: { +[string]: mixed },
@@ -305,13 +296,11 @@ async function transformFileDirect(
   const result = getRust().transformSync(source, {
     ...styleXOptions,
     filename: inputFilePath,
-    // `.js` and `.jsx` files read Flow types even without a pragma. Other
-    // files parse as TypeScript.
+    // `.js` and `.jsx` files read Flow types even without a pragma.
     flow: /\.jsx?/.test(path.extname(inputFilePath)) ? 'detect' : false,
   });
   const { code } = result;
-  // Throws on syntax left in the output that Babel cannot parse without
-  // presets, as the Babel path does.
+  // Throws on syntax Babel cannot parse without presets, as the Babel path does.
   const ast = babel.parseSync(code, {
     babelrc: false,
     configFile: false,
@@ -321,8 +310,7 @@ async function transformFileDirect(
   for (const warning of result.warnings ?? []) console.warn(warning);
   // Option diagnostics, logged for every file as the Babel plugin does.
   for (const line of result.errors ?? []) console.error(line);
-  // After the last import, or before the body. Re-exports load in order with
-  // imports, so this keeps CSS order.
+  // After the last import. Re-exports load in order with imports, so this keeps CSS order.
   const body = ast?.program?.body ?? [];
   const css = `import ${JSON.stringify(relativeImport)};`;
   const lastImport = body.findLast((node) => node.type === 'ImportDeclaration');

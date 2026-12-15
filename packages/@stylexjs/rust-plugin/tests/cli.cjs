@@ -7,9 +7,7 @@
 
 'use strict';
 
-// @stylexjs/cli with `compiler: 'rust'`: the direct path, the Babel plugin path when the CLI's
-// Babel presets or plugins or a project babel.config apply, processStylexRules and the option
-// check. CSS and class names must match `compiler: 'babel'`.
+// @stylexjs/cli with `compiler: 'rust'`. CSS and class names must match `compiler: 'babel'`.
 // Needs the CLI's lib (`npm run build --workspace=@stylexjs/cli`).
 //   node tests/cli.cjs
 
@@ -22,7 +20,6 @@ const { stripVTControlCharacters } = require('node:util');
 const babel = require('@babel/core');
 
 const { compileDirectory } = require('../../cli/lib/transform.js');
-// The same module the CLI loads from this package.
 const rust = require('../js/index.js');
 
 function spy(name) {
@@ -38,8 +35,6 @@ function spy(name) {
   return calls;
 }
 
-// Compiles `files` ({ name: source }) in a fresh directory: the CSS bundle, the compiled files
-// and the class names in them.
 async function compile(compiler, files, extra = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stylex-cli-'));
   const input = path.join(root, 'source');
@@ -160,8 +155,7 @@ test('TSX compiles with presets on the Babel plugin path', async () => {
   }
 });
 
-// The output is written as .js, so TypeScript, Flow and JSX that no preset removes must fail as on
-// the Babel path, not reach the output.
+// The output is written as .js, so syntax no preset removes must fail as on the Babel path.
 test('without presets, syntax Babel cannot parse fails as on the Babel path', async () => {
   for (const [name, code, message] of [
     // Reported at the source position, which the compiled styles above it move.

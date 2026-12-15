@@ -322,8 +322,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
   const requireFromCwd = nearestPkgJson
     ? createRequire(nearestPkgJson)
     : createRequire(path.join(process.cwd(), 'package.json'));
-  // @stylexjs/rust-plugin is an optional peer dependency, loaded from the
-  // project on first use when `compiler: 'rust'` is set.
+  // An optional peer dependency, loaded from the project on first use.
   const rustModules = {};
   function loadRust(request) {
     if (!(request in rustModules)) {
@@ -398,8 +397,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       try {
         return runRustTransform(inputCode, filename);
       } catch {
-        // The Babel path below fails the same way, with Babel's message and
-        // code frame for syntax and StyleX errors.
+        // The Babel path below fails the same way, with Babel's message and code frame.
       }
     }
     const result = await transformAsync(inputCode, {
@@ -427,11 +425,8 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     return result;
   }
 
-  // Whether Babel finds a project babel.config. The Babel path above applies
-  // it, so the direct Rust path can only run without one. With `babelrc: false`
-  // the answer is the same for every file (a file the config ignores gives
-  // null, and also has a config), so it is looked up once per build.
-  // `babelConfig.configFile: false` turns the project config off for both.
+  // Whether Babel finds a project babel.config, which rules out the direct path.
+  // With `babelrc: false` the answer is the same for every file, so it is looked up once per build.
   let projectBabelConfig = null;
   function hasProjectBabelConfig(filename, caller) {
     if (configFile === false) return false;
@@ -444,7 +439,6 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     return projectBabelConfig;
   }
 
-  // The Rust compiler's direct API, with the options the Babel path passes.
   function runRustTransform(inputCode, filename) {
     const result = loadRust('@stylexjs/rust-plugin').transformSync(inputCode, {
       ...stylexOptions,
@@ -454,10 +448,8 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       unstable_moduleResolution,
       filename,
       sourceMaps: true,
-      // Parse like the Babel path. `.js` and `.jsx` files read Flow types
-      // even without a pragma, as Babel's flow plugin does. 'detect' also
-      // reads `f<T>(x)` as a comparison unless the file has `@flow`, like
-      // that plugin and unlike 'all'. Other files parse as TSX.
+      // `.js` and `.jsx` files read Flow types without a pragma, and `f<T>(x)` as a comparison
+      // unless the file has `@flow`, like Babel's flow plugin.
       flow: /\.jsx?/.test(path.extname(filename)) ? 'detect' : false,
     });
     for (const warning of result.warnings || []) console.warn(warning);

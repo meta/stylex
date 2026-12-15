@@ -78,6 +78,5 @@ try {
   api = loadCached();
 } catch {}
 module.exports = api ?? require('./main.js');
-// Never runs. Node finds the named exports of a CommonJS module for ESM `import { transformSync }`
-// by reading its source, and the line above hides them. This line names them (main.js).
+// Never runs. It names the exports for Node's CommonJS export detection in ESM imports.
 0 && (module.exports = { transformSync: api, createCompiler: api, processStylexRules: api });
