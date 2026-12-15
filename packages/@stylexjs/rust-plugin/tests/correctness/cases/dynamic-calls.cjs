@@ -52,4 +52,13 @@ for (const [name, key] of [
     return code.slice(code.indexOf('export function F'));
   };
 }
+// A styles object reassigned before the dynamic call: Babel cannot evaluate the call either.
+cases['reassigned-styles-object'] = (compile) => {
+  const code = compile(
+    H +
+      'let styles = stylex.create({tint: (c) => ({color: c})});\n' +
+      "export function F(c) { styles = {tint: () => null}; const v = styles.tint('#fff'); return stylex.props(c ? [v] : null); }\n",
+  ).code;
+  return code.slice(code.indexOf('export function F'));
+};
 module.exports = cases;
