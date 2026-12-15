@@ -7,15 +7,9 @@
 
 'use strict';
 
-// Records the calls the example apps make into the Babel plugin (file text, filename, plugin
-// options, parser plugins), so the benchmark can replay the app sources with the options each
-// app uses. Each app is built once with the real Babel plugin wrapped by a recorder. The wrapper
-// replaces packages/@stylexjs/babel-plugin/lib/index.js during the build and the real file is
-// put back afterwards, even on failure.
-//
+// Records the calls each example app makes into the Babel plugin, for the benchmark.
+// The real lib/index.js is swapped for a recorder during the build and put back, even on failure.
 //   node tools/bench/record-apps.cjs [--out DIR] [--apps vite,webpack,...]
-//
-// Writes DIR/calls-<app>.jsonl (default .bench/apps in this package).
 
 const fs = require('node:fs');
 const path = require('node:path');

@@ -1,11 +1,9 @@
 'use strict';
-// Loads the native addon: the prebuilt @stylexjs/rust-plugin-<platform> package npm installed
-// for this machine, else js/stylex_oxc.node from a source build (`yarn build`). OXS_ADDON, a path
-// to an addon (relative to the working directory), overrides both.
+// Loads the prebuilt platform package's addon, else js/stylex_oxc.node from a source build.
+// OXS_ADDON, a path relative to the working directory, overrides both.
 const fs = require('node:fs');
 const path = require('node:path');
 
-// The platform packages, published by the release workflow (scripts/npm-packages.cjs).
 const PLATFORMS = [
   'darwin-arm64',
   'darwin-x64',
@@ -18,8 +16,7 @@ const PLATFORMS = [
 ];
 
 function isMusl() {
-  // musl's ldd says so. Without one, the process report has glibc's version, or lists musl's
-  // loader. napi-rs's loader and npm's `libc` check do the same.
+  // musl's ldd says so. Otherwise the process report shows glibc's version or musl's loader.
   try {
     return fs.readFileSync('/usr/bin/ldd', 'utf8').includes('musl');
   } catch {}

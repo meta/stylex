@@ -1,5 +1,4 @@
-/// Rounds like JS `Math.round`, breaking exact ties towards positive infinity.
-/// A tie that lands on zero yields `+0` where JS yields `-0`; both render as `"0"`.
+/// JS `Math.round` (ties toward +inf), except a tie to zero gives `+0`, which prints the same.
 pub fn js_math_round(value: f64) -> f64 {
   let rounded = value.round();
 

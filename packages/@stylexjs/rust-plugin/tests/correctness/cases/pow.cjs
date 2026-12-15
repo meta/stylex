@@ -1,4 +1,4 @@
-// Folding `**` and `Math.pow` gives exactly what Node computes, last digit included.
+// Folding `**` and `Math.pow` gives exactly what Node computes.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 
@@ -15,8 +15,7 @@ function rng(seed) {
   };
 }
 
-// Folds every pair in one create() call, as content strings, and lists the pairs whose folded
-// value is not what this Node computes.
+// Lists the pairs whose folded value is not what this Node computes.
 function check(compile, pairs, form = (a, b) => `(${a}) ** (${b})`) {
   let body = '';
   pairs.forEach(([a, b], i) => {

@@ -7,33 +7,15 @@
 
 'use strict';
 
-// One benchmark for Babel and oxs on the same files.
-//
-//   yarn workspace @stylexjs/rust-plugin build:lto   (the addon users get; `build` is not LTO)
+// Benchmarks Babel and oxs on the same files.
+//   yarn workspace @stylexjs/rust-plugin build:lto
 //   yarn workspace @stylexjs/rust-plugin bench [--sets fixtures,apps,lots,private]
 //     [--modes warm,cold,first,pool] [--engines babel,oxs] [--reps 11] [--rounds 2]
 //     [--first-n 20] [--pool-threads 8] [--pool-iters 40] [--out .bench/run.json]
-//
-// Sets: the benchmark fixtures (perf + size, without lotsOfStyles), the example-app sources as
-// the apps fed the Babel plugin (record them once with tools/bench/record-apps.cjs), the 7.3 MB
-// lotsOfStyles file, and a private corpus (OXS_PRIVATE_CORPUS, counts only).
-// Modes:
-//   warm   the same option values on every call, a fresh options object per call
-//   cold   a new classNamePrefix on every call, so caches keyed by options miss
-//   first  load plus the first call, each sample a fresh process
-//   pool   an 8-thread worker pool over fixtures + apps, wall time
 // Every call gets a unique trailing comment, so a cache of the last parse never answers it.
-// Timings on shared machines are unpinned: per file, Babel runs in its own block and the native
-// engines are interleaved in a fresh random order every rep, every pass is repeated (--rounds), and `oxs` also runs as a second
-// candidate `oxs~` so the A/A spread shows next to the results.
-//
-// Inputs:
-//   STYLEX_BENCH_ENGINES  a module that adds engines to compare (see ENGINES below).
-//   STYLEX_BENCH_OXS  the oxs entry to time (default js/index.js here). With OXS_ADDON, a
-//                     baseline build can be timed by the same harness.
-//   OXS_PRIVATE_CORPUS  a private corpus dir (manifest.json, babel-compiles.json, options.json).
-//                     Only counts and aggregates are reported.
-// An engine or set that is not there is skipped with a note.
+// `oxs` also runs as a twin `oxs~` so the A/A spread shows next to the results.
+// STYLEX_BENCH_ENGINES adds engines. STYLEX_BENCH_OXS picks the oxs entry. OXS_PRIVATE_CORPUS
+// names a private corpus, reported as counts only.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -50,8 +32,6 @@ const LOC = {
   private: process.env.OXS_PRIVATE_CORPUS || null,
   apps: path.resolve(args.apps || path.join(PKG, '.bench/apps')),
 };
-
-// ---------------------------------------------------------------- engines
 
 const req = (m) => require(require.resolve(m, { paths: [path.join(REPO, 'packages/@stylexjs/babel-plugin'), REPO] }));
 
@@ -95,8 +75,6 @@ const ENGINES = {
 };
 // STYLEX_BENCH_ENGINES: a module that adds engines, called with { PKG, REPO, strip }.
 if (process.env.STYLEX_BENCH_ENGINES) Object.assign(ENGINES, require(path.resolve(process.env.STYLEX_BENCH_ENGINES))({ PKG, REPO, strip }));
-
-// ---------------------------------------------------------------- sets
 
 const HASTE = { unstable_moduleResolution: { type: 'haste' }, classNamePrefix: 'x' };
 // The private corpus's plugin options, from <dir>/options.json ({"prod": {...}}).
@@ -155,8 +133,6 @@ function collect(set) {
   return cases;
 }
 
-// ---------------------------------------------------------------- stats
-
 const median = (xs) => {
   const s = [...xs].sort((x, y) => x - y);
   const n = s.length;
@@ -165,8 +141,6 @@ const median = (xs) => {
 };
 const geomean = (xs) => (xs.length ? Math.exp(xs.reduce((s, x) => s + Math.log(x), 0) / xs.length) : null);
 const nowUs = () => Number(process.hrtime.bigint()) / 1e3;
-
-// ---------------------------------------------------------------- warm and cold (in process)
 
 // Seeded, so a rerun interleaves the same way.
 function prng(seed) {
@@ -191,15 +165,12 @@ function timed(engines, cases, cold, reps, rounds, stagesOf) {
   const rand = prng(0x5eed);
   const impl = Object.fromEntries(engines.map((e) => [e, ENGINES[e.replace(/~$/, '')].load()]));
   let counter = 0;
-  // A unique trailing comment on every call, so no engine can answer a repeat of the same text
-  // from a cache of its last parse (the previous version keeps the last Flow parse per thread). A real build
-  // compiles each file once.
+  // A real build compiles each file once, so no engine may answer a repeat from its parse cache.
   let serial = 0;
   const unique = (c) => ({ ...c, code: `${c.code}\n// bench ${++serial}\n` });
   const optionsFor = (c) => (cold ? { ...c.options, classNamePrefix: `c${(++counter).toString(36)}` } : c.options);
   const errors = {};
-  // One untimed call per engine and file. An engine that throws on a file leaves the file out
-  // of its comparison.
+  // An engine that throws on a file leaves the file out of its comparison.
   for (const c of cases) {
     for (const e of engines) {
       try {
@@ -223,11 +194,9 @@ function timed(engines, cases, cold, reps, rounds, stagesOf) {
         impl[e](input, options);
         samples[e].push(nowUs() - t0);
       };
-      // Babel first, in its own block: its garbage collections would otherwise land in the
-      // native engines' samples. It is 10x to 30x slower, so fewer reps hold its median.
+      // Babel runs in its own block so its garbage collections stay out of the native samples.
       const natives = ok.filter((e) => e !== 'babel');
       if (ok.includes('babel')) for (let k = 0; k < Math.min(reps, 5); k++) time('babel');
-      // The native engines in a fresh random order every rep.
       for (let k = 0; k < reps; k++) for (const e of shuffled(natives, rand)) time(e);
       per[c.name] = Object.fromEntries(ok.map((e) => [e, median(samples[e])]));
     }
@@ -269,8 +238,6 @@ function summarize(cases, res, engines) {
   return { rounds, aaRounds: aa, aaTwin: twin };
 }
 
-// ---------------------------------------------------------------- oxs stage breakdown
-
 function stagesFor(cases, optionsFor, reps) {
   const native = require(process.env.OXS_ADDON || path.join(path.dirname(LOC.oxs), 'stylex_oxc.node'));
   if (typeof native.stageTimes !== 'function') return null;
@@ -291,8 +258,6 @@ function stagesFor(cases, optionsFor, reps) {
   const nativeUs = Object.values(s).reduce((a, x) => a + x, 0);
   return { totalUs: total / reps, stagesUs: Object.fromEntries(Object.entries({ ...s, 'js + napi': total - nativeUs }).map(([k, v]) => [k, v / reps])) };
 }
-
-// ---------------------------------------------------------------- first call (fresh process)
 
 function firstChild(e) {
   const file = path.join(REPO, 'packages/benchmarks/perf/fixtures/create-complex.js');
@@ -324,8 +289,6 @@ function first(engines, n) {
   }
   return out;
 }
-
-// ---------------------------------------------------------------- worker pool
 
 function poolChild() {
   const { parentPort, workerData } = require('node:worker_threads');
@@ -394,8 +357,6 @@ async function pool(engines, cases, threads, iters, rounds) {
   return { threads, iters, files: cases.length, engines: out };
 }
 
-// ---------------------------------------------------------------- report
-
 const f1 = (x) => (x == null ? '-' : x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2));
 const fx = (x) => (x == null ? '-' : `${x.toFixed(2)}x`);
 
@@ -436,8 +397,6 @@ function markdown(result) {
   }
   return L.join('\n');
 }
-
-// ---------------------------------------------------------------- main
 
 async function main() {
   const sets = (args.sets || 'fixtures,apps,lots,private').split(',');

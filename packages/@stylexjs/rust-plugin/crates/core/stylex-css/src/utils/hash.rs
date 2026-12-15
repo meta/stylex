@@ -25,8 +25,7 @@ fn murmur2(data: &[u8], seed: u32) -> u32 {
   h ^ (h >> 15)
 }
 
-/// Runs murmur2 over the string's UTF-16 code units, each masked to its low byte, to match JS.
-/// Lone surrogates are read through `lone::units`.
+/// Murmur2 over UTF-16 code units masked to the low byte, as JS does (lone ones via `lone`).
 #[inline]
 fn murmur2_code_units(value: &str) -> u32 {
   // ASCII code units already equal their UTF-8 bytes.
@@ -58,8 +57,7 @@ pub fn create_key_hash(namespace: &str, key: &str) -> String {
   create_hash(&value)
 }
 
-/// Returns an authored `--name` without its dashes, or else `prefix` plus the key hash.
-/// Shared by `defineConsts` and `defineVars`.
+/// An authored `--name` without its dashes, else `prefix` plus the key hash.
 #[inline]
 pub fn create_authored_or_hashed_key(prefix: &str, namespace: &str, key: &str) -> String {
   match key.strip_prefix("--") {
@@ -74,8 +72,7 @@ pub fn create_authored_or_hashed_key(prefix: &str, namespace: &str, key: &str) -
   }
 }
 
-/// Writes `value` in the radix of `digits`; zero writes no digits, leaving it to the caller.
-/// Panics if `buf` is too narrow for `value`.
+/// Writes `value` in the radix of `digits`. Zero writes no digits. Panics if `buf` is too narrow.
 fn to_radix<const RADIX: usize>(mut value: u32, digits: &[u8; RADIX], buf: &mut [u8]) -> String {
   let radix = RADIX as u32;
   let mut idx = buf.len();
@@ -112,8 +109,7 @@ fn to_base62(value: u32) -> String {
   to_radix(value, BASE62_DIGITS, &mut [0u8; 5])
 }
 
-/// The structural key's hasher: xxh3 with a 128-bit digest.
-/// The width matters because some consumers act on a key hit without confirming it.
+/// xxh3-128 hasher for structural keys. Some consumers trust a key hit without confirming it.
 pub struct WideHasher {
   state: Xxh3Default,
 }

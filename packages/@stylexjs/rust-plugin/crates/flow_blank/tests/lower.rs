@@ -6,8 +6,7 @@ use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 
-/// Every identifier reference in the lowered parse text that came from the source maps back to
-/// the same name in the source.
+/// Checks that source identifiers in the lowered parse text map back to the same name.
 struct Refs<'s> {
     lowered: &'s str,
     orig: &'s str,

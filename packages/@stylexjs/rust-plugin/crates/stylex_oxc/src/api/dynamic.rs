@@ -1,5 +1,4 @@
-//! Dynamic styles: `stylex.create({ root: (color) => ({ color }) })`.
-//! Ports `parse-stylex-create-arg.js` and the dynamic half of `visitors/stylex-create.js`.
+//! Dynamic styles, as in `stylex.create({ root: (color) => ({ color }) })`.
 
 use crate::fx::IndexMap;
 use oxc_ast::ast::*;
@@ -26,8 +25,7 @@ pub struct InlineStyle<'b, 'a> {
   pub expr: &'b Expression<'a>,
 }
 
-/// Babel's `inlineStyles[varName] = ...`: a repeated variable keeps its first slot and takes the
-/// last expression.
+/// Babel's `inlineStyles[varName] = ...`. A repeat keeps its first slot and the last expression.
 fn set_inline<'b, 'a>(inline: &mut Vec<InlineStyle<'b, 'a>>, style: InlineStyle<'b, 'a>) {
   match inline.iter_mut().find(|s| s.var_name == style.var_name) {
     Some(slot) => *slot = style,
@@ -42,8 +40,7 @@ pub struct DynFn<'b, 'a> {
 
 pub type DynFns<'b, 'a> = IndexMap<String, DynFn<'b, 'a>>;
 
-/// The first `,` in `text[from..limit]` outside brackets, strings and comments, or `limit`.
-/// Runs over the original text, where a Flow annotation still has its own commas.
+/// The first top-level `,` in `text[from..limit]`, or `limit`. Runs over the Flow-typed original.
 fn annotation_end(text: &str, from: usize, limit: usize) -> usize {
   let b = text.as_bytes();
   let end = limit.min(b.len());
@@ -79,8 +76,7 @@ fn annotation_end(text: &str, from: usize, limit: usize) -> usize {
   limit
 }
 
-/// The whole `create` argument evaluated as one value, as Babel does for shapes it does not
-/// read namespace by namespace. No dynamic styles.
+/// The whole `create` argument as one value, for shapes Babel does not read per namespace.
 fn eval_whole<'b, 'a>(
   ev: &mut Eval<'_, '_, 'a>,
   arg: &Expression<'a>,
@@ -91,11 +87,8 @@ fn eval_whole<'b, 'a>(
   })
 }
 
-/// `evaluateStyleXCreateArg`: the plain object plus the dynamic functions found in it.
-///
-/// `code` is the text the spans index. For a Flow file that is the text with types blanked
-/// (or lowered), so parameters are copied from `original`, through `lowered` when there is one:
-/// Babel keeps `(v: number) =>` as written.
+/// `evaluateStyleXCreateArg`. Returns the plain object and the dynamic functions in it.
+/// Parameters come from `original`, since Babel keeps `(v: number) =>` as written.
 pub fn evaluate_create_arg<'b, 'a>(
   ev: &mut Eval<'_, '_, 'a>,
   arg: &'b Expression<'a>,
@@ -171,8 +164,7 @@ pub fn evaluate_create_arg<'b, 'a>(
     let r = evaluate_partial(ev, body, &[]);
     ev.shadowed = saved;
     let Some((v, inline)) = r? else {
-      // Babel returns the body's deopt without its reason, so create() reports the generic
-      // `Only static values are allowed inside of a create() call.` at that node.
+      // Babel drops the body's deopt reason, so create() reports its generic error here.
       if let Some(d) = ev.deopt.as_mut() {
         d.reason.clear();
       }
@@ -188,8 +180,7 @@ pub fn evaluate_create_arg<'b, 'a>(
       .iter()
       .enumerate()
       .map(|(i, p)| {
-        // With Flow types blanked, a parameter's span stops at its name. Its annotation runs
-        // to the next top-level comma, or to the closing parenthesis.
+        // With Flow types blanked, an annotation runs to the next top-level comma or `)`.
         let limit = match f.params.items.get(i + 1) {
           Some(next) => next.span.start,
           None
@@ -348,7 +339,6 @@ fn has_explicit_nullish_fallback(e: &Expression) -> bool {
   }
 }
 
-/// Every `--x-` variable a rule reads, in order.
 fn rule_vars(rule: &str) -> Vec<String> {
   let mut out = vec![];
   let mut rest = rule;
@@ -446,15 +436,14 @@ fn dynamic_styles<'b, 'a>(
   out
 }
 
-/// The unit a number in an inline style takes: the suffix of its property, the first key of
-/// `path` that is not a condition.
+/// The unit for a number in an inline style, from the first non-condition key of `path`.
 fn inline_unit(path: &[String]) -> &'static str {
   let prop = path
     .iter()
     .find(|k| !k.starts_with(':') && !k.starts_with('@') && k.as_str() != "default")
     .or(path.last())
     .map_or("", String::as_str);
-  // `get_time_units()` is the key set of NUMBER_PROPERTY_SUFFIXIES, built afresh per call.
+  // `get_time_units()` is the key set of NUMBER_PROPERTY_SUFFIXIES.
   if NUMBER_PROPERTY_SUFFIXIES.contains_key(prop) || LENGTH_UNITS.contains(prop) {
     get_number_suffix(prop)
   } else {
@@ -462,8 +451,7 @@ fn inline_unit(path: &[String]) -> &'static str {
   }
 }
 
-/// The arrow function a dynamic namespace compiles to. `hoist` turns a static object into the
-/// name of a hoisted top-level constant.
+/// The arrow a dynamic namespace compiles to. `hoist` names a hoisted constant for an object.
 pub fn build_fn(
   ns: &Compiled,
   tag: &str,
@@ -476,8 +464,7 @@ pub fn build_fn(
   legacy: bool,
   hoist: &mut dyn FnMut(String) -> String,
 ) -> String {
-  // A copy Babel makes with `t.cloneNode` (the guard), with its own comments, the leading ones
-  // included.
+  // Babel's `t.cloneNode` copy (the guard) keeps its own comments, leading ones included.
   let text = |e: &Expression| {
     let start = leading_comments_start(code, comments, e.span().start);
     format!(
@@ -485,8 +472,7 @@ pub fn build_fn(
       crate::emit::reused_text(code, start as usize, e.span().end as usize)
     )
   };
-  // Every other use is the original node, so its comments print only at the first use in the
-  // output. These are marked here and filled in, in output order, at the end.
+  // Original-node uses print their comments once. They are marked here and filled in at the end.
   let originals: std::cell::RefCell<Vec<(u32, u32)>> = Default::default();
   // A file that holds the mark character itself keeps every comment.
   let marks = memchr::memchr(ORIG_MARK as u8, code.as_bytes()).is_none();
@@ -617,8 +603,7 @@ pub fn build_fn(
 /// Marks an original-node use in `build_fn`'s text. Used only when `code` does not hold it.
 const ORIG_MARK: char = '\u{1}';
 
-/// Replaces the marks in `out`, in order: the first use of each expression keeps its comments,
-/// later uses lose them, as Babel prints a comment once.
+/// Fills the marks in `out`. Babel prints a comment only at an expression's first use.
 fn fill_originals(out: &str, spans: &[(u32, u32)], code: &str) -> String {
   if spans.is_empty() {
     return out.to_string();
@@ -633,7 +618,7 @@ fn fill_originals(out: &str, spans: &[(u32, u32)], code: &str) -> String {
     if seen.insert((s, e)) {
       res.push_str(&crate::emit::reused_text(code, s as usize, e as usize));
     } else {
-      // The source text without its comments: each piece is reused source text.
+      // Each piece is reused source text, without comments.
       for (a, b) in without_comments(&code[s as usize..e as usize]) {
         res.push_str(&crate::emit::reused_text(
           code,
@@ -648,8 +633,7 @@ fn fill_originals(out: &str, spans: &[(u32, u32)], code: &str) -> String {
   res
 }
 
-/// Where the comments Babel attaches to a property value as leading comments start: the
-/// comments between the property's `:` and the value at `start`. `start` when there are none.
+/// Where Babel's leading comments of a property value start, or `start` when there are none.
 fn leading_comments_start(code: &str, comments: &[oxc_ast::Comment], start: u32) -> u32 {
   let b = code.as_bytes();
   let mut i = comments.partition_point(|c| c.span.end <= start);

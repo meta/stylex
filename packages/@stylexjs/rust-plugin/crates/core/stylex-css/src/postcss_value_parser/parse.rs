@@ -25,8 +25,7 @@ fn char_code_at(value: &str, pos: usize) -> u32 {
   }
 }
 
-/// `String.prototype.slice`: out-of-range and inverted bounds clamp to `""`.
-/// A cut inside a character falls back to a lossy conversion instead of panicking.
+/// `String.prototype.slice`. Bad bounds give `""`, and a cut inside a character is lossy.
 fn slice(value: &str, start: usize, end: usize) -> String {
   let start = start.min(value.len());
   let end = end.clamp(start, value.len());
@@ -97,7 +96,7 @@ fn tokens<'value>(
   }
 }
 
-/// The last node written, if it is a div — the JavaScript's `prev`.
+/// The last node written, if it is a div (the JavaScript's `prev`).
 fn trailing_div<'value>(
   root: &'value mut Vec<Node>,
   stack: &'value mut [OpenFunction],
@@ -133,8 +132,7 @@ pub fn parse(input: &str) -> Vec<Node> {
   let max = value.len();
   let mut root: Vec<Node> = Vec::with_capacity(estimated_nodes(input.len()));
   let mut stack: Vec<OpenFunction> = Vec::new();
-  // JS `parent` is `undefined` until the first function opens; the `/` whitespace rule
-  // tests `!parent`, so this is observable.
+  // JS `parent` is `undefined` until a function opens, and the `/` rule tests `!parent`.
   let mut parent_seen = false;
 
   let mut name = String::new();
@@ -215,8 +213,7 @@ pub fn parse(input: &str) -> Vec<Node> {
       code = char_code_at(&value, pos);
     } else if code == SLASH && char_code_at(&value, pos + 1) == STAR {
       // Comments.
-      // Matches upstream: the search starts at the opening `/`, so `/*/` closes itself and does not
-      // round-trip.
+      // As upstream, the search starts at the opening `/`, so `/*/` closes itself.
       let mut token = Node::new(NodeKind::Comment, String::new(), pos, 0);
 
       let next = match index_of_comment_end(&value, pos) {
@@ -308,8 +305,7 @@ pub fn parse(input: &str) -> Vec<Node> {
           }
         }
 
-        // Whitespace before the close, scanned backwards. Index 0 is unreachable (a `(` precedes);
-        // the guard prevents an infinite loop if that ever changes.
+        // Whitespace before the close, scanned backwards. The guard avoids an endless loop at 0.
         let mut whitespace_pos = next;
         while whitespace_pos > 0 {
           whitespace_pos -= 1;

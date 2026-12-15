@@ -1,6 +1,4 @@
-//! Media query parse trees from style-value-parser's media-query tests, the cases that reach parser
-//! lines nothing else in the package test does. Each case is an input, the `Debug` form of its
-//! parsed rule and its printed form.
+//! Media query parse trees from style-value-parser's tests (input, `Debug` form, printed form).
 
 use crate::at_queries::media_query::MediaQuery;
 

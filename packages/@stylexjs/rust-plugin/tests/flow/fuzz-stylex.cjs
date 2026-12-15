@@ -1,13 +1,7 @@
 #!/usr/bin/env node
 'use strict';
-// Random StyleX + Flow programs, compiled by oxs and by the Babel plugin behind
-// babel-plugin-syntax-hermes-parser, compared like tests/flow/run.cjs does (errors, metadata,
-// CSS, normalized code). Each program uses `stylex.create`/`stylex.props` inside components,
-// hooks, `match` arms, enums and typed code.
-//
+// Random StyleX and Flow programs, compiled by oxs and by Babel with hermes-parser.
 //   node tests/flow/fuzz-stylex.cjs [count=200] [seed=1] [--dev]
-//
-// Programs that differ the same way as plain JS count as `differs-also-plain` (not Flow's).
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -119,6 +113,5 @@ for (let i = 0; i < count; i++) {
 }
 console.log(JSON.stringify(tally));
 for (const b of bad.slice(0, 12)) console.log('  ' + b);
-// Every program must match outright: a program both sides reject, or that differs the same way as
-// plain JS, tests nothing here.
+// A program both sides reject, or that differs the same way as plain JS, tests nothing.
 process.exit(tally.same === count ? 0 : 1);

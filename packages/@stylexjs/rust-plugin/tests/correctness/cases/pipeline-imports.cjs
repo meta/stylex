@@ -1,8 +1,5 @@
-// Where the imports StyleX adds land next to helpers other plugins in the same Babel pass add
-// (rest spread's `_objectWithoutProperties`, the classic JSX transform's `_extends`). Babel's
-// StyleX unshifts the sx import at the first sx prop and the injection import (marked for
-// block hoisting) when it compiles the first style. Only Babel runs plugins, so the
-// transformSync form runs through the package's Babel plugin here too.
+// Where StyleX's imports land next to helpers other plugins in the same pass add.
+// Only Babel runs plugins, so the transformSync form goes through js/babel.js here too.
 
 const path = require('node:path');
 
@@ -34,8 +31,6 @@ const programs = {
   'sx-with-classic-jsx': ['export const C = (p) => <div {...p} sx={styles.a} />;', { sxPropName: 'sx' }, [[jsx, { runtime: 'classic' }]]],
 };
 
-// A conditional sx value folds to an indexed object; StyleX after the classic JSX transform,
-// with a component's own props() spread before the sx element.
 programs['sx-conditional-automatic-jsx-rest'] = [
   "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport function C({x}) { return <><div sx={x ? styles.a : styles.b} /></>; }".replace(/^/, "import {create} from '@stylexjs/stylex';\n").replace('stylex.create', 'create'),
   { sxPropName: 'sx' },

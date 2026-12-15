@@ -1,6 +1,4 @@
-//! The driver: parse, pass 1 over top-level StyleX declarations, pass 2 over the rest, emit.
-//! APIs live in `api/*`, output in `emit`, parsing in `parse`. Keep
-//! changes here small (usually one dispatch line per new API).
+//! The driver. Parse, pass 1, pass 2, emit. Keep changes small (one dispatch line per new API).
 
 use crate::fx::{HashMap, HashSet};
 
@@ -24,22 +22,19 @@ pub struct Output {
   pub rules: Vec<(String, Injectable)>,
   /// Source map JSON, when asked for (emit).
   pub map: Option<String>,
-  /// The edits as applied, in the source's offsets, when `Opts::edits` asks for them and they
-  /// can be placed there (emit). js/babel.js applies them to Babel's AST.
+  /// The edits as applied, in source offsets, when `Opts::edits` asks and they can be placed.
   pub edits: Option<Vec<crate::emit::Edit>>,
 }
 
 thread_local! {
-  /// The arena of this thread's last transform, reset. The next file reuses its memory instead
-  /// of growing a new arena from small chunks.
+  /// This thread's last arena, reset, so the next file reuses its memory.
   static ARENA: std::cell::RefCell<Option<Allocator>> = const { std::cell::RefCell::new(None) };
 }
 
 /// A reset arena larger than this is freed rather than kept for the next file.
 const KEEP_ARENA_BYTES: usize = 4 << 20;
 
-/// A transform's arena: the thread's kept one when there is one (a nested transform, started
-/// from a JS callback, gets a new one), put back reset when the transform ends.
+/// A transform's arena, reused from the thread unless nested, and put back reset at the end.
 struct Arena(Option<Allocator>);
 
 impl Arena {
@@ -148,17 +143,14 @@ pub(crate) struct Cx<'c> {
   pub(crate) header: String,
   pub(crate) runtime_ns: Option<String>,
   pub(crate) edits: Edits,
-  /// Names used in Flow type positions (`x: styles`, `typeof styles`). Babel counts them as
-  /// references, so a style object named there keeps all its styles (parse.rs).
+  /// Names used in Flow type positions. Babel counts them as references, so their styles stay.
   pub(crate) type_refs: Vec<String>,
   pub(crate) atoms: crate::api::atoms::Atoms,
-  /// Whether the text holds `create` at all (nested creates are skipped otherwise). Found once
-  /// per file: it was searched again for every top-level statement.
+  /// Whether the text holds `create` at all. Nested creates are skipped otherwise.
   pub(crate) has_create_text: bool,
   /// Per uid base, the attempt to resume from (taken names only grow).
   pub(crate) uid_next: HashMap<String, u32>,
-  /// The source text and, when Flow syntax was lowered, the lowering (`code` is then the
-  /// lowered text). Emit maps positions through it.
+  /// The source text, and the Flow lowering when `code` is lowered text. Emit maps through it.
   pub(crate) original: &'c str,
   pub(crate) lowered: Option<&'c [parse::Seg]>,
   /// The program's comments, in source order (spans index `code`).
@@ -211,8 +203,7 @@ impl<'c> Cx<'c> {
           continue;
         };
         self.handled.insert(c.span.start);
-        // Under a Flow cast Babel does not remember the styles, so it never prunes them.
-        // Babel's unused-style pruning does not look through the sequence: all styles stay.
+        // Babel does not prune styles under a Flow cast or through a sequence.
         let flow_cast =
           api == "create" && crate::api::create::flow_cast_follows(self.code, c.span.end);
         let exported = exported || in_sequence || scope.exported.contains(&name) || flow_cast;
@@ -332,8 +323,7 @@ impl<'c> Cx<'c> {
   }
 
   pub(crate) fn uid(&mut self, base: &str, taken: &dyn Fn(&str) -> bool) -> String {
-    // @babel/traverse `generateUid`: strip leading `_` and trailing digits, then try
-    // `_x`, `_x2`..`_x9`, `_x0`, `_x1`, `_x10`, `_x11`...
+    // Babel's `generateUid`. Strip `_` and trailing digits, then try `_x`, `_x2`..`_x9`, `_x0`...
     let base = format!(
       "_{}",
       base
@@ -364,8 +354,7 @@ impl<'c> Cx<'c> {
     uid
   }
 
-  /// Adds `const <name> = <init>;` before the top-level statement at `at`, with a fresh name not
-  /// bound in `scope`. Returns the name.
+  /// Adds `const <name> = <init>;` before the statement at `at`, with a fresh name. Returns it.
   pub(crate) fn hoist_const(&mut self, scope: &Scope, at: u32, base: &str, init: &str) -> String {
     let name = self.uid(base, &|n| {
       scope.consts.contains_key(n) || scope.declared.contains(n)
@@ -383,21 +372,18 @@ pub(crate) struct Pass2<'x, 'c, 's, 'p, 'a> {
   pub(crate) cx: &'x mut Cx<'c>,
   pub(crate) scope: &'s Scope<'p, 'a>,
   pub(crate) style_vars: &'s IndexMap<String, StyleVar>,
-  /// The spans of the calls in `style_vars`, to test membership without a scan per call
-  /// (that made many separate `create()` calls quadratic).
+  /// The spans of the calls in `style_vars`, so membership needs no scan per call.
   pub(crate) style_calls: HashSet<(u32, u32)>,
   pub(crate) keep: HashMap<String, Keep>,
   pub(crate) error: Option<StxErr>,
   pub(crate) stmt_start: u32,
   pub(crate) in_bail: u32,
-  /// Inside the arguments of a compiled StyleX call (`Cx::handled`). Babel compiles those
-  /// before its own visitors see the calls inside them.
+  /// Inside a compiled StyleX call's arguments. Babel compiles those before visiting inner calls.
   pub(crate) in_compiled: u32,
 }
 
 impl Pass2<'_, '_, '_, '_, '_> {
-  /// Records an error unless the walk already has one: the first error wins, as Babel stops at
-  /// its first throw.
+  /// Records an error unless one is already recorded. Babel stops at its first throw.
   pub(crate) fn fail(&mut self, e: StxErr) {
     if self.error.is_none() {
       self.error = Some(e);
@@ -498,8 +484,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
     self.track_ident(it);
   }
 
-  // Babel's `isReferencedIdentifier` is false for a name that is assigned to (`styles = x`,
-  // `[styles] = x`, `({styles} = x)`), so such a write does not keep the styles object.
+  // Babel's `isReferencedIdentifier` is false for assignment targets, so they keep no styles.
   // `styles++` and `for (styles in x)` still count.
   fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
     if !matches!(it.left, AssignmentTarget::AssignmentTargetIdentifier(_)) {
@@ -537,10 +522,8 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
   }
 }
 
-/// A declarator's initializer as pass 1 reads it, and whether it is wrapped. Babel follows a
-/// `create` call through two wrappers, but then keeps every style and never removes the statement:
-/// a sequence, evaluated to its last expression (`const styles = (cov().s[0]++, stylex.create({...}))`,
-/// as coverage instrumentation writes it), and TypeScript's `as const` or `satisfies T`.
+/// A declarator's initializer and whether it is wrapped (a sequence, `as const`, `satisfies`).
+/// Babel sees through wrappers but then keeps every style and never removes the statement.
 fn pass1_init<'b, 'a>(
   v: &'b VariableDeclarator<'a>,
   scope: &Scope<'_, 'a>,

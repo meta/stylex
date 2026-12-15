@@ -1,5 +1,3 @@
-//! Ported normalizer 1 of 9 in upstream's order; `normalize_value.rs` has the run order.
-
 use crate::constants::messages::LINT_UNCLOSED_FUNCTION;
 use crate::postcss_value_parser::{NodeKind, ValueParser};
 

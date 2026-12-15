@@ -1,10 +1,7 @@
 //! Rewrites a declaration value into the canonical text that gets hashed.
 //!
-//! The value is scanned into tokens, a fixed sequence of passes is folded over it, and it is
-//! spelled back out; tokens no pass names survive byte for byte. The order is behaviour:
-//! timings run before leading-zero (`100ms` -> `0.1s` -> `.1s`), and the caller's injection
-//! guard runs after the unclosed-function/string rejections so both compilers report the same
-//! fault first.
+//! Passes run in a fixed order. Timings run before leading-zero (`100ms` -> `0.1s` -> `.1s`).
+//! The injection guard runs after the unclosed rejections so both compilers report one fault.
 
 use crate::postcss_value_parser::{ValueParser, stringify};
 use crate::structures::stylex_state_options::StyleXStateOptions;
@@ -35,14 +32,12 @@ const PASSES: [Pass; 6] = [
 
 /// Normalizes `value`, declared for property `key`, without the structural guards.
 ///
-/// Panics (caught and reported) on an unclosed function or string, or an empty value. Production code wants
-/// [`crate::css::common::normalize_css_property_value`]; this is `pub` for the benches.
+/// Panics on unclosed or empty input. `pub` for the benches; use `normalize_css_property_value`.
 pub fn normalize_value(value: &str, key: &str, options: &StyleXStateOptions) -> String {
   normalize_value_guarded(value, key, options, None)
 }
 
-/// Normalizes `value`, raising `deferred_refusal` (a guard's prebuilt complaint) after
-/// `SHARED_REJECTIONS`.
+/// Normalizes `value`, raising `deferred_refusal` after `SHARED_REJECTIONS`.
 pub(crate) fn normalize_value_guarded(
   value: &str,
   key: &str,

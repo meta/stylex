@@ -1,5 +1,3 @@
-//! Ported normalizer 7 of 9 in upstream's order; `normalize_value.rs` has the run order.
-
 use crate::postcss_value_parser::{NodeKind, ValueParser};
 
 /// Gives an empty string a double quote, so `''` and `` hash alike; nothing else changes.

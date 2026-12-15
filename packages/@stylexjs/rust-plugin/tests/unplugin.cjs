@@ -7,9 +7,7 @@
 
 'use strict';
 
-// @stylexjs/unplugin with `compiler: 'rust'`: the direct path, the Babel plugin path when other
-// Babel plugins or a project babel.config apply, processStylexRules, Flow `.js` files without a
-// pragma, syntax errors and the option check. CSS and class names must match `compiler: 'babel'`.
+// @stylexjs/unplugin with `compiler: 'rust'`. CSS and class names must match `compiler: 'babel'`.
 // Needs the unplugin's lib (`npm run build --workspace=@stylexjs/unplugin`).
 //   node tests/unplugin.cjs
 
@@ -21,7 +19,6 @@ const path = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
 
 const { unpluginFactory } = require('../../unplugin/lib/core.js');
-// The same module the unplugin loads from this package (`requireFromCwd`).
 const rust = require('../js/index.js');
 
 function spy(name) {
@@ -59,8 +56,6 @@ function clearStore() {
 
 beforeEach(clearStore);
 
-// Compiles one file with a fresh plugin: the transform result, the collected CSS, the rules
-// stored for the file, and the class names in the output.
 async function compile(compiler, code, id, extra) {
   clearStore();
   const p = plugin(compiler, extra);

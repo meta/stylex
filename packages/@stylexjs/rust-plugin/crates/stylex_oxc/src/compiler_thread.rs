@@ -1,15 +1,5 @@
-//! The compiler thread.
-//!
-//! Transforms recurse over the syntax tree deeper than a JS thread's stack allows (a Node worker
-//! has 4 MiB, and V8 leaves native code about 192 KiB past its own limit). So each JS thread gets
-//! one long-lived compiler thread with a 512 MiB reserved stack, and `Compiler.transform` hands
-//! it the file. JS callbacks (`callJs`) come back to the JS thread on the operation's channel and
-//! run there through raw napi, while the compiler thread waits. A transform started from inside
-//! a callback (a nested `transformSync`) goes to the waiting compiler thread, which runs it
-//! before it takes the callback's reply.
-//!
-//! Options are JSON text checked on the JS thread and parsed into `Opts` on the compiler thread,
-//! once per compiler. `Opts` holds `Rc`s, so it never crosses threads.
+//! Each JS thread gets a compiler thread with a 512 MiB stack, since transforms recurse deeply.
+//! JS callbacks run on the JS thread while it waits. Nested transforms run on the waiting thread.
 
 use std::cell::RefCell;
 use std::sync::{Arc, mpsc};
@@ -26,8 +16,7 @@ use crate::value::Val;
 /// Reserved (not committed) stack of a compiler thread.
 pub const COMPILER_STACK_SIZE: usize = 512 * 1024 * 1024;
 
-/// Stack an operation needs left on the calling JS thread, or it throws V8's RangeError
-/// message: V8's own stack check does not cover native frames (the previous version's `ensure_js_stack`).
+/// JS stack an operation needs left, else it throws V8's RangeError. V8 misses native frames.
 pub const MIN_JS_THREAD_STACK: usize = 256 * 1024;
 
 pub fn ensure_js_stack() -> Result<()> {
@@ -40,7 +29,6 @@ pub fn ensure_js_stack() -> Result<()> {
   }
 }
 
-/// What a finished operation hands back to the JS thread.
 pub enum Outcome {
   Output(TransformOutput),
   Json(Value),
@@ -48,7 +36,7 @@ pub enum Outcome {
 
 /// The work of one operation. Everything in it is `Send`.
 pub enum Work {
-  /// `Compiler.transform`: options by compiler id, parsed once on the compiler thread.
+  /// `Compiler.transform`, with options by compiler id.
   Transform {
     compiler: u64,
     /// Replaces the options' `classNamePrefix` for this file.
@@ -69,8 +57,7 @@ pub enum Work {
   },
   /// The plain `transformSync(code, options)` export.
   Json { code: String, options: Value },
-  /// A JS callback calls a function from the compiled file (`eval::call_closure`). `args` is
-  /// bridge JSON. Runs on the compiler thread waiting on that callback.
+  /// A JS callback calls a closure from the compiled file. Runs on the waiting compiler thread.
   Closure { owner: u32, idx: u32, args: String },
 }
 
@@ -134,8 +121,7 @@ thread_local! {
   static OPTS: RefCell<HashMap<u64, Option<Opts>>> = RefCell::new(HashMap::default());
 }
 
-/// Starts this JS thread's compiler thread while the addon loads, so it is ready (stack mapped,
-/// allocator heap made) by the first transform instead of adding to it.
+/// Starts the compiler thread while the addon loads, so it is ready by the first transform.
 #[cfg(not(test))]
 #[napi_derive::module_init]
 fn prestart() {
@@ -151,10 +137,7 @@ fn prestart() {
   });
 }
 
-/// Small files the new compiler thread compiles while JS is still loading the package (about
-/// 3 ms), so one-time work (lazy tables and regexes, allocator pages, code paging in) is done by
-/// the first real transform. Results are thrown away. Nothing here reads the disk or keeps state
-/// that changes output: the caches it fills are keyed by value.
+/// Warm-up files compiled while JS loads. Results are dropped and the caches are keyed by value.
 #[cfg(not(test))]
 fn warm_up(t: &CompilerThread) {
   const STYLES: &str = "import * as stylex from '@stylexjs/stylex';\n\
@@ -201,7 +184,7 @@ pub fn submit(job: Job) -> Result<()> {
     };
     let t = match t.jobs.send(job) {
       Ok(()) => t,
-      // The thread is gone (it never should be): start another.
+      // The thread is gone. Start another.
       Err(mpsc::SendError(job)) => {
         let t = CompilerThread::spawn()?;
         t.jobs.send(job).map_err(|_| gone())?;
@@ -226,8 +209,7 @@ pub fn forget(id: u64) {
 
 /// How long a thread spins for a reply or the next file before parking.
 const SPIN: std::time::Duration = std::time::Duration::from_micros(50);
-/// How long a JS thread spins for its transform's result. A transform takes tens to hundreds
-/// of microseconds, and waking a parked thread costs 10 µs or more (more on a busy machine).
+/// How long a JS thread spins for its result. Transforms take tens to hundreds of µs.
 const RESULT_SPIN: std::time::Duration = std::time::Duration::from_millis(1);
 
 /// Compiler threads alive in the process (one per JS thread that compiled).
@@ -238,8 +220,7 @@ fn cores() -> usize {
   *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
-/// The JS thread's wait for a result: the long spin only while one JS thread compiles. With
-/// several (a worker pool), spinning threads can slow the compilers that share their cores.
+/// Spins long only while one JS thread compiles, so a worker pool does not slow its compilers.
 fn result_spin() -> std::time::Duration {
   if LIVE_THREADS.load(std::sync::atomic::Ordering::Relaxed) <= 1 {
     RESULT_SPIN
@@ -248,8 +229,7 @@ fn result_spin() -> std::time::Duration {
   }
 }
 
-/// Waits up to `spin` before parking: a reply or the next file usually comes soon, and waking a
-/// parked thread costs more. Only with at least four cores.
+/// Spins up to `spin` before parking, since waking costs more. Only with at least four cores.
 fn recv_spinning<T>(
   rx: &mpsc::Receiver<T>,
   spin: std::time::Duration,
@@ -274,8 +254,6 @@ fn recv_spinning<T>(
   }
   rx.recv()
 }
-
-// ---------------------------------------------------------------- compiler thread
 
 fn run_job(job: Job) {
   match job {
@@ -335,8 +313,7 @@ fn run_work(work: Work) -> std::result::Result<Outcome, String> {
       opts.filename = filename;
       opts.syntax_hint = syntax_hint;
       opts.host_parsed = host_parsed;
-      // Per-file `inputSourceMap` (emit): `true` reads the file's comment, else map JSON text.
-      // A map to compose implies a map out, as in Babel.
+      // Per-file `inputSourceMap`. A map to compose implies a map out, as in Babel.
       let maps = opts.source_maps;
       opts.source_maps |= input_source_map.is_some();
       opts.input_source_map = input_source_map.map(|t| {
@@ -395,10 +372,7 @@ fn call_host(
   }
 }
 
-// ---------------------------------------------------------------- JS thread
-
-/// An exception that escaped a callback (V8 threw on entry, before the JS wrapper's own
-/// `try`). Kept by reference without running any JS, and rethrown when the operation returns.
+/// An exception that escaped a callback. Kept by reference without running JS, rethrown later.
 struct Escaped(Option<(sys::napi_env, sys::napi_ref)>);
 
 impl Escaped {
@@ -450,7 +424,6 @@ impl Drop for PendingGuard {
 }
 
 /// Runs `work` on this JS thread's compiler thread and serves its callbacks until it finishes.
-/// `callback` is `callJs(id, argsJson) -> resultJson`, or null.
 pub fn run_on_compiler_thread(
   env: &Env,
   work: Work,
@@ -494,8 +467,7 @@ fn napi_ok(status: sys::napi_status) -> std::result::Result<(), String> {
   }
 }
 
-/// `callback(id, args)` with raw napi, in its own handle scope. napi-rs's `Function::call`
-/// would read a thrown exception with `toString`, which runs JS at the stack limit.
+/// Calls `callback` with raw napi. napi-rs would run JS (`toString`) at the stack limit on a throw.
 unsafe fn call_js_raw(
   env: sys::napi_env,
   callback: sys::napi_value,

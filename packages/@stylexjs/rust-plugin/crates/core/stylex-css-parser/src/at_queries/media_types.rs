@@ -1,5 +1,4 @@
-//! Current StyleX media-type resolution (#1888, #2001). Runs after interval normalization.
-//! Source: meta/stylex style-value-parser/at-queries/media-query.js (acc64442).
+//! Media-type resolution (#1888, #2001). Runs after interval normalization.
 use super::media_query::{MediaAndRules, MediaKeyword, MediaNotRule, MediaOrRules, MediaQueryRule};
 
 fn keyword(key: &str, not: bool) -> MediaQueryRule {
@@ -58,8 +57,7 @@ fn negate(rule: MediaQueryRule) -> MediaQueryRule {
   }
 }
 
-/// A query of the form `not <type> and <condition>` with no other media type, which CSS
-/// spells with a leading `not` and which resolution keeps as written.
+/// `not <type> and <condition>` with no other media type. Resolution keeps it as written.
 pub(super) fn is_leading_not(rule: &MediaQueryRule) -> bool {
   let MediaQueryRule::Not(value) = rule else {
     return false;
@@ -75,7 +73,6 @@ pub(super) fn is_leading_not(rule: &MediaQueryRule) -> bool {
   }
 }
 
-/// Resolves the media types of a whole query list.
 pub(super) fn resolve(rule: MediaQueryRule) -> MediaQueryRule {
   resolve_rule(rule, true)
 }

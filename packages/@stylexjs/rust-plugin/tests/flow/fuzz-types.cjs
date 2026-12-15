@@ -1,12 +1,8 @@
 #!/usr/bin/env node
 'use strict';
-// Random Flow type syntax for the oxc fast path (crates/flow_blank/src/ts_fast.rs).
-//
+// Random Flow type syntax for the fast path in crates/flow_blank/src/ts_fast.rs.
 //   node tests/flow/fuzz-types.cjs <flow_blank binary> [count=2000] [seed=1]
-//
-// Writes `count` files mixing shared Flow/TS type syntax with Flow-only and TS-only forms, then
-// runs `flow_blank fastcheck` on them. Every file the fast path takes must blank byte for byte
-// like Flow's parser and give the same type names. Files the fast path declines are fine.
+// Every file the fast path takes must blank byte for byte like Flow's parser.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -49,7 +45,6 @@ function type(d = 0) {
         () => `m(${pick(['x', 'styles'])}: ${type(d + 1)}): ${type(d + 1)}`,
         () => `[${pick(['k', 'styles'])}: string]: ${type(d + 1)}`,
         () => `(x: number): ${type(d + 1)}`,
-        // Flow-only and TS-only members.
         () => `+ro: ${type(d + 1)}`,
         () => `...${pick(NAMES)}`,
         () => `readonly r: ${type(d + 1)}`,
@@ -78,7 +73,6 @@ function type(d = 0) {
   if (r < 0.86) return `(${type(d + 1)})`;
   // Maybe types and empty type args, which the fast path reads with the `?` or `<>` masked.
   if (r < 0.9) return chance(0.6) ? `?${NL() === ' ' ? '' : ' '}${type(d + 1)}` : `${pick(['StyleXStyles', 'Foo', 'Props'])}<>`;
-  // Flow-only and TS-only types.
   return pick(['?Foo', '$Keys<typeof styles>', '*', 'keyof Foo', 'unknown', 'never', 'undefined', 'object', '`a${string}`', 'Foo extends Bar ? 1 : 2', '{[K in Foo]: 1}', 'readonly string[]', '$ReadOnly<{a: 1}>', 'Class<Foo>', 'interface {a: 1}']);
 }
 
@@ -215,6 +209,6 @@ const list = path.join(dir, 'list.txt');
 fs.writeFileSync(list, files.join('\n'));
 const r = spawnSync(bin, ['fastcheck', list], {encoding: 'utf8'});
 process.stdout.write(r.stdout.split('\n').slice(-12).join('\n'));
-// The fast path must take a fair share of the files (462 of 2000 at seed 1), or nothing was compared.
+// The fast path must take a fair share of the files (462 of 2000 at seed 1).
 const summary = JSON.parse(r.stdout.trim().split('\n').pop() || '{}');
 process.exit(r.status !== 0 || !(summary.fast * 5 >= count) ? 1 : 0);

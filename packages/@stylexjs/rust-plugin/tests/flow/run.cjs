@@ -1,30 +1,10 @@
 #!/usr/bin/env node
 'use strict';
-// Flow corpus test. Compiles Flow files with oxs and with the Babel plugin behind
-// babel-plugin-syntax-hermes-parser (StyleX's own Babel setup), and compares
-//   - errors (both throw, or neither),
-//   - metadata.stylex (exact JSON),
-//   - CSS (processStylexRules over each side's metadata),
-//   - code, after both outputs go through the same normalizer (hermes parse, strip Flow
-//     types, Babel generator without comments),
-//   - and, for oxs, that the source map points into the original file.
-// A file that differs is compiled again as plain JS (hermes-lowered, types stripped, lines
-// kept). If the plain control differs the same way, the gap is not Flow's and the file counts
-// as `differs-also-plain`.
-//
+// Compiles Flow files with oxs and with Babel behind babel-plugin-syntax-hermes-parser, and
+// compares errors, metadata, CSS, normalized code and the oxs source map. A file that differs
+// the same way as plain JS counts as `differs-also-plain`.
 //   node tests/flow/run.cjs [fixtures|stylex|react|all ...] [--json out.json] [--show]
-//
-// Corpora:
-//   fixtures  tests/flow/fixtures/*.js, synthetic StyleX files with every Flow construct.
-//             Each runs three times (defaults, dev + debug, and hermes' React 19 target with
-//             enum lowering). Every run must match.
-//   hermes    tests/flow/hermes/**/*.js: hermes-parser's runtime-syntax test samples
-//             (upstream/, see extract.cjs) and more runtime-syntax forms (extra/), with a StyleX
-//             import. Three runs each, like the fixtures. Differences are reported, not fatal.
-//   stylex    packages/**/src/**/*.js with a @flow pragma.
-//   react     $REACT_SRC/packages/*/src/**/*.js, a facebook/react checkout.
-//   dir=<p>   every .js file under <p>.
-// Exit code 1 when a fixture differs. Corpus differences are reported, not fatal.
+// Fixtures must match. Other corpus differences are reported, not fatal.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -89,7 +69,6 @@ function files(corpus) {
     case 'react':
       return !REACT ? [] : walk(path.join(REACT, 'packages'), (f) => /[\\/]packages[\\/][^/\\]+[\\/]src[\\/]/.test(f) && f.endsWith('.js')).sort();
     default:
-      // `dir=<path>`: every .js file under a directory (local corpora that are not checked in).
       if (corpus.startsWith('dir=')) return walk(path.resolve(corpus.slice(4)), (f) => f.endsWith('.js')).sort();
       throw new Error(`unknown corpus ${corpus}`);
   }
@@ -116,10 +95,8 @@ function runBabel(code, file, options) {
 }
 
 const {decode} = req('@jridgewell/sourcemap-codec');
-// A changed file has a map that carries the original file, and no named segment lands a few
-// columns off its name in the original line (an off-by-one). Code that lowered syntax generates
-// (`component C` as a forwardRef wrapper) maps to its construct, so names that are not near the
-// mapped column are not judged; at least one named segment must hit its name exactly.
+// The map must carry the original file and no named segment may land a few columns off its
+// name. Lowered code maps to its construct, so at least one named segment must hit exactly.
 function checkMap(map, code, out) {
   if (map == null) return out === code ? null : 'no source map';
   if (map.sourcesContent && map.sourcesContent[0] != null && map.sourcesContent[0] !== code) {
@@ -147,8 +124,7 @@ function checkMap(map, code, out) {
   return named > 0 && hits === 0 ? 'no named map segment points at its name' : null;
 }
 
-// The same file as plain JS: hermes lowers runtime syntax, types are stripped, lines are kept.
-// A difference that also shows up on this control is a general compiler gap, not a Flow one.
+// Plain JS control. A difference that also shows up here is not a Flow gap.
 function plain(code) {
   return babel.transformSync(code, {
     filename: 'x.js',

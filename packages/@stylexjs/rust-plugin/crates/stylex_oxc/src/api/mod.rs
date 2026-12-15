@@ -1,7 +1,4 @@
-//! One module per StyleX API.
-//!
-//! Each top-level API call found in pass 1 dispatches to a `Cx` method here, and pass 2's
-//! visitor delegates props/attrs/sx and marker calls to `Pass2` methods here.
+//! One module per StyleX API, called from pass 1 (`Cx`) and pass 2 (`Pass2`).
 
 pub mod atoms;
 pub mod consts;

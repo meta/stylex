@@ -138,8 +138,7 @@ fn push_selector(
     result.push_str(class_name);
   }
 
-  // Pseudo-classes before pseudo-elements (`.c:hover::before`); entries must already use the
-  // double-colon form. The expanded `::thumb` is skipped in both loops.
+  // Pseudo-classes before pseudo-elements. Entries use `::`. The expanded `::thumb` is skipped.
   for pseudo in pseudos.iter().filter(|pseudo| !is_pseudo_element(pseudo)) {
     result.push_str(pseudo);
   }
@@ -166,8 +165,7 @@ pub fn generate_css_rule(
   decls.into_rule(class_name, pseudos, at_rules, const_rules)
 }
 
-/// The part of a rule that does not depend on the class name: the LTR and RTL declarations and
-/// the priority. `into_rule` wraps them in the class selector, pseudos and at-rules.
+/// The class-independent part of a rule (LTR and RTL declarations, priority).
 #[derive(Clone, Debug)]
 pub struct CssDecls {
   pub ltr: String,
@@ -258,7 +256,7 @@ pub fn generate_css_decls(
 
 /// Calculates priority for compound pseudo selectors (e.g. `:hover::after`).
 pub(crate) fn get_compound_pseudo_priority(key: &str) -> Option<f64> {
-  // Cheap exit before the regex: most keys are plain property names (a measured hot spot).
+  // Cheap exit before the regex. Most keys are plain property names.
   if !key.contains(':') {
     return None;
   }
@@ -368,8 +366,7 @@ fn get_pseudo_class_priority(key: &str) -> Option<f64> {
 }
 
 fn get_default_priority(key: &str) -> Option<f64> {
-  // The sets folded into one map; the first set holding a key wins, as the probes did. Logical
-  // longhands, and anything else, get the fallback, 3000.
+  // The first set holding a key wins. Logical longhands and anything else get 3000.
   static DEFAULT_PRIORITIES: LazyLock<HashMap<&'static str, f64>> = LazyLock::new(|| {
     let mut priorities = HashMap::default();
     for (set, priority) in [
@@ -429,11 +426,9 @@ fn is_ident_byte(byte: u8) -> bool {
   byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') || byte >= 0x80
 }
 
-/// Whether the `(` at `open_paren_index` opens a `url()` call whose body the value parser takes
-/// whole.
+/// Whether the `(` at `open_paren_index` opens a `url()` call.
 ///
-/// Case-sensitive on purpose: the value parser matches `url` literally, so `URL(a}b)` is an
-/// ordinary function and this scan must agree.
+/// Case-sensitive, since the value parser matches `url` literally (`URL(a}b)` is a function).
 fn is_url_call(value: &[u8], open_paren_index: usize) -> bool {
   let Some(name_start) = open_paren_index.checked_sub(3) else {
     return false;
@@ -449,11 +444,9 @@ fn is_url_call(value: &[u8], open_paren_index: usize) -> bool {
   }
 }
 
-/// Where [`scan_value_structure`] resumes after the unquoted `url()` body opened at
-/// `open_paren_index`, or `None` when the body is quoted.
+/// Where [`scan_value_structure`] resumes after an unquoted `url()` body, or `None` if quoted.
 ///
-/// An unquoted body runs to the first unescaped `)`, or to the end if unclosed, as the value
-/// parser reads it.
+/// The body runs to the first unescaped `)` or the end, as the value parser reads it.
 fn url_body_end(value: &[u8], open_paren_index: usize) -> Option<usize> {
   let mut cursor = open_paren_index + 1;
 
@@ -486,8 +479,6 @@ struct ValueStructure {
   max_nesting_depth: usize,
 }
 
-/// How deeply a value may nest functions before it is rejected; shared via
-/// [`crate::utils::nesting::MAX_NESTING_DEPTH`].
 pub(crate) const MAX_VALUE_NESTING_DEPTH: usize = crate::utils::nesting::MAX_NESTING_DEPTH;
 
 /// Whether `css_property_value` nests deeper than the compiler's budget.
@@ -597,8 +588,7 @@ fn build_reported_css_rule(css_property: &str, css_property_value: &str) -> Stri
 
 /// Rewrites a declaration value into the canonical text the class name is hashed from.
 ///
-/// Rejects nesting past the budget before [`normalize_value_guarded`], whose parse would
-/// overflow the stack.
+/// Rejects nesting past the budget first, since the parse would overflow the stack.
 pub fn normalize_css_property_value(
   css_property: &str,
   css_property_value: &str,
@@ -608,8 +598,7 @@ pub fn normalize_css_property_value(
   if is_plain_keyword(css_property_value) {
     return css_property_value.to_owned();
   }
-  // Fast paths (oxs perf): `var(--name)` and a plain dimension such as `16px` are unchanged too.
-  // Both are proven against the full pipeline in common_test.rs.
+  // Fast paths for `var(--name)` and plain dimensions, checked in common_test.rs.
   if is_plain_var(css_property_value)
     || is_plain_dimension(css_property, css_property_value, options)
   {
@@ -629,14 +618,11 @@ pub fn normalize_css_property_value(
     );
   }
 
-  // oxs: the previous version refused an unclosed comment or a rule-breaking `{`, `}` or `;` here. Babel's
-  // plugin accepts both and prints the value as is, so the refusals are gone (see CARVE.md).
+  // Babel accepts an unclosed comment or a stray `{`, `}` or `;` and prints the value as is.
   normalize_value_guarded(css_property_value, css_property, options, None)
 }
 
-/// `var(--name)` with an ASCII name of letters, digits, `-` and `_`. No pass rewrites it: the
-/// function keeps empty padding, the name is no number, dimension or top-level word, and it is
-/// prefixed.
+/// `var(--name)` with an ASCII name of letters, digits, `-` and `_`. No pass rewrites it.
 pub(crate) fn is_plain_var(value: &str) -> bool {
   value
     .strip_prefix("var(--")
@@ -649,10 +635,8 @@ pub(crate) fn is_plain_var(value: &str) -> bool {
     })
 }
 
-/// A number of at least 1 with no leading zero, an optional fraction and an optional unit of
-/// ASCII letters or `%` (`16px`, `1.5rem`, `100%`, `2`). No pass rewrites it: the zero and
-/// leading-zero passes only touch values below 1, and timings only `ms`, which is excluded.
-/// `fontSize` with px-to-rem on, `transitionProperty` and `willChange` go to the full pipeline.
+/// A number of at least 1 with no leading zero and an optional letter or `%` unit (`16px`).
+/// No pass rewrites it, except for `fontSize` with px-to-rem, `transitionProperty`, `willChange`.
 pub(crate) fn is_plain_dimension(key: &str, value: &str, options: &StyleXStateOptions) -> bool {
   let b = value.as_bytes();
   if !matches!(b.first(), Some(b'1'..=b'9')) {
@@ -675,8 +659,7 @@ pub(crate) fn is_plain_dimension(key: &str, value: &str, options: &StyleXStateOp
   let unit = &value[i..];
   let unit_ok = unit.is_empty()
     || unit == "%"
-    // An exponent needs a digit after the `e`, so a letters-only unit is never one. `ms` is the
-    // timings pass.
+    // An exponent needs a digit after `e`, so a letters-only unit is never one. `ms` is a timing.
     || (unit.bytes().all(|c| c.is_ascii_alphabetic()) && !unit.eq_ignore_ascii_case("ms"));
   unit_ok
     && !(key == "fontSize" && options.enable_font_size_px_to_rem)

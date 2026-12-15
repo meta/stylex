@@ -76,8 +76,7 @@ impl<'c> Cx<'c> {
 }
 
 impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
-  /// The span of a `defaultMarker(...)` call with arguments in `e`, as props() arguments nest
-  /// them (arrays, conditionals, logical operators).
+  /// The span of a `defaultMarker(...)` call with arguments nested in `e` like props() arguments.
   pub(crate) fn marker_with_args(&self, e: &Expression<'a>) -> Option<(u32, u32)> {
     match e.without_parentheses() {
       Expression::CallExpression(c)
@@ -103,8 +102,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   /// `stylex.defaultMarker()` inlined. Returns true when handled.
   pub(crate) fn default_marker(&mut self, c: &CallExpression<'a>) -> bool {
     if self.scope.imports.api(&c.callee) == Some("defaultMarker") {
-      // Babel's visitor: `defaultMarker() should have 0 arguments.` with a frame at the call.
-      // Calls inside a compiled call are evaluated there first, without the check.
+      // Babel throws here, but not for calls inside a compiled call, which are evaluated first.
       if !c.arguments.is_empty() && self.in_compiled == 0 {
         self.fail(crate::diagnostics::StxErr::new(
           crate::diagnostics::arg_len("defaultMarker", 0),

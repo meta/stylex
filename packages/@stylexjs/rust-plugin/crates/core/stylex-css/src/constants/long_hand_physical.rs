@@ -49,8 +49,7 @@ pub static LONG_HAND_PHYSICAL: phf::Set<&'static str> = phf_set! {
   "padding-left",
   "padding-right",
 
-  // Current Babel's priority table leaves line-clamp/max-lines unclassified
-  // (commented entries), so they take the normal 3000 fallback.
+  // Babel's priority table leaves line-clamp/max-lines unclassified, so they get 3000.
 
   "overflow-y",
   "overflow-x",

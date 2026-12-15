@@ -7,9 +7,7 @@
 
 'use strict';
 
-// @stylexjs/rollup-plugin with `compiler: 'rust'`: the direct path, the Babel plugin path when
-// other Babel plugins or a project babel.config apply, babelConfig.configFile: false,
-// processStylexRules, syntax errors and the option check. CSS and class names must match
+// @stylexjs/rollup-plugin with `compiler: 'rust'`. CSS and class names must match
 // `compiler: 'babel'`.
 // Needs the rollup plugin's lib (`npm run build --workspace=@stylexjs/rollup-plugin`).
 //   node tests/rollup-plugin.cjs
@@ -22,7 +20,6 @@ const path = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
 
 const stylexPlugin = require('../../rollup-plugin/lib/index.js').default;
-// The same module the plugin loads from this package (`requireFromCwd`).
 const rust = require('../js/index.js');
 
 function spy(name) {
@@ -48,8 +45,6 @@ function plugin(compiler, extra = {}) {
   });
 }
 
-// Compiles one file with a fresh plugin: the transform result, the emitted CSS and the class
-// names in the output.
 async function compile(compiler, code, id, extra) {
   const p = plugin(compiler, extra);
   p.buildStart();
@@ -60,8 +55,6 @@ async function compile(compiler, code, id, extra) {
   return { result, css, classNames };
 }
 
-// Runs `fn` in a temporary project with @stylexjs/rust-plugin installed and, if given, a
-// babel.config.js.
 async function inProject(babelConfig, fn) {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stylex-rollup-'));
   const previous = process.cwd();

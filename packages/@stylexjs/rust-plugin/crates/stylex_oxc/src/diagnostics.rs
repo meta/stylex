@@ -1,7 +1,4 @@
-//! Errors and warnings.
-//!
-//! Compile errors carry Babel's message and the byte span Babel points its code frame at.
-//! Warnings (Babel's `console.warn` lines) collect per transform and leave through the host.
+//! Errors (Babel's message and code-frame span) and warnings (Babel's `console.warn` lines).
 
 use std::cell::RefCell;
 
@@ -45,8 +42,7 @@ impl StxErr {
   }
 }
 
-/// Span marker for an error Babel throws as a plain `Error` (no code frame): errors from its
-/// shared style compilation (`styleXCreateSet`, shorthand expansion, value validation).
+/// Span marker for errors Babel throws as a plain `Error` with no code frame.
 pub const NO_FRAME: (u32, u32) = (u32::MAX, u32::MAX);
 
 /// Marks errors from a phase where Babel throws plain errors, so no frame is added later.
@@ -54,8 +50,7 @@ pub fn plain<T>(r: Res<T>) -> Res<T> {
   r.map_err(|e| e.or_span(NO_FRAME))
 }
 
-/// Babel throws most StyleX errors with `callExpressionPath.buildCodeFrameError`, so an error
-/// raised while compiling a call without its own span points at the whole call.
+/// Babel throws most StyleX errors at the call (`buildCodeFrameError`), so default to its span.
 pub fn at_call<T>(span: oxc_span::Span, r: Res<T>) -> Res<T> {
   r.map_err(|e| e.or_span((span.start, span.end)))
 }

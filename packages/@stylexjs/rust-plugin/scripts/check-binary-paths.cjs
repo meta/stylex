@@ -7,8 +7,7 @@
 
 'use strict';
 
-// Fails when the built addon embeds a build-machine path: the checkout, the target dir, the cargo
-// and rustup homes, or the home directory. rustc's own `/rustc/<hash>/` paths are fine.
+// Fails when the addon embeds a build-machine path. rustc's own `/rustc/<hash>/` paths are fine.
 //   node scripts/check-binary-paths.cjs [addon]
 
 const fs = require('node:fs');

@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// js/babel.js finds the node each edit belongs to without building a Babel path for every sibling
-// of a long list (`path.get('list.i')` builds one for each element first), so a file with thousands
-// of StyleX calls in one array, or thousands of statements, compiles in linear time.
+// js/babel.js places edits in linear time in long arrays and long statement lists.
 //   node js/test/babel-scaling.cjs     (from any directory)
 const assert = require('node:assert');
 const path = require('node:path');
@@ -13,12 +11,31 @@ const babel = req('@babel/core');
 const { NodePath } = req('@babel/traverse');
 const adapter = require('../babel.js');
 
-// Babel paths looked up while compiling `code`.
-function pathLookups(code) {
+// Babel path lookups and array element reads while compiling `code`.
+function work(code) {
   const get = NodePath.get;
-  let n = 0;
+  const counts = { lookups: 0, reads: 0 };
+  const counted = (list) =>
+    new Proxy(list, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) counts.reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  const wrap = () => ({
+    visitor: {
+      Program(path) {
+        path.node.body = counted(path.node.body);
+        path.traverse({
+          ArrayExpression(p) {
+            p.node.elements = counted(p.node.elements);
+          },
+        });
+      },
+    },
+  });
   NodePath.get = function (...args) {
-    n++;
+    counts.lookups++;
     return get.apply(this, args);
   };
   try {
@@ -26,13 +43,13 @@ function pathLookups(code) {
       filename: '/app/scaling.js',
       babelrc: false,
       configFile: false,
-      plugins: [[adapter, { unstable_moduleResolution: { type: 'commonJS' } }]],
+      plugins: [wrap, [adapter, { unstable_moduleResolution: { type: 'commonJS' } }]],
     });
-    assert.match(out.code, /className|x[a-z0-9]+/);
+    assert.doesNotMatch(out.code, /stylex\.create\(/);
   } finally {
     NodePath.get = get;
   }
-  return n;
+  return counts;
 }
 
 const head = "import * as stylex from '@stylexjs/stylex';\n";
@@ -44,9 +61,12 @@ const shapes = {
 };
 
 for (const [name, make] of Object.entries(shapes)) {
-  const small = pathLookups(make(250));
-  const large = pathLookups(make(1000));
-  // Linear work grows about 4x from 250 to 1000 calls; quadratic grows 16x.
-  assert.ok(large < small * 6, `${name}: ${small} path lookups for 250 calls, ${large} for 1000`);
+  const small = work(make(250));
+  const large = work(make(1000));
+  // Linear work grows about 4x from 250 to 1000 calls, quadratic 16x.
+  // Babel's own statement removal walks the body, so element reads are checked on the array.
+  for (const k of name === 'many statements' ? ['lookups'] : ['lookups', 'reads']) {
+    assert.ok(large[k] < small[k] * 6, `${name}: ${small[k]} ${k} for 250 calls, ${large[k]} for 1000`);
+  }
 }
 console.log('babel scaling: ok');

@@ -1,5 +1,3 @@
-//! Ported normalizer 6 of 9 in upstream's order; `normalize_value.rs` has the run order.
-
 use crate::postcss_value_parser::{NodeKind, ValueParser, unit};
 use crate::utils::number::{parse_js_float, to_js_string};
 
@@ -26,8 +24,7 @@ pub fn normalize_leading_zero(ast: &mut ValueParser, _key: &str) {
       // Two comparisons to mirror upstream; a negative decimal keeps its zero.
       #[allow(clippy::manual_range_contains)]
       if value < 1.0 && value >= 0.0 {
-        // Matches upstream: `\u{a0}0.5px` parses as a number but `unit` splits nothing, so the
-        // unit is dropped.
+        // As upstream, `unit` cannot split `\u{a0}0.5px`, so its unit is dropped.
         let trailing_unit = dimension
           .map(|dimension| dimension.unit)
           .unwrap_or_default();

@@ -2,11 +2,9 @@
 //! Copyright (c) Bogdan Chadkin <trysound@yandex.ru>. MIT licensed; see `LICENSE` and
 //! [`NOTICE.md`](../../NOTICE.md).
 //!
-//! A loose, never-failing CSS declaration-value scanner whose serialized output must not change:
-//! StyleX hashes that text into class names, so upstream's quirks are preserved byte for byte.
+//! A loose, never-failing scanner. Its output is hashed into class names, so quirks are kept.
 //!
-//! Callers must bound nesting depth first: serializing, walking and dropping recurse per level
-//! (`stylex-css` limits it to 64).
+//! Callers must bound nesting depth first, since serializing, walking and dropping recurse.
 
 mod parse;
 mod stringify;

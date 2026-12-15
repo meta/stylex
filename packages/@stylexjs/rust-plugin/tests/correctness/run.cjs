@@ -1,13 +1,7 @@
-// Behavior checks against the Babel plugin at main: host callbacks, watch-mode staleness, lone
-// surrogates, folding, and other cases the Babel suite does not cover. Each case runs with
-// Babel and the plugin, oxs's transformSync, and oxs's Babel plugin (js/babel.js), and records
-// what it saw. A case passes when both oxs forms see what Babel sees, as is or semantically:
-// code reprinted without comments (object literals spread into object literals inlined). A case module marked `stylexFirst` also passes when they see what Babel sees
-// with its plugin first, in a pass of its own (first.cjs): the contract of js/babel.js with
-// other plugins in the pass.
-//
+// Behavior checks against the Babel plugin for cases its suite does not cover.
+// A case passes when both oxs forms see what Babel sees, as is or reprinted without comments.
+// A case marked `stylexFirst` may instead match Babel with its plugin in a pass of its own.
 //   node tests/correctness/run.cjs [--show] [--only <substring>] [--json out.json]
-// Exits 1 when a case differs. Ids are `correctness > <group> > <case>`.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -33,7 +27,7 @@ const jsonOut = flag('--json');
 const FILE = '/app/src/a.js';
 
 const { canonCode } = require('./canon.cjs');
-// Babel colors its code frames when the terminal or CI asks for color; the colors are not output.
+// Babel colors its code frames under CI or a color terminal.
 const ANSI = /\u001b\[[0-9;]*m/g;
 function canon(v) {
   if (typeof v === 'string') {
@@ -60,7 +54,6 @@ function viaBabel(plugin) {
   };
 }
 
-// What else a case may need from each side.
 const extras = {
   babel: { processStylexRules: babelPlugin.processStylexRules },
   oxs: { processStylexRules: oxs.processStylexRules },
@@ -118,7 +111,7 @@ for (const [group, cases] of groups) {
 }
 console.log(`correctness: ${ok.length}/${ok.length + differences.length} match Babel`);
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ ok, differences }, null, 2));
-// Every case file loaded: fewer cases than this means a group went missing.
+// Fewer cases than this means a group went missing.
 const MIN_CASES = 80;
 if (!only && ok.length + differences.length < MIN_CASES) console.log(`correctness: expected at least ${MIN_CASES} cases`);
 process.exitCode = differences.length || (!only && ok.length < MIN_CASES) ? 1 : 0;

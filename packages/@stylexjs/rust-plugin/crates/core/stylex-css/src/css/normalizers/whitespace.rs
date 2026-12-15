@@ -1,5 +1,3 @@
-//! Ported normalizer 3 of 9 in upstream's order; `normalize_value.rs` has the run order.
-
 use crate::constants::messages::{LINT_IMPORTANT_NOT_LAST, LINT_VALUE_HAS_NO_TOKENS};
 use crate::postcss_value_parser::{Node, NodeKind, ValueParser};
 use crate::stylex_panic;
@@ -13,8 +11,7 @@ const IMPORTANT: &str = "!important";
 pub fn normalize_whitespace(ast: &mut ValueParser, _key: &str) {
   trim_edges(&mut ast.nodes);
 
-  // Planned on the untouched list, mirroring upstream's `!important` handler; only values that
-  // carry an annotation need the plan.
+  // Planned on the untouched list, as upstream's `!important` handler does.
   let removals = match carries_importance(&ast.nodes) {
     true => match plan_important_removals(&ast.nodes) {
       ImportantPlan::Remove(removals) => removals,
@@ -97,8 +94,7 @@ enum ImportantPlan {
 
 /// Which top-level nodes upstream's `!important` handler removes, and whether its walk survives.
 ///
-/// Matches upstream: the walk length is read once, so a removal before the final iteration
-/// overruns the list (`red !important` normalizes, `red !important blue` does not).
+/// As upstream, the walk length is read once, so an early removal overruns the list.
 fn plan_important_removals(nodes: &[Node]) -> ImportantPlan {
   // Read once, as upstream does; an overrun is the gap between this and the real length.
   let walk_length = nodes.len();
@@ -117,7 +113,6 @@ fn plan_important_removals(nodes: &[Node]) -> ImportantPlan {
 
 /// The top-level node kinds as the `!important` handler has left them, and what it removed.
 struct TopLevelList {
-  /// The kind of each surviving top-level node.
   kinds: Vec<NodeKind>,
   /// The indices removed, in order, each into the list as it stood then.
   taken: Vec<usize>,
@@ -145,13 +140,11 @@ impl TopLevelList {
     !self.taken.is_empty()
   }
 
-  /// The removals, once the walk is over.
   fn into_removals(self) -> Vec<usize> {
     self.taken
   }
 }
 
-/// Whether a node is the importance annotation; shared with [`carries_importance`].
 fn names_importance(node: &Node) -> bool {
   node.kind == NodeKind::Word && node.value == IMPORTANT
 }

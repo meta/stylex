@@ -38,8 +38,7 @@ pub fn dashify(s: &str) -> Cow<'_, str> {
   Cow::Owned(dashed.to_lowercase())
 }
 
-/// Whether a value is empty or holds only bytes up to 32, which the CSS value scanner skips.
-/// Unlike `str::trim`, U+00A0 is not blank and C0 controls are.
+/// Whether `s` holds only bytes up to 32, which the value scanner skips (U+00A0 is not blank).
 pub fn is_blank_css_text(s: &str) -> bool {
   s.bytes().all(|byte| byte <= 32)
 }

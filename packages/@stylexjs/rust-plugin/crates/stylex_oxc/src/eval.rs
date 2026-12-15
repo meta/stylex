@@ -1,12 +1,5 @@
-//! Static evaluation of oxc expressions into `Val`. Follows Babel's `evaluate-path.js` case by
-//! case: literals, templates, every unary/binary/logical operator with JS semantics, objects and
-//! arrays, member chains, `const` bindings with their scopes and deopt rules, arrow closures,
-//! `VALID_CALLEES` and prototype methods, `.stylex` imports (vars proxies or cross-file parsing),
-//! `stylex.env` (plain values and JS functions through the host bridge), and the StyleX helpers
-//! (`firstThatWorks`, inline `keyframes`, `positionTry`, `when.*`, `defaultMarker`).
-//!
-//! `eval` returns `Ok(None)` when Babel would deopt. The reason and span are in `deopt`, with
-//! Babel's message text. `Err` is a hard error (Babel throws).
+//! Static evaluation of oxc expressions into `Val`, following Babel's `evaluate-path.js`.
+//! `Ok(None)` is a Babel deopt (reason in `deopt`). `Err` is a hard error (Babel throws).
 
 use crate::fx::{HashMap, HashSet};
 use std::cell::RefCell;
@@ -68,17 +61,12 @@ pub struct Scope<'p, 'a> {
   pub used_imports: RefCell<crate::fx::IndexSet<(u32, (u32, u32))>>,
   /// Names exported through `export { a, b }`.
   pub exported: HashSet<String>,
-  /// Successful evaluations of initializers, keyed by (initializer start, API, imports
-  /// disabled). Babel's `seen` map makes a constant evaluate once per `evaluate()` call; this
-  /// keeps chains of constant objects linear across calls too.
+  /// Initializer evaluations by (start, API, imports disabled). Keeps constant chains linear.
   pub const_cache: RefCell<HashMap<(u32, &'static str, bool), Val>>,
-  /// Compiled dynamic namespaces, for a call in an evaluated position (a props() branch):
-  /// style variable -> namespace -> what Babel's evaluator does with the compiled arrow.
+  /// Compiled dynamic namespaces, for a call in an evaluated position (a props() branch).
   pub dyn_calls: HashMap<String, HashMap<String, DynCall>>,
-  /// Objects whose prototype is not `Object.prototype`, with that prototype (null, or an
-  /// object). Babel's evaluator builds object literals with `obj[key] = value`, so a
-  /// `__proto__` key sets the prototype while the setter is on the chain. Lookups of other
-  /// keys follow it. Holding the object keeps its address unique.
+  /// Objects whose prototype is not `Object.prototype` (set by a `__proto__` key), with it.
+  /// Holding the object keeps its address unique.
   pub protos: RefCell<Vec<(std::rc::Rc<Obj>, Val)>>,
 }
 
@@ -87,8 +75,7 @@ pub struct Scope<'p, 'a> {
 pub enum DynCall {
   /// It throws (a hoisted `_temp` it has no binding for, the unit wrapper call).
   Throw(&'static str),
-  /// It runs the arrow (its text here) and gets the style array. The arrow sits in the
-  /// `create()` call that starts at the offset: names it does not bind are the file's there.
+  /// It runs the arrow text, whose free names are the file's at the `create()` call offset.
   Run(String, u32),
 }
 
@@ -123,9 +110,7 @@ pub struct Eval<'s, 'p, 'a> {
   /// Babel's `functions.identifiers`: closure parameters while a closure runs.
   locals: Vec<HashMap<String, Val>>,
   closures: Vec<Closure<'a>>,
-  /// Which closure call is running: 0 outside any, else a fresh number per call. Babel's
-  /// `evaluate()` caches each node's value per call, so an arrow evaluated twice in one call
-  /// is one function, and in two calls two.
+  /// The running closure call (0 outside any). Babel caches each node's value per call.
   activation: u32,
   activations: u32,
   id: u32,
@@ -133,14 +118,11 @@ pub struct Eval<'s, 'p, 'a> {
   pub disable_imports: bool,
   /// defineVars evaluates `stylex.types.color(v)` calls (inside function values a call made).
   pub types_calls: bool,
-  /// Nodes whose evaluation failed in the current Babel `evaluate()` call. Babel's `seen` map
-  /// keeps them as "Currently evaluating", so meeting one again deopts with that reason.
+  /// Nodes that failed in this `evaluate()`. Babel deopts on them as "Currently evaluating".
   failed: Vec<(u32, u32)>,
-  /// The API whose Babel visitor configured `evaluate()`: it decides which StyleX helpers
-  /// (`firstThatWorks`, `keyframes`, ...) can be called. See `helper_allowed`.
+  /// The API whose Babel visitor configured `evaluate()`. See `helper_allowed`.
   pub api: &'static str,
-  /// Names the evaluated program does not bind, read in another program (a compiled dynamic
-  /// style runs as text of its own, its free names are the file's).
+  /// Reads names the program does not bind from another program (a compiled dynamic style's file).
   outer: Option<&'s mut dyn FnMut(&str) -> Res<(Option<Val>, Option<Deopt>)>>,
 }
 
@@ -168,8 +150,6 @@ enum Resolved<'p, 'a> {
   Node(&'static str, (u32, u32)),
 }
 
-// ---- cross-file constants -------------------------------------------------------------------
-
 #[derive(Clone)]
 enum FileExport {
   Value(Val),
@@ -179,18 +159,14 @@ enum FileExport {
 
 struct FileEntry {
   stamp: crate::fscache::Stamp,
-  // The text it was parsed from. Windows stamps have no change time or file id, so a same-size
-  // edit that keeps the mtime keeps the stamp there.
+  // The text it was parsed from. Windows stamps miss same-size edits that keep the mtime.
   source: String,
   key: String,
   exports: HashMap<String, FileExport>,
   parse_error: Option<String>,
 }
 
-/// Babel's `evaluateImportedFile` rejects every file that parses: it tests `ast.errors`, which
-/// `parseSync` always sets (an empty array is truthy), and deopts with
-/// `IMPORT_FILE_PARSING_ERROR`. A file that fails to parse throws Babel's syntax error. oxs
-/// matches that. Flip this once Babel evaluates imported files; the evaluation below is ready.
+/// Babel's `evaluateImportedFile` deopts on every file that parses. Flip once it evaluates them.
 const CROSS_FILE_EVALUATES: bool = false;
 
 thread_local! {
@@ -198,8 +174,7 @@ thread_local! {
   static FILES_IN_PROGRESS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A file on `FILES_IN_PROGRESS` until dropped, so a panic in its parse (caught by the compiler
-/// thread) does not leave it there.
+/// Keeps a file on `FILES_IN_PROGRESS` until dropped, so a panic in its parse cleans up.
 struct InProgress;
 
 impl InProgress {
@@ -222,8 +197,7 @@ impl Drop for InProgress {
   }
 }
 
-/// A value holding a host object or function. Its id can index the transform's callback
-/// references, which are released when the transform ends, so it cannot be cached across files.
+/// A value holding a host ref, which is only valid for one transform, so it is never cached.
 fn contains_host_ref(v: &Val) -> bool {
   match v {
     Val::JsObj(..) | Val::JsFn(_) => true,
@@ -274,8 +248,7 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
   let mut exports = HashMap::default();
   let parse_error = match crate::parse::parse(&allocator, &code, &file_opts) {
     Err(e) => Some(babel_parse_error(&code, &e, path)),
-    // Nothing is evaluated while Babel deopts first: evaluating would call env functions
-    // Babel never calls.
+    // Babel deopts first, so evaluating would call env functions Babel never calls.
     Ok(_) if !CROSS_FILE_EVALUATES => None,
     Ok(ret) => {
       let program = &ret.ret.program;
@@ -329,8 +302,7 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
   }
 }
 
-/// The error Babel's `parseSync` throws for a file that does not parse:
-/// `unknown: <message> (<line>:<column>)`, a blank line, and `@babel/code-frame`'s frame.
+/// The error Babel's `parseSync` throws for a file that does not parse, with its code frame.
 fn babel_parse_error(code: &str, e: &StxErr, path: &std::path::Path) -> String {
   // The offset of the first error: the Flow front end reports one, otherwise ask oxc.
   let mut offset = e.span.map(|s| s.0);
@@ -370,15 +342,12 @@ fn babel_parse_error(code: &str, e: &StxErr, path: &std::path::Path) -> String {
   };
   let (line, col) = crate::code_frame::line_col(code, off as usize);
   let index = stylex_css::utils::lone::units(&code[..(off as usize).min(code.len())]).count();
-  // After NUL: the position in the imported file, which js/main.js makes the error's `loc`
-  // (Babel's parse error carries it, with code BABEL_PARSE_ERROR).
+  // After NUL, the position in the imported file, which js/main.js makes the error's `loc`.
   format!(
     "unknown: {msg} ({line}:{col})\n\n{}\u{0}parse:{line}:{col}:{index}",
     crate::code_frame::code_frame(code, line, col)
   )
 }
-
-// ---- Babel node type names ------------------------------------------------------------------
 
 fn babel_type(e: &Expression) -> &'static str {
   match e {
@@ -435,7 +404,6 @@ fn is_blocked(key: &str) -> bool {
   matches!(key, "constructor" | "__proto__" | "prototype")
 }
 
-/// The string a static (non-computed, or string/number literal) member key names.
 /// The key of a member with a static property, borrowed from the AST when it can be.
 fn static_key<'m>(m: &'m MemberExpression) -> Option<std::borrow::Cow<'m, str>> {
   use std::borrow::Cow;
@@ -578,9 +546,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     js_str(v, &|f, e| self.proxy_hash(f, e))
   }
 
-  /// An object key: the property name, or `String(value)` of a computed key. Babel's
-  /// `evaluateObjKey` drops the reason of a failed computed key, so the caller's fallback
-  /// message (`Only static values are allowed...`) applies at the key's deopt span.
+  /// An object key. A failed computed key gets the caller's fallback message, as in Babel.
   pub fn key_of(&mut self, key: &PropertyKey<'a>, computed: bool) -> Res<Option<String>> {
     if !computed {
       return Ok(Some(self.literal_key(key)));
@@ -647,7 +613,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }
   }
 
-  /// `object[key]` with JS semantics. Reading off `undefined` or `null` throws, as in Node.
   /// The prototype of an object literal's value when it is not `Object.prototype`.
   fn proto_of(&self, o: &std::rc::Rc<Obj>) -> Option<Val> {
     let protos = self.scope.protos.borrow();
@@ -660,8 +625,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       .map(|(_, p)| p.clone())
   }
 
-  /// Whether `Object.prototype`'s `__proto__` setter is on a prototype chain (`None`:
-  /// `Object.prototype` itself).
+  /// Whether `Object.prototype`'s `__proto__` setter is on a chain (`None` is `Object.prototype`).
   fn proto_setter(&self, proto: &Option<Val>) -> bool {
     let mut cur = proto.clone();
     for _ in 0..10_000 {
@@ -898,7 +862,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       },
       Expression::ObjectExpression(o) => {
         let mut out = Obj::with_capacity_and_hasher(o.properties.len(), Default::default());
-        // The prototype when it is not `Object.prototype`.
         let mut proto: Option<Val> = None;
         for p in &o.properties {
           match p {
@@ -968,8 +931,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           .collect();
         match params {
           Some(params) if f.get_expression().is_some() && f.params.rest.is_none() => {
-            // One arrow is one function within a call (`same(a, a)` is true, see
-            // `activation`). Looks back a few closures only.
+            // One arrow is one function within a call. Looks back a few closures only.
             let ptr = &**f as *const _;
             let n = self.closures.len();
             if let Some(i) = (n.saturating_sub(32)..n).rev().find(|&i| {
@@ -994,8 +956,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }))
   }
 
-  // ---- identifiers --------------------------------------------------------------------------
-
   fn env_obj(&self) -> Val {
     self.opts.env.clone()
   }
@@ -1004,7 +964,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     self.ident_at(id.name.as_str(), id.span)
   }
 
-  /// The identifier `name` read at `span`.
   fn ident_at(&mut self, name: &str, span: oxc_span::Span) -> Res<Option<Val>> {
     let pos = span.start;
     let here = Some(sp(span));
@@ -1048,8 +1007,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     };
     let b = b.clone();
     let top_level = b.scope == (0, u32::MAX);
-    // Babel checks the binding (reassigned, mutated) before it reads a value, so a compiled
-    // `create` object that the file mutates (`styles.push()`) does not evaluate either.
+    // Babel checks the binding first, so a mutated compiled `create` object does not evaluate.
     if top_level && (b.violated || b.mutated) && self.scope.values.contains_key(name) {
       return self.fail(NON_CONSTANT, Some(b.decl));
     }
@@ -1111,9 +1069,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         self.resolving.push(key);
         let r = self.eval(init);
         self.resolving.pop();
-        // A value whose evaluation met a failure (the skipped side of `||` reading an
-        // unsupported name) is not cached: evaluating it again records that failure in Babel's
-        // `seen` map, which a later read of the failed name reports as "Currently evaluating".
+        // A value that met a failure is not cached. Babel records the failure again on each read.
         if cacheable
           && self.side.len() == side
           && self.failed.len() == failed
@@ -1131,8 +1087,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       Some(Resolved::Value(n)) => Ok(self.scope.values.get(&n).cloned()),
       Some(Resolved::NoNode) => self.fail(PATH_WITHOUT_NODE, None),
       Some(Resolved::Node(ty, span)) => {
-        // Babel's `evaluateCached` leaves the node it could not evaluate marked unfinished in
-        // `seen`, so the next read of it in the same evaluation is `Currently evaluating`.
+        // Babel leaves a failed node in `seen`, so the next read is `Currently evaluating`.
         if self.failed.contains(&span) {
           return self.fail("Currently evaluating", Some(span));
         }
@@ -1142,8 +1097,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }
   }
 
-  /// Babel's `_resolve` for a referenced identifier: follows constant bindings through their
-  /// initializers. `None` is `_resolve` returning `undefined` (the caller keeps its own path).
+  /// Babel's `_resolve` for an identifier. `None` is `_resolve` returning `undefined`.
   fn resolve_ident(
     &self,
     name: &str,
@@ -1250,8 +1204,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     Ok(Some(v))
   }
 
-  // ---- members ------------------------------------------------------------------------------
-
   /// The value a top-level computed name holds, by reference (no clone of large objects).
   fn value_ref(&self, e: &Expression<'a>) -> Option<&'s Val> {
     let Expression::Identifier(o) = e.without_parentheses() else {
@@ -1269,7 +1221,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   fn member(&mut self, m: &MemberExpression<'a>) -> Res<Option<Val>> {
-    // The chain from the outermost member down to its base object.
     let mut chain: Vec<&MemberExpression<'a>> = vec![m];
     let mut base: &Expression<'a> = m.object();
     while let Some(inner) = base.without_parentheses().as_member_expression() {
@@ -1334,8 +1285,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }
     Ok(Some(cur))
   }
-
-  // ---- operators ----------------------------------------------------------------------------
 
   fn unary(&mut self, u: &UnaryExpression<'a>) -> Res<Option<Val>> {
     if u.operator == UnaryOperator::Void {
@@ -1407,8 +1356,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       B::GreaterThan => Val::Bool(less_than(&r, &l, &ps) == Some(true)),
       B::LessEqualThan => Val::Bool(less_than(&r, &l, &ps) == Some(false)),
       B::GreaterEqualThan => Val::Bool(less_than(&l, &r, &ps) == Some(false)),
-      // Two objects or arrays compare by identity: one evaluated value read twice shares its
-      // `Rc` (`a === a` in `[2].map((v, i, a) => a === a)`).
+      // Two objects or arrays compare by identity. One value read twice shares its `Rc`.
       B::Equality => Val::Bool(same_object(&l, &r).unwrap_or_else(|| loose_eq(&l, &r, &ps))),
       // Babel's evaluator implements `!=` as `!==`.
       B::Inequality | B::StrictInequality => {
@@ -1496,8 +1444,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     self.fail(UNKNOWN_ERROR, Some(sp(l.span)))
   }
 
-  // ---- calls --------------------------------------------------------------------------------
-
   fn eval_args(&mut self, args: &oxc_allocator::Vec<'a, Argument<'a>>) -> Res<Option<Vec<Val>>> {
     let mut out = Vec::with_capacity(args.len());
     for a in args {
@@ -1515,8 +1461,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     Ok(Some(out))
   }
 
-  /// Calls a function value. Closures run their body as a fresh Babel `evaluate()`, which
-  /// throws its deopt reason as an error.
   /// The parameter count of a closure this evaluator made, if `f` is one.
   pub(crate) fn closure_arity(&self, f: &Val) -> Option<usize> {
     match f {
@@ -1527,8 +1471,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }
   }
 
-  /// Calls a closure this evaluator made with no arguments (defineVars function values that a
-  /// call returned, `make('red')` with `make = (c) => ({accent: () => c})`).
+  /// Calls a closure this evaluator made with no arguments (defineVars function values).
   pub(crate) fn call_no_args(&mut self, f: &Val) -> Res<Val> {
     self.call_value(f, vec![])
   }
@@ -1695,11 +1638,8 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }
     let callee = c.callee.without_parentheses();
     let pos = c.span.start;
-    // `styles.dyn(x)` evaluated (inside a props() branch, say): Babel calls the compiled arrow.
-    // Its body throws on a hoisted `_temp` or the unit wrapper; otherwise it gives the style
-    // array (class objects and the inline variables). Babel first evaluates `styles`, which fails
-    // when the file reassigns or mutates it; `styles.fill(x)` itself is a mutation (`isMutated`
-    // counts the array methods). The call is then unsupported, below.
+    // Babel calls the compiled arrow, after `styles` evaluates (it fails if the file mutates it).
+    // `styles.fill(x)` itself counts as a mutation (`isMutated` counts array methods).
     if let Some(m) = callee.as_member_expression()
       && let Expression::Identifier(o) = m.object().without_parentheses()
       && let Some(prop) = m
@@ -1847,8 +1787,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 }
 
-// ---------------------------------------------------------------- JS callbacks
-
 /// Calls a JS function by id with evaluated arguments. Built by the host from the napi callback.
 pub type JsCaller<'a> = dyn Fn(u32, &[Val]) -> Result<Val, String> + 'a;
 
@@ -1857,8 +1795,7 @@ thread_local! {
     const { std::cell::Cell::new(None) };
 }
 
-/// Runs `f` with `caller` installed for this thread. Restores the previous caller on exit,
-/// unwinding included.
+/// Runs `f` with `caller` installed for this thread. Restores the previous one, even on unwind.
 pub fn with_js_caller<R>(caller: &JsCaller<'_>, f: impl FnOnce() -> R) -> R {
   struct Reset(Option<*const JsCaller<'static>>);
   impl Drop for Reset {
@@ -1892,8 +1829,7 @@ impl Drop for Live {
   }
 }
 
-/// Runs closure `idx` of evaluator `owner` with `args`: a JS callback called a function from
-/// the compiled file. Its evaluator is waiting on that callback, up the stack.
+/// Runs closure `idx` of evaluator `owner` for a JS callback. The evaluator waits up the stack.
 pub fn call_closure(owner: u32, idx: u32, args: Vec<Val>) -> Result<Val, String> {
   let Some(ptr) = LIVE.with(|l| {
     l.borrow()
@@ -1915,9 +1851,8 @@ pub fn call_closure(owner: u32, idx: u32, args: Vec<Val>) -> Result<Val, String>
 /// The id js/main.js reads as a request on a host value, not a function to call.
 pub const HOST_OP: u32 = u32::MAX;
 
-/// A request on host values (`Val::JsObj`, `Val::JsFn`), answered by js/main.js:
-/// `["get", id, key]` reads a property, `["static", "Object", name, ...args]` calls an
-/// `Object` static with the live values, `["string", id]` gives `String(value)`.
+/// A request on host values, answered by js/main.js: `["get", id, key]`, `["string", id]`,
+/// or `["static", "Object", name, ...args]` with the live values.
 pub fn host_op(args: &[Val]) -> Res<Val> {
   match call_js(HOST_OP, args) {
     Some(Ok(v)) => Ok(v),
@@ -1936,8 +1871,7 @@ pub fn host_string(id: u32) -> String {
   }
 }
 
-/// Calls JS function `id`. `None` when no caller is installed (no Node host, or the options hold
-/// no functions).
+/// Calls JS function `id`. `None` when no caller is installed.
 pub fn call_js(id: u32, args: &[Val]) -> Option<Result<Val, String>> {
   let ptr = JS_CALLER.with(std::cell::Cell::get)?;
   // SAFETY: see `with_js_caller`.
@@ -1953,9 +1887,7 @@ fn same_object(l: &Val, r: &Val) -> Option<bool> {
   }
 }
 
-/// Runs a compiled dynamic style arrow (`(v) => [v !== undefined && {...}, {...}]`) on evaluated
-/// arguments, as Babel's evaluator does when a props() branch calls it. Babel's arrow sits in
-/// the file's `create()` call at `at`, so `file` reads the names it does not bind there.
+/// Runs a compiled dynamic style arrow on evaluated arguments, as Babel does in a props() branch.
 fn run_compiled_arrow(
   text: &str,
   at: u32,

@@ -1,5 +1,4 @@
-//! A plain code frame for one point, laid out like `@babel/code-frame` without colors: two lines
-//! above, three below, `>` on the error line and a caret under the column.
+//! A plain code frame laid out like `@babel/code-frame` without colors.
 
 fn split_lines(text: &str) -> impl Iterator<Item = &str> {
   text
@@ -38,8 +37,7 @@ pub(crate) fn code_frame(code: &str, line: usize, col: usize) -> String {
   out.join("\n")
 }
 
-/// 1-based line and 0-based column (UTF-16 units) of byte `offset`, with JavaScript line
-/// terminators (LF, CRLF, CR, U+2028, U+2029), as Babel's locations count them.
+/// 1-based line and 0-based UTF-16 column of byte `offset`, with JS line terminators like Babel.
 pub fn line_col(code: &str, offset: usize) -> (usize, usize) {
   let before = &code[..offset.min(code.len())];
   let b = before.as_bytes();

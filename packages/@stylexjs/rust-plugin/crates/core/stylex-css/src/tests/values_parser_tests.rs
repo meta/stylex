@@ -9,8 +9,6 @@ fn parts(value: &str) -> Vec<String> {
   split_value_parts(value)
 }
 
-// ── Depth ──
-
 #[test]
 fn a_value_nested_far_past_the_budget_still_returns_rather_than_aborting() {
   // Regression for a stack-overflow abort, which `#[should_panic]` cannot express.
@@ -20,6 +18,4 @@ fn a_value_nested_far_past_the_budget_still_returns_rather_than_aborting() {
   assert_eq!(parts(&nested), std::slice::from_ref(&nested));
 }
 
-// ── An empty part is a part ──
-// No reference answer: Babel throws `Cannot read properties of undefined (reading 'type')`
-// on these, so this pins our rule from `src/values/parser.rs`.
+// No reference answer, since Babel throws on these. This pins our rule.

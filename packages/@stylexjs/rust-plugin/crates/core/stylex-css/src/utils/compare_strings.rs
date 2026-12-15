@@ -1,16 +1,12 @@
 //! String order of the Babel plugin since #2066 (`shared/utils/compare-strings.js`).
 //!
-//! JavaScript compares strings by UTF-16 code units, both with `<` and in a bare `.sort()`.
-//! UTF-8 byte order differs from that for supplementary characters against U+E000..U+FFFF, so
-//! `str::cmp` is not a substitute.
+//! JS compares strings by UTF-16 code units, which UTF-8 byte order does not always match.
 
 use std::cmp::Ordering;
 
 /// `compareStrings`: UTF-16 code unit order.
 ///
-/// Byte order up to the first character that differs. From there code point order is UTF-16
-/// order unless both characters are at least U+D800 and one is outside the BMP (or a mapped
-/// lone surrogate); only then are the rest of both strings compared as code units.
+/// Byte order until the first difference, then code units where UTF-8 and UTF-16 disagree.
 #[inline]
 pub fn compare_strings(a: &str, b: &str) -> Ordering {
   let Some(i) = first_difference(a.as_bytes(), b.as_bytes()) else {

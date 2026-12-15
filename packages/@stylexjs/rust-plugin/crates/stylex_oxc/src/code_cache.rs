@@ -1,15 +1,5 @@
-//! Storage for V8's code cache of the package's own JS (js/index.js).
-//!
-//! Compiling the package's JS is most of a fresh process's first call, so js/index.js compiles
-//! it with `vm.Script` and keeps V8's cached data between processes. This module only reads and
-//! writes the bytes. A cache file is named by a hash of the key (Node and V8 version, flags and
-//! the JS sources) and holds the same hash, a hash of its payload and the blob lengths. Anything
-//! that does not check out reads as no cache.
-//!
-//! The directory is the caller's (one per user under the temp dir). On Unix it must be a real
-//! directory owned by `uid` with no group or other access, and cache files must be regular files
-//! owned by `uid`. Writes go to a temporary file renamed into place, so readers never see a
-//! partial file.
+//! Storage for V8's code cache of js/index.js. Anything that fails its hash checks reads as none.
+//! On Unix the directory and files must be owned by `uid` with no group or other access.
 
 use std::fs;
 use std::hash::Hasher;
@@ -17,14 +7,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"SXCODE02";
-/// Cache files kept per directory, about 46 KB each: one per package copy, Node build and
-/// flags in use. Test runs that start Node with many flag sets fill a small cap and evict the
-/// caches in daily use.
+/// Cache files kept per directory (about 46 KB each), enough for test runs with many flag sets.
 const KEEP: usize = 64;
 
 fn hash(parts: &[&[u8]]) -> u64 {
-  // xxh3: stable for a given addon build, which is all a cache needs, and several times faster
-  // than SipHash over the 45 KB key and the 45 KB payload a first call reads.
+  // xxh3 is stable per addon build, which is enough, and much faster than SipHash here.
   let mut h = stylex_css::utils::hash::WideHasher::new();
   for p in parts {
     h.write_usize(p.len());
@@ -69,7 +56,6 @@ fn file_of(dir: &Path, key: u64) -> PathBuf {
   dir.join(format!("{key:016x}.bin"))
 }
 
-/// The cached blobs for `key`, or `None`.
 pub fn read(dir: &str, uid: Option<u32>, key: &str) -> Option<Vec<Vec<u8>>> {
   let dir = checked_dir(dir, uid)?;
   let k = hash(&[key.as_bytes()]);

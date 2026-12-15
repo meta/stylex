@@ -1,8 +1,6 @@
 'use strict';
 
-// Greedy tree minimizer over fuzz specs. Tries removing list elements,
-// simplifying value nodes and dropping options, keeping any edit after which
-// the predicate still holds. Works on JSON specs from gen.cjs.
+// Greedy minimizer over gen.cjs specs. Keeps any edit after which the predicate holds.
 
 const LIST_KEYS = new Set(['items', 'uses', 'consts', 'namespaces', 'entries', 'args', 'frames', 'overrides', 'typeBits', 'decor']);
 
@@ -27,7 +25,6 @@ function* edits(spec) {
     if (JSON.stringify(spec.processConfig) !== '{"useLayers":false}') yield (s) => { s.processConfig = { useLayers: false }; };
     return;
   }
-  // spec-level simplifications first: they shrink the most
   if (spec.mutation) yield (s) => { s.mutation = null; };
   if (spec.usesFirst) yield (s) => { s.usesFirst = false; };
   if (spec.debugFilePathFn) yield (s) => { s.debugFilePathFn = false; };
@@ -51,7 +48,6 @@ function* edits(spec) {
     }
   }
 
-  // list element removal and value simplification, anywhere in the tree
   const lists = [];
   const values = [];
   const walk = (node, p) => {
@@ -81,7 +77,6 @@ function* edits(spec) {
   for (const [p, node] of values) {
     const repl = [];
     if (p.includes('args')) {
-      // props()/attrs() arguments: simplify toward the plain forms
       if (node.t === 'and') repl.push(node.arg);
       if (node.t === 'tern') repl.push(node.a, node.b);
       if (node.t === 'arr' && node.items[0]) repl.push(node.items[0]);
@@ -113,7 +108,6 @@ function* edits(spec) {
     }
     for (const r of repl) yield (s) => { setAt(s, p, clone(r)); };
   }
-  // condition keys: computed keys (when.*, constants) become plain strings
   for (const [p, node] of values) {
     if (node.t !== 'cond') continue;
     for (let i = 0; i < node.entries.length; i++) {

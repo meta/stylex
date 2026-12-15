@@ -1,17 +1,7 @@
 'use strict';
 
-// Generic Babel adapter for a candidate StyleX compiler.
-//
-// The candidate is any object with
-//   transformSync(code, options) -> { code, map?, metadata: { stylex: rules },
-//                                     warnings?: string[], errors?: string[] }
-//   processStylexRules?(rules, config) -> string
-//
-// The adapter is a Babel plugin. At Program enter it hands the original file
-// text, the plugin options and the filename to the candidate, parses the
-// candidate's output with Babel (same parser options as the input), swaps the
-// program body, and sets `file.metadata.stylex`. Candidate errors are rethrown
-// as Babel errors (with a code frame when the candidate gives a location).
+// Babel adapter for a candidate StyleX compiler with transformSync and processStylexRules.
+// At Program enter it compiles the file text with the candidate and swaps in the parsed output.
 
 function pluginName(p) {
   return Array.isArray(p) ? p[0] : p;

@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Babel's ['flow', { all: true }] parser plugin turns on the compiler's flow: 'all'.
-// `stylex.props<mixed>(x)` is a call only to the Flow parser. Plain JS reads it as
-// `(stylex.props < mixed) > (x)`, so it compiles only when Flow parsing is on.
+// Babel's ['flow', { all: true }] turns on flow: 'all', so `stylex.props<mixed>(x)` compiles.
 // Also checks js/babel.js finds @babel/core when the working directory has none.
 //   node js/test/flow-option.cjs     (from any directory)
 const assert = require('node:assert');
@@ -42,8 +40,7 @@ const out = babel.transformSync(code, {
 }).code;
 assert(compiled(out), `babel.js with flow all:\n${out}`);
 
-// An error Babel throws without a code frame keeps none in a file whose Flow syntax was lowered
-// (a `component`): the lowering does not move it to the end of the file.
+// A Babel error without a code frame keeps none after Flow lowering.
 const lowered = `import * as stylex from '@stylexjs/stylex';
 const s = stylex.create({a: {color: {default: null, '@media (min-width: 800px)': {default: 'red', '@media (min-width: 800px)': 'blue'}}}});
 component C() { return null; }

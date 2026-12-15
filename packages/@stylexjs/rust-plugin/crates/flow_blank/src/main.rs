@@ -11,7 +11,6 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
         Some("lower") => {
-            // flow_blank lower <file> [parse]: print the splice text (or the parse text)
             let src = std::fs::read_to_string(&args[2]).unwrap();
             let lopts = Options {
                 lower_enums: std::env::var("LOWER_ENUMS").is_ok(),
@@ -40,7 +39,6 @@ fn main() {
             }
         }
         Some("fastcheck") => {
-            // flow_blank fastcheck <list>: the oxc fast path against Flow's parser, file by file.
             let list = std::fs::read_to_string(&args[2]).unwrap();
             let (mut n, mut fast, mut same, mut refs_same, mut slow_err) = (0, 0, 0, 0, 0);
             let mut shown = 0;

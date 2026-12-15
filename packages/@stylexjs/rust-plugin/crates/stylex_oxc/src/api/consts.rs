@@ -1,5 +1,4 @@
-//! `defineConsts` and `unstable_defineConstsNested` (the nested call dispatches through
-//! `api::vars::define_vars_nested`).
+//! `defineConsts` and `unstable_defineConstsNested`.
 
 use oxc_ast::ast::*;
 
@@ -27,8 +26,7 @@ pub fn stylex_define_consts(consts: &Obj, export_id: &str, opts: &Opts) -> (Obj,
         const_val: Some(value.clone()),
       },
     );
-    // Babel's `injectableStyles[constKey] = ...`: two keys with one id keep the first slot and
-    // the last value.
+    // Babel's `injectableStyles[constKey] = ...`. A repeated id keeps the first slot, last value.
     match rules.iter_mut().find(|(k, _): &&mut Rule| *k == rule.0) {
       Some(slot) => *slot = rule,
       None => rules.push(rule),
@@ -54,8 +52,7 @@ pub fn stylex_define_consts_nested(
   Ok((unflatten(&out), rules))
 }
 
-/// Babel evaluates defineConsts with `disableImports` and only env functions, so a read of an
-/// imported binding, or any inline keyframes or positionTry, is not static.
+/// Babel's defineConsts disables imports and side APIs, so those reads are not static.
 pub(crate) fn uses_import_or_side<'a>(scope: &Scope<'_, 'a>, e: &Expression<'a>) -> bool {
   struct V<'s, 'p, 'a> {
     scope: &'s Scope<'p, 'a>,

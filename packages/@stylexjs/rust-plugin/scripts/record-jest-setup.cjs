@@ -7,9 +7,8 @@
 
 'use strict';
 
-// Jest setup that records every call of the real Babel plugin as one JSON line
-// ({ code, filename, options, parserPlugins }) in $OXC_RECORD_FILE. Calls whose options hold
-// functions or regexes are skipped, since they cannot be replayed from JSON.
+// Records each call of the real Babel plugin as a JSON line in $OXC_RECORD_FILE.
+// Calls with function or regex options are skipped since JSON cannot hold them.
 
 const fs = require('node:fs');
 const path = require('node:path');

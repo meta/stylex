@@ -51,8 +51,7 @@ fn like_number(value: &[u8]) -> bool {
   is_digit(code)
 }
 
-/// Splits a word into its leading number and unit, per
-/// <https://www.w3.org/TR/css-syntax-3/#consume-number>; `None` if it doesn't start with one.
+/// Splits a word into its leading number and unit (css-syntax-3 consume-number), if any.
 pub fn unit(value: &str) -> Option<Dimension<'_>> {
   let bytes = value.as_bytes();
   let length = bytes.len();

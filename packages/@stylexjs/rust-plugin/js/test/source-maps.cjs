@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// transformSync returns a source map when Babel's `sourceMaps` option asks for one (true,
-// 'inline' or 'both'), and none otherwise. The map points each named token at its name.
+// transformSync returns a source map only when Babel's `sourceMaps` option asks for one.
 //   node js/test/source-maps.cjs     (from any directory)
 const assert = require('node:assert');
 const path = require('node:path');

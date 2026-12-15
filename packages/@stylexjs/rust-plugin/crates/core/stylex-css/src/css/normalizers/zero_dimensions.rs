@@ -1,5 +1,3 @@
-//! Ported normalizer 5 of 9 in upstream's order; `normalize_value.rs` has the run order.
-
 use crate::postcss_value_parser::{NodeKind, ValueParser, unit};
 
 const ANGLES: [&str; 4] = ["deg", "grad", "turn", "rad"];
@@ -7,11 +5,9 @@ const TIMINGS: [&str; 2] = ["ms", "s"];
 const FRACTION: &str = "fr";
 const PERCENTAGE: &str = "%";
 
-/// Canonicalizes a zero with a unit: angles to `0deg`, durations to `0s`, other units dropped
-/// outside functions only.
+/// Canonicalizes a zero with a unit (`0deg`, `0s`, or no unit outside functions).
 ///
-/// The function window extends at every function (#1750); URL bodies are skipped (#1983). Custom
-/// properties are exempt.
+/// The window extends at every function (#1750). URL bodies (#1983) and custom properties skip.
 pub fn normalize_zero_dimensions(ast: &mut ValueParser, key: &str) {
   if key.starts_with("--") {
     return;
@@ -45,8 +41,7 @@ pub fn normalize_zero_dimensions(ast: &mut ValueParser, key: &str) {
         return true;
       }
 
-      // Units are ASCII case-insensitive (upstream #2000): `0MS` is still a duration and `0FR`
-      // a flex value, and dropping their unit would change the value.
+      // Units are ASCII case-insensitive (#2000). Dropping the unit of `0MS` or `0FR` changes it.
       let unit = dimension.unit.to_lowercase();
       if ANGLES.contains(&unit.as_str()) {
         node.value = "0deg".to_owned();

@@ -1,5 +1,4 @@
-//! Tests for the value scanner: [`parity`] against a JavaScript-generated table, and
-//! [`properties`] for invariants a table cannot cover.
+//! Value scanner tests. [`parity`] against a JS-generated table, [`properties`] for invariants.
 
 mod cases;
 mod dump;

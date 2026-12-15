@@ -1,9 +1,7 @@
 //! Totality sweeps: every value gets either a spelling or one of our diagnostics.
 //!
-//! A rejection is a panic carrying a message in [`REACHABLE_DIAGNOSTICS`]; any other panic fails
-//! the sweep, naming the input. Output content is the case tables' job and is not asserted here.
-//! No panic hook is installed, since replacing it would silence libtest capture for parallel tests.
-//! Run with `cargo nextest`: under `cargo test` the ~140k caught panics take minutes.
+//! Any panic outside [`REACHABLE_DIAGNOSTICS`] fails the sweep. No hook, so libtest capture works.
+//! Run with `cargo nextest`. Under `cargo test` the ~140k caught panics take minutes.
 
 use std::{
   collections::BTreeSet,
@@ -19,10 +17,7 @@ use crate::structures::stylex_state_options::StyleXStateOptions;
 use super::support::{default_options, panic_message, rem_enabled_options};
 use crate::css::common::normalize_css_property_value;
 
-// ── Classifying an answer ──
-
-/// Every diagnostic the seam can raise; each is provoked by
-/// `every_diagnostic_the_seam_can_raise_is_reached`. No entry may contain another.
+/// Every diagnostic the seam can raise. No entry may contain another.
 const REACHABLE_DIAGNOSTICS: &[&str] = &[
   LINT_IMPORTANT_NOT_LAST,
   LINT_UNCLOSED_FUNCTION,
@@ -116,10 +111,7 @@ fn sweep<'values>(values: impl IntoIterator<Item = &'values str>) -> BTreeSet<&'
   seen
 }
 
-// ── The alphabets ──
-
-/// Every character the seam branches on. Rules needing literal names (`var(`, `!important`) are
-/// covered by `every_diagnostic_the_seam_can_raise_is_reached` instead.
+/// Every character the seam branches on. Literal names are tested elsewhere.
 const ALPHABET: &[char] = &[
   '(', ')', '\'', '"', '\\', '/', '*', ',', ':', ' ', '0', '.', '-', '+', '%', '!', 'a', 's', '{',
   '}', ';',
@@ -152,8 +144,6 @@ fn combinations_up_to(alphabet: &[char], length: u32) -> Vec<String> {
     .flat_map(|each| combinations(alphabet, each))
     .collect()
 }
-
-// ── The sweeps ──
 
 /// All values up to three characters (9,723), under all five property classes.
 #[test]

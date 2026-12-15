@@ -1,25 +1,5 @@
-//! Parsing.
-//!
-//! Plain JS, JSX and TS go straight to oxc. Flow goes through `crates/flow_blank` first, which
-//! parses with Flow's own parser, blanks type syntax to spaces (byte offsets stay put) and lowers
-//! runtime syntax (`component`, `hook`, `match`) the way hermes-parser does in Babel mode. Enums
-//! stay in the output, as Babel keeps them. oxc sees them as TS enums (the file then parses as
-//! TSX), which is how Babel's evaluator treats them too.
-//!
-//! When Flow runs, the way Babel users configure it:
-//! - `flow: "detect"` (default): a `@flow` pragma in the comments before the first token
-//!   (Babel's rule; `@noflow` counts as no pragma) or a `.js.flow` file means Flow. oxc still
-//!   goes first. A file it parses has no type syntax, and only `f<T>(x)` (plain JS:
-//!   `(f < T) > (x)`) reads differently, so that shape alone sends a parsed file on to Flow.
-//!   Other non-TS files try oxc's JSX and TSX modes and fall back to Flow only when both fail,
-//!   like Babel's flow plugin with `all: false`. A file oxc parses never pays for Flow.
-//! - `flow: "all"` or `true`: every non-TS file parses as Flow first (Babel's `all: true`,
-//!   hermes-parser's `flow: "all"`).
-//! - `flow: false` or `"none"`: never.
-//!
-//! When nothing was lowered, spans index the original text and output splices from it. When
-//! something was lowered, spans index the lowered text, output splices from it, and `finish`
-//! composes the output source map and error spans back onto the original.
+//! Parsing. oxc reads JS, JSX and TS. Flow goes through `crates/flow_blank` first, which
+//! blanks type syntax (offsets stay put) and lowers Flow runtime syntax as hermes-parser does.
 
 use oxc_allocator::Allocator;
 use oxc_parser::{Parser, ParserReturn};
@@ -40,7 +20,6 @@ pub enum FlowMode {
 }
 
 impl FlowMode {
-  /// Reads the `flow` option.
   pub fn from_json(v: Option<&J>) -> FlowMode {
     match v {
       Some(J::Bool(true)) => FlowMode::All,
@@ -52,9 +31,8 @@ impl FlowMode {
   }
 }
 
-/// The Flow options: `flow` (the mode) and `flowParserOptions`, which takes hermes-parser's
-/// parser option names so a Babel config carries over: `reactRuntimeTarget: '18' | '19'` and
-/// `transformOptions: {TransformEnumSyntax: {enable: true}}`.
+/// The Flow options: `flow` and `flowParserOptions`, which takes hermes-parser's option names
+/// so a Babel config carries over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlowOptions {
   pub mode: FlowMode,
@@ -64,11 +42,9 @@ pub struct FlowOptions {
   pub react_19: bool,
   /// The host parsed the file as a script (`Opts::script`).
   pub script: bool,
-  /// The host parsed the file with hermes-parser (js/babel.js under
-  /// babel-plugin-syntax-hermes-parser), which applies no strict-mode or module checks.
+  /// The host parsed the file with hermes-parser, which applies no strict-mode or module checks.
   pub hermes: bool,
-  /// A file Flow reads without its `@flow` comment: `f<T>(x)` is two comparisons, as in Babel's
-  /// flow plugin with `all: false`. Set by the parser, not an option.
+  /// Flow reads the file without `@flow`, so `f<T>(x)` is two comparisons. Set by the parser.
   pub untyped_calls: bool,
 }
 
@@ -179,10 +155,7 @@ pub(crate) fn source_type_for(opts: &Opts) -> SourceType {
   }
 }
 
-/// Babel's flow plugin rule: the first comment matching `@flow` or `@noflow` before the first
-/// token other than a string literal (directive) or `;` sets the pragma. A shebang and a BOM are
-/// skipped. Only `@flow` turns on Flow's reading of `f<T>(x)` (`shouldParseTypes`); `@noflow`
-/// files parse like files without a pragma, in Babel's flow plugin and in hermes-parser.
+/// Babel's rule. The first `@flow` or `@noflow` comment before code decides; only `@flow` counts.
 pub fn has_flow_pragma(code: &str) -> bool {
   let b = code.as_bytes();
   let mut i = 0;
@@ -243,8 +216,7 @@ pub fn has_flow_pragma(code: &str) -> bool {
   false
 }
 
-/// Whether a TS parse holds `f<T>(x)` or `new C<T>(x)`, which Babel's flow plugin reads as
-/// comparisons in a file without `@flow`.
+/// Whether a TS parse holds `f<T>(x)`, which Babel's flow plugin reads as comparisons.
 fn has_call_type_args(ret: &ParserReturn) -> bool {
   use oxc_ast::ast::{CallExpression, NewExpression};
   use oxc_ast_visit::{Visit, walk};
@@ -270,7 +242,6 @@ fn may_have_type_args(code: &str, ret: &ParserReturn) -> bool {
   use oxc_ast_visit::{Visit, walk};
   use oxc_syntax::operator::BinaryOperator;
   let b = code.as_bytes();
-  // memchr jumps between the `>` bytes.
   let quick = memchr::memchr_iter(b'>', b)
     .any(|i| b[i + 1..].iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'('));
   if !quick {
@@ -294,19 +265,14 @@ fn may_have_type_args(code: &str, ret: &ParserReturn) -> bool {
   f.0
 }
 
-/// A byte search before any parsing: true when the file names no import source, has no sx
-/// prop and no atoms import, so the transform would return it unchanged. Such files skip both
-/// parsers (Flow's is the slow one), so their syntax errors are not reported. The bundler or
-/// Babel parses every module itself and reports those.
+/// True when the transform would return the file unchanged. Such files skip both parsers.
 pub fn cannot_use_stylex(code: &str, opts: &Opts) -> bool {
   use crate::options::ImportSource;
   if opts.rewrite_aliases || code.contains(crate::api::atoms::ATOMS_SOURCE) {
     return false;
   }
   // `sx={...}`, with any whitespace before the `=`.
-  // memmem's iterator finds the same non-overlapping matches as `match_indices`, faster. A
-  // UTF-8 needle only matches at character boundaries. An empty name matches at every
-  // character boundary, which `match_indices` gives.
+  // memmem finds the same matches as `match_indices` (even for an empty name), faster.
   let sx_assigned = |n: &str| {
     let at = |i: usize| code[i + n.len()..].trim_start().starts_with('=');
     if n.is_empty() {
@@ -320,8 +286,7 @@ pub fn cannot_use_stylex(code: &str, opts: &Opts) -> bool {
   {
     return false;
   }
-  // A source the file could spell with escapes (`'@acme/\bcss'`, `'\u00e9'`) cannot be found
-  // as raw text: such a source never rules the file out.
+  // A source the file could spell with escapes never rules the file out.
   let maybe_in = |p: &str| {
     code.contains(p)
       || p
@@ -352,9 +317,7 @@ fn ok(ret: &ParserReturn) -> bool {
   !ret.diagnostics.has_errors() && !ret.fatal_error
 }
 
-/// Parses with oxc and drops the recoverable errors Babel's parser does not raise, which oxc
-/// raises as TypeScript does: a comma expression in a JSX expression container
-/// (`<div c={0, f()} />`), and `import x = require()` inside a namespace (TS1147).
+/// Parses with oxc and drops recoverable errors oxc raises as TypeScript does and Babel does not.
 pub(crate) fn oxc_parse<'a>(
   allocator: &'a Allocator,
   text: &'a str,
@@ -379,13 +342,8 @@ fn raw_jsx_text_char(d: &oxc_diagnostics::OxcDiagnostic, text: &str) -> Option<u
   matches!(text.as_bytes().get(at), Some(b'>' | b'}')).then_some(at)
 }
 
-/// Parses `text` with oxc, accepting a raw `>` or `}` in JSX text as Babel 7 does (oxc, like
-/// TypeScript and Babel 8, refuses them). Each refused character is masked as a text character of
-/// the same width, together with every other `>` and `}` up to the end of the same JSX text (the
-/// next `<` or `{`), and the copy parses again. JSX texts then take their values back from `text`,
-/// and `source_text` is `text`, so spans, values and output are the authored ones. Other errors
-/// are returned as they are. `pragma`: the text may carry a `@flow` comment, which makes oxc report
-/// every failure as "Flow is not supported", so a failed parse is probed once more without it.
+/// Parses `text` with oxc, accepting a raw `>` or `}` in JSX text as Babel 7 does.
+/// `pragma` means the text may carry `@flow`, which hides oxc's errors.
 pub(crate) fn parse_lenient<'a>(
   allocator: &'a Allocator,
   text: &'a str,
@@ -396,8 +354,7 @@ pub(crate) fn parse_lenient<'a>(
   if ok(&ret) || !st.is_jsx() || !text.as_bytes().iter().any(|&b| b == b'>' || b == b'}') {
     return ret;
   }
-  // With a `@flow` comment oxc reports only "Flow is not supported". The first parse in
-  // `parse_inner` leaves those files to Flow's parser, whose blanked text comes back here.
+  // With a `@flow` comment oxc reports only "Flow is not supported".
   if ret.is_flow_language && !pragma {
     return ret;
   }
@@ -470,8 +427,7 @@ pub(crate) struct Parsed<'a> {
   pub code: &'a str,
   /// Present when `code` is lowered text, not the original.
   pub lowered: Option<Vec<Seg>>,
-  /// Names used in Flow type positions, which blanking hid from oxc. Babel's scope counts
-  /// `x: styles` and `typeof styles` as references to `styles`, so they keep its styles alive.
+  /// Names in Flow type positions. Babel's scope counts them as references, keeping styles alive.
   pub type_refs: Vec<String>,
 }
 
@@ -530,8 +486,7 @@ fn parse_flow<'a>(
     SourceType::jsx().with_module(true)
   };
   let mut ret = parse_lenient(allocator, parse, st, true);
-  // hermes-parser reads a file whose only imports are type imports as a script (`sourceType:
-  // "unambiguous"`), and the blanked text keeps their sources as `import '<source>';`.
+  // hermes-parser reads a file with only type imports as a script (`sourceType: "unambiguous"`).
   if st.is_script() && !ok(&ret) {
     let module = parse_lenient(allocator, parse, st.with_module(true), true);
     if ok(&module) {
@@ -542,8 +497,7 @@ fn parse_flow<'a>(
     drop_hermes_skips(&mut ret, parse);
   }
   if !ok(&ret) {
-    // oxc hides the real error behind "Flow is not supported" when a comment says `@flow`.
-    // Parse a copy with the pragma defused (same length) to get the real message.
+    // oxc hides the real error behind "Flow is not supported". Parse a copy with `@flow` defused.
     let defused = parse
       .replace("@flow", "@fl0w")
       .replace("@noflow", "@nofl0w");
@@ -573,9 +527,7 @@ fn parse_flow<'a>(
   })
 }
 
-/// The first parse error, when it is a duplicate export. The TSX fallback does not raise those,
-/// and Flow or TS type syntax in a `.js` file cannot cause them (unlike, say, a missing
-/// initializer for `const n: T = 1`).
+/// The first parse error, when it is a duplicate export (which the TSX fallback does not raise).
 fn early_parse_error(ret: &ParserReturn, code: &str) -> Option<crate::early::Early> {
   let d = ret.diagnostics.errors().next()?;
   let e = crate::early::from_parse_error(d, code)?;
@@ -592,15 +544,13 @@ fn babel_err(code: &str, e: &crate::early::Early) -> StxErr {
   )
 }
 
-/// Parses `code`, then raises the early errors Babel's parser raises (see `early.rs`).
-/// Spans in the result index `Parsed::code`.
+/// Parses `code` and raises Babel's early errors. Spans index `Parsed::code`.
 pub(crate) fn parse<'a>(
   allocator: &'a Allocator,
   code: &'a str,
   opts: &Opts,
 ) -> Result<Parsed<'a>, StxErr> {
-  // Nesting past what the parsers' stack holds, and trees past the compiler's nesting budgets,
-  // fail like Babel's own stack overflow, before anything recurses over them (safety).
+  // Nesting past the stack or the nesting budgets fails like Babel's stack overflow, up front.
   let too_deep = |msg: String, at: (u32, u32)| StxErr::new(msg, Some(at));
   crate::limits::scan(code, true)
     .map_err(|at| too_deep(crate::limits::MESSAGE.to_string(), (at as u32, at as u32)))?;
@@ -614,9 +564,7 @@ pub(crate) fn parse<'a>(
   }
   let filename = opts.filename.as_deref().unwrap_or("");
   let ts_file = is_ts(filename);
-  // hermes-parser, which Babel runs for Flow, skips strict-mode and module checks: a Flow file
-  // skips them too (Flow runtime syntax, a Flow file by `flow` or its pragma, or one the host
-  // parsed with hermes-parser).
+  // hermes-parser skips strict-mode and module checks, so a Flow file skips them too.
   let flow_file = !ts_file
     && (opts.flow.hermes
       || (opts.flow.mode != FlowMode::Off
@@ -652,9 +600,7 @@ fn parse_inner<'a>(
   let flow_first = hook.is_some()
     && (opts.flow.mode == FlowMode::All || filename.ends_with(".js.flow") || has_flow_pragma(code));
   let mut flow_err = None;
-  // oxc first, even for Flow files. A Flow file oxc parses as plain JS has no type syntax, and
-  // it means the same thing to Flow, except `f<T>(x)`, which plain JS reads as `(f < T) > (x)`.
-  // That shape goes to Flow. This skips Flow's parser (the slow part) for type-free files.
+  // oxc first, even for Flow files. Only `f<T>(x)` reads differently, so that shape goes to Flow.
   let mut ret = parse_lenient(allocator, code, source_type_for(opts), false);
   if flow_first {
     drop_hermes_skips(&mut ret, code);
@@ -667,14 +613,12 @@ fn parse_inner<'a>(
       type_refs: vec![],
     });
   }
-  // A recoverable early error the parser itself raises (duplicate exports, ...): Babel reports
-  // it. Without this the TSX fallback below, which is laxer, would accept the file.
+  // Babel reports a recoverable parser early error, which the laxer TSX fallback would accept.
   if !flow_first
     && !ok(&ret)
     && let Some(e) = early_parse_error(&ret, code)
   {
-    // The program is still there: a redeclaration at the same place comes first in Babel
-    // (`export const a = 1; export const a = 2;` is a redeclaration, not a duplicate export).
+    // At the same place Babel reports a redeclaration before a duplicate export.
     let ts_file = is_ts(filename);
     let semantic = if ret.fatal_error || crate::nesting::check_long(code, &ret.program).is_some() {
       None
@@ -696,8 +640,7 @@ fn parse_inner<'a>(
       Ok(p) => return Ok(p),
       Err(FlowErr { early: Some(e), .. }) => return Err(babel_err(code, &e)),
       Err(e) => {
-        // Flow's parser rejected an early error Babel also raises: report it, before the TSX
-        // fallback (laxer about these) can accept the file.
+        // Flow rejected an early error Babel also raises. Report it before the laxer TSX fallback.
         if let Some((off, rest)) = e.msg.split_once(':')
           && let Ok(at) = off.parse::<u32>()
           && let Some(text) = rest.rsplit_once(" (").map(|(m, _)| m)
@@ -718,11 +661,9 @@ fn parse_inner<'a>(
       type_refs: vec![],
     });
   }
-  // Without a pragma, TS syntax in a .js file (Babel tests parse those with the TS plugin)
-  // goes to the TSX parser before Flow. Annotations parse the same either way.
+  // Without a pragma, TS syntax in a .js file goes to the TSX parser before Flow.
   let alt = parse_lenient(allocator, code, SourceType::tsx(), false);
-  // Not a TS file: with Flow on, its `f<T>(x)` reads as comparisons, as in Babel's flow plugin
-  // without `@flow`, when Flow parses the file.
+  // With Flow on, `f<T>(x)` in a non-TS file reads as comparisons, as in Babel without `@flow`.
   let untyped = FlowOptions {
     untyped_calls: true,
     ..opts.flow
@@ -742,9 +683,7 @@ fn parse_inner<'a>(
       type_refs: vec![],
     });
   }
-  // Babel's TSX parser reads `<T>(x) => y` as a generic arrow where oxc, like TypeScript, reads
-  // JSX. A .tsx file that parses as TypeScript without a `<T>x` assertion has no JSX, so it
-  // means the same thing to Babel.
+  // A .tsx file without a `<T>x` assertion has no JSX, so oxc reads it as Babel does.
   let st = source_type_for(opts);
   if st.is_typescript() && st.is_jsx() {
     let ts = parse_lenient(allocator, code, SourceType::ts(), false);
@@ -791,8 +730,7 @@ fn parse_inner<'a>(
       if let Some(e) = &f.early {
         return Err(babel_err(code, e));
       }
-      // Flow's parser failed on the original. If oxc's TS parser finds an early error no later
-      // than Flow's error, Babel would report that one (Flow's messages differ from Babel's).
+      // If oxc's TS parser finds an early error no later than Flow's, Babel would report that one.
       let flow_at = f
         .msg
         .split_once(':')
@@ -813,8 +751,7 @@ fn parse_inner<'a>(
         .next()
         .and_then(|d| crate::early::from_parse_error(d, code))
         && e.kind != Kind::Unexpected
-        // Without a Flow parse error position the Flow parser accepted the file (a lowering
-        // error): a syntax error oxc's parser finds is then only syntax oxc cannot read.
+        // Flow accepted the file, so an oxc syntax error there is only syntax oxc cannot read.
         && !(flow_at == u32::MAX && e.kind == Kind::Unterminated)
         && e.at <= flow_at
       {
@@ -858,8 +795,7 @@ pub(crate) fn finish(
     return out;
   };
   match out {
-    // Emit maps lowered positions back through the lowering itself (and then through any
-    // inputSourceMap), so the map already points at the original.
+    // The map already points at the original (emit maps back through the lowering).
     Ok(o) => Ok(o),
     Err(mut e) => {
       // NO_FRAME is a marker, not a position.

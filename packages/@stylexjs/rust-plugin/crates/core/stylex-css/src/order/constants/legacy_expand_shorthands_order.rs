@@ -9,8 +9,7 @@ use crate::values::{
 
 /// Whether `part` is spellable as a `list-style-type`.
 ///
-/// Mirrors upstream's `listStyleTypeRegex` `/^([a-z-]+|".*?"|'.*?')$/`
-/// (`shared/preprocess-rules/legacy-expand-shorthands.js`); parts keep their authored quote.
+/// Mirrors upstream's `listStyleTypeRegex`. Parts keep their authored quote.
 pub(crate) fn is_list_style_type(part: &str) -> bool {
   is_quoted_with(part, '"') || is_quoted_with(part, '\'') || is_lowercase_ident(part)
 }
@@ -47,8 +46,7 @@ fn list_style_rejection(raw_value_str: &str) -> String {
 
 /// [`list_style_rejection`] with the value wrapped in a second pair of quotes.
 ///
-/// Matches upstream's inconsistent first throw (`legacy-expand-shorthands.js:301`), which
-/// double-quotes the `JSON.stringify` result.
+/// Matches upstream's inconsistent first throw, which double-quotes the `JSON.stringify` result.
 fn list_style_rejection_with_doubled_quotes(raw_value_str: &str) -> String {
   format!(
     "invalid \"listStyle\" value of \"{}\"",
@@ -56,8 +54,7 @@ fn list_style_rejection_with_doubled_quotes(raw_value_str: &str) -> String {
   )
 }
 
-// The logical inline sides, each resetting both physical ones; the horizontal shorthands
-// split into them.
+// The logical inline sides. Each resets both physical ones.
 const START: &[&str] = &["insetInlineStart", "left", "right"];
 const END: &[&str] = &["insetInlineEnd", "left", "right"];
 const MARGIN_START: &[&str] = &["marginInlineStart", "marginLeft", "marginRight"];
@@ -81,8 +78,7 @@ impl Shorthands {
         .last()
         .is_some_and(|last_element| last_element.as_css_text() == "auto");
 
-      // An empty part is joined too (`auto /*` sizes both axes, as upstream does); see
-      // `crate::values::parser`.
+      // An empty part is joined too, so `auto /*` sizes both axes as upstream does.
       if follows_auto {
         let combined = format!("auto {}", part.as_css_text());
 
@@ -334,8 +330,7 @@ fn logical_float(
   Ok(vec![OrderPair(property.into(), value)])
 }
 
-/// The expansion of `property` under `legacy-expand-shorthands`: an alias first, then a
-/// shorthand.
+/// The expansion of `property` under `legacy-expand-shorthands`, alias first, then shorthand.
 pub fn expansion(property: &str) -> Option<Expansion> {
   Some(match property {
     "insetBlockStart" => Resets(&["top"]),

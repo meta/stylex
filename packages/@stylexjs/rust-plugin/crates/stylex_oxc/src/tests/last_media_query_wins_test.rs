@@ -1,5 +1,4 @@
-//! The last-media-query-wins rewrite (`last_media_query_wins`). Ported from the core's former
-//! copy of the transform, whose tests these were.
+//! Tests for the last-media-query-wins rewrite (`last_media_query_wins`).
 
 use serde_json::{Value, json};
 
@@ -120,8 +119,7 @@ fn transformed_keys(styles: Value) -> Vec<String> {
 mod colliding_rewritten_keys {
   use super::*;
 
-  /// Two entries canonicalizing to one query leave one: the later value takes the earlier
-  /// position, as babel-plugin 0.19.0 does.
+  /// Keys canonicalizing alike keep the later value at the earlier position (babel-plugin 0.19.0).
   #[test]
   fn a_collision_keeps_the_earlier_position_and_the_later_value() {
     let entries = transformed_entries(json!({
@@ -172,8 +170,7 @@ mod malformed_queries {
     assert!(refuses_query("@media (min-width: '100px)"));
   }
 
-  /// A parenthesis that is a character, not syntax, does not count toward the balance, matching
-  /// upstream.
+  /// A parenthesis that is a character, not syntax, does not count toward the balance.
   #[test]
   fn a_parenthesis_that_is_not_syntax_does_not_count() {
     // An escaped open parenthesis, which prints as the bare character.
@@ -189,8 +186,7 @@ mod malformed_queries {
     assert!(refuses_query("@media (min-width: 100px) "));
   }
 
-  /// One level past the budget is refused before parsing: a stack overflow cannot become a
-  /// diagnostic.
+  /// One level past the budget is refused before parsing, so it cannot overflow the stack.
   #[test]
   fn nesting_past_the_budget_is_refused_rather_than_fatal() {
     let past = format!(
@@ -217,8 +213,7 @@ mod malformed_queries {
   }
 }
 
-/// `or` groups inside one comma segment and segments group above it; an `or` under an `and`
-/// keeps its parentheses (upstream #2001).
+/// `or` groups nest inside comma segments. An `or` under an `and` keeps its parens (#2001).
 #[cfg(test)]
 mod a_comma_binds_more_loosely_than_or {
   use super::*;
@@ -233,8 +228,7 @@ mod a_comma_binds_more_loosely_than_or {
   }
 }
 
-/// One condition takes `and`s or `or`s, never both, and a bare `not` is a whole condition;
-/// babel-plugin 0.19.0 refuses each refused spelling.
+/// One condition takes `and`s or `or`s, never both, and a bare `not` is a whole condition.
 #[cfg(test)]
 mod combinators_css_does_not_define {
   use super::*;
@@ -286,8 +280,7 @@ mod combinators_css_does_not_define {
   }
 }
 
-/// A leading `not` negates the whole query (upstream #2001, media-query-transform-test.js).
-/// Upstream's snapshots list keys alphabetically, so these compare keys and values, not order.
+/// A leading `not` negates the whole query (upstream #2001). Compares keys and values, not order.
 #[cfg(test)]
 mod a_leading_not {
   use super::*;

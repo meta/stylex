@@ -1,5 +1,4 @@
-//! Panic macros with `[StyleX]`-prefixed messages. The addon catches the panic and reports the
-//! message without the prefix (`stylex_oxc::host::panic_message`).
+//! Panic macros with `[StyleX]`-prefixed messages. The addon strips the prefix when it reports.
 
 /// Like `panic!()` but produces `[StyleX] <message>`.
 #[macro_export]

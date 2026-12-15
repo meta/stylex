@@ -1,5 +1,4 @@
-//! Expectations are what `@stylexjs/babel-plugin` emits for the same declaration. Author-facing
-//! cases are asserted on `transform_value` in `stylex-transform`.
+//! Expectations are what `@stylexjs/babel-plugin` emits for the same declaration.
 
 use crate::values::content::transform_content_value;
 

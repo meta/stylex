@@ -4,8 +4,7 @@ use crate::postcss_value_parser::{Dimension, Node, NodeKind, ValueParser, unit};
 
 /// Visits every word node that splits into a number and a unit; `visit` returns a replacement.
 ///
-/// `zero_dimensions` and `leading_zero` deliberately keep their own walks: they need nodes this
-/// one filters out (e.g. a word starting with U+00A0 that `unit` cannot split).
+/// `zero_dimensions` and `leading_zero` keep their own walks, since they need nodes this skips.
 pub(super) fn walk_dimensions<F>(ast: &mut ValueParser, visit: F)
 where
   F: FnMut(&str, Dimension<'_>) -> Option<String>,

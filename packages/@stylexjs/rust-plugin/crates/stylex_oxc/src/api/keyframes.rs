@@ -21,11 +21,9 @@ pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> 
     };
     let mut pairs: IndexMap<String, String> = IndexMap::default();
     for (k, v) in frame.iter() {
-      // Babel expands a null or boolean value to nulls or booleans (splitValue(null) is
-      // [null]) and then drops them. `crates/core` expands them to empty strings instead.
+      // Babel expands null and boolean values, then drops them. `crates/core` gives empty strings.
       if matches!(v, Val::Null | Val::Undefined | Val::Bool(_)) {
-        // Babel still runs the expansion, so an unsupported shorthand warns or throws per
-        // propertyValidationMode. The expanded nulls are dropped.
+        // Babel still expands, so unsupported shorthands warn or throw per propertyValidationMode.
         expand(k, v, opts)?;
         continue;
       }
@@ -49,8 +47,7 @@ pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> 
     for (k, frame) in &expanded {
       s.push_str(k);
       s.push('{');
-      // Babel builds an object from the mapped entries, so keys that map to the same name
-      // collapse: first position, last value.
+      // Babel maps into an object, so colliding names keep the first position and last value.
       let mut mapped: IndexMap<String, String> = IndexMap::default();
       for (pk, pv) in frame {
         let (a, b) = f(&Pair::new(pk.as_str(), pv.as_str()));
@@ -90,7 +87,6 @@ pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> 
 }
 
 impl<'c> Cx<'c> {
-  /// Compiles a `keyframes()` declaration: the animation name and the rules to register.
   pub(crate) fn compile_keyframes<'p, 'a>(
     &self,
     scope: &Scope<'p, 'a>,
@@ -115,8 +111,7 @@ impl<'c> Cx<'c> {
 }
 
 impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
-  /// `keyframes`, `positionTry` and `viewTransitionClass` bound to a variable below the top
-  /// level. Babel compiles these declarators wherever they are.
+  /// `keyframes`, `positionTry` and `viewTransitionClass` below the top level. Babel compiles them.
   pub(crate) fn nested_named_api(&mut self, d: &VariableDeclarator<'a>) -> bool {
     let (BindingPattern::BindingIdentifier(id), Some(Expression::CallExpression(c))) =
       (&d.id, &d.init)

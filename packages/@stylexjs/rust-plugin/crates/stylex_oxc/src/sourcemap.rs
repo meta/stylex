@@ -1,12 +1,5 @@
-//! Source maps built while the output is spliced.
-//!
-//! Copied text maps token by token to itself (identity). Generated text maps each identifier
-//! and string token to the same token inside the span it replaced when there is one, and its
-//! first token on every line to the last such anchor. Identifier tokens carry names, like
-//! Babel's maps. Original positions use JavaScript line terminators (LF, CRLF, CR, U+2028,
-//! U+2029) and UTF-16 columns, as Babel's parser does. Generated lines count LF only.
-//! An `inputSourceMap` is composed the way Babel's `@jridgewell/remapping` does it.
-//! Everything is one forward pass over the text, so the cost is linear in the file size.
+//! Source maps built in one forward pass while the output is spliced.
+//! Positions follow Babel's parser. An `inputSourceMap` is composed like `@jridgewell/remapping`.
 
 use crate::fx::HashMap;
 use std::borrow::Cow;
@@ -16,8 +9,7 @@ use serde_json::Value;
 /// A parsed upstream map: per generated line, segments sorted by column.
 pub(crate) struct InputMap {
   value: Value,
-  /// (generated column, source index, line, column, name index or u32::MAX). Source index
-  /// u32::MAX marks a sourceless segment.
+  /// (generated column, source, line, column, name), `u32::MAX` for no source or no name.
   lines: Vec<Vec<[u32; 5]>>,
 }
 
@@ -160,8 +152,7 @@ fn lone_punct(b: u8) -> bool {
   )
 }
 
-/// Words that never parse as an Identifier node (contextual keywords like `default` as an
-/// object key, `get` or `of` do, and Babel names them).
+/// Words that never parse as an Identifier node. Contextual keywords do, and Babel names them.
 fn is_keyword(w: &str) -> bool {
   matches!(
     w,
@@ -250,8 +241,7 @@ impl Cursor {
   }
 }
 
-/// Flow lowering: the spliced text is lowered text, and positions map back to the source
-/// through the lowering's segments before anything else (an inputSourceMap) sees them.
+/// Flow lowering. Positions map back through it before an inputSourceMap sees them.
 pub(crate) struct Lowering<'c> {
   original: &'c str,
   segs: Vec<crate::parse::Seg>,
@@ -293,7 +283,6 @@ impl<'c> Lowering<'c> {
   }
 }
 
-/// What the writer needs to know about the original program.
 #[derive(Default)]
 pub(crate) struct SourceInfo<'c> {
   /// Flow lowering, when the spliced text is not the source.
@@ -304,7 +293,6 @@ pub(crate) struct SourceInfo<'c> {
   pub(crate) comments: Vec<(u32, u32)>,
 }
 
-/// Builds a source map while the output is spliced together.
 pub(crate) struct MapWriter<'c> {
   code: &'c str,
   info: SourceInfo<'c>,
@@ -354,7 +342,6 @@ impl<'c> MapWriter<'c> {
     }
   }
 
-  /// Moves the original cursor to `off`.
   fn seek(&mut self, off: usize) {
     if off < self.cur.off {
       self.cur = if off >= self.mark.off {
@@ -379,8 +366,7 @@ impl<'c> MapWriter<'c> {
     i
   }
 
-  /// The identifier name at `off`, if an identifier starts there. Copied text moves forward,
-  /// so the search starts at the last hit.
+  /// The identifier name at `off`, if one starts there. Searches forward from the last hit.
   fn ident_at(&mut self, off: u32) -> Option<&'c str> {
     let ids = &self.info.idents;
     let mut i = self.ident_i;
@@ -400,8 +386,7 @@ impl<'c> MapWriter<'c> {
     (!t.contains('\\')).then_some(t)
   }
 
-  /// Adds a segment at the current generated position for original (line, col).
-  /// Callers position the cursor on the token first, so `cur.off` is its lowered offset.
+  /// Adds a segment for original (line, col). Callers first put the cursor on the token.
   fn segment(&mut self, line: u32, col: u32, name: Option<&'c str>) {
     let (line, col) = match &self.info.lowering {
       Some(lw) => lw.pos(self.cur.off),
@@ -638,7 +623,6 @@ impl<'c> MapWriter<'c> {
         i += 1;
         continue;
       }
-      // Token extent.
       let tok_end = if b == b'"' || b == b'\'' {
         let mut j = i + 1;
         while j < t.len() && t[j] != b && t[j] != b'\n' {
@@ -665,7 +649,6 @@ impl<'c> MapWriter<'c> {
         _ => None,
       };
       if found.is_some() || line_open {
-        // Bring the generated position up to this token.
         out.push_str(&text[chunk_start..i]);
         self.advance_gen(&text[chunk_start..i]);
         chunk_start = i;
@@ -674,8 +657,7 @@ impl<'c> MapWriter<'c> {
           search_from = k + 1;
         }
         self.seek(anchor);
-        // Replaced spans are not walked for identifiers. An anchored word that is not a
-        // keyword is an identifier there (object keys, references in copied functions).
+        // Spans are not walked for identifiers, so an anchored non-keyword word counts as one.
         let name = if found.is_some() && c == Class::Word && !is_keyword(tok) {
           Some(&self.code[anchor..anchor + tok.len()])
         } else {
@@ -694,8 +676,7 @@ impl<'c> MapWriter<'c> {
     self.mark = Cursor::default();
   }
 
-  /// The map JSON, shaped like Babel's (`version`, `names`, `sources`, `sourcesContent`,
-  /// `mappings`, `ignoreList`). With an input map, sources and contents come from it.
+  /// The map JSON, shaped like Babel's. With an input map, sources and contents come from it.
   pub(crate) fn finish(self, source_name: &str) -> String {
     let mut j = String::with_capacity(self.code.len() + self.mappings.len() + 256);
     j.push_str("{\"version\":3,");
@@ -762,15 +743,11 @@ impl<'c> MapWriter<'c> {
   }
 }
 
-/// Appends `s` as a JSON string.
 fn json_str(out: &mut String, s: &str) {
   out.push_str(&serde_json::to_string(s).unwrap_or_default());
 }
 
-/// Word and string-literal tokens of a replaced span, for anchoring generated tokens.
-/// Generated tokens mostly follow source order, so a short forward scan from the last match
-/// usually finds them. Misses fall back to a first-occurrence map built on first use.
-/// Buffers are reused across spans.
+/// Word and string tokens of a replaced span, for anchoring generated tokens.
 #[derive(Default)]
 struct SpanIndex<'s> {
   /// (token, offset in span, is string). Strings hold their content without quotes.
@@ -826,9 +803,7 @@ impl<'s> SpanIndex<'s> {
     });
   }
 
-  /// The token index of `raw` at or after token `from`, else its first occurrence. Most
-  /// generated tokens (hashed keys, class names) are not in the source: one map lookup
-  /// rejects them.
+  /// The token index of `raw` at or after token `from`, else its first occurrence.
   fn find_tok(&mut self, raw: &str, string: bool, from: usize) -> Option<usize> {
     if !self.first_built {
       for (k, &(t, _, st)) in self.toks.iter().enumerate() {

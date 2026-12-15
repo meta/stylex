@@ -74,7 +74,6 @@ fn skip_whitespace(tokens: &mut TokenList) -> bool {
 }
 
 impl CalcValue {
-  /// Parse a basic calc value: number, dimension, percentage, or constant.
   fn parse_calc_value(tokens: &mut TokenList) -> Result<CalcValue, CssParseError> {
     let token = tokens.consume_next_token_infallible().ok_or(perr(
       "Expected Number, Dimension, Percentage, or Constant token",
@@ -210,7 +209,6 @@ impl CalcValue {
     }
   }
 
-  /// Apply the operator `position()` found to two parsed values.
   fn apply_operator(
     op: &CalcValueOrOperator,
     left: CalcValue,
@@ -328,7 +326,6 @@ impl Display for CalcValue {
   }
 }
 
-/// Calc expression container
 #[derive(Debug, Clone, PartialEq)]
 pub struct Calc {
   pub value: CalcValue,
@@ -345,7 +342,6 @@ impl Calc {
     TokenParser::new(Self::parse_calc, "calc_parser")
   }
 
-  /// Parse a `calc(...)` token stream.
   fn parse_calc(tokens: &mut TokenList) -> Result<Calc, CssParseError> {
     let token = tokens
       .consume_next_token_infallible()

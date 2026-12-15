@@ -127,8 +127,7 @@ fn a_nested_parse_error_stops_the_build() {
   assert!(stopped.is_err(), "a nested parse error must stop the build");
 }
 
-/// Called directly: no tokenizer input yields a digitless numeric token, and the call sites'
-/// `unwrap_or` fallbacks depend on this `None`.
+/// No tokenizer input yields a digitless numeric token, and the `unwrap_or` fallbacks need `None`.
 #[test]
 fn leading_f64_reads_nothing_from_text_without_digits() {
   assert_eq!(leading_f64(""), None);

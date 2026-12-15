@@ -1,5 +1,4 @@
-// Lone surrogates and other invalid UTF-16. Class hashes match Babel's, and code oxs did not
-// change keeps its exact code units (no U+FFFD).
+// Lone surrogates. Class hashes match Babel's and untouched code keeps its code units.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 
@@ -18,7 +17,6 @@ function rules(compile, code, opts) {
   }
 }
 
-// The class names a props() call gives, from the compiled code.
 function classNames(compile, code, opts) {
   try {
     const r = compile(code, opts);

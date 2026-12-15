@@ -11,8 +11,7 @@ enum PseudoRun {
 
 /// Order a selector's pseudo keys for the class-name hash, like upstream's `sortPseudos`.
 ///
-/// Each run between pseudo elements is sorted with `compareStringsWithDefaultFirst` (UTF-16
-/// code units, #2066). A pseudo element pins its position.
+/// Runs between pseudo elements sort by UTF-16 code units (#2066). Pseudo elements stay put.
 pub fn sort_pseudos(pseudos: &[String]) -> Vec<String> {
   if pseudos.len() < 2 {
     return pseudos.to_owned();

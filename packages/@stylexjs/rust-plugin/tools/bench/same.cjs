@@ -7,22 +7,10 @@
 
 'use strict';
 
-// Byte-identical output check for performance changes. Run `dump` once with the old build and
-// once with the new one (separate processes: the addon loads once per process), then `compare`.
-//
+// Checks that a performance change keeps output byte-identical.
 //   OXS_ADDON=<old .node> node tools/bench/same.cjs dump --out old.jsonl [--js <index.js>]
 //   node tools/bench/same.cjs dump --out new.jsonl
 //   node tools/bench/same.cjs compare old.jsonl new.jsonl
-//
-// Inputs: the Babel suite's own inputs (--suite <jsonl> from scripts/record-suite-inputs.cjs),
-// the benchmark fixtures, the recorded example-app calls, lotsOfStyles, a private corpus when
-// OXS_PRIVATE_CORPUS names one, and fuzz programs
-// (--seeds a,b --count 3000, from tools/fuzz/gen.cjs). Each input runs in three option modes, in
-// one fixed order so both builds see the same cache history:
-//   warm   one options object for every call
-//   cold   a new classNamePrefix on every call
-//   alt    two prefixes, alternating
-// Each record is a hash of the code, map, metadata, CSS (processStylexRules) and error message.
 // Records hold hashes only, so the private corpus's output never leaves the machine.
 
 const fs = require('node:fs');

@@ -85,8 +85,7 @@ pub fn stringify(nodes: &[Node]) -> String {
   out
 }
 
-/// Spells one node back out; unclosed nodes stay unclosed.
-/// The kind decides the spelling: a re-kinded function spells as its new kind.
+/// Spells one node back out. The kind decides the spelling, and unclosed nodes stay unclosed.
 #[cfg(test)]
 pub fn stringify_node(node: &Node) -> String {
   let mut out = String::with_capacity(estimated_len(std::slice::from_ref(node)));

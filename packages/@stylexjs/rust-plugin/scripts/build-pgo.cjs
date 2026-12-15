@@ -7,9 +7,7 @@
 
 'use strict';
 
-// Opt-in profile-guided build of the addon. Builds an instrumented addon, trains it on the Babel
-// plugin's test inputs and the Flow fixtures (tools/perf/pgo-train.cjs), then builds
-// js/stylex_oxc.node with the profile. Same code with a better layout, so results are the same.
+// Profile-guided build of the addon, trained by tools/perf/pgo-train.cjs.
 // Needs llvm-profdata from `rustup component add llvm-tools`.
 
 const fs = require('node:fs');
@@ -62,8 +60,7 @@ fs.rmSync(raw, { recursive: true, force: true });
 const instrumented = path.join(data, 'instrumented.node');
 fs.copyFileSync(path.join(gen, 'release', ADDON_LIB), instrumented);
 
-// Train on the Babel plugin's own test inputs and the Flow fixtures, never on the benchmark
-// fixtures or example apps that the reported speed is measured on.
+// Never train on the benchmark fixtures or example apps the reported speed is measured on.
 const suiteInputs = path.join(data, 'suite-inputs.jsonl');
 if (spawnSync(process.execPath, [path.join(__dirname, 'record-suite-inputs.cjs'), suiteInputs], { stdio: 'inherit' }).status !== 0) {
   fail('recording the Babel suite inputs failed (build the Babel plugin first)');

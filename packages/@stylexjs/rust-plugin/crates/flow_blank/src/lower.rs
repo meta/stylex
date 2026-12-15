@@ -1,19 +1,5 @@
-//! Lowering of Flow runtime syntax that blanking cannot remove.
-//!
-//! Flow's own lowering (`flow_parser_wasm::babel_adapter`) is not used. It reprints the whole
-//! program, which moves every offset, and its `flow_common` dependency needs nightly Rust.
-//!
-//! `component`, `hook` and `match` have runtime meaning. They are rewritten into plain JS the way
-//! hermes-parser does it in Babel mode (`TransformComponentSyntax`, `TransformMatchSyntax`), so a
-//! StyleX compile matches the Babel plugin behind `babel-plugin-syntax-hermes-parser`. Enums are
-//! kept in the output, as Babel keeps them. The parse text gets a same-length `var E;` stand-in.
-//!
-//! The rewrite is a list of plans over byte ranges of the source. A plan is a sequence of pieces:
-//! generated text, or a copy of a source sub-range. Copies are emitted recursively, so nested
-//! plans (a `match` inside a component body) are lowered too, and untouched code is copied
-//! byte for byte. Two texts come out with identical lengths: `parse` (types blanked, for oxc)
-//! and `splice` (types kept, what the compiler splices its output from). An offset map takes
-//! every output offset back to the source.
+//! Lowers Flow runtime syntax (`component`, `hook`, `match`) as hermes-parser does, into two
+//! same-length texts, `parse` (types blanked) and `splice` (types kept), plus an offset map.
 
 use std::fmt::Write as _;
 
@@ -122,8 +108,7 @@ impl<'a> Emitter<'a> {
         self.range_in(s, e, strip, false);
     }
 
-    /// `inside_at_start`: the range is a piece of a plan that starts at `s`. The insertions at `s`
-    /// (empty plans, sorted before it) were emitted before that plan, so they are skipped here.
+    /// With `inside_at_start` the range is part of a plan at `s`, so insertions at `s` are skipped.
     fn range_in(&mut self, s: u32, e: u32, strip: bool, inside_at_start: bool) {
         let mut cursor = s;
         let mut i = self.first_at(s);
@@ -137,8 +122,7 @@ impl<'a> Emitter<'a> {
                 break;
             }
             if p.end > e {
-                // A plan that starts where this range starts and reaches past it is the plan
-                // being emitted (its first piece copies from its own start). Anything else is a bug.
+                // Only the plan being emitted can start at `s` and reach past it. Else it is a bug.
                 if p.start != s {
                     self.internal.push(format!("plan {}..{} crosses range end {e}", p.start, p.end));
                 }
@@ -153,10 +137,7 @@ impl<'a> Emitter<'a> {
         self.copy_raw(cursor, e, strip);
     }
 
-    /// Emits the line breaks of source text a plan skipped, so lines after it stay put. StyleX
-    /// reads line numbers from the text it parses (debug class names, `data-style-src`). Line
-    /// breaks inside a range the plan copies elsewhere (the `match` argument, which moves to the
-    /// end of the IIFE) are left to that copy.
+    /// Emits the line breaks of skipped source text, so later lines keep their numbers.
     fn skipped_lines(&mut self, from: u32, to: u32, copies: &[(u32, u32)]) {
         if to <= from {
             return;
@@ -356,7 +337,7 @@ impl<'s> Blanker<'s> {
         self.errors.push(msg);
     }
 
-    /// hermes-parser's `checkBindingKind`: match bindings are `const` or `let`.
+    /// hermes-parser's `checkBindingKind`. Match bindings are `const` or `let`.
     fn check_kind(&mut self, kind: &'static str) -> &'static str {
         if kind == "var" {
             self.lower_error("'var' bindings are not allowed. Use 'const' or 'let'.".into());
@@ -714,10 +695,7 @@ impl<'s> Blanker<'s> {
         cases.len()
     }
 
-    /// `enum E {...}` stays in the splice text. The parse text gets the same enum as a TypeScript
-    /// enum (`of T` and `...` blanked), which oxc parses in TS mode. Babel's evaluator treats a
-    /// Flow enum like a TS enum (`Referenced constant is not defined.`), so the compiler sees the
-    /// binding it expects.
+    /// The parse text gets a TS enum. Babel's evaluator treats Flow enums like TS enums.
     pub(crate) fn plan_enum(
         &mut self,
         loc: &Loc,
@@ -742,7 +720,6 @@ impl<'s> Blanker<'s> {
             }
         };
         if let Some((l, _)) = &e.body.explicit_type {
-            // `of string`: blank from the `of` keyword.
             let ts = self.start(l) as usize;
             let id_end = self.end(&e.id.loc) as usize;
             let kw = if self.src[ts..].starts_with("of") {
@@ -761,8 +738,7 @@ impl<'s> Blanker<'s> {
         if let Some(l) = &e.body.has_unknown_members {
             blank(l, &mut t);
         }
-        // `export default enum E {}` is not TS. oxc gets the enum with the export blanked; the
-        // default export of an enum means nothing to StyleX.
+        // `export default enum E {}` is not TS, so the export is blanked. StyleX ignores it.
         let (start, end) = match export_default {
             Some((s, e2, true)) if s < start => {
                 let mut pre: Vec<u8> = self.src.as_bytes()[s as usize..start as usize]
@@ -785,10 +761,7 @@ impl<'s> Blanker<'s> {
         self.plans.push(Plan { start, end, pieces: vec![Piece::ParseOnly(text)] });
     }
 
-    /// hermes-parser's `TransformEnumSyntax` (same output as babel-plugin-transform-flow-enums):
-    /// `const E = require("flow-enums-runtime")({A: 1})`, or `.Mirrored(["A", "B"])` for string
-    /// enums with defaulted members. `export default enum E {}` becomes the const plus
-    /// `export default E;`.
+    /// hermes-parser's `TransformEnumSyntax`, lowering to `require("flow-enums-runtime")` calls.
     fn plan_enum_lowered(
         &mut self,
         start: u32,
@@ -858,10 +831,8 @@ impl<'s> Blanker<'s> {
         }
     }
 
-    /// hermes-parser's `TransformRecordSyntax`: `record R {a: T, b: T = d, static s: T = v, m() {}}`
-    /// becomes `class R { constructor({a, b = d}) { this.a = a; this.b = b; } m() {} static s = v; }`.
-    /// Methods come first, then static properties, then static methods. Type params and
-    /// `implements` are dropped. Keys that are reserved words or literals bind `$$gen$rN`.
+    /// hermes-parser's `TransformRecordSyntax`. A record becomes a class with a destructuring
+    /// constructor. Methods come first, then static properties, then static methods.
     pub(crate) fn plan_record(&mut self, loc: &Loc, r: &ast::statement::RecordDeclaration<Loc, Loc>) {
         use ast::expression::object::Key;
         use ast::statement::record_declaration::BodyElement as B;
@@ -950,8 +921,7 @@ impl<'s> Blanker<'s> {
         });
     }
 
-    /// ` = <default>` for a destructured parameter, with the parens the source has around the
-    /// default (its loc excludes them), so `x = (1, 2)` keeps its sequence.
+    /// ` = <default>` with the parens the source has around it (its loc excludes them).
     fn push_default(&self, pieces: &mut Vec<Piece>, loc: &Loc) {
         let (s, e) = self.unparen(self.start(loc), self.end(loc));
         pieces.push(Piece::Gen(" = ".into(), s));
@@ -970,10 +940,7 @@ impl<'s> Blanker<'s> {
         self.plans.push(Plan { start: kw, end: kw + 4, pieces: vec![Piece::Gen("function".into(), kw)] });
     }
 
-    /// `component C(a: T, 'b' as c, ...rest) renders R {...}` becomes
-    /// `function C({a, 'b': c, ...rest}) {...}`. A `ref` param becomes `React.forwardRef`, as
-    /// hermes-parser does for its default React 18 target. `export` is the enclosing export
-    /// statement's range and kind when the component has a ref param.
+    /// `component C(...)` becomes `function C({...})`, in `React.forwardRef` for a `ref` param.
     pub(crate) fn plan_component(
         &mut self,
         loc: &Loc,
@@ -1004,8 +971,7 @@ impl<'s> Blanker<'s> {
         let mut pieces = vec![];
         if with_ref {
             let fr = format!("const {name} = React.forwardRef({name}_withRef); ");
-            // An empty plan, so a later component's forwardRef that hermes puts before this
-            // statement lands after this one (plans at one position keep their push order).
+            // An empty plan, so a later forwardRef placed before this statement lands after it.
             let site = self.forward_ref_site(&name, plan_start).unwrap_or(plan_start);
             self.plans.push(Plan { start: site, end: site, pieces: vec![Piece::Gen(fr, start)] });
         }
@@ -1024,8 +990,7 @@ impl<'s> Blanker<'s> {
         pieces.push(Piece::Gen("(".into(), ps));
         let params: Vec<_> = c.params.params.iter().filter(|p| !(with_ref && param_name(p) == "ref")).collect();
         let rest = c.params.rest.as_ref();
-        // hermes: `component C(...props: P)` becomes `function C(props: P)` only when the rest
-        // param is the only one (a `ref` param counts).
+        // hermes makes `...props: P` a plain param only when it is the only one (a `ref` counts).
         let single_rest_ident = c.params.params.is_empty()
             && rest.is_some_and(|r| matches!(r.argument, ast::pattern::Pattern::Identifier { .. }));
         if single_rest_ident {
@@ -1107,15 +1072,13 @@ impl<'s> Blanker<'s> {
         self.plans.push(Plan { start: plan_start, end: plan_end, pieces });
     }
 
-    /// Where hermes-parser puts `const C = React.forwardRef(C_withRef)`: before the first earlier
-    /// statement in the same list that has an `Identifier` named `C` (JSX names do not count),
-    /// else right before the component. Computed in `statement_list`.
+    /// Where hermes-parser puts `const C = React.forwardRef(C_withRef)`, before the first earlier
+    /// statement using `C` (JSX names do not count), else before the component.
     fn forward_ref_site(&self, _name: &str, stmt_start: u32) -> Option<u32> {
         self.ref_sites.get(&stmt_start).copied().flatten()
     }
 
-    /// For each statement in `stmts` that declares (or exports) a component with a `ref` param,
-    /// record its forwardRef insertion site.
+    /// Records the forwardRef site of each component with a `ref` param in `stmts`.
     pub(crate) fn note_ref_sites(&mut self, stmts: &[ast::statement::Statement<Loc, Loc>]) {
         use ast::statement::StatementInner as S;
         if self.opts.react_19 {
@@ -1160,10 +1123,7 @@ impl<'s> Blanker<'s> {
     }
 }
 
-/// Names of identifiers in type positions: `x: styles`, `typeof styles`, function type params
-/// `(styles: T) => U`, indexer keys, type params. Babel's scope counts all of these (but not
-/// object type property keys) as references to a value binding of the same name, which keeps
-/// StyleX from dropping that object's unused styles.
+/// Names in type positions, which Babel counts as references (object type keys excepted).
 #[derive(Default)]
 pub(crate) struct TypeRefs {
     pub names: std::collections::BTreeSet<String>,

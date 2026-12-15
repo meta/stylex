@@ -1,5 +1,4 @@
-//! A JS-like value model for statically evaluated StyleX arguments, with the JS coercions
-//! the evaluator needs (`String(x)`, `Number(x)`, `==`, `<`, `+`).
+//! A JS-like value model for evaluated StyleX arguments, with the JS coercions it needs.
 
 use std::rc::Rc;
 
@@ -16,18 +15,13 @@ pub enum Val {
   Str(String),
   Arr(Rc<Vec<Val>>),
   Obj(Rc<Obj>),
-  /// A `defineVars` export of another `.stylex` file: (canonical file name, export name). Shared
-  /// behind an `Rc`, which keeps `Val` to two words of payload.
+  /// A `defineVars` export of another `.stylex` file (file, export). `Rc` keeps `Val` small.
   VarsProxy(Rc<(String, String)>),
-  /// A JS function from the options (an `env` function), by its id in the JS-side table.
-  /// Call it with `crate::eval::call_js`.
+  /// A JS function from the options (an `env` function), by JS-side id.
   JsFn(u32),
   /// An arrow function closure made by one evaluator: (evaluator id, closure index).
   Closure(u32, u32),
-  /// A JS value from the host that is not plain data (a class instance, `Map`, `Date`, proxy,
-  /// object with getters, cycle or symbol), by its id in the JS-side table. Properties and
-  /// string forms are read from JS when the evaluation needs them (`crate::eval::host_op`),
-  /// as Babel reads the live value. `true` for a symbol.
+  /// A non-plain host value by JS-side id, read live as Babel does. `true` for a symbol.
   JsObj(u32, bool),
 }
 
@@ -63,7 +57,6 @@ impl Val {
     }
   }
 
-  /// `typeof value`.
   pub fn type_of(&self) -> &'static str {
     match self {
       Val::Undefined => "undefined",
@@ -120,8 +113,7 @@ impl Val {
       Val::VarsProxy(..) => tag("undefined"),
       Val::JsFn(id) => serde_json::json!({ "__oxsFn": id }),
       Val::JsObj(id, _) => serde_json::json!({ "__oxsRef": id }),
-      // A function from the compiled file. js/index.js makes it a function that runs it
-      // (`crate::eval::call_closure`) while the transform runs.
+      // A compiled-file closure. js/index.js makes it a function that runs it during the transform.
       Val::Closure(owner, idx) => serde_json::json!({ "__oxsClosure": [owner, idx] }),
     }
   }
@@ -177,10 +169,7 @@ pub fn js_fn_id(j: &J) -> Option<u32> {
   o.get("__oxsFn")?.as_u64().map(|n| n as u32)
 }
 
-// ---- JS coercions -------------------------------------------------------------------------
-
-/// `String(f)` for an evaluated arrow function in Babel: the source of the plugin's own
-/// `evaluatedFn` closure (its built `lib/index.js`).
+/// `String(f)` of an evaluated arrow in Babel, the source of the plugin's `evaluatedFn` closure.
 pub const CLOSURE_SOURCE: &str = "(...args) => {\n        const identifierEntries = identParams.map((ident, index) => [ident, args[index]]);\n        const identifiersObj = Object.fromEntries(identifierEntries);\n        const result = evaluate(evaluatedExpr, state.traversalState, {\n          ...state.functions,\n          identifiers: {\n            ...state.functions.identifiers,\n            ...identifiersObj\n          }\n        });\n        if (!result.confident) {\n          throw new Error(result.reason ?? NON_CONSTANT);\n        }\n        return result.value;\n      }";
 
 /// How V8 names a value in a TypeError message (`'#<Object>'`, `'[object Array]'`).
@@ -225,7 +214,6 @@ pub fn to_primitive(v: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> Val {
   }
 }
 
-/// `Number(value)`.
 pub fn to_number(v: &Val) -> f64 {
   match v {
     Val::Undefined => f64::NAN,
@@ -238,9 +226,7 @@ pub fn to_number(v: &Val) -> f64 {
   }
 }
 
-/// The value of ASCII `digits` in `radix`, as V8 rounds it: exactly (round half to even) in
-/// radix 10 and the powers of two, which is what Node gives for long digit strings too.
-/// Other radixes accumulate in doubles.
+/// ASCII `digits` in `radix` as V8 rounds them. Exact in radix 10 and powers of two, else doubles.
 pub fn digits_to_f64(digits: &str, radix: u32) -> f64 {
   if radix == 10 {
     return digits.parse().unwrap_or(f64::NAN);
@@ -326,12 +312,10 @@ pub fn str_to_number(s: &str) -> f64 {
   sign * body.parse::<f64>().unwrap_or(f64::NAN)
 }
 
-/// ECMA-262 `ToInt32`.
 pub fn to_int32(n: f64) -> i32 {
   to_uint32(n) as i32
 }
 
-/// ECMA-262 `ToUint32`.
 pub fn to_uint32(n: f64) -> u32 {
   if !n.is_finite() {
     return 0;
@@ -398,16 +382,13 @@ pub fn less_than(a: &Val, b: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> 
   }
 }
 
-/// `Math.pow` / `**` as the host Node computes them (`builtins::host_math`). Without a host
-/// (Rust-only callers) it uses `f64::powf` after the cases where JS and C differ.
+/// `Math.pow` / `**` as the host Node computes them, else `f64::powf` after the JS-only cases.
 pub fn js_pow(x: f64, y: f64) -> f64 {
   if y.is_nan() || (x.abs() == 1.0 && y.is_infinite()) {
     return f64::NAN;
   }
   crate::builtins::host_math("pow", &[x, y]).unwrap_or_else(|| x.powf(y))
 }
-
-// ---- printing -------------------------------------------------------------------------------
 
 /// Prints a value as a JS expression (Babel reprints it, so layout does not matter).
 pub fn to_js(v: &Val, out: &mut String) {
@@ -482,9 +463,7 @@ pub fn js_order<V>(o: IndexMap<String, V>) -> IndexMap<String, V> {
   out
 }
 
-/// A double-quoted JS string literal, escaped like Babel's generator (jsesc with
-/// `minimal: false`): non-ASCII as `\xHH` / `\uHHHH` (astral as surrogate pairs), so a
-/// reprint by Babel matches Babel's own output.
+/// A double-quoted JS string literal escaped like Babel's generator (jsesc, `minimal: false`).
 pub fn js_string(s: &str) -> String {
   use std::fmt::Write;
   let mut out = String::with_capacity(s.len() + 2);

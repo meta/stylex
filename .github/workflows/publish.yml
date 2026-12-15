@@ -19,8 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The prebuilt @stylexjs/rust-plugin addons, one per platform package
-  # (packages/@stylexjs/rust-plugin/scripts/npm-packages.cjs).
+  # Prebuilt @stylexjs/rust-plugin addons, one per platform package.
   build-rust-plugin:
     strategy:
       fail-fast: false
