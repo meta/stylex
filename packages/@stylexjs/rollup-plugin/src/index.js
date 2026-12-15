@@ -185,8 +185,12 @@ export default function stylexPlugin({
       const self = this;
 
       if (self.meta.watchMode) {
-        const ast = self.parse(code);
-        for (const stmt of ast.body) {
+        // A later plugin may compile syntax Rollup cannot parse, such as JSX.
+        let ast = null;
+        try {
+          ast = self.parse(code);
+        } catch {}
+        for (const stmt of ast?.body ?? []) {
           if (stmt.type === 'ImportDeclaration') {
             const resolved = await self.resolve(stmt.source.value, id);
             if (resolved && !resolved.external) {
