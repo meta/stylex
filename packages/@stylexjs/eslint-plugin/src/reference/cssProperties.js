@@ -21,6 +21,7 @@ import makeUnionRule from '../rules/makeUnionRule';
 import isNumber from '../rules/isNumber';
 import isPercentage from '../rules/isPercentage';
 import isAbsoluteLength from '../rules/isAbsoluteLength';
+import isPseudoClassSelector from '../rules/isPseudoClassSelector';
 import isRelativeLength from '../rules/isRelativeLength';
 import { borderSplitter } from '../utils/split-css-value';
 import formatPropertiesWithNodeIndentation from '../utils/formatPropertiesWithNodeIndentation';
@@ -2390,29 +2391,13 @@ export const pseudoElements: RuleCheck = makeUnionRule(
   makeLiteralRule('::-moz-progress-bar'),
 );
 
-export const pseudoClassesAndAtRules: RuleCheck = makeUnionRule(
-  makeLiteralRule(':first-child'),
-  makeLiteralRule(':last-child'),
-  makeLiteralRule(':only-child'),
-  makeLiteralRule(':nth-child'),
-  makeLiteralRule(':nth-of-type'),
-  makeLiteralRule(':empty'),
-  makeLiteralRule(':hover'),
-  makeLiteralRule(':focus'),
-  makeLiteralRule(':focus-visible'),
-  makeLiteralRule(':focus-within'),
-  makeLiteralRule(':active'),
-  makeLiteralRule(':visited'),
-  makeLiteralRule(':disabled'),
+export const pseudoClasses: RuleCheck = isPseudoClassSelector;
+
+export const atRules: RuleCheck = makeUnionRule(
   makeRegExRule(/^@media/, 'a media query'),
-  makeRegExRule(/^@container/, 'a media query'),
+  makeRegExRule(/^@container/, 'a container query'),
   makeRegExRule(/^@supports/, 'a supports query'),
   makeLiteralRule('@starting-style'),
-);
-
-export const allModifiers: RuleCheck = makeUnionRule(
-  pseudoElements,
-  pseudoClassesAndAtRules,
 );
 
 export { CSSProperties };
