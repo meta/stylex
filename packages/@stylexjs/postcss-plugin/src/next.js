@@ -163,6 +163,16 @@ function addLoader(nextConfig, options) {
   });
   const packages = stylexPackages(nextConfig, options);
   const packagesPath = packagesPathOf(packages);
+  // Next throws when a package is both transpiled and external on the server
+  // (Next 14 names the list experimental.serverComponentsExternalPackages).
+  const external = new Set([
+    ...(nextConfig.serverExternalPackages ?? []),
+    ...(nextConfig.experimental?.serverComponentsExternalPackages ?? []),
+  ]);
+  const transpilePackages = packages.filter(
+    (name) =>
+      !external.has(name) || nextConfig.transpilePackages?.includes(name),
+  );
   const rules = nextConfig.turbopack?.rules ?? {};
   const glob = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
   const [major, minor] = nextVersion(options.cwd ?? process.cwd()) ?? [
@@ -218,7 +228,7 @@ function addLoader(nextConfig, options) {
     ...nextConfig,
     // Next bundles these on the server too, so the loader compiles them there.
     // Otherwise the Pages Router loads them from node_modules as they are.
-    ...(packages.length > 0 && { transpilePackages: packages }),
+    ...(transpilePackages.length > 0 && { transpilePackages }),
     webpack(config, context) {
       config.module.rules.push({
         test: /\.[cm]?[jt]sx?$/,
