@@ -16,6 +16,12 @@ function tryCss(compile, code, opts) {
 }
 
 module.exports = {
+  'plain-file-before-custom-import-source'(compile) {
+    const opts = { importSources: [{ from: 'react-strict-dom', as: 'css' }] };
+    const custom = "import { css } from 'react-strict-dom';\nexport const s = css.create({ a: { color: 'blue' } });\n";
+    return ['export const a = 1;', custom].map((code) => css(compile(code, opts)));
+  },
+
   // 0 and -0 are different env values, so they need different compilers.
   'env-negative-zero'(compile) {
     const code = H + "export const s = stylex.create({a: {width: Object.is(stylex.env.z, -0) ? '1px' : '2px'}});\n";
