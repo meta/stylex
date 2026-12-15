@@ -77,6 +77,7 @@ steps.push(
   ['js: options parity', () => node(['js/test/options-parity.cjs'])],
   ['js: code cache', () => node(['js/test/code-cache.cjs'])],
   ['js: source maps', () => node(['js/test/source-maps.cjs'])],
+  ['js: rule order', () => node(['js/test/rule-order.cjs'])],
   ['js: host values in options', () => node(['--expose-gc', 'js/test/host-refs.cjs'])],
   ['js: kept styles objects', () => node(['js/test/kept-objects.cjs'])],
   ['js: published files and entry points', () => node(['js/test/package.cjs'])],

@@ -347,7 +347,12 @@ fn run_work(work: Work) -> std::result::Result<Outcome, String> {
           *slot = Some(opts);
         }
       });
-      Ok(Outcome::Output(host::output_of(&code, r?, lone)))
+      let done = r?;
+      let indexed = done.out.rules.len() >= 1024
+        && options.get("__oxsIndexedRules") == Some(&Value::Bool(true));
+      Ok(Outcome::Output(host::output_for(
+        &code, done, lone, indexed,
+      )))
     },
   }
 }

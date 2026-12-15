@@ -214,6 +214,8 @@ function build(options) {
       mr.filePathResolver = { __oxsFn: fns.length - 1 };
     }
   }
+  // Only request indexed rows from the addon when this decoder can read them.
+  nativeOptions.__oxsIndexedRules = true;
   const host = { thrown: NO_THROW };
   return {
     compiler: new (native.Compiler)(JSON.stringify(nativeOptions)),
@@ -447,6 +449,18 @@ function unpackLargeRules(text) {
 function parseRules(text, tagged) {
   if (text === '[]') return [];
   if (text.charCodeAt(0) === 2) return unpackRules(text);
+  if (text.charCodeAt(0) === 3) {
+    const split = text.indexOf('\u0002');
+    const order = JSON.parse(text.slice(1, split));
+    const table = unpackRules(text.slice(split));
+    const out = new Array(order.length);
+    // Each metadata row and its fields are independently mutable.
+    for (let i = 0; i < order.length; i++) {
+      const row = table[order[i]];
+      out[i] = [row[0], { ltr: row[1].ltr, rtl: row[1].rtl }, row[2]];
+    }
+    return out;
+  }
   return tagged ? JSON.parse(text, untag) : JSON.parse(text);
 }
 

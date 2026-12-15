@@ -1,0 +1,20 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { Compiler } = require('../binding.js');
+const { transformSync } = require('../index.js');
+
+const imp = "import * as sx from '@stylexjs/stylex';\n";
+const make = (i) => 'export const s' + i + ' = sx.create({x:{width:' + (i % 7) + ',float:"left"}});';
+const code = (n) => imp + Array.from({ length: n }, (_, i) => make(i)).join('\n');
+const rows = (n) => transformSync(code(n), { filename: 'a.js' }).metadata.stylex;
+const packed = (opts) => new Compiler(JSON.stringify(opts)).transform(code(700), 'a.js').rules;
+assert.equal(packed({}).charCodeAt(0), 2);
+assert.equal(packed({ __oxsIndexedRules: true }).charCodeAt(0), 3);
+const unit = rows(7);
+const sheet = rows(7 * 100);
+assert.equal(unit.length, 14);
+assert.deepEqual(sheet, Array(100).fill(unit).flat());
+sheet[0][1].ltr = 'changed';
+sheet[1][2] = -1;
+assert.deepEqual(sheet.slice(unit.length, 2 * unit.length), unit);
+console.log('rule order: ok');
