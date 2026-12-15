@@ -18,6 +18,10 @@ function attachEsbuildHooks(plugin) {
     esbuild: {
       name: '@stylexjs/unplugin',
       setup(build) {
+        // StyleX CSS is written after esbuild's output, so follow its `minify`.
+        plugin.__stylexSetBundlerCssOptions?.({
+          minify: build.initialOptions?.minify,
+        });
         build.onEnd(async (result) => {
           try {
             const css = plugin.__stylexCollectCss?.();
