@@ -45,8 +45,24 @@ export async function compileDirectory(
   if (filesToDelete) {
     filesToDelete.forEach((file) => {
       config.state.styleXRules.delete(file);
-      const outputPath = path.join(config.output, file);
-      if (fs.existsSync(outputPath)) {
+      const parsed = path.parse(file);
+      const isCompiled =
+        isJSFile(file) && !parsed.dir.startsWith('node_modules');
+      // Compiled files are written with a .js extension, which a source of
+      // the same name and another extension may also write.
+      const outputFile = isCompiled
+        ? path.join(parsed.dir, `${parsed.name}.js`)
+        : file;
+      const outputPath = path.join(config.output, outputFile);
+      const otherSource =
+        isCompiled &&
+        ['.js', '.ts', '.jsx', '.tsx', '.cjs', '.mjs'].some((ext) => {
+          const source = path.join(parsed.dir, parsed.name + ext);
+          return (
+            source !== file && fs.existsSync(path.join(config.input, source))
+          );
+        });
+      if (!otherSource && fs.existsSync(outputPath)) {
         try {
           fs.rmSync(outputPath);
         } catch (err) {
