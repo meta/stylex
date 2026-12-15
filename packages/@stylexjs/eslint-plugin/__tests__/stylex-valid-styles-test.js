@@ -577,6 +577,19 @@ eslintTester.run('stylex-valid-styles', rule.default, {
        },
      })`,
 
+    // test for functional pseudo-elements
+    `import * as stylex from '@stylexjs/stylex';
+     stylex.create({
+       default: {
+         '::part(label)': {
+           color: 'red',
+         },
+         '::slotted(span)': {
+           color: 'red',
+         },
+       },
+     })`,
+
     // test for color
     `import * as stylex from '@stylexjs/stylex';
      stylex.create({
@@ -1183,6 +1196,19 @@ eslintTester.run('stylex-valid-styles', rule.default, {
     },
   ],
   invalid: [
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        stylex.create({
+          default: {
+            '::part': {
+              color: 'red',
+            },
+          },
+        });
+      `,
+      errors: [{ message: 'Unknown pseudo element "::part"' }],
+    },
     {
       code: `
         import * as stylex from '@stylexjs/stylex';
