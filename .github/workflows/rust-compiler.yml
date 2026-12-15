@@ -1,16 +1,10 @@
 name: rust-compiler
 
-# The Rust compiler (packages/@stylexjs/rust-plugin) on Linux, macOS and Windows: Rust formatting
-# and lint, the release addon, its license inventory and build-path check, and the package test
-# (cargo test, Babel suite parity and the other comparisons against the Babel plugin).
-
 on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
       - 'packages/@stylexjs/rust-plugin/**'
-      # The references the package test compares against: the Babel plugin and what it bundles,
-      # and the golden fixtures.
       - 'packages/@stylexjs/babel-plugin/**'
       - 'packages/@stylexjs/shared/**'
       - 'packages/@stylexjs/stylex/**'
@@ -25,8 +19,6 @@ on:
     branches: ['feat/stylex-rust-port']
     paths:
       - 'packages/@stylexjs/rust-plugin/**'
-      # The references the package test compares against: the Babel plugin and what it bundles,
-      # and the golden fixtures.
       - 'packages/@stylexjs/babel-plugin/**'
       - 'packages/@stylexjs/shared/**'
       - 'packages/@stylexjs/stylex/**'
@@ -58,13 +50,11 @@ jobs:
         shell: bash
     env:
       CARGO_TERM_COLOR: always
-      # The build and test scripts exit 0 without doing anything in a workspace-wide run
-      # (scripts/cargo.cjs). This job always means them.
+      # scripts/cargo.cjs skips build and test in workspace-wide runs. This job always runs them.
       STYLEX_RUST_PLUGIN: '1'
       MANIFEST: packages/@stylexjs/rust-plugin/Cargo.toml
     steps:
-      # Keep sources byte-identical to the repository (rustfmt, the golden fixtures and the license
-      # hashes expect LF) and allow long paths in the Babel plugin's fixtures.
+      # rustfmt, the golden fixtures and the license hashes expect LF. Babel's fixtures need long paths.
       - name: Configure Git for Windows checkouts
         if: runner.os == 'Windows'
         run: |
@@ -84,7 +74,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: packages/@stylexjs/rust-plugin
-      # Formatting and lint fail fast, before the release build.
       - name: Rust formatting
         run: cargo fmt --all --manifest-path "$MANIFEST" -- --check
       - name: Rust lint
@@ -93,10 +82,8 @@ jobs:
           --all-targets -- -D warnings
       - run: corepack prepare yarn@1.22.22 --activate
       - run: yarn install --frozen-lockfile --ignore-scripts
-      # The package test compares against the Babel plugin, which bundles these packages, and runs
-      # the CommonJS builds of the unplugin, the rollup plugin and the CLI. npm runs rollup and
-      # babel directly by path: on Windows, cross-env through yarn and `npm exec --workspace` (npm
-      # in Node 24.23) resolve rollup from the wrong directory.
+      # Run rollup and babel by path. On Windows, cross-env through yarn and `npm exec --workspace`
+      # resolve rollup from the wrong directory.
       - name: Build the JavaScript packages the tests import
         run: |
           npm run build --workspace=style-value-parser --workspace=@stylexjs/shared
@@ -111,7 +98,6 @@ jobs:
         run: yarn workspace @stylexjs/rust-plugin build
       - name: The addon embeds no build-machine paths
         run: node packages/@stylexjs/rust-plugin/scripts/check-binary-paths.cjs
-      # Cargo resolves every target's crates, so the inventory is the same on every runner.
       - name: License inventory is current
         run: node packages/@stylexjs/rust-plugin/scripts/licenses.cjs --check
       - name: Package test (cargo test, Babel suite parity, fixtures, fuzzers)

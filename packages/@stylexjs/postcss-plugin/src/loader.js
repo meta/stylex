@@ -10,9 +10,8 @@ const createCompiler = require('./compiler');
 
 const DEFAULT_IMPORT_SOURCES = ['@stylexjs/stylex', 'stylex'];
 
-// One compiler per options, so its per-directory Babel config lookups are
-// shared by every file. Options JSON cannot hold (functions, for webpack) get
-// a compiler for each file.
+// One compiler per options, so Babel config lookups are shared. Options JSON cannot hold
+// get a compiler per file.
 const compilers = new Map();
 function compilerFor(options) {
   const key = JSON.stringify(options);
@@ -26,9 +25,8 @@ function compilerFor(options) {
   return compiler;
 }
 
-// A webpack and Turbopack loader that compiles StyleX in files that import it
-// and passes other files through. Its options are the PostCSS plugin's.
-// It emits no CSS: the PostCSS plugin collects it.
+// A webpack and Turbopack loader for files that import StyleX. The PostCSS plugin collects
+// the CSS.
 module.exports = function stylexLoader(source, inputSourceMap) {
   const options = this.getOptions();
   const importSources = options.importSources ?? DEFAULT_IMPORT_SOURCES;

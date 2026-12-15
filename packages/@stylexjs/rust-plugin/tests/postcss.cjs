@@ -7,8 +7,8 @@
 
 'use strict';
 
-// @stylexjs/postcss-plugin with `compiler: 'rust'`, and its loader for Next (webpack and
-// Turbopack). The CSS and class names must match `compiler: 'babel'`.
+// @stylexjs/postcss-plugin and its Next loader with `compiler: 'rust'`. CSS and class names
+// must match `compiler: 'babel'`.
 //   node tests/postcss.cjs
 
 const { test, before, after } = require('node:test');
@@ -23,7 +23,6 @@ const { runLoaders } = require('loader-runner');
 const createPlugin = require('../../postcss-plugin/src/plugin');
 const loaderPath = require.resolve('../../postcss-plugin/src/loader');
 const loader = require(loaderPath);
-// The same module the plugin loads from the project.
 const rust = require('../js/index.js');
 
 const stylexOptions = {
@@ -184,7 +183,6 @@ function webpackLoader(file, options) {
   });
 }
 
-// The parts of the loader API Turbopack implements.
 function turbopackLoader(file, options) {
   let output;
   loader.call(

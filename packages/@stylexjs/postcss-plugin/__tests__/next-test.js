@@ -182,7 +182,6 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     });
   });
 
-  // Evaluates the webpack and Turbopack conditions withStylex writes.
   function matches(condition, file) {
     if (condition instanceof RegExp) return condition.test(file);
     if (condition === 'foreign') return /(^|\/)node_modules\//.test(file);
@@ -201,8 +200,6 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
       fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
       fs.writeFileSync(path.join(cwd, file), JSON.stringify(json));
     };
-    // A dependency that ships StyleX source, found the way the PostCSS
-    // plugin finds them.
     writeJSON('package.json', {
       dependencies: { 'stylex-lib': '1.0.0', react: '1.0.0' },
     });
@@ -251,9 +248,8 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
       dependencies: { '@stylexjs/stylex': '0.19.2' },
     });
     process.chdir(cwd);
-    // Next loads node_modules packages that are not in transpilePackages
-    // without bundling them on the server (the Pages Router does), so the
-    // loader never sees them and stylex.create() throws at run time.
+    // Next loads node_modules packages outside transpilePackages unbundled on the server,
+    // so the loader never sees them.
     expect(
       withStylex({ transpilePackages: ['@acme/ui'] }, { compiler: 'babel' })
         .transpilePackages,
@@ -363,8 +359,7 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     installNext('15.5.6');
     const config = withStylex({}, { compiler: 'rust' });
     const loader = require.resolve('../src/loader');
-    // Next 15 takes a map from built-in conditions to rules. It has no
-    // condition objects and no rule lists.
+    // Next 15 takes a map from built-in conditions to rules.
     expect(config.turbopack.rules['*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}']).toEqual(
       {
         foreign: false,
@@ -380,7 +375,7 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
 
   test('reads the Next version from the Next project, not the StyleX cwd', () => {
     installNext('15.5.6');
-    // A workspace root with another Next, where StyleX scans from.
+    // A workspace root with another Next.
     const root = path.join(cwd, 'workspace');
     fs.mkdirSync(path.join(root, 'node_modules', 'next'), { recursive: true });
     fs.writeFileSync(
@@ -409,8 +404,7 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
         { turbopack: { rules: { [glob]: rule } } },
         { compiler: 'rust' },
       ).turbopack.rules[glob];
-    // The StyleX loader comes last, so it runs first, as `enforce: 'pre'`
-    // does for webpack. node_modules files keep the user's rule alone.
+    // The StyleX loader comes last, so it runs first, as `enforce: 'pre'` does for webpack.
     expect(rulesFor(['user-loader'])).toEqual({
       foreign: { loaders: ['user-loader'] },
       development: { loaders: ['user-loader', loader(true)] },

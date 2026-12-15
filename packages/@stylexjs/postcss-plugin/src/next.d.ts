@@ -7,10 +7,8 @@
 import type { PluginOptions } from './index';
 
 /**
- * Adds the StyleX loader to a Next config for webpack and Turbopack. The
- * options default to the `@stylexjs/postcss-plugin` entry of the project's
- * PostCSS config. It returns a config function when `nextConfig` is one, or
- * when the PostCSS config can only be imported (ESM with top-level await).
+ * Adds the StyleX loader to a Next config for webpack and Turbopack. Options default
+ * to the `@stylexjs/postcss-plugin` entry of the project's PostCSS config.
  */
 export function withStylex<T extends object>(
   nextConfig: NextConfigFunction<T>,

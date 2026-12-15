@@ -25,9 +25,7 @@ const CONFIG_FILES = [
   'postcss.config.cjs',
 ];
 
-// Finds the PostCSS config the way Next does: the nearest package.json
-// `postcss` key, else the nearest postcss.config file. Returns the config, or
-// the path of a JS config file to load.
+// Finds the PostCSS config the way Next does. Returns the config, or a JS config path.
 function findPostcssConfig(cwd) {
   const dirs = [];
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
@@ -57,7 +55,6 @@ function findPostcssConfig(cwd) {
 const configOf = (module) =>
   module?.plugins != null ? module : module?.default;
 
-// The options of the StyleX entry in the project's PostCSS config.
 function stylexOptionsOf(config) {
   const plugins = config?.plugins;
   const entry = Array.isArray(plugins)
@@ -72,8 +69,7 @@ function stylexOptionsOf(config) {
   return options;
 }
 
-// Adds the StyleX loader to a Next config, for webpack and Turbopack. The
-// options default to the PostCSS plugin's, so the JS and CSS match.
+// Options default to the PostCSS plugin's, so the JS and CSS match.
 function withStylex(nextConfig = {}, stylexOptions) {
   let options = stylexOptions;
   let importOptions = null;
@@ -84,9 +80,7 @@ function withStylex(nextConfig = {}, stylexOptions) {
         found?.file != null ? configOf(require(found.file)) : found?.config,
       );
     } catch (error) {
-      // An ESM config with top-level await, or any ESM config before Node
-      // has require(esm). Next imports it, so do the same, in a config
-      // function.
+      // An ESM config with top-level await, or ESM before require(esm). Next imports it too.
       if (!ASYNC_CONFIG_ERRORS.includes(error?.code)) throw error;
       importOptions = async () =>
         stylexOptionsOf(
@@ -104,9 +98,7 @@ function withStylex(nextConfig = {}, stylexOptions) {
     );
 }
 
-// The packages in node_modules that the loader still compiles: StyleX
-// dependencies found the way the PostCSS plugin finds them, and
-// transpilePackages. They can ship StyleX source.
+// StyleX dependencies and transpilePackages, which the loader still compiles.
 function stylexPackages(nextConfig, options) {
   const names = discoverStylexPackageDirectories({
     cwd: options.cwd ?? process.cwd(),
@@ -118,7 +110,6 @@ function stylexPackages(nextConfig, options) {
   return [...new Set([...(nextConfig.transpilePackages ?? []), ...names])];
 }
 
-// Matches files in those packages.
 function packagesPathOf(packages) {
   if (packages.length === 0) return null;
   const pattern = packages
@@ -129,9 +120,7 @@ function packagesPathOf(packages) {
   return new RegExp(`(?:^|[\\\\/])node_modules[\\\\/](?:${pattern})[\\\\/]`);
 }
 
-// Drops undefined values (an unset `process.env` variable, say), which mean
-// the same as a missing key. Turbopack rejects loader options that JSON
-// changes.
+// Turbopack rejects loader options that JSON changes, so drop undefined values.
 function withoutUndefined(value) {
   if (Array.isArray(value)) return value.map(withoutUndefined);
   if (value == null || Object.getPrototypeOf(value) !== Object.prototype) {
@@ -144,10 +133,8 @@ function withoutUndefined(value) {
   );
 }
 
-// The project's Next version as [major, minor], or null when Next is not
-// found (then the latest format is used). Next loads next.config from the
-// project directory, the working directory, which can have another Next than
-// the StyleX `cwd` (a workspace root, say).
+// The project's Next version as [major, minor], or null. Next loads from the working
+// directory, which can have another Next than the StyleX `cwd`.
 function nextVersion() {
   try {
     const file = require.resolve('next/package.json', {
@@ -160,9 +147,7 @@ function nextVersion() {
   }
 }
 
-// Adds a loader to a Next 15 rule: a list of loaders, `{ loaders, as }`, or a
-// map from built-in conditions to rules, where `false` stays off. The loader
-// goes last, so it runs first, as `enforce: 'pre'` does for webpack.
+// The loader goes last so it runs first, as `enforce: 'pre'` does for webpack.
 function withLoader15(rule, loader) {
   const loaders = loader == null ? [] : [loader];
   if (Array.isArray(rule)) return { loaders: [...rule, ...loaders] };
@@ -187,8 +172,7 @@ function addLoader(nextConfig, options) {
   });
   const packages = stylexPackages(nextConfig, options);
   const packagesPath = packagesPathOf(packages);
-  // Next throws when a package is both transpiled and external on the server
-  // (Next 14 names the list experimental.serverComponentsExternalPackages).
+  // Next throws when a package is both transpiled and server-external.
   const external = new Set([
     ...(nextConfig.serverExternalPackages ?? []),
     ...(nextConfig.experimental?.serverComponentsExternalPackages ?? []),
@@ -223,10 +207,8 @@ function addLoader(nextConfig, options) {
       },
     };
   } else if (major === 15 && minor >= 3) {
-    // Next 15 takes one rule per glob: a map from built-in conditions to
-    // rules, without path conditions. With StyleX dependencies the loader
-    // runs on node_modules too, where it skips the files that do not import
-    // StyleX. A rule the user has for the glob gets the loader added.
+    // Next 15 takes one rule per glob, without path conditions, so the loader also runs on
+    // node_modules and skips files that do not import StyleX.
     const rule = rules[glob] ?? [];
     if (Array.isArray(rule) || (rule !== null && typeof rule === 'object')) {
       turbopack = {
@@ -249,12 +231,10 @@ function addLoader(nextConfig, options) {
       );
     }
   }
-  // Before Next 15.3 there is no `turbopack` key, and Turbopack builds get no
-  // StyleX loader.
+  // Before Next 15.3 there is no `turbopack` key.
   return {
     ...nextConfig,
-    // Next bundles these on the server too, so the loader compiles them there.
-    // Otherwise the Pages Router loads them from node_modules as they are.
+    // Otherwise the Pages Router loads these from node_modules as they are.
     ...(transpilePackages.length > 0 && { transpilePackages }),
     webpack(config, context) {
       config.module.rules.push({

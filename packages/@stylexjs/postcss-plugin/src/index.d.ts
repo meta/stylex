@@ -9,9 +9,8 @@ import type { Options as StyleXOptions } from '@stylexjs/babel-plugin';
 
 export type PluginOptions = Partial<StyleXOptions> & {
   /**
-   * Compile StyleX in the plugin with the StyleX options given here, instead
-   * of the StyleX plugin in your Babel config. `'rust'` uses
-   * `@stylexjs/rust-plugin`, which must be installed in the project.
+   * Compile StyleX in this plugin instead of your Babel config's StyleX plugin.
+   * `'rust'` needs `@stylexjs/rust-plugin` installed in the project.
    */
   compiler?: 'babel' | 'rust';
   cwd?: string;
