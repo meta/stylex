@@ -22,6 +22,16 @@ const eslintTester = new ESLintTester({
 
 eslintTester.run('stylex-valid-styles', rule.default, {
   valid: [
+    // a circular constant is not followed forever
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const n = n + 1;
+      const styles = stylex.create({
+        default: {
+          flexGrow: n,
+        },
+      });
+    `,
     // issue #1701 — numeric values are valid for grid line properties
     `
       import * as stylex from '@stylexjs/stylex';
@@ -1183,6 +1193,46 @@ eslintTester.run('stylex-valid-styles', rule.default, {
     },
   ],
   invalid: [
+    // circular constants are not followed forever
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const a = b;
+        const b = a;
+        const styles = stylex.create({
+          default: {
+            color: a,
+          },
+        });
+      `,
+      errors: 1,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const a = b;
+        const b = a;
+        const styles = stylex.create({
+          default: {
+            animationName: a,
+          },
+        });
+      `,
+      errors: 1,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const a = b;
+        const b = a;
+        const styles = stylex.create({
+          default: {
+            positionTryFallbacks: a,
+          },
+        });
+      `,
+      errors: 1,
+    },
     {
       code: `
         import * as stylex from '@stylexjs/stylex';
