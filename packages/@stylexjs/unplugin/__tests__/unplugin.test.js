@@ -669,7 +669,10 @@ export const styles = stylex.create({
         let assets = { 'main.css': 'body{margin:0}' };
         let processAssets;
         const compilation = {
-          hooks: { processAssets: { tap: (_o, fn) => (processAssets = fn) } },
+          hooks: {
+            finishModules: { tap: () => {} },
+            processAssets: { tap: (_o, fn) => (processAssets = fn) },
+          },
           warnings: [],
           getAsset: (name) => ({
             source: { source: () => assets[name] },
@@ -690,6 +693,63 @@ export const styles = stylex.create({
       }
       expect(isMinified(await webpackCss(true))).toBe(true);
       expect(isMinified(await webpackCss(false))).toBe(false);
+    });
+
+    test('webpack keeps the rules of modules from its persistent cache', async () => {
+      const { attachWebpackHooks } = require('../src/webpack');
+      const savedStore = globalThis.__stylex_unplugin_store;
+      delete globalThis.__stylex_unplugin_store;
+      try {
+        const module = { resource: '/virtual/cached.js', buildInfo: {} };
+        const first = attachWebpackHooks(
+          unplugin.raw({ runtimeInjection: false }, { framework: 'webpack' }),
+        );
+        await first.transform.call(
+          {
+            getNativeBuildContext: () => ({
+              loaderContext: { _module: module },
+            }),
+          },
+          SOURCE,
+          module.resource,
+        );
+
+        // A new process restores the module from the cache without
+        // transforming it again.
+        delete globalThis.__stylex_unplugin_store;
+        const second = attachWebpackHooks(
+          unplugin.raw({ runtimeInjection: false }, { framework: 'webpack' }),
+        );
+        let assets = { 'main.css': 'body{margin:0}' };
+        let finishModules;
+        let processAssets;
+        second.webpack({
+          options: {},
+          hooks: {
+            thisCompilation: {
+              tap: (_name, fn) =>
+                fn({
+                  hooks: {
+                    finishModules: { tap: (_o, cb) => (finishModules = cb) },
+                    processAssets: { tap: (_o, cb) => (processAssets = cb) },
+                  },
+                  warnings: [],
+                  getAsset: (name) => ({
+                    source: { source: () => assets[name] },
+                  }),
+                  updateAsset: (name, source) => {
+                    assets = { ...assets, [name]: source.source() };
+                  },
+                }),
+            },
+          },
+        });
+        finishModules(new Set([module]));
+        processAssets(assets);
+        expect(assets['main.css']).toContain('padding: 8px');
+      } finally {
+        globalThis.__stylex_unplugin_store = savedStore;
+      }
     });
 
     test('rollup output is unchanged (no minify setting)', async () => {
