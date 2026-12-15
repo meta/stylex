@@ -230,8 +230,17 @@ function addLoader(nextConfig, options) {
         `withStylex cannot add the StyleX loader to your Turbopack rule for "${glob}", so Turbopack builds skip StyleX. Give that rule a list of loaders or { loaders }.`,
       );
     }
+  } else if (
+    process.env.TURBOPACK &&
+    nextConfig.experimental?.turbo == null &&
+    !warnedRule
+  ) {
+    // Before Next 15.3 there is no `turbopack` key.
+    warnedRule = true;
+    console.warn(
+      'withStylex needs Next.js 15.3 or later for Turbopack, so Turbopack builds skip StyleX. Upgrade Next.js or build with webpack.',
+    );
   }
-  // Before Next 15.3 there is no `turbopack` key.
   return {
     ...nextConfig,
     // Otherwise the Pages Router loads these from node_modules as they are.

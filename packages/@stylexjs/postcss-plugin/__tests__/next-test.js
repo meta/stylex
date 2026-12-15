@@ -43,10 +43,11 @@ async function collectCSS(options) {
 }
 
 // Calls the loader with the parts of the loader API Turbopack implements.
-function runLoader(options, code, inputSourceMap) {
+function runLoader(options, code, inputSourceMap, context = {}) {
   let output;
   loader.call(
     {
+      ...context,
       getOptions: () => options,
       resourcePath: path.join(cwd, 'styles.tsx'),
       callback: (error, ...rest) => {
@@ -68,6 +69,15 @@ describe('loader', () => {
     expect(code).not.toContain('stylex.create');
     expect(map.sources).toEqual(['styles.tsx']);
     expect(await collectCSS(options)).toContain(`.${className}{color:red}`);
+  });
+
+  test('skips the source map when the bundler does not want one', () => {
+    const options = { compiler: 'babel', ...stylexOptions };
+    const [code, map] = runLoader(options, source, undefined, {
+      sourceMap: false,
+    });
+    expect(code).not.toContain('stylex.create');
+    expect(map).toBeUndefined();
   });
 
   test('passes other files through with their source map', () => {
@@ -449,6 +459,27 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     expect(
       config.webpack({ module: { rules: [] } }, { dev: false }).module.rules,
     ).toHaveLength(1);
+  });
+
+  test('warns when Turbopack runs on a Next without the turbopack key', () => {
+    installNext('15.2.0');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    process.env.TURBOPACK = '1';
+    try {
+      jest.isolateModules(() => {
+        const { withStylex } = require('../src/next');
+        // An app that configures experimental.turbo itself gets no warning.
+        withStylex({ experimental: { turbo: {} } }, { compiler: 'rust' });
+        expect(warn).not.toHaveBeenCalled();
+        const config = withStylex({}, { compiler: 'rust' });
+        expect(config).not.toHaveProperty('turbopack');
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('Next.js 15.3');
+    } finally {
+      delete process.env.TURBOPACK;
+      warn.mockRestore();
+    }
   });
 
   test('needs a StyleX entry with compiler set', () => {

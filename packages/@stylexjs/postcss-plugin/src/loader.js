@@ -7,11 +7,10 @@
 
 const { isDeepStrictEqual } = require('node:util');
 const createCompiler = require('./compiler');
+const { DEFAULT_IMPORT_SOURCES } = require('./discovery');
 
-const DEFAULT_IMPORT_SOURCES = ['@stylexjs/stylex', 'stylex'];
-
-// One compiler per options, so Babel config lookups are shared. Options JSON cannot hold
-// get a compiler per file.
+// One compiler per options, so Babel config lookups are shared. Options that JSON cannot
+// hold (functions) get a compiler per file.
 const compilers = new Map();
 function compilerFor(options) {
   const key = JSON.stringify(options);
@@ -38,7 +37,7 @@ module.exports = function stylexLoader(source, inputSourceMap) {
   const result = importsStylex
     ? compilerFor(options).transform(this.resourcePath, source, {
         inputSourceMap: inputSourceMap || undefined,
-        sourceMaps: true,
+        sourceMaps: this.sourceMap !== false,
       })
     : null;
   if (result == null) {
