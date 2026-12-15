@@ -145,10 +145,14 @@ function withoutUndefined(value) {
 }
 
 // The project's Next version as [major, minor], or null when Next is not
-// found (then the latest format is used).
-function nextVersion(cwd) {
+// found (then the latest format is used). Next loads next.config from the
+// project directory, the working directory, which can have another Next than
+// the StyleX `cwd` (a workspace root, say).
+function nextVersion() {
   try {
-    const file = require.resolve('next/package.json', { paths: [cwd] });
+    const file = require.resolve('next/package.json', {
+      paths: [process.cwd()],
+    });
     const { version } = JSON.parse(fs.readFileSync(file, 'utf8'));
     return version.split('.').slice(0, 2).map(Number);
   } catch {
@@ -175,9 +179,7 @@ function addLoader(nextConfig, options) {
   );
   const rules = nextConfig.turbopack?.rules ?? {};
   const glob = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
-  const [major, minor] = nextVersion(options.cwd ?? process.cwd()) ?? [
-    Infinity,
-  ];
+  const [major, minor] = nextVersion() ?? [Infinity];
   let turbopack;
   if (major >= 16) {
     turbopack = {

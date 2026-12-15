@@ -378,6 +378,25 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     );
   });
 
+  test('reads the Next version from the Next project, not the StyleX cwd', () => {
+    installNext('15.5.6');
+    // A workspace root with another Next, where StyleX scans from.
+    const root = path.join(cwd, 'workspace');
+    fs.mkdirSync(path.join(root, 'node_modules', 'next'), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, 'node_modules', 'next', 'package.json'),
+      JSON.stringify({ name: 'next', version: '16.0.0' }),
+    );
+    const config = withStylex({}, { compiler: 'rust', cwd: root });
+    const rule = config.turbopack.rules['*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'];
+    expect(Array.isArray(rule)).toBe(false);
+    expect(rule.production.loaders[0].options).toEqual({
+      dev: false,
+      compiler: 'rust',
+      cwd: root,
+    });
+  });
+
   test('adds no Turbopack config before Next 15.3', () => {
     installNext('14.2.3');
     const config = withStylex({ reactStrictMode: true }, { compiler: 'rust' });
