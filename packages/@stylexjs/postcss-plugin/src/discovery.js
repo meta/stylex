@@ -434,14 +434,6 @@ function resolveImportSourcesWithMetadata({ importSources, babelConfig, cwd }) {
   };
 }
 
-function resolveImportSources({ importSources, babelConfig, cwd }) {
-  return resolveImportSourcesWithMetadata({
-    importSources,
-    babelConfig,
-    cwd,
-  }).importSources;
-}
-
 function resolveIncludeWithMetadata({ cwd, include, importSources }) {
   const normalizedInclude = toArray(include);
   const hasExplicitInclude = normalizedInclude.length > 0;
@@ -470,14 +462,6 @@ function resolveIncludeWithMetadata({ cwd, include, importSources }) {
   };
 }
 
-function resolveInclude({ cwd, include, importSources }) {
-  return resolveIncludeWithMetadata({
-    cwd,
-    include,
-    importSources,
-  }).include;
-}
-
 function resolveExclude({ include, exclude }) {
   const normalizedExclude = toArray(exclude);
   const hasExplicitInclude = toArray(include).length > 0;
@@ -497,8 +481,6 @@ module.exports = {
   getEffectiveBabelConfig,
   inferImportSourcesFromBabelConfig,
   resolveExclude,
-  resolveImportSources,
   resolveImportSourcesWithMetadata,
-  resolveInclude,
   resolveIncludeWithMetadata,
 };
