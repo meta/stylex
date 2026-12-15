@@ -44,6 +44,20 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         },
       });
     `,
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            color: 'red',
+            [stylex.when.ancestor(':hover')]: {
+              color: 'blue',
+            },
+          },
+        });
+      `,
+      options: [{ allowOuterPseudoAndMedia: true }],
+    },
     // issue #1701 — numeric values are valid for grid line properties
     `
       import * as stylex from '@stylexjs/stylex';
@@ -1244,6 +1258,20 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         });
       `,
       errors: 1,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            [stylex.when.ancestor(':hover')]: {
+              display: 'bloc',
+            },
+          },
+        });
+      `,
+      options: [{ allowOuterPseudoAndMedia: true }],
+      errors: [{ message: /^display value must be one of:/ }],
     },
     {
       code: `
@@ -3265,10 +3293,12 @@ revert`,
       options: [{ allowOuterPseudoAndMedia: false }],
       errors: [
         {
-          message: 'Keys must be strings',
+          message:
+            'Pseudo Classes, Media Queries and other At Rules should be nested as conditions within style properties. Only Pseudo Elements (::after) are allowed at the top-level',
         },
         {
-          message: 'Keys must be strings',
+          message:
+            'Pseudo Classes, Media Queries and other At Rules should be nested as conditions within style properties. Only Pseudo Elements (::after) are allowed at the top-level',
         },
       ],
     },
