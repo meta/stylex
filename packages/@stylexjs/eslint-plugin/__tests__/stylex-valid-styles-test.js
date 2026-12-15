@@ -22,6 +22,20 @@ const eslintTester = new ESLintTester({
 
 eslintTester.run('stylex-valid-styles', rule.default, {
   valid: [
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        quoted: {
+          'content': '',
+        },
+        conditional: {
+          content: {
+            default: '',
+            ':hover': '"x"',
+          },
+        },
+      });
+    `,
     // a circular constant is not followed forever
     `
       import * as stylex from '@stylexjs/stylex';

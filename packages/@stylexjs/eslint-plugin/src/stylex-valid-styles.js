@@ -533,7 +533,6 @@ const stylexValidStyles = {
       valueNode: Expression | Pattern,
       varsWithFnArgs: Variables,
       style: Property,
-      styleKey: Expression | PrivateIdentifier,
       propertyKey: string,
       ruleChecker: RuleCheck,
     ): ValidationResult | null {
@@ -552,7 +551,6 @@ const stylexValidStyles = {
           valueNode.consequent,
           varsWithFnArgs,
           style,
-          styleKey,
           propertyKey,
           ruleChecker,
         );
@@ -563,7 +561,6 @@ const stylexValidStyles = {
           valueNode.alternate,
           varsWithFnArgs,
           style,
-          styleKey,
           propertyKey,
           ruleChecker,
         );
@@ -582,7 +579,6 @@ const stylexValidStyles = {
           valueNode.left,
           varsWithFnArgs,
           style,
-          styleKey,
           propertyKey,
           ruleChecker,
         );
@@ -593,7 +589,6 @@ const stylexValidStyles = {
           valueNode.right,
           varsWithFnArgs,
           style,
-          styleKey,
           propertyKey,
           ruleChecker,
         );
@@ -622,7 +617,6 @@ const stylexValidStyles = {
               arg,
               varsWithFnArgs,
               style,
-              styleKey,
               propertyKey,
               ruleChecker,
             );
@@ -665,7 +659,7 @@ const stylexValidStyles = {
         valueNode.type === 'Literal' &&
         typeof valueNode.value === 'string' &&
         isWhiteSpaceOrEmpty(valueNode.value) &&
-        styleKey.name !== 'content'
+        propertyKey !== 'content'
       ) {
         return {
           node: valueNode,
@@ -981,7 +975,6 @@ const stylexValidStyles = {
             style.value,
             varsWithFnArgs,
             style,
-            styleKey,
             key,
             ruleChecker,
           );
