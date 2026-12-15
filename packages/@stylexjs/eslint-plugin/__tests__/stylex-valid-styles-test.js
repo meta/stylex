@@ -32,6 +32,18 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         },
       });
     `,
+    // flex is unitless, so a number compiles to the same value as its string
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        foo: {
+          flex: 1,
+        },
+        bar: {
+          flex: 0,
+        },
+      });
+    `,
     // issue #1701 — numeric values are valid for grid line properties
     `
       import * as stylex from '@stylexjs/stylex';

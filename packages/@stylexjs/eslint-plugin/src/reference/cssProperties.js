@@ -1884,7 +1884,7 @@ const CSSProperties = {
   emptyCells: emptyCells,
 
   filter: filter,
-  flex: isString,
+  flex: isStringOrNumber,
   flexBasis: flexBasis,
   flexDirection: flexDirection,
   flexFlow: flexFlow,
