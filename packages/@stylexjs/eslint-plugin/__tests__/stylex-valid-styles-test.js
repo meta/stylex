@@ -22,6 +22,19 @@ const eslintTester = new ESLintTester({
 
 eslintTester.run('stylex-valid-styles', rule.default, {
   valid: [
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        reveal: {
+          animationTimeline: 'view()',
+          animationRange: 'entry 0% cover 50%',
+        },
+        fade: {
+          animationRangeStart: 'entry 10%',
+          animationRangeEnd: 'exit 90%',
+        },
+      });
+    `,
     // a circular constant is not followed forever
     `
       import * as stylex from '@stylexjs/stylex';
