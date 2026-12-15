@@ -53,6 +53,7 @@ type SortableProperty = {
   text: string,
   rangeStart: number,
   rangeEnd: number,
+  endsWithLineComment: boolean,
 };
 
 function isMediaQuery(name: string): boolean {
@@ -392,7 +393,25 @@ function createFix({
 
     const firstItem = group[0];
     const lastItem = group[group.length - 1];
-    const replacementText = isInlineGroup(group)
+    const isInline = isInlineGroup(group);
+
+    // A `//` comment must stay at the end of its line, or the fix would
+    // comment out the code that follows it.
+    const restOfLine = sourceCode
+      .getText()
+      .slice(lastItem.rangeEnd)
+      .split(/\r\n?|\n/, 1)[0];
+    if (
+      sortedGroup.some(
+        (item, index) =>
+          item.endsWithLineComment &&
+          (index === sortedGroup.length - 1 ? /\S/.test(restOfLine) : isInline),
+      )
+    ) {
+      return [];
+    }
+
+    const replacementText = isInline
       ? getInlineReplacementText(sortedGroup, firstItem.text)
       : sortedGroup.map((item) => item.text).join('\n');
 
@@ -501,6 +520,7 @@ function createFix({
       text,
       rangeStart,
       rangeEnd,
+      endsWithLineComment: sameLineComment?.type === 'Line',
     };
   }
 
