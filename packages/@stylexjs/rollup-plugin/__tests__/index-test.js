@@ -512,5 +512,49 @@ describe('rollup-plugin-stylex', () => {
       expect(b).toContain('color: #00f');
       expect(b).not.toContain('color: red');
     });
+
+    function watchOnce(config) {
+      const watcher = rollup.watch({ ...config, watch: { skipWrite: true } });
+      let timer;
+      return Promise.race([
+        new Promise((resolve) => {
+          watcher.on('event', (event) => {
+            if (event.code === 'BUNDLE_END') {
+              event.result.close();
+              resolve('built');
+            } else if (event.code === 'ERROR') {
+              resolve(event.error.message);
+            }
+          });
+        }),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve('timed out'), 3000);
+        }),
+      ]).finally(() => {
+        clearTimeout(timer);
+        return watcher.close();
+      });
+    }
+
+    it('builds JSX that a later plugin compiles in watch mode', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stylex-rollup-'));
+      fs.writeFileSync(
+        path.join(dir, 'index.js'),
+        `import * as stylex from '@stylexjs/stylex';
+        export const styles = stylex.create({ root: { color: 'red' } });
+        export const App = () => <div />;`,
+      );
+      const result = await watchOnce({
+        external: ['@stylexjs/stylex'],
+        input: path.join(dir, 'index.js'),
+        output: { dir: path.join(dir, 'out') },
+        plugins: [
+          stylexPlugin(),
+          // Stands in for the JSX transform of a plugin like @rollup/plugin-babel.
+          { name: 'jsx', transform: (code) => code.replace('<div />', 'null') },
+        ],
+      });
+      expect(result).toBe('built');
+    });
   });
 });
