@@ -237,6 +237,10 @@ fn replace_found<'t>(
   Cow::Owned(out)
 }
 fn adjust_priority(input: &str, priority: f64, constants: &IndexMap<String, Value>) -> f64 {
+  // Only a constant placeholder right before a `{` (an at-rule constant) moves the priority.
+  if constants.is_empty() || !input.contains("){") {
+    return priority;
+  }
   let mut adjusted = priority;
   for m in var_pattern().find_iter(input) {
     if !input[m.end()..].starts_with('{') {
@@ -298,6 +302,9 @@ fn collect<'r>(
     } else {
       rule.to_owned()
     };
+    if !rule.contains(":root") {
+      return rule;
+    }
     match themes.replace_all(&rule, ".$1.$1, .$1.$1:root") {
       Cow::Borrowed(_) => rule,
       Cow::Owned(replaced) => replaced,
