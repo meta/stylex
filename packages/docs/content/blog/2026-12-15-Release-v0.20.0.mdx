@@ -1,0 +1,155 @@
+---
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+slug: v0.20.0
+title: Release 0.20.0
+authors: [mellyeliu, nmn]
+tags:
+  - release
+---
+
+StyleX v0.20 introduces `@stylexjs/rust-plugin`, an experimental native StyleX
+compiler written in Rust, and a Babel-free setup for Next.js. This release also
+changes the default `styleResolution` to `application-order`, makes
+`stylex.props` faster, and includes fixes across the unplugin, the ESLint plugin
+and the Babel plugin.
+
+## New `@stylexjs/rust-plugin` compiler
+
+`@stylexjs/rust-plugin` is an experimental, faster drop-in replacement for
+`@stylexjs/babel-plugin`. It compiles TypeScript and Flow, accepts the same
+options, and produces the same CSS and class names.
+
+Set `compiler: 'rust'` in a StyleX integration to use it. Babel remains the
+default.
+
+```js title="vite.config.js"
+import stylex from '@stylexjs/unplugin';
+
+export default {
+  plugins: [stylex.vite({ compiler: 'rust' })],
+};
+```
+
+The same option works in `@stylexjs/rollup-plugin`, `@stylexjs/postcss-plugin`
+and the CLI (`--compiler rust`). Projects with other Babel plugins can use
+`@stylexjs/rust-plugin/babel` in their Babel config instead.
+
+In our benchmarks, `transformSync` is about 47 times faster per file than the
+Babel plugin, and about 2 times faster through Babel since Babel still parses
+and prints the file. Production builds of the Vite apps we tested were 7% to 36%
+faster. We checked it against the Babel plugin on the example apps in this repo,
+several open-source apps and large internal codebases, and the CSS matched. A
+few minor differences remain in edge cases, such as the wording of some syntax
+errors (see
+[DIFFERENCES.md](https://github.com/facebook/stylex/blob/main/packages/@stylexjs/rust-plugin/DIFFERENCES.md)).
+
+Prebuilt binaries are available for macOS, Linux and Windows on x64 and arm64.
+Please report any difference you find from the Babel plugin. See the
+[`@stylexjs/rust-plugin` docs](/docs/api/configuration/rust-plugin) for setup.
+
+This compiler builds on community work. The CSS core is adapted from
+[stylex-swc-plugin](https://github.com/Dwlad90/stylex-swc-plugin) by
+[@Dwlad90](https://github.com/Dwlad90), and
+[oj_stylex](https://github.com/lovablelabs/oj) by
+[@raphamorim](https://github.com/raphamorim) and
+[@MarcelOlsen](https://github.com/MarcelOlsen) helped inform the design. Thank
+you! Thanks also to [@matclayton](https://github.com/matclayton) for testing the
+compiler on a production app and reporting a bug with a minimal repro.
+
+## Breaking change: `styleResolution` defaults to `application-order`
+
+The last style applied now wins for shorthand and longhand properties too.
+Previously the default was `property-specificity`, where a longhand such as
+`marginTop` always won over `margin`, even when `margin` was applied later.
+
+```tsx
+const styles = stylex.create({
+  base: { marginTop: 8 },
+  reset: { margin: 0 },
+});
+
+// application-order (new default): margin is 0 on all four sides.
+// property-specificity: marginTop stays 8.
+<div {...stylex.props(styles.base, styles.reset)} />;
+```
+
+This matches how inline styles work on the web and how most component props are
+expected to merge. To keep the previous behavior, set `styleResolution`
+explicitly.
+
+```js title="babel.config.js"
+module.exports = {
+  plugins: [
+    ['@stylexjs/babel-plugin', { styleResolution: 'property-specificity' }],
+  ],
+};
+```
+
+Dynamic styles that set a shorthand now reset its longhands with `null`, as
+static styles do, instead of empty strings that left stray spaces in class
+names. See
+[`styleResolution`](/docs/api/configuration/babel-plugin#styleresolution) for
+details.
+
+## Next.js without Babel
+
+`@stylexjs/postcss-plugin` now includes `withStylex` for Next.js. It compiles
+StyleX with the PostCSS plugin's options, so a Next.js app no longer needs a
+Babel config for StyleX. It works with webpack and with Turbopack on Next.js
+15.3 or later.
+
+```js title="next.config.js"
+const { withStylex } = require('@stylexjs/postcss-plugin/next');
+
+module.exports = withStylex({});
+```
+
+Set `compiler: 'rust'` in `postcss.config.js` to use the Rust compiler, or
+`compiler: 'babel'` to keep the Babel plugin. See the updated
+[Next.js guide](/docs/learn/installation/nextjs).
+
+## Faster `stylex.props`
+
+`stylex.props` no longer depends on `styleq`. A new internal merge gives each
+property a small id and tracks the ones it has seen, which makes merging faster
+while keeping the same output. Merging dynamic styles also reuses style keys.
+
+## Unplugin updates
+
+StyleX CSS now follows the bundler's minify setting, such as Vite's
+`build.cssMinify`, webpack and Rspack's `optimization.minimize`, and esbuild's
+`minify`. `lightningcssOptions.minify` still takes precedence. With Vite, the
+plugin also reuses your `css.lightningcss` options, so they don't need to be
+repeated in `lightningcssOptions`.
+
+## Other changes
+
+- Vite virtual module IDs now use the `\0` prefix, so other plugins skip them.
+  (Thanks [@hsiang086](https://github.com/hsiang086)!)
+- Compiler output is sorted by UTF-16 code units, so generated CSS no longer
+  depends on the machine's locale or ICU version. (Thanks
+  [@hurrymaplelad](https://github.com/hurrymaplelad)!)
+- `processStylexRules` only substitutes the constants a rule references, which
+  makes it much faster on large builds. (Thanks
+  [@henryqdineen](https://github.com/henryqdineen)!)
+- The style value parser no longer builds stack traces for internal parse
+  failures. (Thanks [@henryqdineen](https://github.com/henryqdineen)!)
+- `valid-styles` no longer crashes on ESLint 9 and 10, and `eslint` is now a
+  peer dependency. (Thanks [@rodrigosdev](https://github.com/rodrigosdev)!)
+- `valid-styles` accepts tokens inside nested values and nested conditions
+  inside `stylex.when` keys, and `outlineOffset` accepts `calc()` and other
+  expressions. (Thanks [@dwei-figma](https://github.com/dwei-figma)!)
+- `defineConsts` types now use a `const` type parameter. (Thanks
+  [@xixa](https://github.com/xixa)!)
+- Added implementation-neutral golden fixtures for testing StyleX compilers.
+  (Thanks [@imdreamrunner](https://github.com/imdreamrunner)!)
+- Fixed the dev-mode imports in the Vite, Waku and RedwoodSDK guides, and the
+  mobile sidebar on the docs site. (Thanks [@abraj](https://github.com/abraj),
+  [@ZainnQureshii](https://github.com/ZainnQureshii),
+  [@refirst11](https://github.com/refirst11)!)
+
+As always, thanks to everyone for filing issues, contributing fixes, and trying
+StyleX in more real-world setups.
