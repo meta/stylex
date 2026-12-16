@@ -1276,10 +1276,10 @@ export function splitSpecificShorthands(
             'border-bottom-left-radius',
           ]
         : [
-            'corner-start-start-shape',
-            'corner-start-end-shape',
-            'corner-end-start-shape',
-            'corner-end-end-shape',
+            'corner-top-left-shape',
+            'corner-top-right-shape',
+            'corner-bottom-right-shape',
+            'corner-bottom-left-shape',
           ];
 
     const entries = [];

@@ -740,10 +740,10 @@ eslintTester.run('stylex-valid-shorthands', rule.default, {
         import * as stylex from '@stylexjs/stylex';
         const styles = stylex.create({
           main: {
-            cornerStartStartShape: 'scoop',
-            cornerStartEndShape: 'notch',
-            cornerEndStartShape: 'scoop',
-            cornerEndEndShape: 'notch',
+            cornerTopLeftShape: 'scoop',
+            cornerTopRightShape: 'notch',
+            cornerBottomRightShape: 'scoop',
+            cornerBottomLeftShape: 'notch',
           },
         });
       `,
@@ -751,6 +751,61 @@ eslintTester.run('stylex-valid-shorthands', rule.default, {
         {
           message:
             'Property shorthands using multiple values like "cornerShape: scoop notch" are not supported in StyleX. Separate into individual properties.',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            cornerShape: 'round scoop bevel notch',
+          },
+        });
+      `,
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            cornerTopLeftShape: 'round',
+            cornerTopRightShape: 'scoop',
+            cornerBottomRightShape: 'bevel',
+            cornerBottomLeftShape: 'notch',
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            'Property shorthands using multiple values like "cornerShape: round scoop bevel notch" are not supported in StyleX. Separate into individual properties.',
+        },
+      ],
+    },
+    {
+      options: [{ preferInline: true }],
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            cornerShape: 'round scoop bevel notch',
+          },
+        });
+      `,
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            cornerStartStartShape: 'round',
+            cornerStartEndShape: 'scoop',
+            cornerEndEndShape: 'bevel',
+            cornerEndStartShape: 'notch',
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            'Property shorthands using multiple values like "cornerShape: round scoop bevel notch" are not supported in StyleX. Separate into individual properties.',
         },
       ],
     },
