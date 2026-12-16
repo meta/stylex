@@ -14,6 +14,18 @@ export function attachWebpackHooks(plugin, hookName = 'webpack') {
 
   return {
     ...plugin,
+    // Webpack's persistent cache skips transform for unchanged modules, so
+    // each module keeps its rules in its build info, which the cache saves.
+    async transform(code, id) {
+      const result = await plugin.transform.call(this, code, id);
+      const { loaderContext } = this.getNativeBuildContext?.() ?? {};
+      const buildInfo = loaderContext?._module?.buildInfo;
+      if (buildInfo != null) {
+        const rules = plugin.__stylexGetSharedStore().rulesById.get(id);
+        buildInfo.stylex = rules == null ? undefined : { id, rules };
+      }
+      return result;
+    },
     [hookName](compiler) {
       const PLUGIN_NAME = '@stylexjs/unplugin';
       compiler.hooks.thisCompilation.tap(PLUGIN_NAME, (compilation) => {
@@ -34,6 +46,16 @@ export function attachWebpackHooks(plugin, hookName = 'webpack') {
             ? new RawSource(content)
             : { source: () => content, size: () => Buffer.byteLength(content) };
         };
+        // Before module concatenation hides modules from the compilation.
+        compilation.hooks.finishModules.tap(PLUGIN_NAME, (modules) => {
+          const { rulesById } = plugin.__stylexGetSharedStore();
+          for (const module of modules) {
+            const stylex = module.buildInfo?.stylex;
+            if (stylex != null && !rulesById.has(stylex.id)) {
+              rulesById.set(stylex.id, stylex.rules);
+            }
+          }
+        });
         compilation.hooks.processAssets.tap(tapOptions, (assets) => {
           const css = plugin.__stylexCollectCss?.();
           if (!css) return;
