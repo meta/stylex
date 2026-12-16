@@ -7,6 +7,8 @@ use oxc_semantic::SemanticBuilder;
 use oxc_span::GetSpan;
 use oxc_syntax::scope::ScopeFlags;
 
+use crate::fx::HashMap;
+
 /// What an error is, where a rule depends on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -815,26 +817,82 @@ fn gate(program: &Program<'_>) -> bool {
   };
   g.push(true);
   g.visit_program(program);
-  let top = &g.names[..];
   g.hit
     || g
       .exports
       .iter()
-      .any(|e| !top.iter().any(|(n, _)| n == e) && !g.vars.contains(e))
+      .any(|e| !g.names.has(e, 0, u8::MAX) && !g.vars.has(e, 0, LEX))
 }
 
 const LEX: u8 = 1;
 const TYPE: u8 = 2;
 const PARAM: u8 = 4;
 
+/// Tracks visible bindings in declaration order across nested scopes.
+#[derive(Default)]
+struct OpenBindings<'a> {
+  stack: Vec<(&'a str, u8)>,
+  // Large scopes link each shadow to its previous binding, including bindings of another kind.
+  last: HashMap<&'a str, usize>,
+  prev: Vec<usize>,
+}
+
+impl<'a> OpenBindings<'a> {
+  fn len(&self) -> usize {
+    self.stack.len()
+  }
+
+  fn has(&self, name: &str, start: usize, mask: u8) -> bool {
+    if self.prev.is_empty() {
+      return self.stack[start..]
+        .iter()
+        .any(|&(n, k)| k & mask != 0 && n == name);
+    }
+    let Some(mut i) = self.last.get(name).copied() else {
+      return false;
+    };
+    while i != usize::MAX && i >= start {
+      if self.stack[i].1 & mask != 0 {
+        return true;
+      }
+      i = self.prev[i];
+    }
+    false
+  }
+
+  fn push(&mut self, name: &'a str, kind: u8) {
+    self.stack.push((name, kind));
+    if !self.prev.is_empty() || self.stack.len() >= 32 {
+      for i in self.prev.len()..self.stack.len() {
+        self
+          .prev
+          .push(self.last.insert(self.stack[i].0, i).unwrap_or(usize::MAX));
+      }
+    }
+  }
+
+  fn truncate(&mut self, len: usize) {
+    while self.prev.len() > len {
+      let prev = self.prev.pop().unwrap();
+      let name = self.stack[self.prev.len()].0;
+      if prev == usize::MAX {
+        self.last.remove(name);
+      } else {
+        self.last.insert(name, prev);
+      }
+    }
+    self.stack.truncate(len);
+  }
+}
+
 #[derive(Default)]
 struct Gate<'a> {
   hit: bool,
   module: bool,
   /// Names declared in the open scopes, innermost last: (name, LEX | TYPE | PARAM).
-  names: Vec<(&'a str, u8)>,
+  names: OpenBindings<'a>,
   /// `var` names (and var-like functions) of the open functions.
-  vars: Vec<&'a str>,
+  vars: OpenBindings<'a>,
   /// Open scopes as (names start, vars start, is a function or module scope).
   scopes: Vec<(usize, usize, bool)>,
   loops: u32,
@@ -871,24 +929,23 @@ impl<'a> Gate<'a> {
   }
   fn declare(&mut self, name: &'a str, kind: u8) {
     let &(start, vars, _) = self.scopes.last().unwrap();
-    if self.names[start..]
-      .iter()
-      .any(|&(n, k)| n == name && (k & kind != 0 || (k | kind) & (LEX | PARAM) == LEX | PARAM))
-      || (kind & LEX != 0 && self.vars[vars..].contains(&name))
+    let conflicts = if kind & (LEX | PARAM) != 0 {
+      kind | LEX | PARAM
+    } else {
+      kind
+    };
+    if self.names.has(name, start, conflicts) || (kind & LEX != 0 && self.vars.has(name, vars, LEX))
     {
       self.hit = true;
     }
-    self.names.push((name, kind));
+    self.names.push(name, kind);
   }
   fn declare_var(&mut self, name: &'a str) {
     let start = self.func_start();
-    if self.names[start..]
-      .iter()
-      .any(|&(n, k)| n == name && k & LEX != 0)
-    {
+    if self.names.has(name, start, LEX) {
       self.hit = true;
     }
-    self.vars.push(name);
+    self.vars.push(name, LEX);
   }
   fn bind(&mut self, p: &BindingPattern<'a>, kind: Option<u8>) {
     match p {
@@ -974,7 +1031,7 @@ impl<'a> Visit<'a> for Gate<'a> {
       } else {
         self.declare(name, LEX);
         if !at_top {
-          self.vars.push(name);
+          self.vars.push(name, LEX);
         }
       }
     }
@@ -1237,5 +1294,30 @@ impl<'a> Visit<'a> for Gate<'a> {
     walk::walk_ts_module_block(self, it);
     self.pop();
     self.fn_depth -= 1;
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn popping_an_indexed_scope_restores_outer_bindings_and_their_kinds() {
+    let mut names = OpenBindings::default();
+    names.push("x", LEX);
+    for _ in 0..40 {
+      names.push("other", PARAM);
+    }
+    let start = names.len();
+    names.push("x", TYPE);
+    assert!(names.has("x", 0, LEX));
+    assert!(!names.has("x", start, LEX));
+    assert!(names.has("x", start, TYPE));
+    names.truncate(start);
+    assert!(!names.has("x", 0, TYPE));
+    assert!(names.has("x", 0, LEX));
+    names.truncate(0);
+    assert!(!names.has("x", 0, LEX));
+    assert!(!names.has("other", 0, PARAM));
   }
 }

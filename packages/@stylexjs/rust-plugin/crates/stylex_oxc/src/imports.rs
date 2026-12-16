@@ -96,24 +96,49 @@ pub struct Binding<'p, 'a> {
 }
 
 #[derive(Default)]
-pub struct Bindings<'p, 'a> {
-  map: HashMap<&'a str, Vec<Binding<'p, 'a>>>,
+struct BindingList<'p, 'a> {
+  items: Vec<Binding<'p, 'a>>,
+  overlaps: bool,
 }
 
-impl<'p, 'a> Bindings<'p, 'a> {
-  /// The binding `name` refers to at byte offset `pos`: the innermost scope that holds it.
-  pub fn lookup(&self, name: &str, pos: u32) -> Option<&Binding<'p, 'a>> {
-    let list = self.map.get(name)?;
-    let mut best: Option<&Binding> = None;
-    for b in list {
+impl<'p, 'a> BindingList<'p, 'a> {
+  fn push(&mut self, binding: Binding<'p, 'a>) {
+    self.overlaps |= self
+      .items
+      .last()
+      .is_some_and(|b| b.scope.1 > binding.scope.0);
+    self.items.push(binding);
+  }
+
+  fn at(&self, pos: u32) -> Option<usize> {
+    // Disjoint scopes in source order have at most one match. Nested scopes still need the narrowest.
+    if !self.overlaps && self.items.len() > 8 {
+      let i = self.items.partition_point(|b| b.scope.1 <= pos);
+      return self.items.get(i).filter(|b| b.scope.0 <= pos).map(|_| i);
+    }
+    let mut best: Option<usize> = None;
+    for (i, b) in self.items.iter().enumerate() {
       if b.scope.0 <= pos && pos < b.scope.1 {
         let w = b.scope.1 - b.scope.0;
-        if best.is_none_or(|x| w <= x.scope.1 - x.scope.0) {
-          best = Some(b);
+        if best.is_none_or(|j| w <= self.items[j].scope.1 - self.items[j].scope.0) {
+          best = Some(i);
         }
       }
     }
     best
+  }
+}
+
+#[derive(Default)]
+pub struct Bindings<'p, 'a> {
+  map: HashMap<&'a str, BindingList<'p, 'a>>,
+}
+
+impl<'p, 'a> Bindings<'p, 'a> {
+  /// The innermost scope that binds a name at a given byte offset.
+  pub fn lookup(&self, name: &str, pos: u32) -> Option<&Binding<'p, 'a>> {
+    let list = self.map.get(name)?;
+    Some(&list.items[list.at(pos)?])
   }
 
   pub fn is_bound(&self, name: &str, pos: u32) -> bool {
@@ -459,20 +484,11 @@ impl<'p, 'a> Names<'p, 'a> {
       let Some(list) = out.map.get_mut(name) else {
         continue;
       };
-      let mut best: Option<usize> = None;
-      for (i, b) in list.iter().enumerate() {
-        if b.scope.0 <= pos && pos < b.scope.1 {
-          let w = b.scope.1 - b.scope.0;
-          if best.is_none_or(|j| w <= list[j].scope.1 - list[j].scope.0) {
-            best = Some(i);
-          }
-        }
-      }
-      if let Some(i) = best {
+      if let Some(i) = list.at(pos) {
         if mutation {
-          list[i].mutated = true;
+          list.items[i].mutated = true;
         } else {
-          list[i].violated = true;
+          list.items[i].violated = true;
         }
       }
     }
@@ -734,5 +750,32 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
       }
     }
     walk::walk_call_expression(self, it);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn sibling_bindings_exclude_gaps_and_nested_bindings_take_precedence() {
+    let mut list = BindingList::default();
+    let binding = |scope| Binding {
+      kind: BindKind::Pattern,
+      scope,
+      decl: scope,
+      violated: false,
+      mutated: false,
+    };
+    for i in 0..16 {
+      list.push(binding((i * 10, i * 10 + 8)));
+    }
+    assert_eq!(list.at(57), Some(5));
+    assert_eq!(list.at(58), None);
+    assert_eq!(list.at(60), Some(6));
+    assert_eq!(list.at(158), None);
+    list.push(binding((54, 57)));
+    assert_eq!(list.at(55), Some(16));
+    assert_eq!(list.at(57), Some(5));
   }
 }
