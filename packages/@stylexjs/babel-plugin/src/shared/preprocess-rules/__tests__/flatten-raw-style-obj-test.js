@@ -19,6 +19,60 @@ const options = {
   test: false,
 } as const;
 
+describe('Flatten Style Object with logical properties', () => {
+  const applicationOrderOptions = {
+    ...options,
+    styleResolution: 'application-order',
+  } as const;
+
+  test('rewrites block-axis logical aliases to physical properties by default', () => {
+    expect(
+      flattenRawStyleObject(
+        {
+          blockSize: 10,
+          marginBlockStart: 5,
+          paddingBlockEnd: 6,
+          insetBlockStart: 7,
+        },
+        applicationOrderOptions,
+      ),
+    ).toEqual([
+      ['height', new PreRule('height', 10, ['height'])],
+      ['marginTop', new PreRule('marginTop', 5, ['marginTop'])],
+      ['paddingBottom', new PreRule('paddingBottom', 6, ['paddingBottom'])],
+      ['top', new PreRule('top', 7, ['top'])],
+    ]);
+  });
+
+  test('keeps block-axis logical properties when useLogicalProperties is true', () => {
+    expect(
+      flattenRawStyleObject(
+        {
+          blockSize: 10,
+          marginBlockStart: 5,
+          paddingBlockEnd: 6,
+          insetBlockStart: 7,
+        },
+        { ...applicationOrderOptions, useLogicalProperties: true },
+      ),
+    ).toEqual([
+      ['blockSize', new PreRule('blockSize', 10, ['blockSize'])],
+      [
+        'marginBlockStart',
+        new PreRule('marginBlockStart', 5, ['marginBlockStart']),
+      ],
+      [
+        'paddingBlockEnd',
+        new PreRule('paddingBlockEnd', 6, ['paddingBlockEnd']),
+      ],
+      [
+        'insetBlockStart',
+        new PreRule('insetBlockStart', 7, ['insetBlockStart']),
+      ],
+    ]);
+  });
+});
+
 describe('Flatten Style Object with legacy shorthand expansion', () => {
   describe('Simple Objects', () => {
     test('should create PreRule objects for simple style values', () => {

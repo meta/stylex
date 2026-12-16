@@ -101,6 +101,7 @@ export type StyleXOptions = $ReadOnly<{
   enableMediaQueryOrder?: boolean,
   enableLegacyValueFlipping?: boolean,
   enableLogicalStylesPolyfill?: boolean,
+  useLogicalProperties?: boolean,
   enableLTRRTLComments?: boolean,
   enableMinifiedKeys?: boolean,
   sxPropName?: string | false,
@@ -294,6 +295,14 @@ export default class StateManager {
         'options.enableLogicalStylesPolyfill',
       );
 
+    const useLogicalProperties: StyleXStateOptions['useLogicalProperties'] =
+      z.logAndDefault(
+        z.boolean(),
+        options.useLogicalProperties ?? defaultOptions.useLogicalProperties,
+        false,
+        'options.useLogicalProperties',
+      );
+
     const enableLTRRTLComments: StyleXStateOptions['enableLTRRTLComments'] =
       z.logAndDefault(
         z.boolean(),
@@ -444,6 +453,7 @@ export default class StateManager {
       enableMediaQueryOrder,
       enableLegacyValueFlipping,
       enableLogicalStylesPolyfill,
+      useLogicalProperties,
       enableLTRRTLComments,
       sxPropName,
       importSources,

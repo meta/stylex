@@ -93,6 +93,23 @@ Strategy to use for merging styles.
 
 ---
 
+### `useLogicalProperties`
+
+```ts
+useLogicalProperties: boolean; // Default: false
+```
+
+When `true`, StyleX preserves CSS logical properties such as `blockSize`,
+`inlineSize`, `marginBlockStart` and `paddingBlockEnd` instead of rewriting
+them to physical properties such as `height`, `width`, `marginTop` and
+`paddingBottom`. This is useful when the page uses vertical writing modes, or
+when the browser's native logical-property support is enough. The default
+keeps the existing physical-property output. Note that
+`styleResolution: 'legacy-expand-shorthands'` can still apply its LTR/RTL
+polyfill when `enableLogicalStylesPolyfill` is enabled.
+
+---
+
 ### `sxPropName`
 
 ```ts
