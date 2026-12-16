@@ -65,26 +65,26 @@ const styles = stylex.create({
   pink: {
     color: {
       default: vars['--color-fd-background'],
-      ':focus-visible': vars['--color-fd-primary'],
       ':hover': vars['--color-fd-primary'],
+      ':focus-visible': vars['--color-fd-primary'],
     },
     backgroundColor: {
       default: vars['--color-fd-primary'],
-      ':focus-visible': `color-mix(in srgb, ${vars['--color-fd-primary']} 10%, transparent)`,
       ':hover': `color-mix(in srgb, ${vars['--color-fd-primary']} 10%, transparent)`,
+      ':focus-visible': `color-mix(in srgb, ${vars['--color-fd-primary']} 10%, transparent)`,
     },
     borderColor: vars['--color-fd-primary'],
   },
   blue: {
     color: {
       default: vars['--color-fd-background'],
-      ':focus-visible': vars['--color-fd-accent-foreground'],
       ':hover': vars['--color-fd-accent-foreground'],
+      ':focus-visible': vars['--color-fd-accent-foreground'],
     },
     backgroundColor: {
       default: vars['--color-fd-accent-foreground'],
-      ':focus-visible': `color-mix(in srgb, ${vars['--color-fd-accent-foreground']} 10%, transparent)`,
       ':hover': `color-mix(in srgb, ${vars['--color-fd-accent-foreground']} 10%, transparent)`,
+      ':focus-visible': `color-mix(in srgb, ${vars['--color-fd-accent-foreground']} 10%, transparent)`,
     },
     borderColor: vars['--color-fd-accent-foreground'],
   },

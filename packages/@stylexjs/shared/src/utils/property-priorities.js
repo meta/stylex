@@ -649,9 +649,9 @@ longHandLogical.add('touch-action');
 //   ':past': 126,
 //   ':future': 127,
 //   ':hover': 130,
-//   ':focusWithin': 140,
+//   ':focus-within': 140,
 //   ':focus': 150,
-//   ':focusVisible': 160,
+//   ':focus-visible': 160,
 //   ':active': 170,
 // };
 
@@ -705,9 +705,9 @@ export const PSEUDO_CLASS_PRIORITIES: $ReadOnly<{ [string]: number }> = {
   ':past': 126,
   ':future': 127,
   ':hover': 130,
-  ':focusWithin': 140,
+  ':focus-within': 140,
   ':focus': 150,
-  ':focusVisible': 160,
+  ':focus-visible': 160,
   ':active': 170,
 };
 

@@ -682,8 +682,8 @@ const styles = stylex.create({
     },
     borderColor: {
       default: vars['--color-fd-border'],
-      ':focus-visible': vars['--color-fd-primary'],
       ':hover': vars['--color-fd-primary'],
+      ':focus-visible': vars['--color-fd-primary'],
     },
     borderStyle: 'solid',
     borderWidth: 1,

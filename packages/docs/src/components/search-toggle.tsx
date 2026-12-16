@@ -61,20 +61,20 @@ const styles = stylex.create({
     fontSize: `${14 / 16}rem`,
     color: {
       default: vars['--color-fd-muted-foreground'],
-      ':focus-visible': vars['--color-fd-foreground'],
       ':hover': vars['--color-fd-foreground'],
+      ':focus-visible': vars['--color-fd-foreground'],
     },
     outline: 'none',
 
     backgroundColor: {
       default: 'transparent',
-      ':focus-visible': `color-mix(in oklab, ${vars['--color-fd-primary']} 5%, transparent)`,
       ':hover': `color-mix(in oklab, ${vars['--color-fd-primary']} 5%, transparent)`,
+      ':focus-visible': `color-mix(in oklab, ${vars['--color-fd-primary']} 5%, transparent)`,
     },
     borderColor: {
       default: vars['--color-fd-border'],
-      ':focus-visible': vars['--color-fd-primary'],
       ':hover': vars['--color-fd-primary'],
+      ':focus-visible': vars['--color-fd-primary'],
     },
     borderStyle: 'solid',
     borderWidth: 1,

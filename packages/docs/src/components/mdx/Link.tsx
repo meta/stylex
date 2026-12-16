@@ -30,14 +30,14 @@ const styles = stylex.create({
     },
     textDecoration: {
       default: 'none',
-      ':focus-visible': 'underline',
       ':hover': 'underline',
+      ':focus-visible': 'underline',
     },
     textDecorationThickness: '2px',
     textDecorationColor: {
       default: 'transparent',
-      ':focus-visible': 'color-mix(in srgb, currentColor 50%, transparent)',
       ':hover': 'color-mix(in srgb, currentColor 50%, transparent)',
+      ':focus-visible': 'color-mix(in srgb, currentColor 50%, transparent)',
     },
     textUnderlineOffset: '4px',
   },
