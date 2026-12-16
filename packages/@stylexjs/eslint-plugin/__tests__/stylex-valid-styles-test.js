@@ -583,6 +583,19 @@ eslintTester.run('stylex-valid-styles', rule.default, {
        },
      })`,
 
+    // test for details elements
+    `import * as stylex from '@stylexjs/stylex';
+     stylex.create({
+       default: {
+         '::details-content': {
+           opacity: 0,
+         },
+         '::-webkit-details-marker': {
+           display: 'none',
+         },
+       },
+     })`,
+
     // test for progress elements
     `import * as stylex from '@stylexjs/stylex';
      stylex.create({
