@@ -10,6 +10,7 @@ Output matches `@stylexjs/babel-plugin` except in the cases below.
 | Comments inside replaced calls | The replacement gets none, as with Babel's plugin. Which comments survive can differ. |
 | Source maps for Flow files with `component`, `hook` or `match` and an `inputSourceMap` | The input map is composed in lowered coordinates. |
 | Lines inside a multi-line `match` argument in expression position | The argument moves into an IIFE, as hermes-parser does it. |
+| A shorthand that `legacy-expand-shorthands` splits (`margin`, `listStyle`...) set to an object with a `trim` method, `margin: {trim: () => '1px'}` or an `env` `String` object | Babel calls the method. The compiler treats every object as a value that is not text. |
 
 ## Babel crashes and bugs
 
