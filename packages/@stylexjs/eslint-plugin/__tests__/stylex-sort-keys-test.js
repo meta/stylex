@@ -401,6 +401,30 @@ eslintTester.run('stylex-sort-keys', rule.default, {
   ],
   invalid: [
     {
+      // the fix would move a line comment before other code on its line
+      code: `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        inline: {
+          width: 10, color: 'red', // note
+        },
+        beforeSpread: {
+          width: 10, // note
+          color: 'red', ...other,
+        },
+      });
+      `,
+      output: null,
+      errors: [
+        {
+          message: 'StyleX property key "color" should be above "width"',
+        },
+        {
+          message: 'StyleX property key "color" should be above "width"',
+        },
+      ],
+    },
+    {
       code: `
         import * as stylex from '@stylexjs/stylex';
         const styles = stylex.create({
