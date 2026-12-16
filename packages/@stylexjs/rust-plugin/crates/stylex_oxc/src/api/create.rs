@@ -140,11 +140,33 @@ pub fn stylex_create_set_with(
   let mut resolved = IndexMap::with_capacity_and_hasher(namespaces.len(), Default::default());
   let mut injected: IndexMap<String, Injectable> = IndexMap::default();
   let mut rules_buf: Vec<(String, Injectable, Vec<String>)> = Vec::new();
+  let mut declarations = Vec::new();
   for (ns_name, ns) in namespaces {
     let Val::Obj(ns) = ns else {
       bail(err::NON_OBJECT_NAMESPACE)?
     };
     validate_namespace(ns, &mut Vec::new())?;
+    let mut paths = dynamic(ns_name).then(IndexMap::default);
+    if paths.is_none() && static_declarations(ns, opts, &mut declarations) {
+      let mut obj = Compiled::with_capacity_and_hasher(declarations.len(), Default::default());
+      for &(key, raw) in &declarations {
+        let display = if opts.css.enable_minified_keys && !key.starts_with("--") {
+          minified_key(key, opts.css.debug)
+        } else {
+          key.to_owned()
+        };
+        let class = match raw {
+          None => None,
+          Some(value) => static_rule(key, value, opts)?.map(|(name, rule)| {
+            injected.entry(name.clone()).or_insert(rule);
+            name
+          }),
+        };
+        obj.insert(display, class);
+      }
+      resolved.insert(ns_name.clone(), obj);
+      continue;
+    }
     let flat = flatten_raw_style_object(ns, opts)?;
     // Keep each property's last occurrence, in last-occurrence order.
     let mut keep = vec![true; flat.len()];
@@ -158,7 +180,6 @@ pub fn stylex_create_set_with(
       }
     }
     let mut obj = Compiled::with_capacity_and_hasher(flat.len(), Default::default());
-    let mut paths = dynamic(ns_name).then(IndexMap::default);
     for ((key, pre), kept) in flat.into_iter().zip(keep) {
       if !kept {
         continue;
@@ -684,5 +705,34 @@ fn original_line(opts: &Opts, line: usize, col: usize) -> usize {
   match i.checked_sub(1).map(|j| map[j]) {
     Some((ml, _, orig)) if ml == l => orig as usize,
     _ => line,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use serde_json::json;
+
+  #[test]
+  fn static_resets_keep_the_same_property_and_rule_order_as_the_path_tracking_compiler() {
+    let Val::Obj(ns) = crate::value::from_bridge_json(&json!({
+      "a": {"marginLeft": 1, "color": "teal", "margin": 4, "marginRight": 0, "height": null},
+      "b": {"color": "teal", "padding": 2, "paddingTop": 4, "--accent": "blue"},
+    })) else {
+      unreachable!()
+    };
+    for minify in [false, true] {
+      let opts = Opts::from_json(
+        &json!({"styleResolution":"application-order", "enableMinifiedKeys":minify}),
+      );
+      let (fast, rules, paths) = stylex_create_set_with(&ns, &opts, &|_| false).unwrap();
+      let (expected, ordered, _) = stylex_create_set_with(&ns, &opts, &|_| true).unwrap();
+      assert!(paths.is_empty());
+      assert_eq!(fast.len(), expected.len());
+      for (key, values) in fast {
+        assert!(values.iter().eq(expected[&key].iter()));
+      }
+      assert!(rules.iter().eq(ordered.iter()));
+    }
   }
 }

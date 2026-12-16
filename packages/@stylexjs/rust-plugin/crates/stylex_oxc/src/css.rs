@@ -336,6 +336,78 @@ fn push_raw(v: &Val, out: &mut String) {
   }
 }
 
+fn cached_rule(
+  property: &str,
+  value: &Val,
+  pseudos: &[String],
+  at_rules: &[String],
+  const_rules: &[String],
+  opts: &Opts,
+) -> Res<CachedRule> {
+  // Every part is length-prefixed, so no text inside a value can pass for another part.
+  let mut key = String::with_capacity(property.len() + 32);
+  push_key_part(&mut key, property);
+  push_raw(value, &mut key);
+  for part in [pseudos, at_rules, const_rules] {
+    push_key_count(&mut key, part.len());
+    for p in part.iter() {
+      push_key_part(&mut key, p);
+    }
+  }
+  Ok(match rule_cache_get(opts, &key) {
+    Some(r) => r,
+    None => {
+      let r =
+        prepare_rule(property, value, pseudos, at_rules, const_rules, opts)?.map(std::rc::Rc::new);
+      rule_cache_put(opts, key, r.clone());
+      r
+    },
+  })
+}
+
+/// Borrows flat declarations when each property either sets one value or resets related properties.
+pub(crate) fn static_declarations<'a>(
+  ns: &'a Obj,
+  opts: &Opts,
+  flat: &mut Vec<(&'a str, Option<&'a Val>)>,
+) -> bool {
+  if opts.css.style_resolution == StyleResolution::LegacyExpandShorthands {
+    return false;
+  }
+  flat.clear();
+  let mut expanded = false;
+  for (key, value) in ns {
+    if !is_simple(value) || key.starts_with([':', '@', '[']) || key.contains('(') {
+      return false;
+    }
+    let raw = (!matches!(value, Val::Null)).then_some(value);
+    match expansion(key, opts) {
+      None => flat.push((key, raw)),
+      Some(Expansion::Resets([first, rest @ ..])) => {
+        flat.push((first, raw));
+        flat.extend(rest.iter().map(|&name| (name, None)));
+        expanded = true;
+      },
+      _ => return false,
+    }
+  }
+  if expanded {
+    // Match the last-occurrence order of the general flattening path.
+    let mut seen = crate::fx::HashSet::with_capacity_and_hasher(flat.len(), Default::default());
+    flat.reverse();
+    flat.retain(|&(key, _)| seen.insert(key));
+    flat.reverse();
+  }
+  true
+}
+
+pub(crate) fn static_rule(property: &str, value: &Val, opts: &Opts) -> Res<Option<Rule>> {
+  Ok(
+    cached_rule(property, value, &[], &[], &[], opts)?
+      .map(|p| p.finish(&opts.css.class_name_prefix, &mut [], &mut [], &mut [])),
+  )
+}
+
 impl PreRule {
   fn set(rules: Vec<PreRule>) -> PreRule {
     let mut flat = vec![];
@@ -394,25 +466,7 @@ impl PreRule {
           .filter(|k| k.starts_with("var(--"))
           .cloned()
           .collect();
-        // Every part is length-prefixed, so no text inside a value can pass for another part.
-        let mut key = String::with_capacity(property.len() + 32);
-        push_key_part(&mut key, property);
-        push_raw(value, &mut key);
-        for part in [&pseudos, &at_rules, &const_rules] {
-          push_key_count(&mut key, part.len());
-          for p in part.iter() {
-            push_key_part(&mut key, p);
-          }
-        }
-        let prepared = match rule_cache_get(opts, &key) {
-          Some(r) => r,
-          None => {
-            let r = prepare_rule(property, value, &pseudos, &at_rules, &const_rules, opts)?
-              .map(std::rc::Rc::new);
-            rule_cache_put(opts, key, r.clone());
-            r
-          },
-        };
+        let prepared = cached_rule(property, value, &pseudos, &at_rules, &const_rules, opts)?;
         if let Some(p) = prepared {
           let (c, i) = p.finish(
             &opts.css.class_name_prefix,
