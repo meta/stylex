@@ -176,13 +176,6 @@ function attachViteHooks(plugin) {
       ];
     },
     async handleHotUpdate(ctx) {
-      const base = ctx.server.config.base ?? '';
-      const cssMod = ctx.server.moduleGraph.getModuleById(
-        path.join(base, 'virtual:stylex:css-module'),
-      );
-      if (cssMod) {
-        ctx.server.moduleGraph.invalidateModule(cssMod);
-      }
       try {
         ctx.server.ws.send({
           type: 'custom',
