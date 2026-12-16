@@ -1155,6 +1155,31 @@ const position: RuleCheck = makeUnionRule(
   makeLiteralRule('sticky'),
   makeLiteralRule('fixed'),
 );
+const anchorName: RuleCheck = makeUnionRule(
+  makeLiteralRule('none'),
+  makeRegExRule(/^--[^\s,]+(\s*,\s*--[^\s,]+)*$/, 'a list of dashed idents'),
+);
+const positionAnchor: RuleCheck = makeUnionRule(
+  makeLiteralRule('auto'),
+  makeLiteralRule('none'),
+  makeRegExRule(/^--[^\s,]+$/, 'a dashed ident'),
+);
+const positionAreaKeyword =
+  '(?:span-all|center|(?:span-)?(?:top|bottom|left|right|(?:[xy]-)?(?:self-)?(?:start|end)|(?:self-)?(?:block|inline)-(?:start|end)))';
+const positionArea: RuleCheck = makeUnionRule(
+  makeLiteralRule('none'),
+  makeRegExRule(
+    new RegExp(`^${positionAreaKeyword}(?:\\s+${positionAreaKeyword})?$`, 'i'),
+    'one or two position area keywords',
+  ),
+);
+const positionVisibility: RuleCheck = makeUnionRule(
+  makeLiteralRule('always'),
+  makeRegExRule(
+    /^(?:anchors-valid|anchors-visible|no-overflow)(?:\s+(?:anchors-valid|anchors-visible|no-overflow))*$/i,
+    'anchors-valid, anchors-visible and/or no-overflow',
+  ),
+);
 const quotes: RuleCheck = makeUnionRule(isString, makeLiteralRule('none'));
 const resize: RuleCheck = makeUnionRule(
   makeLiteralRule('none'),
@@ -1689,6 +1714,7 @@ const CSSProperties = {
   alignSelf: alignSelf,
   alignmentBaseline: alignmentBaseline,
   all: all,
+  anchorName: anchorName,
   animation: showError(
     '`animation` is not recommended. Please use `animationName`, `animationDuration`, etc. instead',
   ) as RuleCheck,
@@ -2156,6 +2182,9 @@ const CSSProperties = {
   perspectiveOrigin: perspectiveOrigin,
   pointerEvents: pointerEvents,
   position: position,
+  positionAnchor: positionAnchor,
+  positionArea: positionArea,
+  positionVisibility: positionVisibility,
 
   // Shorthand not yet supported
   placeContent: isString,

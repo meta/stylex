@@ -22,6 +22,25 @@ const eslintTester = new ESLintTester({
 
 eslintTester.run('stylex-valid-styles', rule.default, {
   valid: [
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        anchor: {
+          anchorName: '--menu, --tooltip',
+        },
+        menu: {
+          position: 'absolute',
+          positionAnchor: '--menu',
+          positionArea: 'bottom span-right',
+          positionVisibility: 'anchors-visible',
+        },
+        tooltip: {
+          positionAnchor: 'auto',
+          positionArea: 'span-self-block-end x-self-start',
+          positionVisibility: 'anchors-visible no-overflow',
+        },
+      });
+    `,
     // a circular constant is not followed forever
     `
       import * as stylex from '@stylexjs/stylex';
@@ -1205,6 +1224,39 @@ eslintTester.run('stylex-valid-styles', rule.default, {
     },
   ],
   invalid: [
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          menu: {
+            anchorName: 'menu',
+            positionArea: 'bottomm',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `anchorName value must be one of:
+none
+a list of dashed idents
+null
+initial
+inherit
+unset
+revert`,
+        },
+        {
+          message: `positionArea value must be one of:
+none
+one or two position area keywords
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
     // circular constants are not followed forever
     {
       code: `
