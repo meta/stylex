@@ -404,6 +404,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       babelrc: false,
       ...(configFile !== undefined && { configFile }),
       filename,
+      sourceMaps: true,
       presets,
       plugins: [
         ...plugins,
