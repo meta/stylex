@@ -14,6 +14,16 @@ pub fn process_stylex_rules_checked(
     return Ok(String::new());
   }
   let config = config.cloned().unwrap_or_default();
+  // Sample before indexing the whole sheet. NaN priorities can put identical rules in separate groups.
+  let mut last = (rules.len() >= 256
+    && rules[..256]
+      .iter()
+      .map(|r| &r.0)
+      .collect::<FxHashSet<_>>()
+      .len()
+      <= 224
+    && rules.iter().all(|r| r.2.is_finite()))
+  .then(FxHashMap::<&str, &RuleEntry>::default);
   let mut constants = IndexMap::default();
   for rule in rules {
     if rule.1.const_key.is_some()
@@ -40,6 +50,12 @@ pub fn process_stylex_rules_checked(
       continue;
     }
     let RuleEntry(name, fields, priority) = rule;
+    // Keep A, B, A for one class so its last payload still wins a stable tie.
+    if let Some(last) = &mut last
+      && last.insert(name, rule) == Some(rule)
+    {
+      continue;
+    }
     processed.push(RuleEntry(
       name.clone(),
       RuleFields {
