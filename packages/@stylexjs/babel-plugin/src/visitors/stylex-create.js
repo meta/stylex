@@ -353,7 +353,7 @@ export default function transformStyleXCreate(
 
               const guardedProps: Array<{
                 +prop: t.ObjectProperty,
-                +expr: t.Expression,
+                +exprs: $ReadOnlyArray<t.Expression>,
               }> = [];
 
               value.properties.forEach((prop) => {
@@ -391,7 +391,8 @@ export default function transformStyleXCreate(
                   : [];
 
                 let isStatic = true;
-                let controllingExpr: t.Expression | null = null;
+                let hasUnconditionalClass = false;
+                const controllingExprs: Array<t.Expression> = [];
                 const exprList: t.Expression[] = [];
 
                 classList.forEach((cls, index) => {
@@ -430,7 +431,14 @@ export default function transformStyleXCreate(
 
                   if (expr && !isSafeToSkipNullCheck(expr)) {
                     isStatic = false;
-                    controllingExpr = expr;
+                    const guardExpr = expr;
+                    if (
+                      !controllingExprs.some((e) =>
+                        t.isNodesEquivalent(e, guardExpr),
+                      )
+                    ) {
+                      controllingExprs.push(guardExpr);
+                    }
                     exprList.push(
                       t.conditionalExpression(
                         t.binaryExpression('!=', expr, t.nullLiteral()),
@@ -439,6 +447,7 @@ export default function transformStyleXCreate(
                       ),
                     );
                   } else {
+                    hasUnconditionalClass = true;
                     exprList.push(t.stringLiteral(clsWithSpace));
                   }
                 });
@@ -452,11 +461,14 @@ export default function transformStyleXCreate(
 
                 if (isStatic) {
                   staticProps.push(t.objectProperty(objProp.key, joined));
-                } else if (classList.length === 1 && controllingExpr != null) {
-                  const guardExpr = controllingExpr;
+                } else if (!hasUnconditionalClass) {
+                  // Every class depends on a value that may be undefined. When
+                  // all of them are undefined the style must be skipped, so an
+                  // earlier value for this property wins (styleq treats `false`
+                  // as "no style"). Otherwise the joined string claims the slot.
                   guardedProps.push({
                     prop: t.objectProperty(objProp.key, joined),
-                    expr: guardExpr,
+                    exprs: controllingExprs,
                   });
                 } else {
                   conditionalProps.push(t.objectProperty(objProp.key, joined));
@@ -480,14 +492,20 @@ export default function transformStyleXCreate(
                 conditionalObj = t.objectExpression(conditionalProps);
               }
 
-              const guardedObjs = guardedProps.map(({ prop, expr }) =>
+              const guardedObjs = guardedProps.map(({ prop, exprs }) =>
                 t.logicalExpression(
                   '&&',
-                  t.binaryExpression(
-                    '!==',
-                    t.cloneNode(expr),
-                    t.identifier('undefined'),
-                  ),
+                  exprs
+                    .map((expr): t.Expression =>
+                      t.binaryExpression(
+                        '!==',
+                        t.cloneNode(expr),
+                        t.identifier('undefined'),
+                      ),
+                    )
+                    .reduce((acc, curr) =>
+                      t.logicalExpression('||', acc, curr),
+                    ),
                   t.objectExpression([
                     prop,
                     t.objectProperty(
