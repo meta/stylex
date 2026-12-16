@@ -257,6 +257,85 @@ describe('@stylexjs/babel-plugin', () => {
         }).toThrow(messages.ILLEGAL_PROP_VALUE);
       });
 
+      test('invalid value: NaN', () => {
+        expect(() => {
+          transform(`
+          import * as stylex from '@stylexjs/stylex';
+          const notANumber = 'a';
+          const styles = stylex.create({
+            default: {
+              opacity: notANumber * 2,
+            },
+          });
+        `);
+        }).toThrow(messages.ILLEGAL_PROP_NUMBER_VALUE);
+      });
+
+      test('invalid value: Infinity', () => {
+        expect(() => {
+          transform(`
+          import * as stylex from '@stylexjs/stylex';
+          const styles = stylex.create({
+            default: {
+              zIndex: 1 / 0,
+            },
+          });
+        `);
+        }).toThrow(messages.ILLEGAL_PROP_NUMBER_VALUE);
+      });
+
+      test('invalid value: NaN in array', () => {
+        expect(() => {
+          transform(`
+          import * as stylex from '@stylexjs/stylex';
+          const styles = stylex.create({
+            default: {
+              opacity: [1, NaN],
+            },
+          });
+        `);
+        }).toThrow(messages.ILLEGAL_PROP_NUMBER_VALUE);
+      });
+
+      test('invalid value: NaN in conditional styles', () => {
+        expect(() => {
+          transform(`
+          import * as stylex from '@stylexjs/stylex';
+          const styles = stylex.create({
+            default: {
+              opacity: {
+                default: 1,
+                ':hover': -Infinity,
+              },
+            },
+          });
+        `);
+        }).toThrow(messages.ILLEGAL_PROP_NUMBER_VALUE);
+      });
+
+      test('invalid value: NaN from arithmetic on imported defineConsts', () => {
+        expect(() => {
+          transform(
+            `
+          import * as stylex from '@stylexjs/stylex';
+          import { colors } from './constants.stylex.js';
+          const styles = stylex.create({
+            default: {
+              opacity: colors.accent * 2,
+            },
+          });
+        `,
+            {
+              filename: `${__dirname}/__fixtures__/App.js`,
+              unstable_moduleResolution: {
+                type: 'commonJS',
+                rootDir: `${__dirname}/__fixtures__`,
+              },
+            },
+          );
+        }).toThrow(messages.ILLEGAL_PROP_NUMBER_VALUE);
+      });
+
       test('invalid value: non-static', () => {
         cleanExpect(() => {
           transform(`
