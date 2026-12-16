@@ -617,8 +617,97 @@ eslintTester.run('stylex-valid-shorthands', rule.default, {
       import * as stylex from '@stylexjs/stylex';
       const styles = stylex.create();
     `,
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        main: {
+          constructor: 'red',
+          hasOwnProperty: { default: 'blue' },
+        },
+      });
+    `,
   ],
   invalid: [
+    {
+      // an outer attribute selector holds properties
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            '[data-state="open"]': {
+              marginStart: 10,
+            },
+          },
+        });
+      `,
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            '[data-state="open"]': {
+              marginInlineStart: 10,
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            'Use "marginInlineStart" instead of legacy formats like "marginStart" to adhere to logical property naming.',
+        },
+      ],
+    },
+    {
+      // a conditional value is reported but not split in place
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            margin: {
+              default: '10px 12px',
+              ':hover': 0,
+            },
+          },
+        });
+      `,
+      output: null,
+      errors: [
+        {
+          message:
+            'Property shorthands using multiple values like "margin: 10px 12px" are not supported in StyleX. Separate into individual properties.',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            marginStart: {
+              default: 10,
+              ':hover': 0,
+            },
+          },
+        });
+      `,
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            marginInlineStart: {
+              default: 10,
+              ':hover': 0,
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            'Use "marginInlineStart" instead of legacy formats like "marginStart" to adhere to logical property naming.',
+        },
+      ],
+    },
     {
       code: `
         import * as stylex from '@stylexjs/stylex';
