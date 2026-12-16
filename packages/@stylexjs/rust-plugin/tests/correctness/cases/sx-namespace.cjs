@@ -21,7 +21,10 @@ const programs = {
   'props-with-unknown-style': 'export const C = () => <><div sx={styles.root} /><b {...stylex.props(styles.a)} /></>;',
 };
 
-const cases = {};
+const cases = {
+  'custom-prop-without-an-import': (compile) =>
+    canonical(compile, 'export const C = () => <div cssProp={styles.root} />;', { sxPropName: 'cssProp' }),
+};
 for (const [name, code] of Object.entries(programs)) {
   cases[name] = (compile) => canonical(compile, code);
 }

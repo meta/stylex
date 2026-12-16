@@ -425,6 +425,7 @@ pub fn output_of(code: &str, done: Done, lone: bool) -> TransformOutput {
 
 /// What `Compiler.transform` returns. `rules` is metadata JSON text, `map` is source map JSON.
 #[napi(object)]
+#[derive(Default)]
 pub struct TransformOutput {
   /// Strings hold mapped lone surrogates (`stylex_css::utils::lone`). js/main.js maps them back.
   pub lone: bool,
@@ -517,6 +518,7 @@ fn check(status: napi::sys::napi_status) -> Result<()> {
 pub struct Compiler {
   id: u64,
   options: Arc<Value>,
+  skip_plain: bool,
   /// Option strings (env values) hold lone surrogates, mapped by js/options.js.
   lone: bool,
   /// Option strings hold characters in the mapped range.
@@ -537,6 +539,15 @@ impl Compiler {
       id: NEXT_COMPILER.fetch_add(1, Ordering::Relaxed),
       lone: flag("__oxsLone"),
       mapped: flag("__oxsMapped"),
+      skip_plain: !flag("rewriteAliases")
+        && v
+          .get("importSources")
+          .and_then(Value::as_array)
+          .is_none_or(Vec::is_empty)
+        && v
+          .get("sxPropName")
+          .and_then(Value::as_str)
+          .is_none_or(|name| name == "sx"),
       options: Arc::new(v),
     })
   }
@@ -561,6 +572,23 @@ impl Compiler {
     let mut clock = crate::stages::Clock::start();
     let (code, source_lone, source_mapped) = utf8_of(code)?;
     clock.lap(crate::stages::NAPI_IN);
+    // All built-in imports, including atoms, contain `stylex`. A lone surrogate needs the
+    // mapped-range check in `run_lone` even when the file contains no StyleX.
+    if self.skip_plain
+      && !self.lone
+      && !source_lone
+      && memchr::memmem::find(code.as_bytes(), b"stylex").is_none()
+      && !memchr::memmem::find_iter(code.as_bytes(), b"sx").any(|i| {
+        code[i + 2..]
+          .trim_start()
+          .starts_with(['=', '/', '\u{feff}'])
+      })
+    {
+      return Ok(TransformOutput {
+        rules: "[]".to_string(),
+        ..Default::default()
+      });
+    }
     let work = Work::Transform {
       compiler: self.id,
       prefix,
