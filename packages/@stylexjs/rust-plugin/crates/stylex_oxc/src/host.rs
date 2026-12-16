@@ -268,17 +268,23 @@ const PACK_MARK: char = '\u{2}';
 /// The rules as one string js/main.js splits instead of parsing JSON (3x faster there).
 /// None when a rule cannot be packed. Those use the JSON form.
 pub fn rules_packed(out: &crate::transform::Output) -> Option<String> {
+  pack_rows(String::new(), out.rules.iter())
+}
+
+fn pack_rows<'a>(
+  mut t: String,
+  rows: impl Iterator<Item = &'a crate::css::Rule> + Clone,
+) -> Option<String> {
   use std::fmt::Write;
   let clean = |s: &str| memchr::memchr3(0, 1, 2, s.as_bytes()).is_none();
-  let mut t = String::with_capacity(
-    1 + out
-      .rules
-      .iter()
+  t.reserve(
+    1 + rows
+      .clone()
       .map(|(c, i)| c.len() + i.ltr.len() + i.rtl.as_ref().map_or(1, String::len) + 12)
       .sum::<usize>(),
   );
   t.push(PACK_MARK);
-  for (i, (cls, inj)) in out.rules.iter().enumerate() {
+  for (i, (cls, inj)) in rows.enumerate() {
     if inj.const_key.is_some() || inj.const_val.is_some() || !inj.priority.is_finite() {
       return None;
     }
@@ -387,13 +393,57 @@ pub fn run_lone(
   (r, lone)
 }
 
+/// Packs a repeated sheet as a JSON list of row indices followed by ordinary packed rows.
+fn indexed_rules(rules: &[crate::css::Rule]) -> Option<String> {
+  let mut last = crate::fx::HashMap::<&str, usize>::default();
+  let mut table = Vec::<&crate::css::Rule>::new();
+  let mut order = Vec::with_capacity(rules.len());
+  for row in rules {
+    if order.len() == 256 && table.len() > 224 {
+      return None;
+    }
+    let (key, inj) = row;
+    if inj.const_key.is_some() || inj.const_val.is_some() || !inj.priority.is_finite() {
+      return None;
+    }
+    if let Some(&i) = last.get(key.as_str()) {
+      let prev = &table[i].1;
+      if prev.priority.to_bits() == inj.priority.to_bits()
+        && prev.ltr == inj.ltr
+        && prev.rtl == inj.rtl
+      {
+        order.push(i);
+        continue;
+      }
+    }
+    last.insert(key, table.len());
+    order.push(table.len());
+    table.push(row);
+  }
+  if table.len() > rules.len() * 3 / 4 {
+    return None;
+  }
+  let mut text = serde_json::to_string(&order).ok()?;
+  text.insert(0, '\u{3}');
+  pack_rows(text, table.into_iter())
+}
+
 /// The napi output of a finished transform of `code`.
 pub fn output_of(code: &str, done: Done, lone: bool) -> TransformOutput {
+  output_for(code, done, lone, false)
+}
+
+pub(crate) fn output_for(code: &str, done: Done, lone: bool, indexed: bool) -> TransformOutput {
   let mut clock = crate::stages::Clock::start();
   let (rules, tagged) = if done.out.rules.is_empty() {
     ("[]".to_string(), false)
   } else {
-    match rules_packed(&done.out) {
+    let table = if indexed {
+      indexed_rules(&done.out.rules)
+    } else {
+      None
+    };
+    match table.or_else(|| rules_packed(&done.out)) {
       Some(p) => (p, false),
       None => rules_text_tagged(&done.out),
     }
