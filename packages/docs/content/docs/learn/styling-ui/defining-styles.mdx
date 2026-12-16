@@ -50,6 +50,8 @@ const styles = stylex.create({
 });
 ```
 
+[Try a runnable version of this example in the playground][playground-defining-styles].
+
 ## Pseudo-classes
 
 Pseudo-classes represent different states of an element. In StyleX, declarations
@@ -264,3 +266,5 @@ Behind the scenes, StyleX will generate static styles that depend on a CSS
 variable and set the value of that variable at runtime. This means, that any
 part of your styles can be dynamic, including within Media Queries and
 pseudo-classes.
+
+[playground-defining-styles]: https://stylexjs.com/playground?inputFiles=%7B%22App.tsx%22%3A%22import+%2A+as+stylex+from+%5C%22%40stylexjs%2Fstylex%5C%22%3B%5Cn%5Cnexport+default+function+App%28%29+%7B%5Cn++return+%28%5Cn++++%3Cdiv+%7B...stylex.props%28styles.base%2C+styles.highlighted%29%7D%3E%5Cn++++++Hello+StyleX%5Cn++++%3C%2Fdiv%3E%5Cn++%29%3B%5Cn%7D%5Cn%5Cnconst+styles+%3D+stylex.create%28%7B%5Cn++base%3A+%7B%5Cn++++fontSize%3A+16%2C%5Cn++++lineHeight%3A+1.5%2C%5Cn++++color%3A+%5C%22rgb%2860%2C60%2C60%29%5C%22%2C%5Cn++%7D%2C%5Cn++highlighted%3A+%7B%5Cn++++color%3A+%5C%22rebeccapurple%5C%22%2C%5Cn++%7D%2C%5Cn%7D%29%3B%5Cn%22%7D
