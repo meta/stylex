@@ -203,6 +203,8 @@ export default class StateManager {
 
   inStyleXCreate: boolean = false;
 
+  +importPathResolutions: Map<string, ImportPathResolution> = new Map();
+
   +options: StyleXStateOptions;
 
   constructor(state: PluginPass) {
@@ -626,6 +628,19 @@ export default class StateManager {
   }
 
   importPathResolver(importPath: string): ImportPathResolution {
+    // A custom resolver may depend on more than the import path.
+    if (this.options.unstable_moduleResolution?.type === 'custom') {
+      return this.resolveImportPath(importPath);
+    }
+    let resolution = this.importPathResolutions.get(importPath);
+    if (resolution === undefined) {
+      resolution = this.resolveImportPath(importPath);
+      this.importPathResolutions.set(importPath, resolution);
+    }
+    return resolution;
+  }
+
+  resolveImportPath(importPath: string): ImportPathResolution {
     const sourceFilePath = this.filename;
     if (sourceFilePath == null) {
       return false;
