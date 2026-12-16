@@ -1038,6 +1038,62 @@ eslintTester.run('stylex-valid-shorthands', rule.default, {
       ],
     },
     {
+      code: `
+          import * as stylex from '@stylexjs/stylex';
+          const styles = stylex.create({
+            main: {
+              background: 'url(image.jpg) center / cover no-repeat',
+            },
+          });
+        `,
+      output: `
+          import * as stylex from '@stylexjs/stylex';
+          const styles = stylex.create({
+            main: {
+              backgroundImage: 'url(image.jpg)',
+              backgroundRepeat: 'no-repeat',
+              backgroundPosition: 'center',
+              backgroundSize: 'cover',
+            },
+          });
+        `,
+      errors: [
+        {
+          message:
+            'Property shorthands using multiple values like "background: url(image.jpg) center / cover no-repeat" are not supported in StyleX. Separate into individual properties.',
+        },
+      ],
+    },
+    {
+      code: `
+          import * as stylex from '@stylexjs/stylex';
+          const styles = stylex.create({
+            main: {
+              background: '#fff url(image.jpg) 0 0 / 100% auto repeat-x fixed',
+            },
+          });
+        `,
+      output: `
+          import * as stylex from '@stylexjs/stylex';
+          const styles = stylex.create({
+            main: {
+              backgroundColor: '#fff',
+              backgroundImage: 'url(image.jpg)',
+              backgroundRepeat: 'repeat-x',
+              backgroundAttachment: 'fixed',
+              backgroundPosition: '0 0',
+              backgroundSize: '100% auto',
+            },
+          });
+        `,
+      errors: [
+        {
+          message:
+            'Property shorthands using multiple values like "background: #fff url(image.jpg) 0 0 / 100% auto repeat-x fixed" are not supported in StyleX. Separate into individual properties.',
+        },
+      ],
+    },
+    {
       options: [{ allowImportant: true }],
       code: `
           import * as stylex from '@stylexjs/stylex';
