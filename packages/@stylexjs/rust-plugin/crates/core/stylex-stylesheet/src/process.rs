@@ -54,44 +54,80 @@ pub fn process_stylex_rules_checked(
       adjust_priority(&fields.ltr, *priority, &constants),
     ));
   }
-  // Sort keys, read once per rule rather than in every comparison.
+  // Sort keys, read once per rule rather than in every comparison. Properties are few, so they
+  // are ranked once and compare as numbers. The legacy sort compares class names only.
+  let mut properties: Vec<&str> = if config.use_legacy_classnames_sort {
+    Vec::new()
+  } else {
+    processed
+      .iter()
+      .map(|rule| declared_property(&rule.1.ltr))
+      .collect::<FxHashSet<_>>()
+      .into_iter()
+      .collect()
+  };
+  properties.sort_by(|a, b| compare_strings(a, b));
+  let mut ranks = FxHashMap::default();
+  for (i, property) in properties.iter().enumerate() {
+    let rank = match i.checked_sub(1) {
+      Some(j) if compare_strings(properties[j], property) == Ordering::Equal => {
+        ranks[properties[j]]
+      },
+      _ => i,
+    };
+    ranks.insert(*property, rank);
+  }
   let mut chains = FxHashMap::default();
-  let keys: Vec<_> = processed
+  let mut widths = Vec::new();
+  let mut keys: Vec<_> = processed
     .iter()
-    .map(|rule| {
+    .enumerate()
+    .map(|(i, rule)| {
       let ltr = rule.1.ltr.as_str();
       let width = if ltr.starts_with('@') {
-        chains
+        *chains
           .entry(super::media::width_chain_key(ltr))
-          .or_insert_with(|| super::media::width_key(ltr))
-          .clone()
+          .or_insert_with(|| {
+            super::media::width_key(ltr).map(|key| {
+              widths.push(key);
+              widths.len() - 1
+            })
+          })
       } else {
         None
       };
-      (declared_property(ltr), width, declaration(ltr))
+      (
+        i,
+        rule.2,
+        ranks
+          .get(declared_property(ltr))
+          .copied()
+          .unwrap_or_default(),
+        width,
+        declaration(ltr),
+        ltr,
+        rule.0.as_str(),
+      )
     })
     .collect();
-  let mut order: Vec<usize> = (0..processed.len()).collect();
-  order.sort_by(|&i, &j| {
-    let (a, b) = (&processed[i], &processed[j]);
+  keys.sort_by(|a, b| {
     // As in JavaScript, a NaN priority difference compares equal, skipping the tie-breaks.
-    let Some(priority) = a.2.partial_cmp(&b.2) else {
+    let Some(priority) = a.1.partial_cmp(&b.1) else {
       return Ordering::Equal;
     };
     if priority != Ordering::Equal {
       return priority;
     }
     if config.use_legacy_classnames_sort {
-      return compare_strings(&a.0, &b.0);
+      return compare_strings(a.6, b.6);
     }
-    let ((a_property, a_width, a_declaration), (b_property, b_width, b_declaration)) =
-      (&keys[i], &keys[j]);
-    compare_strings(a_property, b_property)
-      .then_with(|| compare_width(a_width.as_ref(), b_width.as_ref()))
-      .then_with(|| compare_strings(a_declaration, b_declaration))
-      .then_with(|| compare_strings(&a.1.ltr, &b.1.ltr))
+    a.2
+      .cmp(&b.2)
+      .then_with(|| compare_width(a.3.map(|w| &widths[w]), b.3.map(|w| &widths[w])))
+      .then_with(|| compare_strings(a.4, b.4))
+      .then_with(|| compare_strings(a.5, b.5))
   });
-  drop(keys);
+  let order: Vec<usize> = keys.into_iter().map(|key| key.0).collect();
   let mut slots: Vec<_> = processed.into_iter().map(Some).collect();
   let processed: Vec<RuleEntry> = order.iter().map(|&i| slots[i].take().unwrap()).collect();
   let float_vars = super::get_logical_float_vars(&processed);
