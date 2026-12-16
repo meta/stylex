@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.20.0 (Dec 11, 2026)
+- Breaking: `styleResolution` now defaults to `application-order`, so the last
+  style applied wins, shorthands included.
+  Set `styleResolution: 'property-specificity'` to keep the old behavior.
+- Replace `styleq` with a faster internal merge for `stylex.props` and reuse
+  style keys when merging dynamic styles.
+- Keep shorthand resets as `null` in dynamic styles.
+- Sort compiler output by UTF-16 code units. This can change some generated
+  class names, so rebuild JS and CSS together.
+- Speed up `processStylexRules` by only substituting referenced constants.
+- `unplugin`: minify StyleX CSS with the bundler, reuse Vite `css.lightningcss`
+  options, and prefix Vite virtual module IDs with `\0`.
+- ESLint: fix a `valid-styles` crash on ESLint 9 and 10, declare `eslint` as a
+  peer dependency, allow tokens in nested values and nested conditions in
+  `stylex.when` keys, and accept `calc()` for `outlineOffset`.
+- Skip stack traces for internal style value parser failures.
+- Use a `const` type parameter in the `defineConsts` types.
+
 ## 0.19.2 (Nov 11, 2026)
 - Fix `positionTry` emitting every declaration twice and stop adding ancestor
   selectors and specificity to `@position-try` rules.
