@@ -18,6 +18,7 @@ import { getDefaultCachePath, findProjectRoot } from '../src/cache';
 const fs = require('node:fs').promises;
 import { isDir, getRelativePath } from '../src/files';
 import * as path from 'node:path';
+import * as os from 'node:os';
 
 const cp = require('child_process');
 
@@ -410,6 +411,44 @@ describe('cache mechanism works as expected', () => {
     await fs.writeFile(mockFileOutputPath, originalOutputContent, 'utf-8');
 
     writeSpy.mockRestore();
+  });
+});
+
+describe('watch mode deletions', () => {
+  test('deletes the compiled output of a deleted .jsx file', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'stylex-cli-'));
+    const config: TransformConfig = {
+      input: path.join(root, 'src'),
+      output: path.join(root, 'out'),
+      styleXBundleName: 'stylex_bundle.css',
+      modules_EXPERIMENTAL: [] as Array<string>,
+      watch: true,
+      babelPresets: [],
+      cachePath: path.join(root, 'cache'),
+      state: {
+        compiledCSSDir: null,
+        compiledNodeModuleDir: null,
+        compiledJS: new Map(),
+        styleXRules: new Map(),
+        copiedNodeModules: false,
+      },
+    };
+    try {
+      await fs.mkdir(config.input);
+      await fs.writeFile(
+        path.join(config.input, 'button.jsx'),
+        "import * as stylex from '@stylexjs/stylex';\nexport const styles = stylex.create({ root: { color: 'red' } });\n",
+      );
+      await compileDirectory(config);
+      const compiled = path.join(config.output, 'button.js');
+      expect((await fs.stat(compiled)).isFile()).toBe(true);
+
+      await fs.rm(path.join(config.input, 'button.jsx'));
+      await compileDirectory(config, [], ['button.jsx']);
+      await expect(fs.stat(compiled)).rejects.toThrow();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 });
 
