@@ -22,6 +22,17 @@ const eslintTester = new ESLintTester({
 
 eslintTester.run('stylex-valid-styles', rule.default, {
   valid: [
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        text: {
+          fontSynthesisPosition: 'none',
+          fontSynthesisSmallCaps: 'auto',
+          fontSynthesisStyle: 'none',
+          fontSynthesisWeight: 'none',
+        },
+      });
+    `,
     // a circular constant is not followed forever
     `
       import * as stylex from '@stylexjs/stylex';
@@ -1205,6 +1216,28 @@ eslintTester.run('stylex-valid-styles', rule.default, {
     },
   ],
   invalid: [
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          text: {
+            fontSynthesisWeight: 'bold',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `fontSynthesisWeight value must be one of:
+auto
+none
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
     // circular constants are not followed forever
     {
       code: `

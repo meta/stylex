@@ -847,6 +847,10 @@ const fontSynthesis: RuleCheck = makeUnionRule(
   makeLiteralRule('none'),
   isString,
 );
+const fontSynthesisLonghand: RuleCheck = makeUnionRule(
+  makeLiteralRule('auto'),
+  makeLiteralRule('none'),
+);
 const fontVariant: RuleCheck = makeUnionRule(
   makeLiteralRule('normal'),
   makeLiteralRule('none'),
@@ -1912,6 +1916,10 @@ const CSSProperties = {
   fontStretch: fontStretch,
   fontStyle: fontStyle,
   fontSynthesis: fontSynthesis,
+  fontSynthesisPosition: fontSynthesisLonghand,
+  fontSynthesisSmallCaps: fontSynthesisLonghand,
+  fontSynthesisStyle: fontSynthesisLonghand,
+  fontSynthesisWeight: fontSynthesisLonghand,
   fontVariant: fontVariant,
   fontVariantAlternates: fontVariantAlternates,
   fontVariantCaps: fontVariantCaps,
