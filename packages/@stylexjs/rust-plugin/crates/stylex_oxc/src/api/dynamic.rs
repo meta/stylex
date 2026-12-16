@@ -1,6 +1,6 @@
 //! Dynamic styles, as in `stylex.create({ root: (color) => ({ color }) })`.
 
-use crate::fx::IndexMap;
+use crate::fx::{HashMap, IndexMap};
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
@@ -26,12 +26,7 @@ pub struct InlineStyle<'b, 'a> {
 }
 
 /// Babel's `inlineStyles[varName] = ...`. A repeat keeps its first slot and the last expression.
-fn set_inline<'b, 'a>(inline: &mut Vec<InlineStyle<'b, 'a>>, style: InlineStyle<'b, 'a>) {
-  match inline.iter_mut().find(|s| s.var_name == style.var_name) {
-    Some(slot) => *slot = style,
-    None => inline.push(style),
-  }
-}
+type InlineStyles<'b, 'a> = IndexMap<String, (Vec<String>, &'b Expression<'a>)>;
 
 pub struct DynFn<'b, 'a> {
   pub params_text: String,
@@ -223,7 +218,14 @@ pub fn evaluate_create_arg<'b, 'a>(
       key,
       DynFn {
         params_text,
-        inline,
+        inline: inline
+          .into_iter()
+          .map(|(var_name, (path, expr))| InlineStyle {
+            var_name,
+            path,
+            expr,
+          })
+          .collect(),
       },
     );
   }
@@ -234,9 +236,9 @@ fn evaluate_partial<'b, 'a>(
   ev: &mut Eval<'_, '_, 'a>,
   o: &'b ObjectExpression<'a>,
   key_path: &[String],
-) -> Res<Option<(Obj, Vec<InlineStyle<'b, 'a>>)>> {
-  let mut obj = Obj::default();
-  let mut inline = vec![];
+) -> Res<Option<(Obj, InlineStyles<'b, 'a>)>> {
+  let mut obj = Obj::with_capacity_and_hasher(o.properties.len(), Default::default());
+  let mut inline = InlineStyles::default();
   for p in &o.properties {
     match p {
       ObjectPropertyKind::SpreadProperty(s) => match ev.eval(&s.argument)? {
@@ -260,9 +262,7 @@ fn evaluate_partial<'b, 'a>(
             return Ok(None);
           };
           obj.insert(key, Val::Obj(v.into()));
-          for style in styles {
-            set_inline(&mut inline, style);
-          }
+          inline.extend(styles);
         } else {
           match ev.eval(&p.value)? {
             Some(v) => {
@@ -275,14 +275,7 @@ fn evaluate_partial<'b, 'a>(
                 format!("--x-{}", create_hash(&path.join("_")))
               };
               obj.insert(key, Val::Str(format!("var({var_name})")));
-              set_inline(
-                &mut inline,
-                InlineStyle {
-                  var_name,
-                  path,
-                  expr: &p.value,
-                },
-              );
+              inline.insert(var_name, (path, &p.value));
             },
           }
         }
@@ -490,10 +483,17 @@ pub fn build_fn(
   let empty = IndexMap::default();
   let paths = class_paths.get(ns_name).unwrap_or(&empty);
   let dyn_styles = dynamic_styles(&f.inline, legacy);
-  let nullish: Vec<&DynStyle> = dyn_styles
-    .iter()
-    .filter(|s| has_explicit_nullish_fallback(s.expr))
-    .collect();
+  let mut indexed = HashMap::default();
+  let mut nullish = HashMap::default();
+  for style in &dyn_styles {
+    // A legacy expansion can give multiple expressions the same path. The first one wins.
+    if dyn_styles.len() >= 16 {
+      indexed.entry(style.path.as_str()).or_insert(style.expr);
+    }
+    if has_explicit_nullish_fallback(style.expr) {
+      nullish.entry(style.var_name).or_insert(style.expr);
+    }
+  }
   let mut static_props: Vec<String> = vec![];
   let mut conditional_props: Vec<String> = vec![];
   let mut guarded: Vec<String> = vec![];
@@ -508,18 +508,27 @@ pub fn build_fn(
     let mut controlling: Option<&Expression> = None;
     let mut pieces: Vec<String> = vec![];
     for (i, cls) in classes.iter().enumerate() {
-      let orig = paths.get(*cls).map(|p| p.join("_"));
-      let mut expr = orig
-        .as_ref()
-        .and_then(|o| dyn_styles.iter().find(|s| &s.path == o))
-        .map(|s| s.expr);
+      let mut expr = paths.get(*cls).and_then(|p| {
+        let joined;
+        let key = if let [key] = p.as_slice() {
+          key.as_str()
+        } else {
+          joined = p.join("_");
+          &joined
+        };
+        if indexed.is_empty() {
+          dyn_styles.iter().find(|s| s.path == key).map(|s| s.expr)
+        } else {
+          indexed.get(key).copied()
+        }
+      });
       if expr.is_none()
         && !nullish.is_empty()
         && let Some(inj) = injected.get(*cls)
       {
         for v in rule_vars(&inj.ltr) {
-          if let Some(s) = nullish.iter().find(|s| s.var_name == v) {
-            expr = Some(s.expr);
+          if let Some(&e) = nullish.get(v.as_str()) {
+            expr = Some(e);
             break;
           }
         }

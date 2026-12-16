@@ -337,22 +337,17 @@ impl<'c> Cx<'c> {
       return Err(ev.error_or(&err::non_static("create")));
     };
     // host: Babel's styleXCreateSet throws plain errors (no code frame).
-    let (mut compiled, injected, class_paths) =
+    let (mut compiled, mut injected, class_paths) =
       crate::diagnostics::plain(stylex_create_set_with(&namespaces, self.opts, &|ns| {
         fns.contains_key(ns)
       }))?;
     let mut rules = std::mem::take(&mut ev.side);
-    // Dynamic styles look rules up by class name; static ones never do.
-    let mut all_injected = if fns.is_empty() {
-      IndexMap::default()
-    } else {
-      injected.clone()
-    };
-    rules.extend(injected);
-    for (k, v) in dynamic::inherit_rules(&fns) {
-      if !rules.iter().any(|(n, _)| n == &k) {
-        all_injected.insert(k.clone(), v.clone());
-        rules.push((k, v));
+    if !fns.is_empty() {
+      let side: crate::fx::HashSet<_> = rules.iter().map(|(name, _)| name.as_str()).collect();
+      for (k, v) in dynamic::inherit_rules(&fns) {
+        if !side.contains(k.as_str()) {
+          injected.entry(k).or_insert(v);
+        }
       }
     }
     let mut tags = self.debug_tags(arg);
@@ -405,7 +400,7 @@ impl<'c> Cx<'c> {
           f,
           &class_paths,
           ns,
-          &all_injected,
+          &injected,
           code,
           self.comments,
           legacy,
@@ -420,6 +415,7 @@ impl<'c> Cx<'c> {
       }
       dyn_text.insert(ns.clone(), text);
     }
+    rules.extend(injected);
     // Babel injects `Object.entries(injectedStyles)`, so integer-like class names come first.
     let rules = js_order_rules(rules);
     Ok(Created {
