@@ -1157,6 +1157,15 @@ export function splitSpecificShorthands(
         ];
       }
       if (property === 'grid-template') {
+        // Strings name grid areas, as in `"a b" "c d" / 1fr 1fr`. The part
+        // before the slash then mixes areas and row sizes, which is not a
+        // valid gridTemplateRows value.
+        const hasAreas = splitValues.parts.some((part) =>
+          part.tokens.some((token) => token[0] === TokenType.String),
+        );
+        if (hasAreas) {
+          return [['gridTemplate', CANNOT_FIX]];
+        }
         return [
           ['gridTemplateColumns', applyImportant(groups[1], importantSuffix)],
           ['gridTemplateRows', applyImportant(groups[0], importantSuffix)],

@@ -1894,6 +1894,23 @@ eslintTester.run('stylex-valid-shorthands', rule.default, {
         },
       ],
     },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            gridTemplate: '"a a" 40px "b c" 1fr / 1fr 2fr',
+          },
+        });
+      `,
+      output: null,
+      errors: [
+        {
+          message:
+            'Property shorthands using multiple values like "gridTemplate: "a a" 40px "b c" 1fr / 1fr 2fr" are not supported in StyleX. Separate into individual properties.',
+        },
+      ],
+    },
     // animation: duration + name
     {
       code: `
