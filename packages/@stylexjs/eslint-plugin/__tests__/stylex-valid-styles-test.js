@@ -973,6 +973,14 @@ eslintTester.run('stylex-valid-styles', rule.default, {
     import * as stylex from '@stylexjs/stylex';
     stylex.create({
       default: {
+        position: stylex.firstThatWorks('sticky', '-webkit-sticky', 'fixed'),
+      },
+    });
+    `,
+    `
+    import * as stylex from '@stylexjs/stylex';
+    stylex.create({
+      default: {
         display: stylex.firstThatWorks('grid', 'flex'),
       },
     });
@@ -2954,6 +2962,7 @@ static
 relative
 absolute
 sticky
+-webkit-sticky
 fixed
 null
 initial
@@ -2980,6 +2989,7 @@ static
 relative
 absolute
 sticky
+-webkit-sticky
 fixed
 null
 initial
@@ -3290,6 +3300,7 @@ static
 relative
 absolute
 sticky
+-webkit-sticky
 fixed
 null
 initial
@@ -3322,6 +3333,7 @@ static
 relative
 absolute
 sticky
+-webkit-sticky
 fixed
 null
 initial

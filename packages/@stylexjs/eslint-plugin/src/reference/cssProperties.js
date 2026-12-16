@@ -1153,6 +1153,7 @@ const position: RuleCheck = makeUnionRule(
   makeLiteralRule('relative'),
   makeLiteralRule('absolute'),
   makeLiteralRule('sticky'),
+  makeLiteralRule('-webkit-sticky'),
   makeLiteralRule('fixed'),
 );
 const quotes: RuleCheck = makeUnionRule(isString, makeLiteralRule('none'));
