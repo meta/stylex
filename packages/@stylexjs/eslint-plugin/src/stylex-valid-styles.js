@@ -53,7 +53,7 @@ import {
   allModifiers,
   all,
 } from './reference/cssProperties';
-import { splitSpecificShorthands, CANNOT_FIX } from './utils/splitShorthands';
+import { splitSpecificShorthands } from './utils/splitShorthands';
 
 export type Variables = $ReadOnlyMap<string, Expression | 'ARG'>;
 export type RuleCheck = (
@@ -175,12 +175,8 @@ const showErrorWithFix =
       return response;
     }
     const expanded = splitSpecificShorthands(shorthandProp, String(val));
-    if (expanded.length <= 1 && expanded[0]?.[1] !== CANNOT_FIX) {
-      // Single value that's unchanged — no expansion available
-      return response;
-    }
-    if (expanded.length === 1 && expanded[0]?.[1] === CANNOT_FIX) {
-      // Cannot be auto-fixed
+    if (expanded.length <= 1) {
+      // A single unchanged value, or one that cannot be auto-fixed
       return response;
     }
     const newPropertiesText = formatExpandedProperties(prop, expanded, context);
@@ -885,8 +881,6 @@ const stylexValidStyles = {
         }
         if (CSSPropertyReplacements[key] != null) {
           const propCheck: RuleCheck = CSSPropertyReplacements[key];
-          // eslint-disable-next-line no-unused-vars
-          const val: Property = style;
           const check = propCheck(style.value, variables, style, context);
           if (check != null) {
             const { message } = check;
@@ -1005,40 +999,15 @@ const stylexValidStyles = {
               fix == null &&
               suggest == null &&
               shorthandExpansionMap[key] != null &&
-              shouldEnableLegacyConditionalShorthandFixer(key) &&
-              style.value.type === 'Literal'
+              shouldEnableLegacyConditionalShorthandFixer(key)
             ) {
-              const val = style.value.value;
-              if (typeof val === 'string' || typeof val === 'number') {
-                const shorthandProp = shorthandExpansionMap[key];
-                const expanded = splitSpecificShorthands(
-                  shorthandProp,
-                  String(val),
-                );
-                const canFix =
-                  expanded.length > 1 ||
-                  (expanded.length === 1 && expanded[0]?.[1] === CANNOT_FIX);
-                const isFixable =
-                  canFix &&
-                  !(expanded.length === 1 && expanded[0]?.[1] === CANNOT_FIX);
-                if (isFixable) {
-                  const newPropertiesText = formatExpandedProperties(
-                    style,
-                    expanded,
-                    context,
-                  );
-                  const fixFn = (fixer: Rule.RuleFixer) =>
-                    fixer.replaceText(style, newPropertiesText);
-                  // animation is suggest-only since animationName needs keyframes()
-                  if (key !== 'animation') {
-                    fix = fixFn;
-                  }
-                  suggest = {
-                    desc: `Split '${key}' shorthand into individual longhand properties?`,
-                    fix: fixFn,
-                  };
-                }
-              }
+              ({ fix, suggest } =
+                showErrorWithFix(message, key)(
+                  style.value,
+                  variables,
+                  style,
+                  context,
+                ) ?? {});
             }
 
             const isBackgroundBlendModeFormatError =
