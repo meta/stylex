@@ -34,16 +34,20 @@ export const isNumber: RuleCheck = makeVariableCheckingRule(
     }
 
     if (node.type === 'Identifier' && context) {
-      // $FlowFixMe[prop-missing] Flow libdefs doesn't know SourceCode has `getScope`
       let scope = getSourceCode(context).getScope(node);
-      while (scope.upper != null && !scope.set.has(node.name)) {
-        scope = scope.upper;
+      while (!scope.set.has(node.name)) {
+        const upper = scope.upper;
+        if (upper == null) {
+          break;
+        }
+        scope = upper;
       }
       const variable = scope.set.get(node.name);
       const def = variable?.defs?.[0];
 
       const isLocalConst =
         def?.node?.type === 'VariableDeclarator' &&
+        def.parent?.type === 'VariableDeclaration' &&
         def.parent?.kind === 'const';
 
       return isLocalConst || variables?.get(node.name)?.type === 'number'

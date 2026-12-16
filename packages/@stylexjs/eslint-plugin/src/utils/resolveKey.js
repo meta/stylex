@@ -9,39 +9,18 @@
 
 import type { Identifier } from 'estree';
 import type { Variables } from '../stylex-valid-styles';
+import type { SourceCode } from 'eslint/eslint-rule';
+import evaluate from './evaluate';
 
 export default function resolveKey(
   property: Identifier,
   variables?: Variables,
+  sourceCode?: SourceCode,
 ): ?string {
-  const name = property.name;
-  let existingVar = variables?.get(name);
-
-  while (existingVar != null) {
-    if (existingVar === 'ARG') {
-      return undefined;
-    }
-    // $FlowFixMe[invalid-compare]
-    if (existingVar.type === 'TSAsExpression') {
-      existingVar = existingVar.expression;
-    }
-    // $FlowFixMe[invalid-compare]
-    if (existingVar.type === 'TSSatisfiesExpression') {
-      existingVar = existingVar.expression;
-    }
-
-    if (existingVar.type === 'Literal') {
-      const value = existingVar.value;
-      if (typeof value === 'string') {
-        return value;
-      } else {
-        return undefined;
-      }
-    }
-    if (existingVar.type === 'Identifier') {
-      existingVar = variables?.get(existingVar.name);
-    } else {
-      return undefined;
-    }
-  }
+  const resolved = evaluate(property, variables, sourceCode);
+  return resolved != null &&
+    resolved !== 'ARG' &&
+    typeof resolved.value === 'string'
+    ? resolved.value
+    : undefined;
 }
