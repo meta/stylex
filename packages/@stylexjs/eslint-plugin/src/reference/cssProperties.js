@@ -2358,8 +2358,11 @@ export const pseudoElements: RuleCheck = makeUnionRule(
   makeLiteralRule('::cue-region'),
   makeLiteralRule('::file-selector-button'),
   makeLiteralRule('::target-text'),
-  makeLiteralRule('::slotted'),
-  makeLiteralRule('::part'),
+  makeRegExRule(/^::slotted\(\s*[\w.#:[\]="'*^$-]+\s*\)$/, '::slotted()'),
+  makeRegExRule(
+    /^::part\(\s*-?[a-zA-Z_\u0080-\uffff][\w\u0080-\uffff-]*(?:\s+-?[a-zA-Z_\u0080-\uffff][\w\u0080-\uffff-]*)*\s*\)$/,
+    '::part()',
+  ),
   makeLiteralRule('::thumb'),
   // For styling input[type=number]
   makeLiteralRule('::-webkit-inner-spin-button'),
