@@ -62,6 +62,6 @@ export default function isStylexEnvMember(
   return (
     styleXDefaultImports.has(current.name) &&
     properties[0] === 'env' &&
-    properties.length >= 1
+    properties.length > 1
   );
 }

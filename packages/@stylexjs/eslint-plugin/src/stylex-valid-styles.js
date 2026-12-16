@@ -420,6 +420,7 @@ const stylexValidStyles = {
         ? showErrorWithFix(reason, propertyKey)
         : showError(reason);
 
+    const bannedProperties = new Set<string>();
     for (const overrideKey in overrides) {
       const { limit, reason } = overrides[overrideKey];
       if (limit === null) {
@@ -431,6 +432,7 @@ const stylexValidStyles = {
                 reason,
                 key,
               );
+              bannedProperties.add(key);
             }
           }
         } else {
@@ -438,6 +440,7 @@ const stylexValidStyles = {
             reason,
             overrideKey,
           );
+          bannedProperties.add(overrideKey);
         }
         continue;
       }
@@ -542,6 +545,18 @@ const stylexValidStyles = {
       if (
         stylexResolvedVarsTokenImports.size > 0 &&
         isStylexResolvedVarsToken(valueNode, stylexResolvedVarsTokenImports)
+      ) {
+        return null;
+      }
+
+      // `stylex.env` values and functions are compile-time constants from the
+      // babel plugin options.
+      const envNode =
+        valueNode.type === 'CallExpression' ? valueNode.callee : valueNode;
+      if (
+        envNode.type !== 'Super' &&
+        !bannedProperties.has(propertyKey) &&
+        isStylexEnvMember(envNode, styleXDefaultImports, styleXEnvImports)
       ) {
         return null;
       }

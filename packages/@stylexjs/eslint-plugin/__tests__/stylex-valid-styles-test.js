@@ -474,6 +474,29 @@ eslintTester.run('stylex-valid-styles', rule.default, {
       `,
       options: [{ allowOuterPseudoAndMedia: true }],
     },
+    // stylex.env values and functions are compile time constants
+    `
+      import * as stylex from '@stylexjs/stylex';
+      import { colors } from './tokens.stylex';
+      const styles = stylex.create({
+        root: {
+          color: stylex.env.tokens.colors.primary,
+          backgroundColor: stylex.env.colorMix(colors.primary, 'black', 80),
+          display: {
+            default: stylex.env.display,
+            ':hover': 'block',
+          },
+        },
+      });
+    `,
+    `
+      import { create, env } from '@stylexjs/stylex';
+      const styles = create({
+        root: {
+          opacity: env.opacity.muted,
+        },
+      });
+    `,
     // test for positive numbers
     "import * as stylex from '@stylexjs/stylex'; stylex.create({default: {marginInlineStart: 5}});",
     // test for literals as namespaces
@@ -1244,6 +1267,17 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         });
       `,
       errors: 1,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          root: {
+            display: stylex.env,
+          },
+        });
+      `,
+      errors: [{ message: /^display value must be one of:/ }],
     },
     {
       code: `
@@ -2587,6 +2621,23 @@ eslintTester.run('stylex-valid-styles [restrictions]', rule.default, {
     },
   ],
   invalid: [
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridColumn: stylex.env.column,
+          },
+        });
+      `,
+      options: [{ banPropsForLegacy: true }],
+      errors: [
+        {
+          message:
+            'gridColumn value must be one of:\nThis property is not supported in legacy StyleX resolution.',
+        },
+      ],
+    },
     {
       code: `
         import * as stylex from '@stylexjs/stylex';
