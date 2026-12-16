@@ -28,4 +28,7 @@ for (const sourceMaps of [true, 'inline', 'both']) {
 for (const sourceMaps of [undefined, false]) {
   assert.strictEqual(transformSync(code, { filename: '/app/a.js', sourceMaps }).map ?? null, null, `sourceMaps: ${sourceMaps}`);
 }
+for (const plain of ['const sx = 1;', 'export const C = () => <X sx ={props} />;', 'const a = 1; const a = 2; // <div sx /* ok */ = {x} />']) {
+  assert.strictEqual(transformSync(plain, { filename: '/app/a.js', sourceMaps: true }).map ?? null, null, plain);
+}
 console.log('source maps: ok');

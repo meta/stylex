@@ -25,4 +25,8 @@ const cases = {};
 for (const [name, code] of Object.entries(programs)) {
   cases[name] = (compile) => canonical(compile, code);
 }
+cases['space-before-equals-without-an-import'] = (compile) =>
+  canonical(compile, 'export const C = () => <div sx ={styles.root} />;');
+cases['comment-before-equals-on-a-custom-prop'] = (compile) =>
+  canonical(compile, 'export const C = () => <div cssProp /* ok */ ={styles.root} />;', { sxPropName: 'cssProp' });
 module.exports = cases;
