@@ -7,6 +7,8 @@
 
 'use strict';
 
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import rollup from 'rollup';
 import { babel } from '@rollup/plugin-babel';
@@ -423,5 +425,92 @@ describe('rollup-plugin-stylex', () => {
       }
       "
     `);
+  });
+
+  describe('rebuilds', () => {
+    function cssOf(output) {
+      return output.find((o) => o.fileName === 'stylex.css')?.source;
+    }
+
+    it('keeps the rules of cached modules when another plugin answers shouldTransformCachedModule', async () => {
+      const config = (cache) => ({
+        cache,
+        external: ['stylex', '@stylexjs/stylex'],
+        input: path.resolve(__dirname, '__fixtures__/index.js'),
+        plugins: [
+          nodeResolve(),
+          commonjs(),
+          babel({
+            babelHelpers: 'bundled',
+            configFile: path.resolve(__dirname, '__fixtures__/.babelrc.json'),
+            exclude: [/npmStyles\.js/],
+          }),
+          stylexPlugin({ lightningcssOptions: { minify: false } }),
+        ],
+      });
+      const first = await rollup.rollup(config());
+      const { output: firstOutput } = await first.generate({ format: 'es' });
+      const second = await rollup.rollup(config(first.cache));
+      const { output } = await second.generate({ format: 'es' });
+      expect(cssOf(firstOutput)).toContain('display: flex;');
+      expect(cssOf(output)).toBe(cssOf(firstOutput));
+    });
+
+    it('rebuilds from the cache with modules that have no StyleX', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stylex-rollup-'));
+      fs.writeFileSync(
+        path.join(dir, 'index.js'),
+        `import * as stylex from '@stylexjs/stylex';
+        import { plain } from './plain.js';
+        export const styles = stylex.create({ root: { color: 'red' } });
+        console.log(plain);`,
+      );
+      fs.writeFileSync(path.join(dir, 'plain.js'), 'export const plain = 1;');
+      const config = (cache) => ({
+        cache,
+        external: ['@stylexjs/stylex'],
+        input: path.join(dir, 'index.js'),
+        plugins: [stylexPlugin({ lightningcssOptions: { minify: false } })],
+      });
+      const first = await rollup.rollup(config());
+      const { output: firstOutput } = await first.generate({ format: 'es' });
+      const second = await rollup.rollup(config(first.cache));
+      const { output } = await second.generate({ format: 'es' });
+      expect(cssOf(firstOutput)).toContain('color: red;');
+      expect(cssOf(output)).toBe(cssOf(firstOutput));
+    });
+
+    it('keeps the rules of each plugin instance apart', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stylex-rollup-'));
+      fs.writeFileSync(
+        path.join(dir, 'index.js'),
+        "export * from './red.js';\nexport * from './blue.js';",
+      );
+      fs.writeFileSync(
+        path.join(dir, 'red.js'),
+        `import * as a from 'a-css';
+        export const red = a.create({ root: { color: 'red' } });`,
+      );
+      fs.writeFileSync(
+        path.join(dir, 'blue.js'),
+        `import * as b from 'b-css';
+        export const blue = b.create({ root: { color: 'blue' } });`,
+      );
+      const bundle = await rollup.rollup({
+        external: ['a-css', 'b-css'],
+        input: path.join(dir, 'index.js'),
+        plugins: [
+          stylexPlugin({ fileName: 'a.css', importSources: ['a-css'] }),
+          stylexPlugin({ fileName: 'b.css', importSources: ['b-css'] }),
+        ],
+      });
+      const { output } = await bundle.generate({ format: 'es' });
+      const a = output.find((o) => o.fileName === 'a.css')?.source;
+      const b = output.find((o) => o.fileName === 'b.css')?.source;
+      expect(a).toContain('color: red');
+      expect(a).not.toContain('color: #00f');
+      expect(b).toContain('color: #00f');
+      expect(b).not.toContain('color: red');
+    });
   });
 });
