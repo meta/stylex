@@ -78,6 +78,9 @@ type ValidationResult =
       isSpecialCase: true,
     };
 
+const OUTER_CONDITION_MESSAGE =
+  'Pseudo Classes, Media Queries and other At Rules should be nested as conditions within style properties. Only Pseudo Elements (::after) are allowed at the top-level';
+
 const showError =
   (message: string): RuleCheck =>
   () => ({ message });
@@ -753,6 +756,19 @@ const stylexValidStyles = {
               ),
             );
           }
+          // An outer `stylex.when.*()` condition is like an outer pseudo-class.
+          if (level === 0 && style.computed && isStylexWhenCall(key)) {
+            if (!allowOuterPseudoAndMedia) {
+              return context.report({
+                node: style.value,
+                loc: style.value.loc,
+                message: OUTER_CONDITION_MESSAGE,
+              } as $ReadOnly<Rule.ReportDescriptor>);
+            }
+            return styleValue.properties.forEach((prop) =>
+              checkStyleProperty(prop, level + 1, null, outerIsPseudoElement),
+            );
+          }
           if (
             typeof keyName !== 'string' ||
             (key.type !== 'Literal' && key.type !== 'Identifier')
@@ -782,7 +798,7 @@ const stylexValidStyles = {
                   loc: style.value.loc,
                   message: allowOuterPseudoAndMedia
                     ? 'Nested styles can only be used for the pseudo selectors in the stylex allowlist and for @media queries'
-                    : 'Pseudo Classes, Media Queries and other At Rules should be nested as conditions within style properties. Only Pseudo Elements (::after) are allowed at the top-level',
+                    : OUTER_CONDITION_MESSAGE,
                 } as $ReadOnly<Rule.ReportDescriptor>);
               }
             } else {
