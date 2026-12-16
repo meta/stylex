@@ -145,6 +145,7 @@ const BACKGROUND_POSITION_KEYWORDS = new Set([
   'bottom',
   'center',
 ]);
+const BACKGROUND_SIZE_KEYWORDS = new Set(['auto', 'cover', 'contain']);
 const FONT_STYLE_KEYWORDS = new Set(['normal', 'italic', 'oblique']);
 const FONT_VARIANT_KEYWORDS = new Set(['normal', 'small-caps']);
 const FONT_WEIGHT_KEYWORDS = new Set(['normal', 'bold', 'bolder', 'lighter']);
@@ -385,6 +386,16 @@ function isBackgroundPositionValue(value: string): boolean {
   const lowerValue = value.toLowerCase();
   return (
     BACKGROUND_POSITION_KEYWORDS.has(lowerValue) ||
+    LENGTH_REGEX.test(lowerValue) ||
+    LENGTH_FUNCTION_REGEX.test(lowerValue) ||
+    lowerValue.startsWith('var(')
+  );
+}
+
+function isBackgroundSizeValue(value: string): boolean {
+  const lowerValue = value.toLowerCase();
+  return (
+    BACKGROUND_SIZE_KEYWORDS.has(lowerValue) ||
     LENGTH_REGEX.test(lowerValue) ||
     LENGTH_FUNCTION_REGEX.test(lowerValue) ||
     lowerValue.startsWith('var(')
@@ -863,8 +874,9 @@ function expandBackgroundShorthand(
   }
 
   let sawSlash = false;
-  const beforeSlash: Array<string> = [];
-  const afterSlash: Array<string> = [];
+  let inSize = false;
+  const otherParts: Array<string> = [];
+  const sizeParts: Array<string> = [];
 
   for (const part of parts) {
     if (part.text === '/') {
@@ -872,17 +884,21 @@ function expandBackgroundShorthand(
         return null;
       }
       sawSlash = true;
+      inSize = true;
       continue;
     }
 
-    if (sawSlash) {
-      afterSlash.push(part.text);
-    } else {
-      beforeSlash.push(part.text);
+    // Only the one or two values right after the slash are the size, as in
+    // `center / cover no-repeat`, where `no-repeat` is the repeat style.
+    if (inSize && sizeParts.length < 2 && isBackgroundSizeValue(part.text)) {
+      sizeParts.push(part.text);
+      continue;
     }
+    inSize = false;
+    otherParts.push(part.text);
   }
 
-  if (sawSlash && afterSlash.length === 0) {
+  if (sawSlash && sizeParts.length === 0) {
     return null;
   }
 
@@ -892,7 +908,7 @@ function expandBackgroundShorthand(
   let attachment = null;
   const positionParts: Array<string> = [];
 
-  for (const part of beforeSlash) {
+  for (const part of otherParts) {
     const lowerPart = part.toLowerCase();
 
     if (!image && isImageValue(part)) {
@@ -930,7 +946,7 @@ function expandBackgroundShorthand(
 
   const backgroundPosition =
     positionParts.length > 0 ? positionParts.join(' ') : null;
-  const backgroundSize = afterSlash.length > 0 ? afterSlash.join(' ') : null;
+  const backgroundSize = sizeParts.length > 0 ? sizeParts.join(' ') : null;
 
   const entries = [];
 
