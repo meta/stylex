@@ -2282,6 +2282,13 @@ const CSSProperties = {
     'pretty',
     'stable',
   ) as RuleCheck,
+  textWrapMode: makeUnionRule('wrap', 'nowrap') as RuleCheck,
+  textWrapStyle: makeUnionRule(
+    'auto',
+    'balance',
+    'stable',
+    'pretty',
+  ) as RuleCheck,
 
   timelineScope: isString,
   touchAction: touchAction,

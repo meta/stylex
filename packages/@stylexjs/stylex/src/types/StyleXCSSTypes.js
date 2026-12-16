@@ -684,6 +684,8 @@ type textTransform =
   | 'lowercase'
   | 'full-width';
 type textUnderlinePosition = 'auto' | string;
+type textWrapMode = 'wrap' | 'nowrap';
+type textWrapStyle = 'auto' | 'balance' | 'stable' | 'pretty';
 type touchAction = 'auto' | 'none' | string | 'manipulation';
 type transform = 'none' | string;
 type transformBox = 'border-box' | 'fill-box' | 'view-box';
@@ -1551,6 +1553,8 @@ export type CSSProperties = Readonly<{
   textUnderlineOffset?: all | number | string,
   textUnderlinePosition?: all | textUnderlinePosition,
   textWrap?: all | 'wrap' | 'nowrap' | 'balance' | 'pretty' | 'stable',
+  textWrapMode?: all | textWrapMode,
+  textWrapStyle?: all | textWrapStyle,
 
   timelineScope?: all | string,
   top?: all | top,

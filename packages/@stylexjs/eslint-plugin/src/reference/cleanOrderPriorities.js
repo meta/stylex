@@ -349,6 +349,8 @@ const CLEAN_ORDER_PRIORITIES: $ReadOnlyArray<string> = [
   'textShadow',
   'textTransform',
   'textWrap',
+  'textWrapMode',
+  'textWrapStyle',
   'textSizeAdjust',
   'textCombineUpright',
   'textOrientation',
