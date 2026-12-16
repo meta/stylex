@@ -50,6 +50,7 @@ export type StyleXOptions = Readonly<{
   enableMediaQueryOrder?: null | undefined | boolean;
   enableLegacyValueFlipping?: null | undefined | boolean;
   enableLogicalStylesPolyfill?: null | undefined | boolean;
+  useLogicalProperties?: null | undefined | boolean;
   enableLTRRTLComments?: null | undefined | boolean;
   enableMinifiedKeys?: null | undefined | boolean;
   importSources?: ReadonlyArray<

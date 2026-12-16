@@ -199,6 +199,7 @@ import './index.css';
 | `classNamePrefix` | string | 'x' | Prefix for generated class names |
 | `importSources` | array | ['@stylexjs/stylex'] | Custom import sources for StyleX |
 | `styleResolution` | string | 'application-order' | Style merge strategy: 'application-order' (last style wins) or 'property-specificity' (more specific property wins) |
+| `useLogicalProperties` | boolean | false | Preserve logical CSS properties such as `blockSize` and `marginBlockStart` instead of rewriting them to physical equivalents |
 
 ### Unplugin and PostCSS options
 

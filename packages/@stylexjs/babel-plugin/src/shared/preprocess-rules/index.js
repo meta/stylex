@@ -13,6 +13,37 @@ import applicationOrder from './application-order';
 import legacyExpandShorthands from './legacy-expand-shorthands';
 import propertySpecificity from './property-specificity';
 
+// Logical properties that the shorthand expansion would otherwise rewrite to
+// physical properties (width/height, top/bottom, ...). Keep them as written
+// when the caller opts into logical properties, so vertical writing modes see
+// the block and inline axes they declare.
+const logicalPropertiesWithPhysicalAliases: $ReadOnlySet<string> = new Set([
+  'blockSize',
+  'inlineSize',
+  'minBlockSize',
+  'minInlineSize',
+  'maxBlockSize',
+  'maxInlineSize',
+  'borderBlockStartColor',
+  'borderBlockEndColor',
+  'borderBlockStartStyle',
+  'borderBlockEndStyle',
+  'borderBlockStartWidth',
+  'borderBlockEndWidth',
+  'containIntrinsicBlockSize',
+  'containIntrinsicInlineSize',
+  'marginBlockStart',
+  'marginBlockEnd',
+  'overflowBlock',
+  'overflowInline',
+  'paddingBlockStart',
+  'paddingBlockEnd',
+  'scrollMarginBlockStart',
+  'scrollMarginBlockEnd',
+  'insetBlockStart',
+  'insetBlockEnd',
+]);
+
 const expansions = {
   'application-order': applicationOrder,
   'property-specificity': propertySpecificity,
@@ -32,6 +63,7 @@ export default function flatMapExpandedShorthands(
   options: $ReadOnly<{
     styleResolution: StyleXOptions['styleResolution'],
     propertyValidationMode?: StyleXOptions['propertyValidationMode'],
+    useLogicalProperties?: StyleXOptions['useLogicalProperties'],
     ...
   }>,
 ): $ReadOnlyArray<[string, TStyleValue]> {
@@ -39,6 +71,12 @@ export default function flatMapExpandedShorthands(
   let [key, value] = objEntry;
   if (key.startsWith('var(') && key.endsWith(')')) {
     key = key.slice(4, -1);
+  }
+  if (
+    options.useLogicalProperties &&
+    logicalPropertiesWithPhysicalAliases.has(key)
+  ) {
+    return [[key, value]];
   }
   const expansion: (
     string | number | null,

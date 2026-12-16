@@ -21,6 +21,7 @@ export const defaultOptions: StyleXOptions = {
   enableMediaQueryOrder: true,
   enableLegacyValueFlipping: false,
   enableLogicalStylesPolyfill: false,
+  useLogicalProperties: false,
   enableLTRRTLComments: false,
   enableMinifiedKeys: true,
   styleResolution: 'application-order',
