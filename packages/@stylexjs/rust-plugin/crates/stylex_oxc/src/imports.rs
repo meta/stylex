@@ -158,6 +158,7 @@ pub(crate) fn build_scope<'p, 'a>(program: &'p Program<'a>, opts: &Opts) -> Scop
     const_cache: Default::default(),
     protos: Default::default(),
     dyn_calls: Default::default(),
+    code: "",
   }
 }
 

@@ -92,17 +92,13 @@ impl<'c> Cx<'c> {
     scope: &Scope<'p, 'a>,
     c: &CallExpression<'a>,
   ) -> Res<(String, Vec<Rule>)> {
-    let mut ev = Eval::new(scope, self.opts);
+    let mut ev = Eval::for_api(scope, self.opts, "keyframes").at(c);
     let arg = first_arg(c, "keyframes")?;
     // Babel only takes an object literal here (a local constant is rejected).
     if !matches!(arg, Expression::ObjectExpression(_)) {
       bail(&err::non_style_object("keyframes"))?;
     }
     let frames = ev.eval(arg)?;
-    // Babel's top-level keyframes knows firstThatWorks only.
-    if !ev.side.is_empty() {
-      bail(&err::non_static("keyframes"))?;
-    }
     // Babel ignores the deopt reason here and always reports a non-static value.
     let frames = static_object(frames, "keyframes")?;
     let (anim, inj) = stylex_keyframes(&frames, self.opts)?;
@@ -113,9 +109,12 @@ impl<'c> Cx<'c> {
 impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   /// `keyframes`, `positionTry` and `viewTransitionClass` below the top level. Babel compiles them.
   pub(crate) fn nested_named_api(&mut self, d: &VariableDeclarator<'a>) -> bool {
-    let (BindingPattern::BindingIdentifier(id), Some(Expression::CallExpression(c))) =
-      (&d.id, &d.init)
-    else {
+    let (BindingPattern::BindingIdentifier(id), Some(c)) = (
+      &d.id,
+      d.init
+        .as_ref()
+        .and_then(|e| crate::eval::whole_call(e, self.cx.code)),
+    ) else {
       return false;
     };
     if self.cx.handled.contains(&c.span.start) {
