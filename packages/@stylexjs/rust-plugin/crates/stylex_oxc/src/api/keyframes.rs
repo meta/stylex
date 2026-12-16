@@ -15,9 +15,14 @@ use stylex_css::utils::string::dashify;
 
 pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> {
   let mut expanded: IndexMap<String, Vec<(String, String)>> = IndexMap::default();
+  let empty = Obj::default();
   for (frame_key, frame) in frames {
-    let Val::Obj(frame) = frame else {
-      bail("Every frame within a keyframes() call must be an object.")?
+    // Babel reads a frame with `Object.entries()`, so inline a boolean or number is an empty frame.
+    let frame = match frame {
+      Val::Obj(frame) => &**frame,
+      Val::Bool(_) | Val::Num(_) => &empty,
+      Val::Null | Val::Undefined => bail("Cannot convert undefined or null to object")?,
+      _ => bail("Every frame within a keyframes() call must be an object.")?,
     };
     let mut pairs: IndexMap<String, String> = IndexMap::default();
     for (k, v) in frame.iter() {
@@ -101,6 +106,23 @@ impl<'c> Cx<'c> {
     let frames = ev.eval(arg)?;
     // Babel ignores the deopt reason here and always reports a non-static value.
     let frames = static_object(frames, "keyframes")?;
+    // Babel checks every frame is an object (`null` passes) before it expands any. Inline
+    // keyframes() calls are not checked.
+    if frames.values().any(|frame| {
+      matches!(
+        frame,
+        Val::Undefined
+          | Val::Bool(_)
+          | Val::Num(_)
+          | Val::Str(_)
+          | Val::Arr(_)
+          | Val::Closure(..)
+          | Val::JsFn(_)
+          | Val::JsObj(_, true)
+      )
+    }) {
+      bail("Every frame within a keyframes() call must be an object.")?;
+    }
     let (anim, inj) = stylex_keyframes(&frames, self.opts)?;
     Ok((anim.clone(), vec![(anim, inj)]))
   }
