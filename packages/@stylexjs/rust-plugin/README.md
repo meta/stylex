@@ -3,6 +3,8 @@
 A StyleX compiler written in Rust on [oxc](https://oxc.rs). It takes the same options and
 produces the same output as `@stylexjs/babel-plugin`.
 
+This package is experimental. Please report any difference from the Babel plugin.
+
 ## Install
 
 ```sh
@@ -26,6 +28,19 @@ module.exports = {
 With `@stylexjs/unplugin/vite`, use `stylex({ compiler: 'rust' })`.
 With `@stylexjs/rollup-plugin`, use `stylexPlugin({ compiler: 'rust' })`.
 With `@stylexjs/cli`, pass `--compiler rust`.
+
+With Next.js, use `@stylexjs/postcss-plugin` with `compiler: 'rust'` and no Babel config:
+
+```js
+// postcss.config.js
+module.exports = {
+  plugins: { '@stylexjs/postcss-plugin': { compiler: 'rust', ...stylexOptions } },
+};
+
+// next.config.js
+const { withStylex } = require('@stylexjs/postcss-plugin/next');
+module.exports = withStylex({});
+```
 
 Or call it directly:
 
