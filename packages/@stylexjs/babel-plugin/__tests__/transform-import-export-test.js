@@ -242,11 +242,11 @@ describe('@stylexjs/babel-plugin', () => {
         const fallback1 = "--xpd0xwl";
         const fallback2 = "--x10ycovl";
         const theme = {
-          xop34xu: "xfnndu4 xop34xu",
+          xop34xu: "xfnndu4",
           $$css: true
         };
         ({
-          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4 xop34xu"
+          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4"
         });"
       `);
 
@@ -370,11 +370,11 @@ describe('@stylexjs/babel-plugin', () => {
         const fallback1 = "--xpd0xwl";
         const fallback2 = "--x10ycovl";
         const theme = {
-          xop34xu: "xfnndu4 xop34xu",
+          xop34xu: "xfnndu4",
           $$css: true
         };
         ({
-          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4 xop34xu"
+          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4"
         });"
       `);
 
@@ -413,11 +413,11 @@ describe('@stylexjs/babel-plugin', () => {
         const fallback1 = "--xpd0xwl";
         const fallback2 = "--x10ycovl";
         const theme = {
-          xop34xu: "xfnndu4 xop34xu",
+          xop34xu: "xfnndu4",
           $$css: true
         };
         ({
-          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4 xop34xu"
+          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4"
         });"
       `);
 
@@ -465,11 +465,11 @@ describe('@stylexjs/babel-plugin', () => {
         const fallback1 = "--xpd0xwl";
         const fallback2 = "--x10ycovl";
         const theme = {
-          xop34xu: "xfnndu4 xop34xu",
+          xop34xu: "xfnndu4",
           $$css: true
         };
         ({
-          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4 xop34xu"
+          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4"
         });"
       `);
 
@@ -499,11 +499,11 @@ describe('@stylexjs/babel-plugin', () => {
         const fallback1 = "--xpd0xwl";
         const fallback2 = "--x10ycovl";
         const theme = {
-          xop34xu: "xfnndu4 xop34xu",
+          xop34xu: "xfnndu4",
           $$css: true
         };
         ({
-          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4 xop34xu"
+          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4"
         });"
       `);
 
@@ -546,11 +546,11 @@ describe('@stylexjs/babel-plugin', () => {
         const fallback1 = "--xpd0xwl";
         const fallback2 = "--x10ycovl";
         const theme = {
-          xop34xu: "xfnndu4 xop34xu",
+          xop34xu: "xfnndu4",
           $$css: true
         };
         ({
-          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4 xop34xu"
+          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4"
         });"
       `);
 
@@ -580,11 +580,11 @@ describe('@stylexjs/babel-plugin', () => {
         const fallback1 = "--xpd0xwl";
         const fallback2 = "--x10ycovl";
         const theme = {
-          xop34xu: "xfnndu4 xop34xu",
+          xop34xu: "xfnndu4",
           $$css: true
         };
         ({
-          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4 xop34xu"
+          className: "x1qar0u3 x14dju54 x1e2nbdu x14693no x15oojuh xfnndu4"
         });"
       `);
 

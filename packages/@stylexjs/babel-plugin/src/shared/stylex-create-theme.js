@@ -78,7 +78,7 @@ export default function styleXCreateTheme(
     };
   }
 
-  const themeClass = `${overrideClassName} ${themeVars.__varGroupHash__}`;
+  const themeClass = overrideClassName;
 
   return [
     {

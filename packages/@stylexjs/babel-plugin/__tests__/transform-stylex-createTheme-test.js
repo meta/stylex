@@ -118,7 +118,7 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xop34xu"
         };
         export const theme = {
-          xop34xu: "x10yrbfs xop34xu",
+          xop34xu: "x10yrbfs",
           $$css: true
         };"
       `);
@@ -186,6 +186,25 @@ describe('@stylexjs/babel-plugin', () => {
       `);
     });
 
+    test('nested partial themes do not re-declare var group defaults', () => {
+      const { code } = transformWithFixture(`
+        export const parentTheme = stylex.createTheme(vars, {
+          color: {default: 'green'},
+        });
+        export const childTheme = stylex.createTheme(vars, {
+          radius: '6px',
+        });
+      `);
+
+      // The fixture var group hash is xop34xu. A child theme must not carry
+      // it in its class value: the group class re-declares every default
+      // token on the child element and shadows overrides from a parent
+      // theme for tokens the child does not specify.
+      const childMatch = code.match(/childTheme = \{\s*(\w+): "([^"]+)"/);
+      expect(childMatch).not.toBeNull();
+      expect(childMatch[2].split(' ')).not.toContain('xop34xu');
+    });
+
     test('theme object (haste)', () => {
       const pluginOptions = {
         unstable_moduleResolution: { type: 'haste' },
@@ -207,7 +226,7 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xop34xu"
         };
         export const theme = {
-          xop34xu: "x10yrbfs xop34xu",
+          xop34xu: "x10yrbfs",
           $$css: true
         };"
       `);
@@ -295,7 +314,7 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "x1xohuxq"
         };
         export const theme = {
-          x1xohuxq: "x1qn30me x1xohuxq",
+          x1xohuxq: "x1qn30me",
           $$css: true
         };"
       `);
@@ -386,7 +405,7 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xop34xu"
         };
         export const theme = {
-          xop34xu: "x1l2ihi1 xop34xu",
+          xop34xu: "x1l2ihi1",
           $$css: true
         };"
       `);
@@ -460,7 +479,7 @@ describe('@stylexjs/babel-plugin', () => {
           radius: '6px'
         };
         export const theme = {
-          xop34xu: "x10yrbfs xop34xu",
+          xop34xu: "x10yrbfs",
           $$css: true
         };"
       `);
@@ -546,7 +565,7 @@ describe('@stylexjs/babel-plugin', () => {
         };
         const RADIUS = 10;
         export const theme = {
-          xop34xu: "x1s6ff5p xop34xu",
+          xop34xu: "x1s6ff5p",
           $$css: true
         };"
       `);
@@ -627,7 +646,7 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xop34xu"
         };
         export const theme = {
-          xop34xu: "x1ahfulb xop34xu",
+          xop34xu: "x1ahfulb",
           $$css: true
         };"
       `);
@@ -697,7 +716,7 @@ describe('@stylexjs/babel-plugin', () => {
         };
         const name = 'light';
         export const theme = {
-          xop34xu: "xp8mj21 xop34xu",
+          xop34xu: "xp8mj21",
           $$css: true
         };"
       `);
@@ -759,7 +778,7 @@ describe('@stylexjs/babel-plugin', () => {
         };
         const RADIUS = 10;
         export const theme = {
-          xop34xu: "x1et03wi xop34xu",
+          xop34xu: "x1et03wi",
           $$css: true
         };"
       `);
@@ -830,7 +849,7 @@ describe('@stylexjs/babel-plugin', () => {
         };
         const RADIUS = 10;
         export const theme = {
-          xop34xu: "x5gq8ml xop34xu",
+          xop34xu: "x5gq8ml",
           $$css: true
         };"
       `);
@@ -908,11 +927,11 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xop34xu"
         };
         export const theme = {
-          xop34xu: "x10yrbfs xop34xu",
+          xop34xu: "x10yrbfs",
           $$css: true
         };
         export const otherTheme = {
-          xop34xu: "xw6msop xop34xu",
+          xop34xu: "xw6msop",
           $$css: true
         };"
       `);
@@ -1011,7 +1030,7 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "xop34xu"
         };
         export const theme = {
-          xop34xu: "x10yrbfs xop34xu",
+          xop34xu: "x10yrbfs",
           $$css: true
         };"
       `);
@@ -1025,7 +1044,7 @@ describe('@stylexjs/babel-plugin', () => {
           __varGroupHash__: "x1ngxneg"
         };
         export const theme = {
-          x1ngxneg: "x1k4bs7r x1ngxneg",
+          x1ngxneg: "x1k4bs7r",
           $$css: true
         };"
       `);
@@ -1209,7 +1228,7 @@ describe('@stylexjs/babel-plugin', () => {
             __varGroupHash__: "xop34xu"
           };
           export const theme = {
-            xop34xu: "xowvtgn xop34xu",
+            xop34xu: "xowvtgn",
             $$css: true
           };"
         `);
@@ -1277,7 +1296,7 @@ describe('@stylexjs/babel-plugin', () => {
             __varGroupHash__: "xop34xu"
           };
           export const theme = {
-            xop34xu: "xowvtgn xop34xu",
+            xop34xu: "xowvtgn",
             $$css: true
           };"
         `);
@@ -1346,7 +1365,7 @@ describe('@stylexjs/babel-plugin', () => {
             __varGroupHash__: "xop34xu"
           };
           export const theme = {
-            xop34xu: "xowvtgn xop34xu",
+            xop34xu: "xowvtgn",
             $$css: true
           };"
         `);
@@ -1415,7 +1434,7 @@ describe('@stylexjs/babel-plugin', () => {
             __varGroupHash__: "xop34xu"
           };
           export const theme = {
-            xop34xu: "xowvtgn xop34xu",
+            xop34xu: "xowvtgn",
             $$css: true
           };"
         `);
@@ -1486,7 +1505,7 @@ describe('@stylexjs/babel-plugin', () => {
           };
           export const theme = {
             Foo__theme: "Foo__theme",
-            xop34xu: "xowvtgn xop34xu",
+            xop34xu: "xowvtgn",
             $$css: true
           };"
         `);
@@ -1562,7 +1581,7 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 0.5
           });
           export const theme = {
-            xop34xu: "xowvtgn xop34xu",
+            xop34xu: "xowvtgn",
             $$css: true
           };"
         `);
