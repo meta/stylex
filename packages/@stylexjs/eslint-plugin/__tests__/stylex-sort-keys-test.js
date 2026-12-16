@@ -23,6 +23,26 @@ const eslintTester = new ESLintTester({
 eslintTester.run('stylex-sort-keys', rule.default, {
   valid: [
     {
+      // computed keys are not sorted by the name of their variable
+      code: `
+      import * as stylex from '@stylexjs/stylex';
+      const MOBILE = '@media (max-width: 700px)';
+      const styles = stylex.create({
+        foo: {
+          color: {
+            default: 'red',
+            [MOBILE]: 'blue',
+          },
+          width: 10,
+          [MOBILE]: {
+            width: 20,
+          },
+          backgroundColor: 'blue',
+        },
+      });
+      `,
+    },
+    {
       code: `
       import * as stylex from '@stylexjs/stylex';
       const styles = stylex.create({

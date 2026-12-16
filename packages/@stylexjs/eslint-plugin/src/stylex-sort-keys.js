@@ -311,7 +311,8 @@ const stylexSortKeys = {
           stack.prevNode = node;
         }
 
-        if (currName !== null && stack) {
+        if (stack) {
+          // A key without a static name ends the sortable group, as in the fixer
           stack.prevName = currName;
         }
 
