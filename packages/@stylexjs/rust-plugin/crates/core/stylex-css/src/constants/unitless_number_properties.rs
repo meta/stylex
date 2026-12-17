@@ -27,6 +27,7 @@ pub static UNITLESS_NUMBER_PROPERTIES: phf::Set<&'static str> = phf_set! {
   "fontSizeAdjust",
   "fontWeight",
   "hyphenateLimitChars",
+  "initialLetter",
   "lineClamp",
   "lineHeight",
   "maskBorderOutset",
