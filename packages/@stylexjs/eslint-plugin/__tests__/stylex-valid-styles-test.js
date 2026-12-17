@@ -20,6 +20,53 @@ const eslintTester = new ESLintTester({
   },
 });
 
+const cursorMessage = `cursor value must be one of:
+a CSS Variable
+auto
+default
+none
+context-menu
+help
+pointer
+progress
+wait
+cell
+crosshair
+text
+vertical-text
+alias
+copy
+move
+no-drop
+not-allowed
+e-resize
+n-resize
+ne-resize
+nw-resize
+s-resize
+se-resize
+sw-resize
+w-resize
+ew-resize
+ns-resize
+nesw-resize
+nwse-resize
+col-resize
+row-resize
+all-scroll
+zoom-in
+zoom-out
+grab
+grabbing
+-webkit-grab
+-webkit-grabbing
+a url() followed by a fallback keyword
+null
+initial
+inherit
+unset
+revert`;
+
 eslintTester.run('stylex-valid-styles', rule.default, {
   valid: [
     // a circular constant is not followed forever
@@ -41,6 +88,23 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         },
         bar: {
           flex: 0,
+        },
+      });
+    `,
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        default: {
+          cursor: 'url(/cursor.png), auto',
+        },
+        hotspot: {
+          cursor: 'url(cursor.svg) 4 12, url(fallback.png), pointer',
+        },
+        quoted: {
+          cursor: 'url( "cursor.png" ), auto',
+        },
+        signedHotspot: {
+          cursor: 'url(cursor.png) +1 .5, auto',
         },
       });
     `,
@@ -1244,6 +1308,52 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         });
       `,
       errors: 1,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          // a fallback keyword is required after url() values
+          v0: {
+            cursor: 'url(/cursor.png)',
+          },
+          v1: {
+            cursor: 'url(a),',
+          },
+          v2: {
+            cursor: 'url(a), bogus',
+          },
+          v3: {
+            cursor: 'url(a), url(b)',
+          },
+          v4: {
+            cursor: 'url(a) 1, url(b), auto',
+          },
+          v5: {
+            cursor: 'url(a), url(b) 1, auto',
+          },
+          v6: {
+            cursor: 'url(a b), auto',
+          },
+          v7: {
+            cursor: 'url(a) 0x10 2, auto',
+          },
+          v8: {
+            cursor: 'url(a) 1. 2, auto',
+          },
+        });
+      `,
+      errors: [
+        { message: cursorMessage },
+        { message: cursorMessage },
+        { message: cursorMessage },
+        { message: cursorMessage },
+        { message: cursorMessage },
+        { message: cursorMessage },
+        { message: cursorMessage },
+        { message: cursorMessage },
+        { message: cursorMessage },
+      ],
     },
     {
       code: `
