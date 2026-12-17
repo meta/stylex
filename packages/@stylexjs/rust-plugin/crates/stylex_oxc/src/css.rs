@@ -931,6 +931,15 @@ fn has_nested_media(obj: &Obj, depth: u32) -> bool {
   })
 }
 
+pub(crate) fn last_media_query_wins_value<'a>(value: &'a Val, opts: &Opts) -> Res<Cow<'a, Val>> {
+  match value {
+    Val::Obj(o) if opts.css.enable_media_query_order && has_nested_media(o, 1) => {
+      Ok(Cow::Owned(Val::Obj(last_media_query_wins(o, 1)?.into())))
+    },
+    _ => Ok(Cow::Borrowed(value)),
+  }
+}
+
 pub(crate) fn last_media_query_wins(obj: &Obj, depth: u32) -> Res<Obj> {
   let mut result = Obj::default();
   for (k, v) in obj {

@@ -93,7 +93,8 @@ pub fn stylex_define_vars(vars: &Obj, export_id: &str, opts: &Opts) -> Res<(Obj,
       },
       None => value,
     };
-    collect_vars_by_at_rule(key, &nh, value, &mut by_at, &[])?;
+    let value = last_media_query_wins_value(value, opts)?;
+    collect_vars_by_at_rule(key, &nh, &value, &mut by_at, &[])?;
   }
   out.insert("__varGroupHash__".into(), Val::Str(group.clone()));
   for (at, decls) in by_at {
@@ -137,7 +138,8 @@ pub fn stylex_create_theme(
     };
     let v = &overrides[key];
     let v = as_typed(v).map(|(_, x)| x).unwrap_or(v);
-    collect_vars_by_at_rule(key, nh, v, &mut by_at, &[])?;
+    let v = last_media_query_wins_value(v, opts)?;
+    collect_vars_by_at_rule(key, nh, &v, &mut by_at, &[])?;
   }
   let mut ats: Vec<String> = by_at.keys().cloned().collect();
   ats.sort_by(|a, b| compare_strings_with_default_first(a, b));
