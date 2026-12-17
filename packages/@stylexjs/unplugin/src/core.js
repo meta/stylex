@@ -122,6 +122,15 @@ function getAssetBaseName(asset) {
 }
 
 function replaceBundleReferences(bundle, oldFileName, newFileName) {
+  // A chunk's source map points its code at the original sources, never at the
+  // CSS file by its output name, so it is skipped. Rolldown copies an asset's
+  // source into JS when it is first read, and the maps can be large.
+  const sourcemapFileNames = new Set();
+  for (const item of Object.values(bundle)) {
+    if (item?.type === 'chunk' && item.sourcemapFileName) {
+      sourcemapFileNames.add(item.sourcemapFileName);
+    }
+  }
   for (const item of Object.values(bundle)) {
     if (!item) continue;
     if (item.type === 'chunk') {
@@ -138,7 +147,11 @@ function replaceBundleReferences(bundle, oldFileName, newFileName) {
         );
         item.viteMetadata.importedCss = next;
       }
-    } else if (item.type === 'asset' && typeof item.source === 'string') {
+    } else if (
+      item.type === 'asset' &&
+      !sourcemapFileNames.has(item.fileName) &&
+      typeof item.source === 'string'
+    ) {
       if (item.source.includes(oldFileName)) {
         item.source = item.source.split(oldFileName).join(newFileName);
       }
