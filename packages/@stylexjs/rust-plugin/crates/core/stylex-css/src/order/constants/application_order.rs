@@ -267,11 +267,11 @@ pub fn expansion(property: &str) -> Option<Expansion> {
     ]),
     "overflow" => Resets(&["overflow", "overflowX", "overflowY"]),
     "padding" => Resets(&[
-      "padding", "paddingInline", "paddingStart", "paddingLeft", "paddingEnd", "paddingRight",
-      "paddingBlock", "paddingTop", "paddingBottom",
+      "padding", "paddingInline", "paddingInlineStart", "paddingLeft", "paddingInlineEnd",
+      "paddingRight", "paddingBlock", "paddingTop", "paddingBottom",
     ]),
     "paddingInline" => Resets(&[
-      "paddingInline", "paddingStart", "paddingLeft", "paddingEnd", "paddingRight",
+      "paddingInline", "paddingInlineStart", "paddingLeft", "paddingInlineEnd", "paddingRight",
     ]),
     "paddingBlock" => Resets(&["paddingBlock", "paddingTop", "paddingBottom"]),
     "paddingInlineStart" => Resets(&["paddingInlineStart", "paddingLeft", "paddingRight"]),
@@ -428,7 +428,7 @@ pub fn expansion(property: &str) -> Option<Expansion> {
     "paddingStart" => Resets(&["paddingInlineStart", "paddingLeft", "paddingRight"]),
     "paddingEnd" => Resets(&["paddingInlineEnd", "paddingLeft", "paddingRight"]),
     "paddingHorizontal" => Resets(&[
-      "paddingInline", "paddingStart", "paddingLeft", "paddingEnd", "paddingRight",
+      "paddingInline", "paddingInlineStart", "paddingLeft", "paddingInlineEnd", "paddingRight",
     ]),
     "paddingVertical" => Resets(&["paddingBlock", "paddingTop", "paddingBottom"]),
     "scrollMarginBlockStart" => Resets(&["scrollMarginTop"]),
