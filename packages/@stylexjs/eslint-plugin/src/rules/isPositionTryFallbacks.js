@@ -15,6 +15,7 @@ export default function isPositionTryFallbacks(
   styleXDefaultImports: Set<string>,
   styleXPositionTryImports: Set<string>,
 ): (node: Node, variables?: Variables) => RuleResponse {
+  const resolving = new Set<string>();
   return function isPositionTryFallbacksRec(
     node: Node,
     variables?: Variables,
@@ -43,8 +44,13 @@ export default function isPositionTryFallbacks(
       if (variable === 'ARG') {
         return undefined;
       }
-      if (variable != null) {
-        return isPositionTryFallbacksRec(variable, variables);
+      if (variable != null && !resolving.has(node.name)) {
+        resolving.add(node.name);
+        try {
+          return isPositionTryFallbacksRec(variable, variables);
+        } finally {
+          resolving.delete(node.name);
+        }
       } else {
         return {
           message:

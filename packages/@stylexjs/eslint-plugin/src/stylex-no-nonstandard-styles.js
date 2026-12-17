@@ -435,8 +435,8 @@ const stylexNoNonstandardStyles = {
             const params = styles.params;
             styles =
               // $FlowFixMe[invalid-compare] TSAsExpression is relevant to the context of typescript
-              styles.type === 'TSAsExpression'
-                ? styles.expression
+              styles.body.type === 'TSAsExpression'
+                ? styles.body.expression
                 : styles.body;
             params.forEach((param) => {
               if (param.type === 'Identifier') {

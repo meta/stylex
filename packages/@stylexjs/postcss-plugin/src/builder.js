@@ -160,6 +160,7 @@ function createBuilder() {
       enableLTRRTLComments,
       importSources,
       isDev,
+      compiler,
     } = getConfig();
 
     const files = getFiles();
@@ -198,10 +199,21 @@ function createBuilder() {
         const filePath = path.resolve(cwd, file);
         const contents = fs.readFileSync(filePath, 'utf-8');
         if (bundler.shouldTransform(contents, { importSources })) {
-          await bundler.transform(filePath, contents, babelConfig, {
-            isDev,
-            shouldSkipTransformError,
-          });
+          const result = await bundler.transform(
+            filePath,
+            contents,
+            babelConfig,
+            {
+              isDev,
+              shouldSkipTransformError,
+              compiler,
+            },
+          );
+          if (result == null) {
+            return;
+          }
+        } else {
+          bundler.remove(filePath);
         }
         fileModifiedMap.set(file, mtimeMs);
       }),
@@ -210,6 +222,7 @@ function createBuilder() {
     const css = bundler.bundle({
       useCSSLayers,
       enableLTRRTLComments,
+      compiler,
     });
     return css;
   }
