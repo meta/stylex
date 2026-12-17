@@ -2678,6 +2678,84 @@ describe('@stylexjs/babel-plugin', () => {
           `);
         });
 
+        test('media queries with boolean features and last query wins', () => {
+          const { code, metadata } = transform(
+            `
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({
+              root: {
+                color: {
+                  default: 'red',
+                  '@media (hover)': 'blue',
+                },
+                backgroundColor: {
+                  default: 'red',
+                  '@media (hover)': 'blue',
+                  '@media (prefers-reduced-motion)': 'purple',
+                }
+              },
+            });
+          `,
+            { enableMediaQueryOrder: true },
+          );
+          expect(code).toMatchInlineSnapshot(`
+            "import * as stylex from '@stylexjs/stylex';
+            export const styles = {
+              root: {
+                kMwMTN: "x1e2nbdu xdholaj",
+                kWkggS: "xrkmrrc xx4fedr xyur0yo",
+                $$css: true
+              }
+            };"
+          `);
+          expect(metadata).toMatchInlineSnapshot(`
+            {
+              "stylex": [
+                [
+                  "x1e2nbdu",
+                  {
+                    "ltr": ".x1e2nbdu{color:red}",
+                    "rtl": null,
+                  },
+                  3000,
+                ],
+                [
+                  "xdholaj",
+                  {
+                    "ltr": "@media (hover){.xdholaj.xdholaj{color:blue}}",
+                    "rtl": null,
+                  },
+                  3200,
+                ],
+                [
+                  "xrkmrrc",
+                  {
+                    "ltr": ".xrkmrrc{background-color:red}",
+                    "rtl": null,
+                  },
+                  3000,
+                ],
+                [
+                  "xx4fedr",
+                  {
+                    "ltr": "@media (hover) and (not (prefers-reduced-motion)){.xx4fedr.xx4fedr{background-color:blue}}",
+                    "rtl": null,
+                  },
+                  3200,
+                ],
+                [
+                  "xyur0yo",
+                  {
+                    "ltr": "@media (prefers-reduced-motion){.xyur0yo.xyur0yo{background-color:purple}}",
+                    "rtl": null,
+                  },
+                  3200,
+                ],
+              ],
+            }
+          `);
+        });
+
         test('media queries without last query wins', () => {
           const { code, metadata } = transform(
             `
