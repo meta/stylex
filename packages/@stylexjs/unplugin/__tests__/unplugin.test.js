@@ -259,6 +259,66 @@ export const styles = stylex.create({
     }
   });
 
+  test('points references at the re-hashed CSS without reading source maps', async () => {
+    const plugin = unplugin.vite({
+      runtimeInjection: false,
+      devPersistToDisk: false,
+      dev: false,
+    });
+    if (typeof plugin.buildStart === 'function') {
+      plugin.buildStart();
+    }
+    const source = `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({ foo: { color: 'red' } });
+      export default styles;
+    `;
+    await plugin.transform(source, '/virtual/example.js');
+
+    const bundle = {
+      'assets/index-abc123.css': {
+        type: 'asset',
+        fileName: 'assets/index-abc123.css',
+        source: '/* existing css */',
+      },
+      'assets/index-def456.js': {
+        type: 'chunk',
+        fileName: 'assets/index-def456.js',
+        code: 'load("assets/index-abc123.css")',
+        sourcemapFileName: 'assets/index-def456.js.map',
+      },
+      'assets/index-def456.js.map': {
+        type: 'asset',
+        fileName: 'assets/index-def456.js.map',
+        get source() {
+          throw new Error('read a source map');
+        },
+      },
+      'index.html': {
+        type: 'asset',
+        fileName: 'index.html',
+        source: '<link href="/assets/index-abc123.css">',
+      },
+    };
+    const ctx = {
+      emitFile() {
+        return 'ref_1';
+      },
+      getFileName() {
+        return 'assets/index-xyz789.css';
+      },
+    };
+    plugin.generateBundle.call(ctx, {}, bundle);
+
+    expect(bundle['assets/index-abc123.css']).toBeUndefined();
+    expect(bundle['assets/index-def456.js'].code).toBe(
+      'load("assets/index-xyz789.css")',
+    );
+    expect(bundle['index.html'].source).toBe(
+      '<link href="/assets/index-xyz789.css">',
+    );
+  });
+
   test('marks StyleX deps as non-optimized in Vite', async () => {
     const tempDir = fs.mkdtempSync(
       path.join(os.tmpdir(), 'stylex-unplugin-vite-'),
