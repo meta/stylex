@@ -16,6 +16,10 @@ const {
   unpluginFactory,
   pickCssAssetFromRollupBundle,
 } = require('../src/core');
+const {
+  VIRTUAL_STYLEX_RUNTIME_SCRIPT,
+  VIRTUAL_STYLEX_CSS_ONLY_SCRIPT,
+} = require('../src/consts');
 const { Features, browserslistToTargets } = require('lightningcss');
 const browserslist = require('browserslist');
 
@@ -514,6 +518,191 @@ export const styles = stylex.create({
     });
   });
 
+  // Regression: https://github.com/facebook/stylex/issues/2023
+  // StyleX CSS is appended after the bundler minifies CSS, so the plugin must
+  // follow the bundler's minify setting, and should reuse Vite's
+  // `css.lightningcss` config instead of needing it repeated.
+  describe('bundler CSS options', () => {
+    const SOURCE = `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        a: { color: 'light-dark(#000, #fff)', padding: 8 },
+      });
+      export default styles;
+    `;
+    const isMinified = (css) => !/\n\s+/.test(css.trim());
+
+    async function viteCss({
+      options = {},
+      userConfig = {},
+      command = 'build',
+      build = { cssMinify: true },
+      environment,
+    } = {}) {
+      const plugin = unplugin.vite({ runtimeInjection: false, ...options });
+      plugin.config(userConfig, { command, mode: 'production' });
+      plugin.configResolved({ command, build });
+      plugin.buildStart();
+      await plugin.transform.call({}, SOURCE, '/virtual/test.js');
+      const bundle = {
+        'assets/index-AAAAAAAA.css': {
+          type: 'asset',
+          name: 'index.css',
+          fileName: 'assets/index-AAAAAAAA.css',
+          source: 'body{margin:0}',
+        },
+      };
+      let emitted = null;
+      plugin.generateBundle.call(
+        {
+          environment,
+          emitFile: (file) => {
+            emitted = file.source;
+            return 'ref';
+          },
+          getFileName: () => 'assets/index-BBBBBBBB.css',
+        },
+        {},
+        bundle,
+      );
+      return emitted.slice('body{margin:0}\n'.length);
+    }
+
+    test('vite build minifies StyleX CSS by default', async () => {
+      const css = await viteCss();
+      expect(css).toContain('padding:8px');
+      expect(isMinified(css)).toBe(true);
+    });
+
+    test('vite build.cssMinify: false keeps readable CSS', async () => {
+      const css = await viteCss({ build: { cssMinify: false } });
+      expect(isMinified(css)).toBe(false);
+    });
+
+    test('follows the build environment cssMinify', async () => {
+      const css = await viteCss({
+        environment: { config: { build: { cssMinify: false } } },
+      });
+      expect(isMinified(css)).toBe(false);
+    });
+
+    test('vite dev server keeps readable CSS', async () => {
+      const plugin = unplugin.vite({ runtimeInjection: false });
+      plugin.config({}, { command: 'serve', mode: 'development' });
+      plugin.configResolved({ command: 'serve', build: { cssMinify: true } });
+      plugin.buildStart();
+      await plugin.transform.call({}, SOURCE, '/virtual/test.js');
+      expect(isMinified(plugin.__stylexCollectCss())).toBe(false);
+    });
+
+    test('lightningcssOptions.minify wins over the bundler', async () => {
+      const css = await viteCss({
+        options: { lightningcssOptions: { minify: false } },
+      });
+      expect(isMinified(css)).toBe(false);
+    });
+
+    test('uses vite css.lightningcss targets', async () => {
+      const modern = await viteCss({
+        userConfig: {
+          css: {
+            lightningcss: {
+              targets: browserslistToTargets(browserslist('Chrome >= 123')),
+            },
+          },
+        },
+      });
+      expect(modern).toContain('light-dark(');
+
+      const legacy = await viteCss({
+        userConfig: {
+          css: {
+            lightningcss: {
+              targets: browserslistToTargets(browserslist('Chrome >= 80')),
+            },
+          },
+        },
+      });
+      expect(legacy).toContain('--lightningcss-light');
+    });
+
+    test('uses vite css.lightningcss exclude', async () => {
+      const css = await viteCss({
+        userConfig: {
+          css: {
+            lightningcss: {
+              targets: browserslistToTargets(browserslist('Chrome >= 80')),
+              exclude: Features.LightDark,
+            },
+          },
+        },
+      });
+      expect(css).toContain('light-dark(');
+    });
+
+    test('lightningcssOptions wins over vite css.lightningcss', async () => {
+      const css = await viteCss({
+        options: {
+          lightningcssOptions: {
+            targets: browserslistToTargets(browserslist('Chrome >= 80')),
+          },
+        },
+        userConfig: {
+          css: {
+            lightningcss: {
+              targets: browserslistToTargets(browserslist('Chrome >= 123')),
+            },
+          },
+        },
+      });
+      expect(css).toContain('--lightningcss-light');
+    });
+
+    test('webpack follows optimization.minimize', async () => {
+      async function webpackCss(minimize) {
+        const plugin = unplugin.raw(
+          { runtimeInjection: false },
+          { framework: 'webpack' },
+        );
+        const { attachWebpackHooks } = require('../src/webpack');
+        const wrapped = attachWebpackHooks(plugin);
+        let assets = { 'main.css': 'body{margin:0}' };
+        let processAssets;
+        const compilation = {
+          hooks: { processAssets: { tap: (_o, fn) => (processAssets = fn) } },
+          warnings: [],
+          getAsset: (name) => ({
+            source: { source: () => assets[name] },
+          }),
+          updateAsset: (name, source) => {
+            assets = { ...assets, [name]: source.source() };
+          },
+        };
+        wrapped.webpack({
+          options: { optimization: { minimize } },
+          hooks: {
+            thisCompilation: { tap: (_name, fn) => fn(compilation) },
+          },
+        });
+        await plugin.transform.call({}, SOURCE, '/virtual/test.js');
+        processAssets(assets);
+        return assets['main.css'].slice('body{margin:0}\n'.length);
+      }
+      expect(isMinified(await webpackCss(true))).toBe(true);
+      expect(isMinified(await webpackCss(false))).toBe(false);
+    });
+
+    test('rollup output is unchanged (no minify setting)', async () => {
+      const plugin = unpluginFactory(
+        { runtimeInjection: false },
+        { framework: 'rollup' },
+      );
+      plugin.buildStart();
+      await plugin.transform.call({}, SOURCE, '/virtual/test.js');
+      expect(isMinified(plugin.__stylexCollectCss())).toBe(false);
+    });
+  });
+
   // Regression: https://github.com/facebook/stylex/issues/1836
   // The Vite adapter's shared-store polling timer must never keep the process
   // alive. Vitest's Vite server has no `httpServer`, so the `close` cleanup is
@@ -580,6 +769,53 @@ export const styles = stylex.create({
       } finally {
         jest.useRealTimers();
       }
+    });
+  });
+
+  // Regression: https://github.com/facebook/stylex/issues/2075
+  // Vite's server.fs.strict: 'extended' rejects resolved virtual IDs that do
+  // not start with the Rollup/Vite `\0` virtual module prefix.
+  describe('Vite dev virtual module IDs', () => {
+    test('resolves runtime virtual ID with \\0 prefix in full devMode', () => {
+      const plugin = unplugin.vite({ devMode: 'full' });
+
+      expect(plugin.resolveId('virtual:stylex:runtime')).toBe(
+        '\0virtual:stylex:runtime',
+      );
+      expect(plugin.load('\0virtual:stylex:runtime')).toBe(
+        VIRTUAL_STYLEX_RUNTIME_SCRIPT,
+      );
+      expect(plugin.load('virtual:stylex:runtime')).toBeNull();
+      expect(plugin.resolveId('/@id/virtual:stylex:runtime')).toBeNull();
+
+      expect(plugin.resolveId('virtual:stylex:css-only')).toBeNull();
+      expect(plugin.load('\0virtual:stylex:css-only')).toBeNull();
+      expect(plugin.resolveId('/src/App.tsx')).toBeNull();
+    });
+
+    test('resolves css-only virtual ID with \\0 prefix in css-only devMode', () => {
+      const plugin = unplugin.vite({ devMode: 'css-only' });
+
+      expect(plugin.resolveId('virtual:stylex:css-only')).toBe(
+        '\0virtual:stylex:css-only',
+      );
+      expect(plugin.load('\0virtual:stylex:css-only')).toBe(
+        VIRTUAL_STYLEX_CSS_ONLY_SCRIPT,
+      );
+      expect(plugin.load('virtual:stylex:css-only')).toBeNull();
+      expect(plugin.resolveId('/@id/virtual:stylex:css-only')).toBeNull();
+
+      expect(plugin.resolveId('virtual:stylex:runtime')).toBeNull();
+      expect(plugin.load('\0virtual:stylex:runtime')).toBeNull();
+    });
+
+    test('returns null for virtual IDs when devMode is off', () => {
+      const plugin = unplugin.vite({ devMode: 'off' });
+
+      expect(plugin.resolveId('virtual:stylex:runtime')).toBeNull();
+      expect(plugin.resolveId('virtual:stylex:css-only')).toBeNull();
+      expect(plugin.load('\0virtual:stylex:runtime')).toBeNull();
+      expect(plugin.load('\0virtual:stylex:css-only')).toBeNull();
     });
   });
 });

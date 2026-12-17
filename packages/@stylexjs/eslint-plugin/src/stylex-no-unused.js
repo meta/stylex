@@ -18,6 +18,7 @@ import type {
   SpreadElement,
   RestElement,
   MemberExpression,
+  Identifier,
   AssignmentProperty,
   ExportDefaultDeclaration,
   ExportNamedDeclaration,
@@ -86,6 +87,7 @@ const stylexNoUnused = {
 
     const importTracker = createImportTracker(importsToLookFor);
     const stylexProperties = new Map<string, Map<any, PropertyValue>>();
+    const stylexReferences = new Map<string, Set<Node>>();
 
     function isStylexCreate(node: Node) {
       return (
@@ -121,6 +123,16 @@ const stylexNoUnused = {
             init.arguments && init.arguments?.length > 0
               ? init.arguments[0]
               : null,
+          ),
+        );
+        // $FlowFixMe[prop-missing] Flow libdefs doesn't know SourceCode has `getDeclaredVariables`
+        const variables = getSourceCode(context).getDeclaredVariables(node);
+        stylexReferences.set(
+          id.name,
+          new Set(
+            variables.flatMap((variable) =>
+              variable.references.map((ref) => ref.identifier),
+            ),
           ),
         );
       }
@@ -239,6 +251,16 @@ const stylexNoUnused = {
         }
       },
 
+      // Exempt used styles: { styles }, { ...styles }, fn(styles), [styles],
+      // <Component styles={styles} /> or <Component {...styles} />
+      'ObjectExpression > Property > Identifier.value, SpreadElement > Identifier.argument, CallExpression > Identifier.arguments, NewExpression > Identifier.arguments, ArrayExpression > Identifier.elements, JSXExpressionContainer > Identifier.expression, JSXSpreadAttribute > Identifier.argument'(
+        node: Identifier,
+      ) {
+        if (stylexReferences.get(node.name)?.has(node)) {
+          stylexProperties.delete(node.name);
+        }
+      },
+
       'Program:exit'() {
         const sourceCode = getSourceCode(context);
 
@@ -270,6 +292,7 @@ const stylexNoUnused = {
         });
 
         stylexProperties.clear();
+        stylexReferences.clear();
         importTracker.clear();
       },
     };

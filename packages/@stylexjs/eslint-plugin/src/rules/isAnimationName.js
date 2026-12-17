@@ -15,6 +15,7 @@ export default function isAnimationName(
   styleXDefaultImports: Set<string>,
   styleXKeyframesImports: Set<string>,
 ): (node: Node, variables?: Variables) => RuleResponse {
+  const resolving = new Set<string>();
   return function isAnimationNameRec(
     node: Node,
     variables?: Variables,
@@ -43,8 +44,13 @@ export default function isAnimationName(
       if (variable === 'ARG') {
         return undefined;
       }
-      if (variable != null) {
-        return isAnimationNameRec(variable, variables);
+      if (variable != null && !resolving.has(node.name)) {
+        resolving.add(node.name);
+        try {
+          return isAnimationNameRec(variable, variables);
+        } finally {
+          resolving.delete(node.name);
+        }
       } else {
         return {
           message:
