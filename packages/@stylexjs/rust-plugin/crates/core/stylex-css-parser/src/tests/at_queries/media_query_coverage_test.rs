@@ -33,6 +33,14 @@ fn validate_media_query_syntax_error_path() {
 }
 
 #[test]
+fn validate_media_query_unknown_boolean_feature_is_syntax_error() {
+  assert_eq!(
+    validate_media_query("@media (prefers-reduce-motion)").map(|_| ()),
+    Err(crate::at_queries::messages::MediaQueryErrors::SYNTAX_ERROR.to_string())
+  );
+}
+
+#[test]
 fn fraction_wrong_delimiter_errors() {
   let result = MediaQuery::parser().parse_to_end("@media (aspect-ratio: 16 + 9)");
   let _ = result; // accept any outcome

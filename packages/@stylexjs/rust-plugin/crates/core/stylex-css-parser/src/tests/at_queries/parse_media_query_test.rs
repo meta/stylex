@@ -80,3 +80,21 @@ fn parses_each_query_to_its_tree_and_prints_it_back() {
     assert_eq!(parsed.to_string(), *printed, "{input}");
   }
 }
+
+#[test]
+fn parses_boolean_context_media_features() {
+  for query in [
+    "(prefers-reduced-motion)",
+    "(prefers-contrast)",
+    "(hover)",
+    "(any-pointer)",
+    "(forced-colors)",
+    "(hover) and (prefers-reduced-motion)",
+  ] {
+    let input = format!("@media {query}");
+    let parsed = MediaQuery::parser()
+      .parse_to_end(&input)
+      .unwrap_or_else(|error| panic!("{input}: {error}"));
+    assert_eq!(parsed.to_string(), input);
+  }
+}

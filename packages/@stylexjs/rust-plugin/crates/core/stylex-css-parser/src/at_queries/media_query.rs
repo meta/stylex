@@ -905,17 +905,46 @@ fn media_keyword_parser() -> TokenParser<MediaQueryRule> {
   )
 }
 
-/// Media word rule parser for (color), (monochrome), etc.
+/// Media features that may be evaluated in a boolean context, e.g. `(hover)`.
+/// <https://drafts.csswg.org/mediaqueries-5/#mq-boolean-context>
+const BOOLEAN_MEDIA_FEATURES: &[&str] = &[
+  "color",
+  "monochrome",
+  "grid",
+  "color-index",
+  "width",
+  "height",
+  "aspect-ratio",
+  "resolution",
+  "orientation",
+  "scan",
+  "update",
+  "overflow-block",
+  "overflow-inline",
+  "color-gamut",
+  "dynamic-range",
+  "video-dynamic-range",
+  "inverted-colors",
+  "pointer",
+  "hover",
+  "any-pointer",
+  "any-hover",
+  "scripting",
+  "display-mode",
+  "prefers-reduced-motion",
+  "prefers-reduced-transparency",
+  "prefers-reduced-data",
+  "prefers-contrast",
+  "prefers-color-scheme",
+  "forced-colors",
+];
+
+/// Media word rule parser for (color), (hover), (prefers-reduced-motion), etc.
 fn media_word_rule_parser() -> TokenParser<MediaQueryRule> {
   tokens::ident()
     .map(extract_ident_as_word_rule, Some("extract_word_rule"))
     .where_predicate(
-      |value| {
-        matches!(
-          value.as_str(),
-          "color" | "monochrome" | "grid" | "color-index"
-        )
-      },
+      |value| BOOLEAN_MEDIA_FEATURES.contains(&value.as_str()),
       Some("valid_word_rule"),
     )
     .surrounded_by(
