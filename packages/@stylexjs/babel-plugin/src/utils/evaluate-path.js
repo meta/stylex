@@ -357,6 +357,19 @@ export function createVarGroupProxy({
 /**
  * Deopts the evaluation
  */
+// Thrown when a locally defined function is called during evaluation but its
+// body can't be statically evaluated. The caller turns it into a deopt so the
+// expression falls back to runtime instead of crashing the build.
+class FunctionEvaluationDeoptError extends Error {
+  deoptPath: ?NodePath<>;
+  reason: string;
+  constructor(deoptPath: ?NodePath<>, reason: string) {
+    super(reason);
+    this.deoptPath = deoptPath;
+    this.reason = reason;
+  }
+}
+
 function deopt(path: NodePath<>, state: State, reason: string): void {
   if (!state.confident) return;
   state.deoptPath = path;
@@ -508,7 +521,10 @@ function _evaluate(path: NodePath<>, state: State): any {
           identifiers: { ...state.functions.identifiers, ...identifiersObj },
         });
         if (!result.confident) {
-          throw new Error(result.reason ?? errMsgs.NON_CONSTANT);
+          throw new FunctionEvaluationDeoptError(
+            result.deopt,
+            result.reason ?? errMsgs.NON_CONSTANT,
+          );
         }
         return result.value;
       };
@@ -1189,10 +1205,17 @@ function _evaluate(path: NodePath<>, state: State): any {
           );
         if (!state.confident) return;
 
-        if (func.fn) {
-          return func.fn.apply(context, args);
-        } else {
-          return func.apply(context, args);
+        try {
+          if (func.fn) {
+            return func.fn.apply(context, args);
+          } else {
+            return func.apply(context, args);
+          }
+        } catch (error) {
+          if (error instanceof FunctionEvaluationDeoptError) {
+            return deopt(error.deoptPath ?? path, state, error.reason);
+          }
+          throw error;
         }
       }
     }
