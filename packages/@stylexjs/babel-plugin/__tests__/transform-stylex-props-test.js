@@ -2869,6 +2869,46 @@ describe('@stylexjs/babel-plugin', () => {
   });
 
   describe('Specific edge-case bugs', () => {
+    test('conditional style based on a value from a local arrow function call', () => {
+      expect(
+        transform(`
+          import * as stylex from '@stylexjs/stylex';
+          import { createContext, useContext } from 'react';
+          const MyContext = createContext({});
+          const useMyState = () => useContext(MyContext);
+          const styles = stylex.create({
+            active: {
+              color: 'red',
+            },
+          });
+          export default function App() {
+            const state = useMyState();
+            return <h1 {...stylex.props(state.active && styles.active)}>Hello</h1>;
+          }
+        `),
+      ).toMatchInlineSnapshot(`
+        "import _inject from "@stylexjs/stylex/lib/stylex-inject";
+        var _inject2 = _inject;
+        import * as stylex from '@stylexjs/stylex';
+        import { createContext, useContext } from 'react';
+        const MyContext = createContext({});
+        const useMyState = () => useContext(MyContext);
+        _inject2({
+          ltr: ".x1e2nbdu{color:red}",
+          priority: 3000
+        });
+        export default function App() {
+          const state = useMyState();
+          return <h1 {...{
+            0: {},
+            1: {
+              className: "x1e2nbdu"
+            }
+          }[!!state.active << 0]}>Hello</h1>;
+        }"
+      `);
+    });
+
     test('Basic stylex call', () => {
       expect(
         transform(
