@@ -89,6 +89,18 @@ describe('createOrderedCSSStyleSheet', () => {
       `);
     });
 
+    test('inserts each distinct @starting-style rule once', () => {
+      const sheet = createOrderedCSSStyleSheet();
+      sheet.insert('@starting-style { .a { opacity: 0 } }', 0);
+      sheet.insert('@starting-style { .b { opacity: 0 } }', 0);
+      sheet.insert('@starting-style { .a { opacity: 0 } }', 0);
+      expect(sheet.getTextContent()).toMatchInlineSnapshot(`
+        "[stylesheet-group="0"]{}
+        @starting-style { .a { opacity: 0 } }
+        @starting-style { .b { opacity: 0 } }"
+      `);
+    });
+
     test('insertion order for same group', () => {
       const sheet = createOrderedCSSStyleSheet();
 

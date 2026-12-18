@@ -225,7 +225,8 @@ function getOrderedGroups(obj: { [key: number]: any }) {
 const selectorPattern = /\s*([,])\s*/g;
 // Any conditional prelude, up to its block: a compound query (`… and (…)`), a
 // named container or a media type is still one condition around a rule.
-const conditionalRulePattern = /^@(media|supports|container)\b[^{]*\{/;
+const conditionalRulePattern =
+  /^@(media|supports|container|starting-style)\b[^{]*\{/;
 function getSeenRuleKey(cssText: string): string | null {
   if (conditionalRulePattern.test(cssText)) {
     const index = cssText.indexOf('{');
