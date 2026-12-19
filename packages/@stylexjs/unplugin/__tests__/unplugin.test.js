@@ -705,8 +705,7 @@ export const styles = stylex.create({
 
   // Regression: https://github.com/facebook/stylex/issues/1836
   // The Vite adapter's shared-store polling timer must never keep the process
-  // alive. Vitest's Vite server has no `httpServer`, so the `close` cleanup is
-  // skipped and a still-referenced interval would hang `vitest run` on exit.
+  // alive, even if a host skips teardown.
   describe('Vite dev shared-store polling timer', () => {
     function makeServer(httpServer) {
       return {
@@ -730,6 +729,49 @@ export const styles = stylex.create({
       expect(interval.hasRef()).toBe(false);
       clearInterval(interval);
     });
+
+    // Regression: https://github.com/meta/stylex/issues/1857
+    test.each([false, true])(
+      'stops polling a closed middleware server across restarts (environments: %s)',
+      (hasEnvironments) => {
+        jest.useFakeTimers();
+        try {
+          const plugin = unplugin.vite({ dev: true });
+          const shared = plugin.__stylexGetSharedStore();
+          const startServer = () => {
+            const server = makeServer(null);
+            if (hasEnvironments) server.environments = { client: {} };
+            server.ws.send = jest.fn();
+            plugin.configureServer(server);
+            return server;
+          };
+
+          const closeServer = (server) =>
+            plugin.closeBundle?.call({
+              environment: server.environments?.client,
+            });
+
+          // Vite configures the replacement before closing the old server.
+          const first = startServer();
+          const next = startServer();
+          closeServer(first);
+          if (hasEnvironments) {
+            plugin.closeBundle?.call({ environment: { name: 'ssr' } });
+          }
+          shared.version++;
+          jest.advanceTimersByTime(150);
+          expect(first.ws.send).not.toHaveBeenCalled();
+          expect(next.ws.send).toHaveBeenCalledTimes(1);
+
+          closeServer(next);
+          shared.version++;
+          jest.advanceTimersByTime(150);
+          expect(next.ws.send).toHaveBeenCalledTimes(1);
+        } finally {
+          jest.useRealTimers();
+        }
+      },
+    );
 
     test('is cleared when the httpServer closes', () => {
       jest.useFakeTimers();

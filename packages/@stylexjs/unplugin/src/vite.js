@@ -36,6 +36,7 @@ function attachViteHooks(plugin) {
   const devMode = plugin.__stylexDevMode;
   const stylexPackages = plugin.__stylexPackages;
   const shared = plugin.__stylexGetSharedStore?.();
+  const middlewareIntervals = new Map();
   let viteServer = null;
   let viteOutDir = null;
   let cssInjectedInGenerateBundle = false;
@@ -120,18 +121,30 @@ function attachViteHooks(plugin) {
             } catch {}
           }
         }, 150);
-        // This dev-only polling timer must never keep the process alive. Under
-        // Vitest (and Vite middleware mode) the server has no `httpServer`, so
-        // the `close` cleanup below is skipped; a still-referenced interval
-        // would then leak and hang the process on exit (~10s under
-        // `vitest run`) (#1836).
+        // Don't keep the process alive even if the host skips teardown (#1836).
         if (typeof interval.unref === 'function') {
           interval.unref();
         }
-        server.httpServer?.once('close', () => clearInterval(interval));
+        if (server.httpServer) {
+          server.httpServer.once('close', () => clearInterval(interval));
+        } else {
+          // Middleware mode has no HTTP close event. Vite can configure the
+          // next server before closing the previous one during a restart.
+          middlewareIntervals.set(interval, server.environments?.client);
+        }
         // Exposed so tests (and hosts that tear the server down without an
         // `httpServer` close event) can observe/clear the timer.
         server.__stylexSharedPollingInterval = interval;
+      }
+    },
+    closeBundle() {
+      // Vite 6+ closes each environment separately. Earlier versions have no
+      // environment, so release one timer per close in creation order.
+      for (const [interval, client] of middlewareIntervals) {
+        if (client !== this.environment) continue;
+        clearInterval(interval);
+        middlewareIntervals.delete(interval);
+        break;
       }
     },
     resolveId(id) {
