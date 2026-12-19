@@ -586,6 +586,28 @@ export const styles = stylex.create({
       expect(isMinified(css)).toBe(false);
     });
 
+    test('hashes the CSS of the current output environment', async () => {
+      const plugin = unplugin.vite({ runtimeInjection: false });
+      plugin.config({}, { command: 'build', mode: 'production' });
+      plugin.configResolved({ command: 'build', build: { cssMinify: true } });
+      plugin.buildStart();
+      await plugin.transform.call({}, SOURCE, '/virtual/test.js');
+      const chunk = { viteMetadata: { importedCss: new Set(['index.css']) } };
+
+      function hash(cssMinify) {
+        plugin.renderStart();
+        return plugin.augmentChunkHash.call(
+          { environment: { config: { build: { cssMinify } } } },
+          chunk,
+        );
+      }
+
+      const minified = hash(true);
+      expect(minified).toBeTruthy();
+      expect(hash(false)).not.toBe(minified);
+      expect(hash(true)).toBe(minified);
+    });
+
     test('vite dev server keeps readable CSS', async () => {
       const plugin = unplugin.vite({ runtimeInjection: false });
       plugin.config({}, { command: 'serve', mode: 'development' });
