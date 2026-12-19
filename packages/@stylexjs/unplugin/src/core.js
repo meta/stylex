@@ -163,6 +163,252 @@ export function replaceCssAssetWithHashedCopy(ctx, bundle, asset, nextSource) {
   delete bundle[oldFileName];
 }
 
+const CSS_CODE_SPLIT_FRAMEWORKS = ['rollup', 'vite', 'rolldown'];
+
+// The stylesheet mirrors the chunk's path: path/to/a.js -> path/to/a.stylex.css
+export function perChunkAssetName(chunkFileName) {
+  const ext = path.posix.extname(chunkFileName);
+  return (
+    chunkFileName.slice(0, chunkFileName.length - ext.length) + '.stylex.css'
+  );
+}
+
+// A relative specifier from the chunk to its stylesheet, always `./`-prefixed.
+export function cssImportSpecifier(chunkFileName, cssFileName) {
+  const specifier = path.posix.relative(
+    path.posix.dirname(chunkFileName),
+    cssFileName,
+  );
+  return specifier.startsWith('.') ? specifier : `./${specifier}`;
+}
+
+// Classifies each line's start as plain code or inside a block comment or
+// template literal, so import-like text inside strings or comments is never
+// mistaken for an import statement.
+function codeContextLines(lines) {
+  const contexts = [];
+  let inComment = false;
+  let templateDepth = 0;
+  for (const line of lines) {
+    contexts.push(!inComment && templateDepth === 0);
+    for (let n = 0; n < line.length; n++) {
+      const ch = line[n];
+      if (inComment) {
+        if (ch === '*' && line[n + 1] === '/') {
+          inComment = false;
+          n++;
+        }
+        continue;
+      }
+      if (templateDepth > 0) {
+        if (ch === '\\') {
+          n++;
+        } else if (ch === '`') {
+          templateDepth--;
+        }
+        continue;
+      }
+      if (ch === '/' && line[n + 1] === '/') break;
+      if (ch === '/' && line[n + 1] === '*') {
+        inComment = true;
+        n++;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        for (n++; n < line.length; n++) {
+          if (line[n] === '\\') {
+            n++;
+          } else if (line[n] === ch) {
+            break;
+          }
+        }
+        continue;
+      }
+      if (ch === '`') templateDepth++;
+    }
+  }
+  return contexts;
+}
+
+// Inserts the import after the chunk's static imports — a raw-code banner may
+// sit above the import block — or below the prologue when there are none, so
+// earlier user stylesheets cannot override StyleX rules. Returns the insertion
+// index in the chunk's lines.
+// NOTE: mutates `chunk.code` and shifts `chunk.map` (and an inline map the
+// bundler already embedded in the code) one line down below the import.
+export function injectCssImport(chunk, specifier) {
+  const importStatement = `import '${specifier}';`;
+  // Preserve the chunk's existing line endings.
+  const newline = chunk.code.includes('\r\n') ? '\r\n' : '\n';
+  const lines = chunk.code.split(/\r?\n/);
+  const codeLines = codeContextLines(lines);
+  let i = -1;
+  // Find the import block: a raw-code banner may sit above it, so locate the
+  // first import line, then extend over its contiguous block only — later
+  // import-like text inside templates or comments must not move the import.
+  // Dynamic imports and `import.meta` do not match `import` plus a delimiter.
+  for (let n = 0; n < lines.length; n++) {
+    if (!codeLines[n]) continue;
+    const first = lines[n].trim();
+    if (!/^import[\s'"{*]/.test(first)) continue;
+    let end = n;
+    let inImport = !first.includes(';');
+    for (let m = n + 1; m < lines.length; m++) {
+      const line = lines[m].trim();
+      if (inImport) {
+        end = m;
+        if (line.includes(';')) inImport = false;
+        continue;
+      }
+      if (codeLines[m] && /^import[\s'"{*]/.test(line)) {
+        end = m;
+        if (!line.includes(';')) inImport = true;
+        continue;
+      }
+      break;
+    }
+    if (!inImport) {
+      i = end + 1;
+      break;
+    }
+  }
+  if (i === -1) {
+    // No imports: stay below the hashbang, directive prologue and comments.
+    i = 0;
+    if (lines[0]?.startsWith('#!')) i = 1;
+    while (i < lines.length) {
+      const line = lines[i].trim();
+      if (line === '' || line.startsWith('//')) {
+        i++;
+        continue;
+      }
+      // Directive prologue ('use client';) — the import must stay below it.
+      if (/^(['"]).*\1;?$/.test(line)) {
+        i++;
+        continue;
+      }
+      if (line.startsWith('/*')) {
+        // Skip the block comment, but stop if code follows the closing `*/`.
+        while (i < lines.length && !lines[i].includes('*/')) i++;
+        if (i >= lines.length) break;
+        const rest = lines[i].slice(lines[i].indexOf('*/') + 2).trim();
+        if (rest !== '') break;
+        i++;
+        continue;
+      }
+      break;
+    }
+  }
+  lines.splice(i, 0, importStatement);
+  chunk.code = lines.join(newline);
+  if (chunk.map && typeof chunk.map.mappings === 'string') {
+    chunk.map.mappings = shiftMappings(chunk.map.mappings, i);
+  }
+  const inline =
+    /(sourceMappingURL=data:application\/json[^,]*;base64,)([A-Za-z0-9+/=]+)/.exec(
+      chunk.code,
+    );
+  if (inline) {
+    try {
+      const parsed = JSON.parse(Buffer.from(inline[2], 'base64').toString());
+      if (parsed && typeof parsed.mappings === 'string') {
+        parsed.mappings = shiftMappings(parsed.mappings, i);
+        chunk.code = chunk.code.replace(
+          inline[0],
+          inline[1] + Buffer.from(JSON.stringify(parsed)).toString('base64'),
+        );
+      }
+    } catch {}
+  }
+  return i;
+}
+
+// Source map `mappings` are ';'-joined per generated 0-based line; insert an
+// empty segment line at the import's index so every line below still maps.
+function shiftMappings(mappings, index) {
+  const lines = mappings.split(';');
+  lines.splice(index, 0, '');
+  return lines.join(';');
+}
+
+// True when the chunk already carries the exact import (idempotency).
+function chunkHasCssImport(chunk, specifier) {
+  return chunk.code.includes(`import '${specifier}';`);
+}
+
+// <stem>.stylex.css, falling back to <stem>1.stylex.css, <stem>2...
+// when the path is taken; a file already carrying the rules is reused.
+function pickCssFileName(ctx, bundle, chunkFileName, css) {
+  const base = perChunkAssetName(chunkFileName);
+  const stem = base.slice(0, base.length - '.stylex.css'.length);
+  let fileName = base;
+  let n = 0;
+  while (bundle[fileName]) {
+    const existing = bundle[fileName];
+    const current =
+      typeof existing.source === 'string'
+        ? existing.source
+        : existing.source?.toString() || '';
+    if (existing.type === 'asset' && current.includes(css)) return fileName;
+    n += 1;
+    fileName = `${stem}${n}.stylex.css`;
+  }
+  if (n > 0) {
+    ctx.warn?.(
+      `"${base}" already exists; emitting the chunk's StyleX CSS as "${fileName}" instead.`,
+    );
+  }
+  return fileName;
+}
+
+// A stylesheet per chunk (shared when identical); ESM only. Returns
+// whether it ran so adapters can skip their aggregated fallback.
+export function emitCssPerChunk(ctx, options, bundle, plugin) {
+  if (!plugin.__stylexCssCodeSplit) return false;
+  if (options?.format !== 'es' && options?.format !== 'esm') return false; // needs ESM
+  // Identical CSS (identical class names) shares one stylesheet.
+  const fileNameByCss = new Map();
+  for (const chunk of Object.values(bundle)) {
+    if (!chunk || chunk.type !== 'chunk') continue;
+    const css = plugin.__stylexCollectCss?.(Object.keys(chunk.modules || {}));
+    if (!css) continue;
+    let cssFileName = fileNameByCss.get(css);
+    if (!cssFileName) {
+      // Explicit fileName lands it next to the chunk, skipping assetFileNames.
+      cssFileName = pickCssFileName(ctx, bundle, chunk.fileName, css);
+      fileNameByCss.set(css, cssFileName);
+      if (!bundle[cssFileName]) {
+        ctx.emitFile({ type: 'asset', fileName: cssFileName, source: css });
+      }
+    }
+    const specifier = cssImportSpecifier(chunk.fileName, cssFileName);
+    if (chunkHasCssImport(chunk, specifier)) continue; // an earlier pass already wired it
+    const insertedAt = injectCssImport(chunk, specifier);
+    // Some bundlers serialise the .map asset before generateBundle, so the
+    // chunk-map shift alone would not reach the written file. When the asset
+    // tracks the (already shifted) chunk map lazily, leave it alone.
+    const mapAsset = bundle[`${chunk.fileName}.map`];
+    if (
+      mapAsset &&
+      mapAsset.type === 'asset' &&
+      typeof mapAsset.source === 'string'
+    ) {
+      try {
+        const parsed = JSON.parse(mapAsset.source);
+        if (
+          parsed &&
+          typeof parsed.mappings === 'string' &&
+          parsed.mappings !== chunk.map?.mappings
+        ) {
+          parsed.mappings = shiftMappings(parsed.mappings, insertedAt);
+          mapAsset.source = JSON.stringify(parsed);
+        }
+      } catch {}
+    }
+  }
+  return true;
+}
+
 function readJSON(file) {
   try {
     const content = fs.readFileSync(file, 'utf8');
@@ -285,6 +531,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     useCSSLayers = false,
     lightningcssOptions,
     cssInjectionTarget,
+    cssCodeSplit: _cssCodeSplit,
     externalPackages = [],
     // Persist rules to disk in dev to bridge multiple plugin containers/processes.
     // Off by default; enable if your dev setup runs separate Node processes per environment.
@@ -300,6 +547,11 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       `@stylexjs/unplugin: compiler must be 'babel' or 'rust', got ${JSON.stringify(compiler)}`,
     );
   }
+
+  const cssCodeSplit =
+    _cssCodeSplit === true && // opt-in only
+    !stylexOptions.runtimeInjection && // runtimeInjection wins
+    CSS_CODE_SPLIT_FRAMEWORKS.includes(framework); // supported adapters only
 
   const gateImportSources = [...BUILT_IN_IMPORT_SOURCES, ...importSources];
 
@@ -496,7 +748,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     if ('minify' in next) bundlerCss.minify = next.minify;
   }
 
-  function collectCss() {
+  function collectCss(moduleIds) {
     const merged = new Map();
     if (devPersistToDisk) {
       try {
@@ -511,7 +763,18 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       for (const [k, v] of shared.entries()) merged.set(k, v);
     } catch {}
     for (const [k, v] of stylexRulesById.entries()) merged.set(k, v);
-    const allRules = Array.from(merged.values()).flat();
+    const allRules = [];
+    for (const id of moduleIds ?? Array.from(merged.keys())) {
+      // Some adapters normalise ids differently (e.g. Vite script sub-blocks);
+      // fall back to the query-stripped id so the chunk doesn't lose its CSS.
+      let rules = merged.get(id);
+      if (!rules && id.includes('?')) {
+        rules = merged.get(id.split('?')[0]);
+      }
+      if (rules) {
+        for (const rule of rules) allRules.push(rule);
+      }
+    }
     if (allRules.length === 0) return '';
     return processCollectedRulesToCSS(
       allRules,
@@ -661,6 +924,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
   plugin.__stylexSetBundlerCssOptions = setBundlerCssOptions;
   plugin.__stylexGetSharedStore = getSharedStore;
   plugin.__stylexDevMode = devMode;
+  plugin.__stylexCssCodeSplit = cssCodeSplit;
   plugin.__stylexCssInjectionTarget = cssInjectionTarget;
   plugin.__stylexPackages = stylexPackages;
   return plugin;
