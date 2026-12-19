@@ -12,6 +12,7 @@ import namedColors from '../reference/namedColors';
 import type { Expression, Node, Pattern, Property } from 'estree';
 import type { Rule } from 'eslint';
 import isCSSVariable from '../rules/isCSSVariable';
+import isCursorUrl from '../rules/isCursorUrl';
 import makeLiteralRule from '../rules/makeLiteralRule';
 import makeRangeRule from '../rules/makeRangeRule';
 import makeRegExRule from '../rules/makeRegExRule';
@@ -738,7 +739,7 @@ const counterReset: RuleCheck = makeUnionRule(
   isString,
   makeLiteralRule('none'),
 );
-const cursor: RuleCheck = CSSCursor;
+const cursor: RuleCheck = makeUnionRule(CSSCursor, isCursorUrl(CSSCursor));
 const direction: RuleCheck = makeUnionRule(
   makeLiteralRule('ltr'),
   makeLiteralRule('rtl'),
