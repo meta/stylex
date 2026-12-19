@@ -18,6 +18,11 @@ export function attachWebpackHooks(plugin, hookName = 'webpack') {
       const PLUGIN_NAME = '@stylexjs/unplugin';
       compiler.hooks.thisCompilation.tap(PLUGIN_NAME, (compilation) => {
         plugin.__stylexResetState?.();
+        // StyleX CSS is added after CSS minimizers run, so follow
+        // `optimization.minimize` (on by default in production mode).
+        plugin.__stylexSetBundlerCssOptions?.({
+          minify: compiler.options?.optimization?.minimize,
+        });
 
         const wp = compiler.webpack || compiler.rspack || undefined;
         const stage = wp?.Compilation?.PROCESS_ASSETS_STAGE_SUMMARIZE;
