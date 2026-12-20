@@ -42,11 +42,7 @@ export function attachWebpackHooks(plugin, hookName = 'webpack') {
             f.endsWith('.css'),
           );
           if (cssAssets.length === 0) {
-            compilation.warnings.push(
-              new Error(
-                '[stylex] No CSS asset found to inject into. Skipping.',
-              ),
-            );
+            compilation.emitAsset('stylex.css', toRawSource(css));
             return;
           }
 
