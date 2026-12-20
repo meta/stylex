@@ -418,6 +418,33 @@ export const styles = stylex.create({
       expect(chosen.fileName).toBe(ROUTE_CSS);
     });
 
+    test.each(['webpack', 'rspack'])(
+      '%s emits stylex.css when there is no CSS asset',
+      (framework) => {
+        const { attachWebpackHooks } = require('../src/webpack');
+        const css = '.x{color:red}';
+        const plugin = attachWebpackHooks(
+          { __stylexCollectCss: () => css },
+          framework,
+        );
+        const emitted = {};
+        const compilation = {
+          hooks: {
+            processAssets: { tap: (_options, fn) => fn({ 'main.js': {} }) },
+          },
+          warnings: [],
+          emitAsset: (name, source) => {
+            emitted[name] = source.source();
+          },
+        };
+        plugin[framework]({
+          hooks: { thisCompilation: { tap: (_name, fn) => fn(compilation) } },
+        });
+        expect(emitted).toEqual({ 'stylex.css': css });
+        expect(compilation.warnings).toEqual([]);
+      },
+    );
+
     test('writeBundle fallback appends to the hashed entry stylesheet', async () => {
       const plugin = unplugin.rollup({
         runtimeInjection: false,
