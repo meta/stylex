@@ -353,7 +353,7 @@ export default function transformStyleXCreate(
 
               const guardedProps: Array<{
                 +prop: t.ObjectProperty,
-                +expr: t.Expression,
+                +exprs: $ReadOnlyArray<t.Expression>,
               }> = [];
 
               value.properties.forEach((prop) => {
@@ -393,6 +393,7 @@ export default function transformStyleXCreate(
                 let isStatic = true;
                 let controllingExpr: t.Expression | null = null;
                 const exprList: t.Expression[] = [];
+                const controllingExprs: t.Expression[] = [];
 
                 classList.forEach((cls, index) => {
                   let expr = dynamicStyles.find(
@@ -431,6 +432,7 @@ export default function transformStyleXCreate(
                   if (expr && !isSafeToSkipNullCheck(expr)) {
                     isStatic = false;
                     controllingExpr = expr;
+                    controllingExprs.push(expr);
                     exprList.push(
                       t.conditionalExpression(
                         t.binaryExpression('!=', expr, t.nullLiteral()),
@@ -452,11 +454,16 @@ export default function transformStyleXCreate(
 
                 if (isStatic) {
                   staticProps.push(t.objectProperty(objProp.key, joined));
-                } else if (classList.length === 1 && controllingExpr != null) {
-                  const guardExpr = controllingExpr;
+                } else if (
+                  controllingExpr != null &&
+                  controllingExprs.length === classList.length
+                ) {
+                  // Every class is controlled by a dynamic value: leave the
+                  // property out when none of them is supplied, so a static
+                  // style for the same property is not overridden by ''.
                   guardedProps.push({
                     prop: t.objectProperty(objProp.key, joined),
-                    expr: guardExpr,
+                    exprs: controllingExprs,
                   });
                 } else {
                   conditionalProps.push(t.objectProperty(objProp.key, joined));
@@ -480,14 +487,20 @@ export default function transformStyleXCreate(
                 conditionalObj = t.objectExpression(conditionalProps);
               }
 
-              const guardedObjs = guardedProps.map(({ prop, expr }) =>
+              const guardedObjs = guardedProps.map(({ prop, exprs }) =>
                 t.logicalExpression(
                   '&&',
-                  t.binaryExpression(
-                    '!==',
-                    t.cloneNode(expr),
-                    t.identifier('undefined'),
-                  ),
+                  exprs
+                    .map((expr) =>
+                      t.binaryExpression(
+                        '!==',
+                        t.cloneNode(expr),
+                        t.identifier('undefined'),
+                      ),
+                    )
+                    .reduce((acc, curr) =>
+                      t.logicalExpression('||', acc, curr),
+                    ),
                   t.objectExpression([
                     prop,
                     t.objectProperty(

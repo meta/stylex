@@ -2994,6 +2994,36 @@ describe('@stylexjs/babel-plugin', () => {
         `);
       });
 
+      test('omits a conditional property when every condition is undefined', () => {
+        const { code } = transform(`
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            dynamic: (color, hoverColor) => ({
+              color: { default: color, ':hover': hoverColor },
+            }),
+          });
+        `);
+        expect(code).toContain(
+          'color !== undefined || hoverColor !== undefined',
+        );
+        const ns = {};
+        new Function(
+          'exports',
+          code
+            .replace(/^import .*$/m, '')
+            .replace('export const styles', 'exports.styles'),
+        )(ns);
+        const claims = (args) =>
+          ns.styles
+            .dynamic(...args)
+            .flat()
+            .filter(Boolean)
+            .filter((o) => Object.keys(o).some((key) => key.startsWith('k')))
+            .length > 0;
+        expect(claims([undefined, undefined])).toBe(false);
+        expect(claims(['red', undefined])).toBe(true);
+      });
+
       describe('safe conditional checks', () => {
         test('template literal expressions', () => {
           const { code, metadata } = transform(`
@@ -5297,7 +5327,7 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              root: (a, b, c) => [{
+              root: (a, b, c) => [(a !== undefined || b !== undefined || c !== undefined) && {
                 kMwMTN: (a != null ? "x3d248p " : "") + (b != null ? "x1iuwwch " : "") + (c != null ? "x5268pl" : ""),
                 $$css: true
               }, {
@@ -5381,7 +5411,7 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              root: (a, b, c) => [{
+              root: (a, b, c) => [(a !== undefined || b !== undefined || c !== undefined) && {
                 kGuDYH: (a != null ? "xww4jgc " : "") + (b != null ? "xfqys7t " : "") + (c != null ? "x13w7uki" : ""),
                 $$css: true
               }, {
@@ -5464,7 +5494,7 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
-              root: (a, b, c) => [{
+              root: (a, b, c) => [((a ? '16px' : undefined) !== undefined || (b ? '18px' : undefined) !== undefined || (c ? '20px' : undefined) !== undefined) && {
                 kGuDYH: ((a ? '16px' : undefined) != null ? "xww4jgc " : "") + ((b ? '18px' : undefined) != null ? "x1845opi " : "") + ((c ? '20px' : undefined) != null ? "x1j86d60" : ""),
                 $$css: true
               }, {
