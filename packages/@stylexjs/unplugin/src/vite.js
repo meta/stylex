@@ -19,6 +19,7 @@ import {
 import {
   INDEX_CSS_RE,
   STYLE_CSS_RE,
+  emitCssPerChunk,
   pickCssAssetFromRollupBundle,
   pickViteLightningcssOptions,
   replaceCssAssetWithHashedCopy,
@@ -39,6 +40,9 @@ function attachViteHooks(plugin) {
   let viteServer = null;
   let viteOutDir = null;
   let cssInjectedInGenerateBundle = false;
+  let emittedPerChunkCss = false;
+
+  let viteLibMode = true;
 
   // Vite 6+ builds each environment with its own `build.cssMinify`.
   function syncEnvironmentCssMinify(ctx) {
@@ -51,6 +55,7 @@ function attachViteHooks(plugin) {
   return {
     ...plugin,
     config(config) {
+      viteLibMode = Boolean(config?.build?.lib);
       // Use the lightningcss options the app wrote (`css.lightningcss`), e.g.
       // its `targets`, so they do not have to be repeated in
       // `lightningcssOptions`. Read before Vite resolves the config, which
@@ -190,8 +195,21 @@ function attachViteHooks(plugin) {
         });
       } catch {}
     },
-    generateBundle(_opts, bundle) {
+    generateBundle(options, bundle) {
       syncEnvironmentCssMinify(this);
+      // Vite drops CSS from server bundles, so per-chunk stylesheets fall
+      // back to the aggregated behavior there.
+      const server = this.environment?.config?.consumer === 'server';
+      // Reset the injection flag per output too, but only with cssCodeSplit
+      // on — off must behave as before.
+      emittedPerChunkCss =
+        !server &&
+        viteLibMode &&
+        emitCssPerChunk(this, options, bundle, plugin);
+      if (plugin.__stylexCssCodeSplit) {
+        cssInjectedInGenerateBundle = false;
+      }
+      if (emittedPerChunkCss) return;
       const css = plugin.__stylexCollectCss?.();
       if (!css) return;
       const target = pickCssAssetFromRollupBundle(bundle, cssInjectionTarget);
@@ -206,7 +224,7 @@ function attachViteHooks(plugin) {
       }
     },
     async writeBundle(options, bundle) {
-      if (cssInjectedInGenerateBundle) return;
+      if (emittedPerChunkCss || cssInjectedInGenerateBundle) return;
       syncEnvironmentCssMinify(this);
       const css = plugin.__stylexCollectCss?.();
       if (!css) return;
@@ -225,7 +243,7 @@ function attachViteHooks(plugin) {
           if (fs.existsSync(assetsDir)) {
             const files = fs
               .readdirSync(assetsDir)
-              .filter((f) => f.endsWith('.css'));
+              .filter((f) => f.endsWith('.css') && !f.endsWith('.stylex.css'));
             const pick =
               files.find((f) => INDEX_CSS_RE.test(f)) ||
               files.find((f) => STYLE_CSS_RE.test(f)) ||
