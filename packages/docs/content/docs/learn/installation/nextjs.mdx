@@ -71,6 +71,24 @@ module.exports = withStylex({
 });
 ```
 
+## Using StyleX from a dependency
+
+`withStylex` compiles direct dependencies that use StyleX. If you set `include`,
+add their files there too, so their styles are added to your CSS:
+
+```js title="postcss.config.js"
+include: [
+  'app/**/*.{js,jsx,ts,tsx}',
+  'node_modules/your-stylex-package/**/*.{js,mjs,cjs}',
+],
+```
+
+If a package is missing from `include`, its elements get class names but no
+styles, and no error is shown.
+
+If that package uses other StyleX packages, install them as direct dependencies
+and add them to `include` as well.
+
 ## CSS entrypoint
 
 Import a CSS file in your root layout component file, so that your entire
