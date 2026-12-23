@@ -187,7 +187,7 @@ const stylexValidShorthands = {
         return;
       }
 
-      if (key === 'flex' && isSingleToken(String(v))) {
+      if ((key === 'flex' || key === 'gridArea') && isSingleToken(String(v))) {
         return;
       }
 
@@ -261,7 +261,7 @@ const stylexValidShorthands = {
         }
 
         const namespacesObj = node.arguments[0];
-        if (namespacesObj.type !== 'ObjectExpression') {
+        if (namespacesObj?.type !== 'ObjectExpression') {
           return;
         }
 

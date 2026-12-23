@@ -22,6 +22,57 @@ const eslintTester = new ESLintTester({
 
 eslintTester.run('stylex-valid-styles', rule.default, {
   valid: [
+    // a circular constant is not followed forever
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const n = n + 1;
+      const styles = stylex.create({
+        default: {
+          flexGrow: n,
+        },
+      });
+    `,
+    // flex is unitless, so a number compiles to the same value as its string
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        foo: {
+          flex: 1,
+        },
+        bar: {
+          flex: 0,
+        },
+      });
+    `,
+    // issue #1701 — numeric values are valid for grid line properties
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        foo: {
+          gridColumn: 1,
+          gridColumnStart: 1,
+          gridColumnEnd: 3,
+          gridRow: 2,
+          gridRowStart: -1,
+          gridRowEnd: 4,
+        }
+      });
+    `,
+    // issue #1861 — the `page` property binds an element to a named `@page`
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        staticPage: {
+          page: 'bincard',
+        },
+        autoPage: {
+          page: 'auto',
+        },
+        conditionalPage: {
+          page: { default: null, '@media print': 'bincard' },
+        },
+      });
+    `,
     // test for local static variables
     `
       import * as stylex from '@stylexjs/stylex';
@@ -341,6 +392,88 @@ eslintTester.run('stylex-valid-styles', rule.default, {
       `,
       options: [{ allowOuterPseudoAndMedia: true }],
     },
+    // nested conditions inside a stylex.when key of a conditional value (#1614)
+    `
+      import * as stylex from '@stylexjs/stylex';
+      import { marker } from './markers.stylex';
+      const styles = stylex.create({
+        base: {
+          boxShadow: {
+            default: null,
+            [stylex.when.ancestor(':hover', marker)]: {
+              default: null,
+              ':focus-visible': 'none',
+            },
+          },
+          transitionDuration: {
+            default: '0.5s',
+            [stylex.when.siblingBefore(':active')]: {
+              default: null,
+              '@media (hover: hover)': '0.1s',
+            },
+          },
+        },
+      });
+    `,
+    `
+      import { create, when } from '@stylexjs/stylex';
+      const styles = create({
+        base: {
+          color: {
+            default: 'black',
+            [when.descendant(':focus')]: {
+              default: 'blue',
+              [when.anySibling(':hover')]: 'red',
+            },
+          },
+        },
+      });
+    `,
+    // stylex.env member keys are compile time literals (issue 1764)
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        hideBelowSmall: {
+          display: {
+            [stylex.env.responsive.belowSmall]: 'none',
+          },
+        },
+      });
+    `,
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        hideBelowSmall: {
+          display: {
+            default: 'block',
+            [stylex.env.responsive.belowSmall]: 'none',
+          },
+        },
+      });
+    `,
+    `
+      import { create, env } from '@stylexjs/stylex';
+      const styles = create({
+        hideBelowSmall: {
+          display: {
+            [env.responsive.belowSmall]: 'none',
+          },
+        },
+      });
+    `,
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          hideBelowSmall: {
+            [stylex.env.responsive.belowSmall]: {
+              display: 'none',
+            },
+          },
+        });
+      `,
+      options: [{ allowOuterPseudoAndMedia: true }],
+    },
     // test for positive numbers
     "import * as stylex from '@stylexjs/stylex'; stylex.create({default: {marginInlineStart: 5}});",
     // test for literals as namespaces
@@ -382,6 +515,15 @@ eslintTester.run('stylex-valid-styles', rule.default, {
          scrollMarginBottom: FOO * 5,
        },
      })`,
+    `import * as stylex from '@stylexjs/stylex';
+     function Component() {
+       const FOO = 5;
+       return stylex.create({
+         default: (offset) => ({
+           scrollMarginTop: FOO + offset,
+         }),
+       });
+     }`,
     `import * as stylex from '@stylexjs/stylex';
      const x = 5;
      stylex.create({
@@ -440,6 +582,23 @@ eslintTester.run('stylex-valid-styles', rule.default, {
          },
        },
      })`,
+
+    // test for progress elements
+    `import * as stylex from '@stylexjs/stylex';
+     stylex.create({
+       default: {
+         '::-webkit-progress-bar': {
+           appearance: 'none',
+         },
+         '::-webkit-progress-value': {
+           appearance: 'none',
+         },
+         '::-moz-progress-bar': {
+           appearance: 'none',
+         },
+       },
+     })`,
+
     // test for color
     `import * as stylex from '@stylexjs/stylex';
      stylex.create({
@@ -801,6 +960,31 @@ eslintTester.run('stylex-valid-styles', rule.default, {
       },
     });
     `,
+    // test for firstThatWorks
+    `
+    import stylex from '@stylexjs/stylex';
+    stylex.create({
+      default: {
+        position: stylex.firstThatWorks('sticky', 'fixed'),
+      },
+    });
+    `,
+    `
+    import * as stylex from '@stylexjs/stylex';
+    stylex.create({
+      default: {
+        display: stylex.firstThatWorks('grid', 'flex'),
+      },
+    });
+    `,
+    `
+    import { create, firstThatWorks } from '@stylexjs/stylex';
+    create({
+      default: {
+        position: firstThatWorks('sticky', 'fixed'),
+      },
+    });
+    `,
     // test for ternary and logical expressions
     {
       code: `
@@ -903,6 +1087,18 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         });
       `,
     },
+    // tokens nested inside firstThatWorks, ternaries and logical expressions
+    `
+    import * as stylex from '@stylexjs/stylex';
+    import { tokens } from './tokens.stylex';
+    stylex.create({
+      default: (condition) => ({
+        position: stylex.firstThatWorks(tokens.position, 'fixed'),
+        display: condition ? tokens.display : 'none',
+        visibility: tokens.visibility || 'hidden',
+      }),
+    });
+    `,
     // bare numbers for px-related properties
     `
       import * as stylex from '@stylexjs/stylex';
@@ -917,12 +1113,27 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         }
       });
     `,
+    // outlineWidth accepts calc() / math expressions, like other <line-width>
+    // properties such as borderWidth (#1690)
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          foo: {
+            outlineWidth: 'calc(0.25rem + 1px)',
+          },
+        });
+      `,
+    },
     {
       code: `
         import * as stylex from '@stylexjs/stylex';
         const styles = stylex.create({
           foo: {
             outlineOffset: 2,
+          },
+          calc: {
+            outlineOffset: 'calc(-1rem / 16)',
           },
         });
       `,
@@ -994,6 +1205,46 @@ eslintTester.run('stylex-valid-styles', rule.default, {
     },
   ],
   invalid: [
+    // circular constants are not followed forever
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const a = b;
+        const b = a;
+        const styles = stylex.create({
+          default: {
+            color: a,
+          },
+        });
+      `,
+      errors: 1,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const a = b;
+        const b = a;
+        const styles = stylex.create({
+          default: {
+            animationName: a,
+          },
+        });
+      `,
+      errors: 1,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const a = b;
+        const b = a;
+        const styles = stylex.create({
+          default: {
+            positionTryFallbacks: a,
+          },
+        });
+      `,
+      errors: 1,
+    },
     {
       code: `
         import * as stylex from '@stylexjs/stylex';
@@ -2495,7 +2746,7 @@ This property is not supported in legacy StyleX resolution.`,
 auto
 a number literal or math expression
 a number ending in px, mm, in, pc, pt
-a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, ldw, cqw, cqh, cqmin, cqmax
+a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, lvw, cqw, cqh, cqmin, cqmax
 A string literal representing a percentage (e.g. 100%)
 null
 initial
@@ -2555,13 +2806,69 @@ revert`,
             'fit-content\n' +
             'auto\n' +
             'a number ending in px, mm, in, pc, pt\n' +
-            'a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, ldw, cqw, cqh, cqmin, cqmax\n' +
+            'a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, lvw, cqw, cqh, cqmin, cqmax\n' +
             'A string literal representing a percentage (e.g. 100%)\n' +
             'null\n' +
             'initial\n' +
             'inherit\n' +
             'unset\n' +
             'revert',
+        },
+      ],
+    },
+    {
+      // A leading comma must not be accepted as a valid length. Regression
+      // test for the length validators previously using the character class
+      // `[-,+]`, which accidentally allowed a literal comma prefix.
+      // `textUnderlineOffset` is length-only (it does not accept arbitrary
+      // strings), so this exercises the length validators directly.
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          invalidStyle: {
+            textUnderlineOffset: ',4px',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textUnderlineOffset value must be one of:
+auto
+a number literal or math expression
+a number ending in px, mm, in, pc, pt
+a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, lvw, cqw, cqh, cqmin, cqmax
+A string literal representing a percentage (e.g. 100%)
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      // Same as above, for the relative-length validator.
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          invalidStyle: {
+            textUnderlineOffset: ',4rem',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textUnderlineOffset value must be one of:
+auto
+a number literal or math expression
+a number ending in px, mm, in, pc, pt
+a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, lvw, cqw, cqh, cqmin, cqmax
+A string literal representing a percentage (e.g. 100%)
+null
+initial
+inherit
+unset
+revert`,
         },
       ],
     },
@@ -2601,10 +2908,11 @@ revert`,
             columnGap: "10",
             lineHeight: "10",
             outlineWidth: "10",
+            outlineOffset: "10",
           },
         });
       `,
-      errors: Array(31).fill({}),
+      errors: Array(32).fill({}),
     },
     {
       code: `
@@ -2621,6 +2929,58 @@ revert`,
 none
 a CSS Variable
 a \`positionTry(...)\` function call, a reference to it, or a list of references
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    // test for firstThatWorks with an invalid argument value
+    {
+      code: `
+        import stylex from '@stylexjs/stylex';
+        stylex.create({
+          default: {
+            position: stylex.firstThatWorks('invalid-value', 'fixed'),
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    // test for firstThatWorks with an invalid argument value in second position
+    {
+      code: `
+        import stylex from '@stylexjs/stylex';
+        stylex.create({
+          default: {
+            position: stylex.firstThatWorks('fixed', 'invalid-value'),
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
 null
 initial
 inherit
@@ -2909,6 +3269,132 @@ revert`,
         },
         {
           message: 'Keys must be strings',
+        },
+      ],
+    },
+    // values next to a token are still validated
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        import { tokens } from './tokens.stylex';
+        stylex.create({
+          default: (condition) => ({
+            position: condition ? tokens.position : 'invalid-value',
+          }),
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    // values nested inside a stylex.when key are still validated
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          base: {
+            position: {
+              default: 'static',
+              [stylex.when.ancestor(':hover')]: {
+                default: null,
+                ':focus-visible': 'invalid-value',
+              },
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    // only the documented stylex.when methods are conditions
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          base: {
+            width: {
+              default: 10,
+              [stylex.when.notAMethod(':hover')]: {
+                default: 20,
+                '@media (hover: hover)': 30,
+              },
+            },
+            height: {
+              default: 10,
+              [stylex.when.notAMethod(':hover')]: 20,
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: 'Keys must be strings',
+        },
+        {
+          message: 'Computed key cannot be resolved.',
+        },
+      ],
+    },
+    // a stylex.when key cannot group whole style blocks inside a pseudo-element
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          base: {
+            '::after': {
+              [stylex.when.ancestor(':hover')]: {
+                width: 20,
+              },
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: 'Keys must be strings',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        import { env } from 'some-other-library';
+        const styles = stylex.create({
+          hideBelowSmall: {
+            display: {
+              [env.responsive.belowSmall]: 'none',
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: 'All keys in a stylex object must be static literal values.',
         },
       ],
     },

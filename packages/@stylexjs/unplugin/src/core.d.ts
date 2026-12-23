@@ -19,11 +19,18 @@ export type CSSLayersConfig =
     };
 
 export type UserOptions = StyleXOptions & {
+  compiler?: 'babel' | 'rust';
+  babelConfig?: {
+    plugins?: ReadonlyArray<unknown>;
+    presets?: ReadonlyArray<unknown>;
+    configFile?: string | false;
+  };
   useCSSLayers?: CSSLayersConfig;
   enableLTRRTLComments?: boolean;
   legacyDisableLayers?: boolean;
   lightningcssOptions?: LightningcssOptions;
   cssInjectionTarget?: (filepath: string) => boolean;
+  externalPackages?: ReadonlyArray<string>;
   devPersistToDisk?: boolean;
   devMode?: 'full' | 'css-only' | 'off';
 };

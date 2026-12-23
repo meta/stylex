@@ -38,6 +38,7 @@ import isNumber from './rules/isNumber';
 import isAnimationName from './rules/isAnimationName';
 import isPositionTryFallbacks from './rules/isPositionTryFallbacks';
 import isStylexResolvedVarsToken from './rules/isStylexResolvedVarsToken';
+import isStylexEnvMember from './rules/isStylexEnvMember';
 import isCSSVariable from './rules/isCSSVariable';
 import evaluate from './utils/evaluate';
 import resolveKey from './utils/resolveKey';
@@ -108,6 +109,15 @@ const LEGACY_CONDITIONAL_REPLACEMENT_FIXERS = new Set([
   'borderStart',
   'borderInlineStart',
   'borderLeft',
+]);
+
+// The methods of `stylex.when` that the Babel plugin can compile.
+const STYLEX_WHEN_METHODS = new Set([
+  'ancestor',
+  'descendant',
+  'siblingBefore',
+  'siblingAfter',
+  'anySibling',
 ]);
 
 const NUMERIC_LITERAL_VALUE_REGEX = /^[-+]?(?:\d+|\d*\.\d+)$/;
@@ -380,7 +390,9 @@ const stylexValidStyles = {
     const styleXCreateImports = new Set<string>();
     const styleXKeyframesImports = new Set<string>();
     const styleXPositionTryImports = new Set<string>();
+    const styleXFirstThatWorksImports = new Set<string>();
     const styleXWhenImports = new Set<string>();
+    const styleXEnvImports = new Set<string>();
 
     const overrides: PropLimits = {
       ...(isLegacyExpandShorthands ? legacyProps : {}),
@@ -490,6 +502,33 @@ const stylexValidStyles = {
       );
     }
 
+    // For: [stylex.when.ancestor(':hover')] or [when.ancestor(':hover')]
+    function isStylexWhenCall(node: Expression | PrivateIdentifier): boolean {
+      if (
+        node.type !== 'CallExpression' ||
+        node.callee.type !== 'MemberExpression'
+      ) {
+        return false;
+      }
+      const calleeObject = node.callee.object;
+      const calleeProperty = node.callee.property;
+      if (
+        calleeProperty.type !== 'Identifier' ||
+        !STYLEX_WHEN_METHODS.has(calleeProperty.name)
+      ) {
+        return false;
+      }
+      return (
+        (calleeObject.type === 'MemberExpression' &&
+          calleeObject.object.type === 'Identifier' &&
+          styleXDefaultImports.has(calleeObject.object.name) &&
+          calleeObject.property.type === 'Identifier' &&
+          calleeObject.property.name === 'when') ||
+        (calleeObject.type === 'Identifier' &&
+          styleXWhenImports.has(calleeObject.name))
+      );
+    }
+
     function validateStyleValue(
       valueNode: Expression | Pattern,
       varsWithFnArgs: Variables,
@@ -498,6 +537,15 @@ const stylexValidStyles = {
       propertyKey: string,
       ruleChecker: RuleCheck,
     ): ValidationResult | null {
+      // Tokens from `.stylex` files can appear anywhere a value is expected,
+      // including inside ternaries, logical expressions and `firstThatWorks`.
+      if (
+        stylexResolvedVarsTokenImports.size > 0 &&
+        isStylexResolvedVarsToken(valueNode, stylexResolvedVarsTokenImports)
+      ) {
+        return null;
+      }
+
       // For: condition ? <style-value> : <style-value>
       if (valueNode.type === 'ConditionalExpression') {
         const trueCheck = validateStyleValue(
@@ -553,6 +601,37 @@ const stylexValidStyles = {
           return rightCheck;
         }
         return null;
+      }
+
+      if (valueNode.type === 'CallExpression') {
+        const callee = valueNode.callee;
+        if (
+          (callee.type === 'MemberExpression' &&
+            callee.object.type === 'Identifier' &&
+            styleXDefaultImports.has(callee.object.name) &&
+            callee.property.type === 'Identifier' &&
+            callee.property.name === 'firstThatWorks') ||
+          (callee.type === 'Identifier' &&
+            styleXFirstThatWorksImports.has(callee.name))
+        ) {
+          for (const arg of valueNode.arguments) {
+            if (arg.type === 'SpreadElement') {
+              continue;
+            }
+            const argCheck = validateStyleValue(
+              arg,
+              varsWithFnArgs,
+              style,
+              styleKey,
+              propertyKey,
+              ruleChecker,
+            );
+            if (argCheck != null) {
+              return argCheck;
+            }
+          }
+          return null;
+        }
       }
 
       if (
@@ -647,6 +726,33 @@ const stylexValidStyles = {
           if (isStylexResolvedVarsToken(key, stylexResolvedVarsTokenImports)) {
             return undefined;
           }
+          if (isStylexEnvMember(key, styleXDefaultImports, styleXEnvImports)) {
+            return styleValue.properties.forEach((prop) =>
+              checkStyleProperty(
+                prop,
+                level + 1,
+                propName,
+                outerIsPseudoElement,
+              ),
+            );
+          }
+          // A `stylex.when.*()` condition within a property's conditional
+          // value can itself hold nested conditions.
+          if (
+            level > 0 &&
+            propName != null &&
+            style.computed &&
+            isStylexWhenCall(key)
+          ) {
+            return styleValue.properties.forEach((prop) =>
+              checkStyleProperty(
+                prop,
+                level + 1,
+                propName,
+                outerIsPseudoElement,
+              ),
+            );
+          }
           if (
             typeof keyName !== 'string' ||
             (key.type !== 'Literal' && key.type !== 'Identifier')
@@ -721,27 +827,18 @@ const stylexValidStyles = {
           return undefined;
         }
 
-        let isStylexWhenCall = false;
+        const isStylexEnvKey = isStylexEnvMember(
+          styleKey,
+          styleXDefaultImports,
+          styleXEnvImports,
+        );
+        const isWhenKey = style.computed && isStylexWhenCall(styleKey);
         if (style.computed && styleKey.type !== 'Literal') {
           if (
             styleKey.type === 'CallExpression' &&
             styleKey.callee.type === 'MemberExpression'
           ) {
-            const calleeObject = styleKey.callee.object;
-            const calleeProperty = styleKey.callee.property;
-
-            isStylexWhenCall =
-              (calleeObject.type === 'MemberExpression' &&
-                calleeObject.object.type === 'Identifier' &&
-                styleXDefaultImports.has(calleeObject.object.name) &&
-                calleeObject.property.type === 'Identifier' &&
-                calleeObject.property.name === 'when' &&
-                calleeProperty.type === 'Identifier') ||
-              (calleeObject.type === 'Identifier' &&
-                styleXWhenImports.has(calleeObject.name) &&
-                calleeProperty.type === 'Identifier');
-
-            if (!isStylexWhenCall) {
+            if (!isWhenKey) {
               const val = evaluate(styleKey, variables);
               if (val == null) {
                 return context.report({
@@ -764,7 +861,8 @@ const stylexValidStyles = {
         if (
           styleKey.type !== 'Literal' &&
           styleKey.type !== 'Identifier' &&
-          !isStylexWhenCall
+          !isWhenKey &&
+          !isStylexEnvKey
         ) {
           return context.report({
             node: styleKey,
@@ -1121,9 +1219,21 @@ const stylexValidStyles = {
               }
               if (
                 specifier.type === 'ImportSpecifier' &&
+                specifier.imported.name === 'firstThatWorks'
+              ) {
+                styleXFirstThatWorksImports.add(specifier.local.name);
+              }
+              if (
+                specifier.type === 'ImportSpecifier' &&
                 specifier.imported.name === 'when'
               ) {
                 styleXWhenImports.add(specifier.local.name);
+              }
+              if (
+                specifier.type === 'ImportSpecifier' &&
+                specifier.imported.name === 'env'
+              ) {
+                styleXEnvImports.add(specifier.local.name);
               }
             });
           }

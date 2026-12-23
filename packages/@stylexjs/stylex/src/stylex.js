@@ -26,6 +26,7 @@ import type {
   StyleX$DefineConsts,
   StyleXArray,
   StyleXClassNameFor,
+  StyleXMarker,
   StyleXStyles,
   StyleXStylesWithout,
   StyleXVar,
@@ -34,7 +35,7 @@ import type {
   PositionTry,
   ViewTransitionClass,
   StyleX$When,
-  MapNamespace,
+  StyleX$DefaultMarker,
   StyleX$DefineMarker,
   StyleX$Env,
 } from './types/StyleXTypes';
@@ -51,6 +52,7 @@ export type {
   StaticStylesWithout,
   StyleXArray,
   StyleXClassNameFor,
+  StyleXMarker,
   StyleXStyles,
   StyleXStylesWithout,
   StyleXVar,
@@ -60,7 +62,7 @@ export type {
   PositionTry,
 };
 
-import { styleq } from 'styleq';
+import { merge } from './merge';
 
 const errorForFn = (name: string) =>
   new Error(
@@ -69,7 +71,7 @@ const errorForFn = (name: string) =>
 const errorForType = (key: keyof typeof types) => errorForFn(`types.${key}`);
 
 export const create: StyleX$Create = function stylexCreate<
-  const S extends { readonly [string]: unknown },
+  const S extends { readonly [key: string]: unknown },
 >(_styles: S): MapNamespaces<S> {
   throw errorForFn('create');
 };
@@ -79,7 +81,7 @@ export const createTheme: StyleX$CreateTheme = (_baseTokens, _overrides) => {
 };
 
 export const defineConsts: StyleX$DefineConsts = function stylexDefineConsts<
-  const T extends { readonly [string]: number | string },
+  const T extends { readonly [key: string]: number | string },
 >(_styles: T): T {
   throw errorForFn('defineConsts');
 };
@@ -91,26 +93,29 @@ export const defineVars: StyleX$DefineVars = function stylexDefineVars(
 };
 
 export const unstable_conditional = function stylexConditional<
-  const T extends { readonly default: unknown, readonly [string]: unknown },
+  const T extends {
+    readonly default: unknown,
+    readonly [key: string]: unknown,
+  },
 >(_value: T): T {
   throw errorForFn('unstable_conditional');
 };
 
 export const unstable_defineVarsNested = function stylexDefineVarsNested<
-  const T extends { readonly [string]: NestedVarsValue },
+  const T extends { readonly [key: string]: NestedVarsValue },
 >(_styles: T): T {
   throw errorForFn('unstable_defineVarsNested');
 };
 
 export const unstable_defineConstsNested = function stylexDefineConstsNested<
-  const T extends { readonly [string]: NestedConstsValue },
+  const T extends { readonly [key: string]: NestedConstsValue },
 >(_styles: T): T {
   throw errorForFn('unstable_defineConstsNested');
 };
 
 export const unstable_createThemeNested = (
-  _baseTokens: { readonly [string]: NestedStringValue },
-  _overrides: { readonly [string]: NestedVarsValue },
+  _baseTokens: { readonly [key: string]: NestedStringValue },
+  _overrides: { readonly [key: string]: NestedVarsValue },
 ): CompiledStyles => {
   throw errorForFn('unstable_createThemeNested');
 };
@@ -143,21 +148,21 @@ export function props(
 ): Readonly<{
   className?: string,
   'data-style-src'?: string,
-  style?: Readonly<{ [string]: string | number }>,
+  style?: Readonly<{ [key: string]: string | number }>,
 }> {
-  const [className, style, dataStyleSrc] = styleq(styles);
+  const [className, style, dataStyleSrc] = merge(styles);
   const result: {
     className?: string,
     'data-style-src'?: string,
-    style?: Readonly<{ [string]: string | number }>,
+    style?: Readonly<{ [key: string]: string | number }>,
   } = {};
-  if (className != null && className !== '') {
+  if (className !== '') {
     result.className = className;
   }
-  if (style != null && Object.keys(style).length > 0) {
+  if (style != null) {
     result.style = style;
   }
-  if (dataStyleSrc != null && dataStyleSrc !== '') {
+  if (dataStyleSrc !== '') {
     result['data-style-src'] = dataStyleSrc;
   }
   return result;
@@ -193,7 +198,13 @@ export function attrs(
   }
   if (style != null) {
     result.style = Object.entries(style)
-      .map(([key, value]) => `${toKebabCase(key)}:${value}`)
+      .map(([key, value]) => {
+        if (key.startsWith('--')) {
+          return `${key}:${value}`;
+        }
+
+        return `${toKebabCase(key)}:${value}`;
+      })
       .join(';');
   }
   if (dataStyleSrc != null) {
@@ -208,11 +219,7 @@ export const viewTransitionClass = (
   throw errorForFn('viewTransitionClass');
 };
 
-export const defaultMarker = (): MapNamespace<
-  Readonly<{
-    marker: 'default-marker',
-  }>,
-> => {
+export const defaultMarker: StyleX$DefaultMarker = () => {
   throw errorForFn('defaultMarker');
 };
 
@@ -313,11 +320,7 @@ type IStyleX = {
   defineConsts: StyleX$DefineConsts,
   defineVars: StyleX$DefineVars,
   env: StyleX$Env,
-  defaultMarker: () => MapNamespace<
-    Readonly<{
-      marker: 'default-marker',
-    }>,
-  >,
+  defaultMarker: StyleX$DefaultMarker,
   defineMarker: StyleX$DefineMarker,
   firstThatWorks: <T extends string | number>(
     ...v: ReadonlyArray<T>
@@ -334,7 +337,7 @@ type IStyleX = {
   ) => Readonly<{
     className?: string,
     'data-style-src'?: string,
-    style?: Readonly<{ [string]: string | number }>,
+    style?: Readonly<{ [key: string]: string | number }>,
   }>,
   attrs: (
     this: ?unknown,
@@ -352,25 +355,28 @@ type IStyleX = {
   types: typeof types,
   when: typeof when,
   unstable_conditional: <
-    const T extends { readonly default: unknown, readonly [string]: unknown },
+    const T extends {
+      readonly default: unknown,
+      readonly [key: string]: unknown,
+    },
   >(
     value: T,
   ) => T,
   unstable_defineVarsNested: <
-    const T extends { readonly [string]: NestedVarsValue },
+    const T extends { readonly [key: string]: NestedVarsValue },
   >(
     tokens: T,
   ) => T,
   unstable_defineConstsNested: <
-    const T extends { readonly [string]: NestedConstsValue },
+    const T extends { readonly [key: string]: NestedConstsValue },
   >(
     tokens: T,
   ) => T,
   unstable_createThemeNested: (
-    baseTokens: { readonly [string]: NestedStringValue },
-    overrides: { readonly [string]: NestedVarsValue },
+    baseTokens: { readonly [key: string]: NestedStringValue },
+    overrides: { readonly [key: string]: NestedVarsValue },
   ) => CompiledStyles,
-  __customProperties?: { [string]: unknown },
+  __customProperties?: { [key: string]: unknown },
   ...
 };
 
@@ -378,7 +384,7 @@ export const legacyMerge: IStyleX = /*@__PURE__*/ (function () {
   function _legacyMerge(
     ...styles: ReadonlyArray<StyleXArray<?CompiledStyles | boolean>>
   ): string {
-    const [className] = styleq(styles);
+    const [className] = merge(styles);
     return className;
   }
 
