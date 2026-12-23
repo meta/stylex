@@ -99,6 +99,71 @@ export const styles = stylex.create({
     expect(result).not.toBeNull();
   });
 
+  describe('treeshakeCompensation default', () => {
+    let tempDir;
+
+    beforeEach(() => {
+      tempDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'stylex-unplugin-treeshake-'),
+      );
+      fs.writeFileSync(
+        path.join(tempDir, 'tokens.stylex.ts'),
+        `import * as stylex from '@stylexjs/stylex';
+export const vars = stylex.defineVars({ accent: 'rebeccapurple' });
+`,
+      );
+    });
+
+    afterEach(() => {
+      // Rules collected in the global dev store would leak into other tests.
+      delete globalThis.__stylex_unplugin_store;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    async function keepsSideEffectImport(framework, options) {
+      const plugin = unpluginFactory(
+        {
+          dev: false,
+          unstable_moduleResolution: { type: 'commonJS', rootDir: tempDir },
+          ...options,
+        },
+        { framework },
+      );
+      const result = await plugin.transform.call(
+        {},
+        `import * as stylex from '@stylexjs/stylex';
+import { vars } from './tokens.stylex';
+export const styles = stylex.create({ box: { color: vars.accent } });
+`,
+        path.join(tempDir, 'main.ts'),
+      );
+      expect(result.code).toContain('$$css: true');
+      return /import\s*['"]\.\/tokens\.stylex['"]/.test(result.code);
+    }
+
+    // Once `vars.accent` is compiled away, TypeScript elides the unused import
+    // and the bundler never loads the file that defines the variables.
+    // https://github.com/facebook/stylex/issues/1938
+    test.each(['vite', 'rollup', 'rolldown', 'esbuild', 'bun'])(
+      'keeps a side-effect import of .stylex files for %s',
+      async (framework) => {
+        expect(await keepsSideEffectImport(framework)).toBe(true);
+      },
+    );
+
+    test.each(['webpack', 'rspack'])('is off for %s', async (framework) => {
+      expect(await keepsSideEffectImport(framework)).toBe(false);
+    });
+
+    test.each(['esbuild', 'bun'])(
+      'can be turned off for %s',
+      async (framework) => {
+        const options = { treeshakeCompensation: false };
+        expect(await keepsSideEffectImport(framework, options)).toBe(false);
+      },
+    );
+  });
+
   test('writes fallback CSS asset when no CSS bundle entry exists', async () => {
     const plugin = unplugin.rollup({
       runtimeInjection: false,
