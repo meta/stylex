@@ -81,7 +81,7 @@
   },
   "peerDependencies": {
     "@stylexjs/rust-plugin": "0.19.2",
-    "unplugin": "^2.3.11"
+    "unplugin": "^2.3.11 || ^3.0.0"
   },
   "peerDependenciesMeta": {
     "@stylexjs/rust-plugin": {
