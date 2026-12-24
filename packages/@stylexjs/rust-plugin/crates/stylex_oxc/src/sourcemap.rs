@@ -2,6 +2,7 @@
 //! Positions follow Babel's parser. An `inputSourceMap` is composed like `@jridgewell/remapping`.
 
 use crate::fx::HashMap;
+use crate::nodepath::{self, HOST, Win};
 use std::borrow::Cow;
 
 use serde_json::Value;
@@ -63,12 +64,170 @@ impl InputMap {
     Some(InputMap { value, lines })
   }
 
-  /// trace-mapping's `traceSegment`: the last segment at or before the column on that line.
+  /// trace-mapping's `traceSegment`: the last segment before the column on that line, or the
+  /// first of those exactly at it.
   fn trace(&self, line: u32, col: u32) -> Option<&[u32; 5]> {
     let segs = self.lines.get(line as usize)?;
-    let i = segs.partition_point(|s| s[0] <= col);
-    if i == 0 { None } else { Some(&segs[i - 1]) }
+    let i = segs.partition_point(|s| s[0] < col);
+    match segs.get(i) {
+      Some(s) if s[0] == col => Some(s),
+      _ => segs.get(i.checked_sub(1)?),
+    }
   }
+
+  /// trace-mapping's `AnyMap`: `parse` that also takes a map with `sections`, as one flat map.
+  pub(crate) fn parse_any(v: &Value) -> Option<InputMap> {
+    if let Value::String(s) = v {
+      return InputMap::parse_any(
+        &serde_json::from_str::<Value>(s)
+          .ok()
+          .filter(|v| !v.is_string())?,
+      );
+    }
+    if v.get("sections").is_none() {
+      return InputMap::parse(v);
+    }
+    let mut sources = vec![];
+    let mut lines = vec![];
+    add_sections(v, &mut sources, &mut lines, (0, 0), (u32::MAX, u32::MAX))?;
+    Some(InputMap {
+      value: serde_json::json!({ "sources": sources }),
+      lines,
+    })
+  }
+
+  /// The file and line of a position (1-based line) in `filename`. Relative sources are relative
+  /// to that file. None without a mapping, or if the source is not a file (`webpack://`).
+  pub(crate) fn original_position(
+    &self,
+    line: usize,
+    col: usize,
+    filename: &str,
+  ) -> Option<(String, usize)> {
+    let &[_, source, line, ..] = self.trace(line.checked_sub(1)? as u32, col as u32)?;
+    if source == NONE {
+      return None;
+    }
+    let line = line as usize + 1;
+    let name = self.value["sources"]
+      .get(source as usize)
+      .and_then(Value::as_str)
+      .unwrap_or("");
+    // Tools use a placeholder for a transform without a file name (Babel's `unknown`, `<stdin>`).
+    if matches!(name, "" | "unknown") || (name.starts_with('<') && name.ends_with('>')) {
+      return Some((filename.to_string(), line));
+    }
+    let source = self.with_root(name);
+    if let Some(url) = source.strip_prefix("file:") {
+      return Some((file_url_path(HOST, url)?, line));
+    }
+    let scheme = source.split_once("://").map_or("", |(s, _)| s);
+    if !scheme.is_empty()
+      && scheme
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "_+.-".contains(c))
+    {
+      return None;
+    }
+    let dir = nodepath::dirname(HOST, filename);
+    let path = nodepath::resolve(HOST, &nodepath::cwd(), &[&dir, &source]);
+    Some((path, line))
+  }
+
+  /// A source under the map's `sourceRoot`.
+  fn with_root(&self, source: &str) -> String {
+    match self.value.get("sourceRoot").and_then(Value::as_str) {
+      Some(root) if !root.is_empty() => format!("{root}/{source}"),
+      _ => source.to_string(),
+    }
+  }
+}
+
+/// Appends the maps in `sections`, moved to `at` (line, column) and cut at `stop`, where the next
+/// section starts.
+fn add_sections(
+  map: &Value,
+  sources: &mut Vec<String>,
+  lines: &mut Vec<Vec<[u32; 5]>>,
+  at: (u32, u32),
+  stop: (u32, u32),
+) -> Option<()> {
+  let start = |section: &Value| -> Option<(u32, u32)> {
+    let n = |key: &str| u32::try_from(section["offset"][key].as_u64()?).ok();
+    Some((
+      at.0.checked_add(n("line")?)?,
+      at.1.checked_add(n("column")?)?,
+    ))
+  };
+  let sections = map["sections"].as_array()?;
+  for (i, section) in sections.iter().enumerate() {
+    let at = start(section)?;
+    let stop = match sections.get(i + 1) {
+      Some(next) => stop.min(start(next)?),
+      None => stop,
+    };
+    let map = section.get("map")?;
+    if map.get("sections").is_some() {
+      add_sections(map, sources, lines, at, stop)?;
+      continue;
+    }
+    let map = InputMap::parse(map)?;
+    let first = sources.len() as u32;
+    for source in map.value["sources"].as_array()? {
+      sources.push(map.with_root(source.as_str().unwrap_or("")));
+    }
+    for (i, segs) in map.lines.iter().enumerate() {
+      let line = at.0.checked_add(i as u32)?;
+      let shift = if i == 0 { at.1 } else { 0 };
+      for &[col, source, l, c, name] in segs {
+        let col = col.checked_add(shift)?;
+        if (line, col) >= stop {
+          break;
+        }
+        if lines.len() <= line as usize {
+          lines.resize(line as usize + 1, vec![]);
+        }
+        let source = source.saturating_add(first); // NONE stays NONE
+        lines[line as usize].push([col, source, l, c, name]);
+      }
+    }
+  }
+  Some(())
+}
+
+/// Node's `fileURLToPath` for the part of a URL after `file:`. None for a URL with a host.
+fn file_url_path(win: Win, url: &str) -> Option<String> {
+  let path = match url.strip_prefix("//") {
+    // resolve-uri takes `file://C:/a` for a path.
+    Some(p) if p.starts_with('/') || p.as_bytes().get(1) == Some(&b':') => p,
+    Some(_) => return None,
+    None => url,
+  };
+  let path = path.split(['?', '#']).next()?;
+  let mut bytes = vec![];
+  let mut rest = path.trim_start_matches('/').as_bytes();
+  while let Some((&b, tail)) = rest.split_first() {
+    rest = tail;
+    if b != b'%' {
+      bytes.push(b);
+      continue;
+    }
+    let digit = |i: usize| (*tail.get(i)? as char).to_digit(16);
+    let b = (digit(0)? * 16 + digit(1)?) as u8;
+    // Node rejects encoded separators.
+    if b == b'/' || (win.0 && b == b'\\') {
+      return None;
+    }
+    bytes.push(b);
+    rest = &tail[2..];
+  }
+  let path = String::from_utf8(bytes).ok()?;
+  if win.0 {
+    let drive =
+      path.as_bytes().first()?.is_ascii_alphabetic() && path.as_bytes().get(1) == Some(&b':');
+    return drive.then(|| nodepath::resolve(win, "", &[&path]));
+  }
+  Some(nodepath::resolve(win, "/", &["/", &path]))
 }
 
 fn decode_vlq(seg: &str) -> Option<[Option<i64>; 5]> {
@@ -822,5 +981,23 @@ impl<'s> SpanIndex<'s> {
         (end..self.toks.len()).find(|&j| self.toks[j].2 == string && self.toks[j].0 == raw)
       })
       .or(Some(k))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn file_url_path_matches_node() {
+    let posix = |url| file_url_path(Win(false), url);
+    assert_eq!(posix("///a/my%20b/c.js").as_deref(), Some("/a/my b/c.js"));
+    assert_eq!(posix("/a/../b.js?q#h").as_deref(), Some("/b.js"));
+    assert_eq!(posix("//host/a.js"), None);
+    assert_eq!(posix("///a%2Fb.js"), None);
+    assert_eq!(posix("///a%+1.js"), None);
+    let win = |url| file_url_path(Win(true), url);
+    assert_eq!(win("///C:/a/b%20c.js").as_deref(), Some("C:\\a\\b c.js"));
+    assert_eq!(win("///a/b.js"), None);
   }
 }

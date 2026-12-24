@@ -46,7 +46,7 @@ pub enum Work {
     filename: Option<String>,
     syntax_hint: Option<String>,
     input_source_map: Option<String>,
-    /// Printed-to-original lines for debug data (`Opts::line_map`), flat triples.
+    /// Printed-to-original positions for debug data (`Opts::line_map`), four numbers each.
     line_map: Option<Vec<u32>>,
     /// Babel already parsed the text (`Opts::host_parsed`).
     host_parsed: bool,
@@ -314,8 +314,9 @@ fn run_work(work: Work) -> std::result::Result<Outcome, String> {
       opts.syntax_hint = syntax_hint;
       opts.host_parsed = host_parsed;
       // Per-file `inputSourceMap`. A map to compose implies a map out, as in Babel.
+      // Through js/babel.js, Babel makes the map and only debug data reads the input map.
       let maps = opts.source_maps;
-      opts.source_maps |= input_source_map.is_some();
+      opts.source_maps |= input_source_map.is_some() && !host_parsed;
       opts.input_source_map = input_source_map.map(|t| {
         if t == "true" {
           Value::Bool(true)
@@ -323,13 +324,7 @@ fn run_work(work: Work) -> std::result::Result<Outcome, String> {
           Value::String(t)
         }
       });
-      opts.line_map = line_map.map(|v| {
-        v.as_chunks::<3>()
-          .0
-          .iter()
-          .map(|c| (c[0], c[1], c[2]))
-          .collect()
-      });
+      opts.line_map = line_map.map(|v| v.as_chunks::<4>().0.to_vec());
       let (r, lone) = host::run_lone(&code, &opts, lone, mapped);
       opts.line_map = None;
       opts.filename = None;

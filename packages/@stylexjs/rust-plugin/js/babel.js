@@ -945,13 +945,18 @@ function logError(line) {
   else console.error(line);
 }
 
+// Babel's input source map, for debug data only. Babel composes the output map itself.
+function inputMapOf(file, options) {
+  return file.inputMap != null && (options.debug || options.dev) ? file.inputMap.toJSON() : undefined;
+}
+
 // Maps a reprint's debug data lines back to the file through the generator's mappings.
 function lineMapOf(printMap, options) {
   if (printMap == null || !(options.debug || options.dev)) return undefined;
   const out = [];
   for (const m of printMap) {
     if (m.original == null) continue;
-    out.push(m.generated.line, m.generated.column, m.original.line);
+    out.push(m.generated.line, m.generated.column, m.original.line, m.original.column);
   }
   return out.length > 0 ? out : undefined;
 }
@@ -1019,7 +1024,7 @@ function compileProgram(path, file, options, hermes, source) {
     const flow = own.find((p) => pluginName(p) === 'flow');
     return [...own.filter((p) => p !== flow), ['flow', { ...(Array.isArray(flow) ? flow[1] : {}), all: true }]];
   };
-  const compile = () => transformInBabel(options, code, file.opts.filename, plugins(), undefined, printed != null ? lineMapOf(printed.rawMappings, options) : undefined);
+  const compile = () => transformInBabel(options, code, file.opts.filename, plugins(), inputMapOf(file, options), printed != null ? lineMapOf(printed.rawMappings, options) : undefined);
   try {
     try {
       return { result: compile(), code, printed };
