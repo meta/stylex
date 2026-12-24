@@ -10,6 +10,9 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { transformSync } = require('@babel/core');
+const { TraceMap, originalPositionFor } = require('@jridgewell/trace-mapping');
+const rollup = require('rollup');
 
 const { unplugin } = require('../src');
 const {
@@ -817,5 +820,192 @@ export const styles = stylex.create({
       expect(plugin.load('\0virtual:stylex:runtime')).toBeNull();
       expect(plugin.load('\0virtual:stylex:css-only')).toBeNull();
     });
+  });
+
+  describe('input source map forwarding', () => {
+    // Line 7: `foo: {`, Line 11: `export const marker = 'ok';`
+    const ORIGINAL_SOURCE = [
+      '// Comment 1 removed by prior transform.',
+      '// Comment 2 removed by prior transform.',
+      '// Comment 3 removed by prior transform.',
+      "import * as stylex from '@stylexjs/stylex';",
+      'export const styles = stylex.create({',
+      '  // Comment 4 removed by prior transform.',
+      '  foo: {',
+      "    color: 'red',",
+      '  },',
+      '});',
+      "export const marker = 'ok';",
+    ].join('\n');
+
+    function stripComments(source, filename) {
+      return transformSync(source, {
+        babelrc: false,
+        configFile: false,
+        comments: false,
+        filename,
+        sourceMaps: true,
+      });
+    }
+
+    function makeStripCommentsRollupPlugin(entry) {
+      return {
+        name: 'strip-comments',
+        transform(code, id) {
+          if (id !== entry) return null;
+          const res = stripComments(code, id);
+          return { code: res.code, map: res.map };
+        },
+      };
+    }
+
+    test.each([
+      ['rollup', (opts) => unplugin.rollup(opts)],
+      ['vite', (opts) => unplugin.vite(opts)],
+    ])(
+      '%s maps data-style-src to the original line without double-composing bundle source maps',
+      async (_name, createPlugin) => {
+        const tempDir = fs.mkdtempSync(
+          path.join(os.tmpdir(), 'stylex-unplugin-sourcemap-'),
+        );
+        try {
+          const entry = path.join(tempDir, 'Component.js');
+          const babelConfigPath = path.join(tempDir, 'babel.config.json');
+          fs.writeFileSync(entry, ORIGINAL_SOURCE, 'utf8');
+          fs.writeFileSync(
+            babelConfigPath,
+            JSON.stringify({ sourceMaps: true }),
+            'utf8',
+          );
+
+          const bundle = await rollup.rollup({
+            external: ['@stylexjs/stylex'],
+            input: entry,
+            plugins: [
+              makeStripCommentsRollupPlugin(entry),
+              createPlugin({
+                dev: true,
+                debug: true,
+                runtimeInjection: false,
+                devPersistToDisk: false,
+                babelConfig: { configFile: babelConfigPath },
+              }),
+            ],
+          });
+
+          const { output } = await bundle.generate({
+            file: path.join(tempDir, 'bundle.js'),
+            format: 'es',
+            sourcemap: true,
+          });
+          const chunk = output.find((item) => item.type === 'chunk');
+          expect(chunk.code).toContain('Component.js:7');
+
+          // Verify the Rollup/Vite output map traces `marker` to its original
+          // line (11), rather than double-applying the upstream map.
+          const lines = chunk.code.split('\n');
+          const markerLineIndex = lines.findIndex((line) =>
+            line.includes('marker'),
+          );
+          expect(markerLineIndex).toBeGreaterThanOrEqual(0);
+          const tracer = new TraceMap(chunk.map);
+          const pos = originalPositionFor(tracer, {
+            line: markerLineIndex + 1,
+            column: lines[markerLineIndex].indexOf('marker'),
+          });
+          expect(pos.line).toBe(11);
+        } finally {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        }
+      },
+    );
+
+    test.each([
+      ['object', (map) => map],
+      ['JSON string', (map) => JSON.stringify(map)],
+    ])(
+      'webpack/rspack forwards %s inputSourceMap and preserves Babel map composition',
+      async (_label, serialize) => {
+        const tempDir = fs.mkdtempSync(
+          path.join(os.tmpdir(), 'stylex-unplugin-webpack-map-'),
+        );
+        try {
+          const entry = path.join(tempDir, 'Component.js');
+          const babelConfigPath = path.join(tempDir, 'babel.config.json');
+          fs.writeFileSync(
+            babelConfigPath,
+            JSON.stringify({ sourceMaps: true }),
+            'utf8',
+          );
+          const { code, map } = stripComments(ORIGINAL_SOURCE, entry);
+
+          const plugin = unpluginFactory(
+            {
+              dev: true,
+              debug: true,
+              runtimeInjection: false,
+              devPersistToDisk: false,
+              babelConfig: { configFile: babelConfigPath },
+            },
+            { framework: 'webpack' },
+          );
+          plugin.buildStart();
+
+          const ctx = {
+            getNativeBuildContext: () => ({
+              framework: 'webpack',
+              inputSourceMap: serialize(map),
+            }),
+          };
+          const result = await plugin.transform.call(ctx, code, entry);
+          expect(result.code).toContain('Component.js:7');
+
+          // Webpack/Rspack do not auto-compose loader maps, so Babel's output
+          // map must stay composed back to the original line (11).
+          expect(result.map).toBeTruthy();
+          const lines = result.code.split('\n');
+          const markerLineIndex = lines.findIndex((line) =>
+            line.includes('marker'),
+          );
+          expect(markerLineIndex).toBeGreaterThanOrEqual(0);
+          const tracer = new TraceMap(result.map);
+          const pos = originalPositionFor(tracer, {
+            line: markerLineIndex + 1,
+            column: lines[markerLineIndex].indexOf('marker'),
+          });
+          expect(pos.line).toBe(11);
+        } finally {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        }
+      },
+    );
+
+    test.each([
+      ['dev: false', { dev: false }],
+      ['dev: true, debug: false', { dev: true, debug: false }],
+    ])(
+      'skips getCombinedSourcemap when debug data is off (%s)',
+      async (_label, options) => {
+        const plugin = unpluginFactory(
+          {
+            ...options,
+            runtimeInjection: false,
+            devPersistToDisk: false,
+            babelConfig: { configFile: false },
+          },
+          { framework: 'vite' },
+        );
+        plugin.buildStart();
+
+        const getCombinedSourcemap = jest.fn();
+        const result = await plugin.transform.call(
+          { getCombinedSourcemap },
+          ORIGINAL_SOURCE,
+          '/virtual/Component.js',
+        );
+        expect(result).not.toBeNull();
+        expect(getCombinedSourcemap).not.toHaveBeenCalled();
+      },
+    );
   });
 });
