@@ -5855,6 +5855,7 @@ describe('@stylexjs/babel-plugin', () => {
             filename: '/html/build/components/Foo.js',
             inputSourceMap,
             plugins: [[stylexPlugin, { debug: true, ...pluginOptions }]],
+            sourceMaps: false,
           });
           return [...code.matchAll(/\$\$css: "(.*)"/g)].map(
             (match) => match[1],
@@ -5935,6 +5936,45 @@ describe('@stylexjs/babel-plugin', () => {
               "components/Foo.js:6",
             ]
           `);
+        });
+
+        test('uses the original line for a source without a filename', () => {
+          const { code, map } = preprocess();
+          expect(map.sources).toEqual(['unknown']);
+          for (const source of ['unknown', '<stdin>', null]) {
+            expect(getDebugData(code, { ...map, sources: [source] })).toEqual([
+              'components/Foo.js:7',
+              'components/Foo.js:11',
+            ]);
+          }
+        });
+
+        test('uses the original file and line with `sections`', () => {
+          const { code, map } = preprocess({
+            sourceFileName: '../../src/Foo.react.js',
+          });
+          const sections = [{ offset: { line: 0, column: 0 }, map }];
+          expect(getDebugData(code, { version: 3, sections }))
+            .toMatchInlineSnapshot(`
+            [
+              "src/Foo.react.js:7",
+              "src/Foo.react.js:11",
+            ]
+          `);
+        });
+
+        test('uses the transformed file for a malformed source map', () => {
+          const { code, map } = preprocess();
+          for (const malformedMap of [
+            { version: 3 },
+            { ...map, sources: undefined },
+            { version: 3, sections: [{}] },
+          ]) {
+            expect(getDebugData(code, malformedMap)).toEqual([
+              'components/Foo.js:3',
+              'components/Foo.js:6',
+            ]);
+          }
         });
 
         test('uses the transformed file for a source that is not a file', () => {

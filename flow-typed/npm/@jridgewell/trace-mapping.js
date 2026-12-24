@@ -8,17 +8,23 @@
  */
 
 declare module '@jridgewell/trace-mapping' {
+  declare export type SourceMapSegment =
+    | [number]
+    | [number, number, number, number]
+    | [number, number, number, number, number];
+
   declare export class TraceMap {
+    +sources: $ReadOnlyArray<string | null>;
+    +resolvedSources: $ReadOnlyArray<string>;
     constructor(map: string | { +[string]: unknown }): void;
   }
 
-  declare export function originalPositionFor(
+  // Also accepts maps with `sections`.
+  declare export class AnyMap extends TraceMap {}
+
+  declare export function traceSegment(
     map: TraceMap,
-    needle: { +line: number, +column: number, ... },
-  ): {
-    +source: string | null,
-    +line: number | null,
-    +column: number | null,
-    +name: string | null,
-  };
+    line: number,
+    column: number,
+  ): SourceMapSegment | null;
 }

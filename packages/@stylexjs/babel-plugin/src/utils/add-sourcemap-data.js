@@ -8,10 +8,11 @@
  */
 
 import type { NodePath } from '@babel/traverse';
+import type { TraceMap } from '@jridgewell/trace-mapping';
 import type { CompiledNamespaces, MutableCompiledNamespaces } from '../shared';
 
 import * as t from '@babel/types';
-import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping';
+import { AnyMap, traceSegment } from '@jridgewell/trace-mapping';
 import path from 'node:path';
 import url from 'node:url';
 import StateManager from './state-manager';
@@ -73,19 +74,63 @@ function createShortFilename(
   }
 }
 
+type OriginalPosition = $ReadOnly<{ filename: string, line: number }>;
+
 /**
- * Resolves a source from an input source map to a file path. Relative sources
- * are relative to the file being compiled. Returns null for sources that are
- * not files, e.g. 'webpack://' URLs.
+ * Parses the input source map. It is only used for debug data, so a map that
+ * can't be parsed is ignored.
  */
-function getOriginalFilename(source: string, filename: string): ?string {
-  if (source.startsWith('file:///')) {
-    return url.fileURLToPath(source);
-  }
-  if (/^[\w+.-]+:\/\//.test(source)) {
+function parseInputMap(
+  inputMap: ?{ toObject(): { +[string]: unknown }, ... },
+): ?TraceMap {
+  if (inputMap == null) {
     return null;
   }
-  return path.resolve(path.dirname(filename), source);
+  try {
+    return new AnyMap(inputMap.toObject());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tools use a placeholder when a transform is not given a filename, e.g.
+ * 'unknown' (Babel) or '<stdin>' (esbuild).
+ */
+function isPlaceholderSource(source: ?string): boolean {
+  return !source || source === 'unknown' || /^<.*>$/.test(source);
+}
+
+/**
+ * Finds the original file and line of a position in the file being compiled.
+ * Relative sources are relative to that file. Returns null if there is no
+ * mapping, or if the source is not a file, e.g. a 'webpack://' URL.
+ */
+function getOriginalPosition(
+  inputMap: TraceMap,
+  position: { +line: number, +column: number, ... },
+  filename: string,
+): ?OriginalPosition {
+  try {
+    const segment = traceSegment(inputMap, position.line - 1, position.column);
+    if (segment == null || segment.length === 1) {
+      return null;
+    }
+    const line = segment[2] + 1;
+    if (isPlaceholderSource(inputMap.sources[segment[1]])) {
+      return { filename, line };
+    }
+    const source = inputMap.resolvedSources[segment[1]];
+    if (source.startsWith('file:///')) {
+      return { filename: url.fileURLToPath(source), line };
+    }
+    if (/^[\w+.-]+:\/\//.test(source)) {
+      return null;
+    }
+    return { filename: path.resolve(path.dirname(filename), source), line };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -102,9 +147,7 @@ export function addSourceMapData(
   // $FlowFixMe[prop-missing] (this repo's flow_modules types for babel are incomplete)
   const currentFile = babelPath.hub.file;
   const sourceMap = currentFile.codeMap;
-  const inputMap = currentFile.inputMap
-    ? new TraceMap(currentFile.inputMap.toObject())
-    : null;
+  const inputMap = parseInputMap(currentFile.inputMap);
   for (const [key, value] of Object.entries(obj)) {
     // Find the line number of a given style object
     const styleNodePath = babelPath
@@ -140,16 +183,14 @@ export function addSourceMapData(
           );
         }
       } else if (inputMap && styleNodePath.node.loc) {
-        const { source, line } = originalPositionFor(
+        const originalPosition = getOriginalPosition(
           inputMap,
           styleNodePath.node.loc.start,
+          originalFilename,
         );
-        const sourceFilename = source
-          ? getOriginalFilename(source, originalFilename)
-          : null;
-        if (sourceFilename != null && line != null) {
-          originalFilename = sourceFilename;
-          originalLineNumber = line;
+        if (originalPosition != null) {
+          originalFilename = originalPosition.filename;
+          originalLineNumber = originalPosition.line;
         }
       }
 
