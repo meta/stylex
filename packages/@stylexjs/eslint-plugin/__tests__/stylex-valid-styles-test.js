@@ -1203,6 +1203,78 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         });
       `,
     },
+    // issue #2205 - text-box properties and background-attachment lists
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        export const styles = stylex.create({
+          a: { textBox: "trim-both cap alphabetic" },
+          b: { textBoxTrim: "trim-both", textBoxEdge: "cap alphabetic" },
+          c: { backgroundAttachment: "local, scroll" },
+        });
+      `,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          a: { textBoxTrim: 'none' },
+          b: { textBoxTrim: 'trim-start' },
+          c: { textBoxTrim: 'trim-end' },
+          d: { textBoxTrim: 'trim-both' },
+          e: { textBoxTrim: 'inherit' },
+        });
+      `,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          a: { textBoxEdge: 'auto' },
+          b: { textBoxEdge: 'text' },
+          c: { textBoxEdge: 'ideographic' },
+          d: { textBoxEdge: 'ideographic-ink' },
+          e: { textBoxEdge: 'text text' },
+          f: { textBoxEdge: 'text alphabetic' },
+          g: { textBoxEdge: 'cap alphabetic' },
+          h: { textBoxEdge: 'ex text' },
+          i: { textBoxEdge: 'cap ideographic-ink' },
+          j: { textBoxEdge: 'ideographic alphabetic' },
+        });
+      `,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          a: { textBox: 'normal' },
+          b: { textBox: 'trim-both' },
+          c: { textBox: 'trim-start' },
+          d: { textBox: 'none' },
+          e: { textBox: 'auto' },
+          f: { textBox: 'text' },
+          g: { textBox: 'cap alphabetic' },
+          h: { textBox: 'trim-both cap alphabetic' },
+          i: { textBox: 'cap alphabetic trim-both' },
+          j: { textBox: 'trim-end ex alphabetic' },
+          k: { textBox: 'ideographic trim-start' },
+          l: { textBox: 'trim-both auto' },
+          m: { textBox: 'auto trim-end' },
+        });
+      `,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          a: { backgroundAttachment: 'scroll' },
+          b: { backgroundAttachment: 'fixed' },
+          c: { backgroundAttachment: 'local' },
+          d: { backgroundAttachment: 'local, scroll' },
+          e: { backgroundAttachment: 'fixed, local, scroll' },
+        });
+      `,
+    },
   ],
   invalid: [
     // circular constants are not followed forever
@@ -2436,6 +2508,486 @@ const styles = stylex.create({
         },
         {
           message: 'This is not a key that is allowed by stylex',
+        },
+      ],
+    },
+    // issue #2205 - invalid text-box values and background-attachment lists
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBoxTrim: 'trim',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBoxTrim value must be one of:
+none
+trim-start
+trim-end
+trim-both
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBoxTrim: 'both',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBoxTrim value must be one of:
+none
+trim-start
+trim-end
+trim-both
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBoxEdge: 'cap',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBoxEdge value must be one of:
+auto
+text
+ideographic
+ideographic-ink
+text text
+text ideographic
+text ideographic-ink
+text alphabetic
+ideographic text
+ideographic ideographic
+ideographic ideographic-ink
+ideographic alphabetic
+ideographic-ink text
+ideographic-ink ideographic
+ideographic-ink ideographic-ink
+ideographic-ink alphabetic
+cap text
+cap ideographic
+cap ideographic-ink
+cap alphabetic
+ex text
+ex ideographic
+ex ideographic-ink
+ex alphabetic
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBoxEdge: 'alphabetic',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBoxEdge value must be one of:
+auto
+text
+ideographic
+ideographic-ink
+text text
+text ideographic
+text ideographic-ink
+text alphabetic
+ideographic text
+ideographic ideographic
+ideographic ideographic-ink
+ideographic alphabetic
+ideographic-ink text
+ideographic-ink ideographic
+ideographic-ink ideographic-ink
+ideographic-ink alphabetic
+cap text
+cap ideographic
+cap ideographic-ink
+cap alphabetic
+ex text
+ex ideographic
+ex ideographic-ink
+ex alphabetic
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBoxEdge: 'alphabetic cap',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBoxEdge value must be one of:
+auto
+text
+ideographic
+ideographic-ink
+text text
+text ideographic
+text ideographic-ink
+text alphabetic
+ideographic text
+ideographic ideographic
+ideographic ideographic-ink
+ideographic alphabetic
+ideographic-ink text
+ideographic-ink ideographic
+ideographic-ink ideographic-ink
+ideographic-ink alphabetic
+cap text
+cap ideographic
+cap ideographic-ink
+cap alphabetic
+ex text
+ex ideographic
+ex ideographic-ink
+ex alphabetic
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBoxEdge: 'cap ex',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBoxEdge value must be one of:
+auto
+text
+ideographic
+ideographic-ink
+text text
+text ideographic
+text ideographic-ink
+text alphabetic
+ideographic text
+ideographic ideographic
+ideographic ideographic-ink
+ideographic alphabetic
+ideographic-ink text
+ideographic-ink ideographic
+ideographic-ink ideographic-ink
+ideographic-ink alphabetic
+cap text
+cap ideographic
+cap ideographic-ink
+cap alphabetic
+ex text
+ex ideographic
+ex ideographic-ink
+ex alphabetic
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBoxEdge: 'text text text',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBoxEdge value must be one of:
+auto
+text
+ideographic
+ideographic-ink
+text text
+text ideographic
+text ideographic-ink
+text alphabetic
+ideographic text
+ideographic ideographic
+ideographic ideographic-ink
+ideographic alphabetic
+ideographic-ink text
+ideographic-ink ideographic
+ideographic-ink ideographic-ink
+ideographic-ink alphabetic
+cap text
+cap ideographic
+cap ideographic-ink
+cap alphabetic
+ex text
+ex ideographic
+ex ideographic-ink
+ex alphabetic
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBox: 'trim',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBox value must be one of:
+normal
+<'text-box-trim'> || <'text-box-edge'>
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBox: 'normal trim-both',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBox value must be one of:
+normal
+<'text-box-trim'> || <'text-box-edge'>
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBox: 'cap trim-both alphabetic',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBox value must be one of:
+normal
+<'text-box-trim'> || <'text-box-edge'>
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBox: 'trim-both trim-start',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBox value must be one of:
+normal
+<'text-box-trim'> || <'text-box-edge'>
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            textBox: 'alphabetic cap',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textBox value must be one of:
+normal
+<'text-box-trim'> || <'text-box-edge'>
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            backgroundAttachment: 'local, invalid',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `backgroundAttachment value must be one of:
+scroll
+fixed
+local
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            backgroundAttachment: 'local,',
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            "backgroundAttachment values must be separated by a comma and a space (', ')",
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            backgroundAttachment: 'local, scroll,',
+          },
+        });
+      `,
+      errors: [
+        {
+          message:
+            "backgroundAttachment values must be separated by a comma and a space (', ')",
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            backgroundAttachment: ', scroll',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `backgroundAttachment value must be one of:
+scroll
+fixed
+local
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          container: {
+            backgroundAttachment: 'local, scroll, ',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `backgroundAttachment value must be one of:
+scroll
+fixed
+local
+null
+initial
+inherit
+unset
+revert`,
         },
       ],
     },

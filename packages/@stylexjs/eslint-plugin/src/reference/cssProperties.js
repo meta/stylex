@@ -18,6 +18,7 @@ import makeRegExRule from '../rules/makeRegExRule';
 import isString from '../rules/isString';
 import isHexColor from '../rules/isHexColor';
 import makeUnionRule from '../rules/makeUnionRule';
+import makeVariableCheckingRule from '../utils/makeVariableCheckingRule';
 import isNumber from '../rules/isNumber';
 import isPercentage from '../rules/isPercentage';
 import isAbsoluteLength from '../rules/isAbsoluteLength';
@@ -443,7 +444,49 @@ const backfaceVisibility: RuleCheck = makeUnionRule(
   makeLiteralRule('hidden'),
 );
 // type background = string | finalBgLayer;
-const backgroundAttachment: RuleCheck = attachment;
+// type backgroundAttachment = attachment;
+// Accepts a comma-separated list with one <attachment> keyword per background layer.
+const backgroundAttachment: RuleCheck = makeVariableCheckingRule(
+  (node: Expression | Pattern, _variables?: Variables, prop?: Property) => {
+    if (node.type !== 'Literal' || prop == null) {
+      return attachment(node, _variables, prop);
+    }
+
+    if (typeof node.value === 'string') {
+      const value: string = node.value;
+      const items = value.split(', ');
+      if (value.split(',').length !== items.length) {
+        return {
+          message:
+            "backgroundAttachment values must be separated by a comma and a space (', ')",
+          suggest: {
+            desc: 'Replace comma with a comma and a space (", ")',
+            fix: (fixer: Rule.RuleFixer): Rule.Fix | null => {
+              return fixer.replaceText(
+                prop,
+                `backgroundAttachment: '${value.replace(',', ', ')}'`,
+              );
+            },
+          },
+        };
+      }
+      for (const item of items) {
+        const response = attachment(
+          { type: 'Literal', value: item, raw: `'${item}'` },
+          _variables,
+          prop,
+        );
+        if (response !== undefined) {
+          return {
+            message: response.message,
+          };
+        }
+      }
+
+      return undefined;
+    }
+  },
+);
 const backgroundBlendMode: RuleCheck = (
   node: Expression | Pattern,
   _variables?: Variables,
@@ -1282,6 +1325,94 @@ const textJustify: RuleCheck = makeUnionRule(
   'inter-character',
   'distribute',
 );
+// CSS Inline Layout Module Level 3: text-box-trim, text-box-edge and text-box.
+// https://drafts.csswg.org/css-inline-3/#propdef-text-box-trim
+// <text-edge> = [ text | ideographic | ideographic-ink ]
+//             | [ text | ideographic | ideographic-ink | cap | ex ]
+//               [ text | ideographic | ideographic-ink | alphabetic ]
+const TEXT_BOX_TRIM_VALUES = ['none', 'trim-start', 'trim-end', 'trim-both'];
+const TEXT_EDGE_SINGLE_VALUES = ['text', 'ideographic', 'ideographic-ink'];
+const TEXT_EDGE_OVER_VALUES = [...TEXT_EDGE_SINGLE_VALUES, 'cap', 'ex'];
+const TEXT_EDGE_UNDER_VALUES = [...TEXT_EDGE_SINGLE_VALUES, 'alphabetic'];
+
+const isTextEdge = (parts: $ReadOnlyArray<string>): boolean => {
+  if (parts.length === 1) {
+    return TEXT_EDGE_SINGLE_VALUES.includes(parts[0]);
+  }
+  if (parts.length === 2) {
+    return (
+      TEXT_EDGE_OVER_VALUES.includes(parts[0]) &&
+      TEXT_EDGE_UNDER_VALUES.includes(parts[1])
+    );
+  }
+  return false;
+};
+
+const splitKeywords = (value: string): Array<string> =>
+  value.trim().split(/\s+/);
+
+const textBoxTrim: RuleCheck = makeUnionRule(...TEXT_BOX_TRIM_VALUES);
+
+const isTextBoxEdge = (parts: $ReadOnlyArray<string>): boolean =>
+  (parts.length === 1 && parts[0] === 'auto') || isTextEdge(parts);
+
+const textBoxEdge: RuleCheck = makeVariableCheckingRule(
+  (node: Expression | Pattern) => {
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+      const parts = splitKeywords(node.value);
+      if (isTextBoxEdge(parts)) {
+        return undefined;
+      }
+    }
+    return {
+      message: [
+        'auto',
+        ...TEXT_EDGE_SINGLE_VALUES,
+        ...TEXT_EDGE_OVER_VALUES.flatMap((over) =>
+          TEXT_EDGE_UNDER_VALUES.map((under) => over + ' ' + under),
+        ),
+      ].join('\n'),
+    };
+  },
+);
+
+// text-box = normal | <'text-box-trim'> || <'text-box-edge'>
+const textBox: RuleCheck = makeVariableCheckingRule(
+  (node: Expression | Pattern) => {
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+      const parts = splitKeywords(node.value);
+      if (parts.length === 1 && parts[0] === 'normal') {
+        return undefined;
+      }
+      if (!parts.includes('normal')) {
+        // Only a trim value, or only an edge value.
+        if (
+          parts.length === 1 &&
+          (TEXT_BOX_TRIM_VALUES.includes(parts[0]) || isTextBoxEdge(parts))
+        ) {
+          return undefined;
+        }
+        if (parts.length > 1 && isTextBoxEdge(parts)) {
+          return undefined;
+        }
+        // A trim value followed or preceded by an edge value.
+        if (
+          parts.length > 1 &&
+          ((TEXT_BOX_TRIM_VALUES.includes(parts[0]) &&
+            isTextBoxEdge(parts.slice(1))) ||
+            (TEXT_BOX_TRIM_VALUES.includes(parts[parts.length - 1]) &&
+              isTextBoxEdge(parts.slice(0, -1))))
+        ) {
+          return undefined;
+        }
+      }
+    }
+    return {
+      message: ['normal', "<'text-box-trim'> || <'text-box-edge'>"].join('\n'),
+    };
+  },
+);
+
 const textOrientation: RuleCheck = makeUnionRule(
   makeLiteralRule('mixed'),
   makeLiteralRule('upright'),
@@ -2237,6 +2368,9 @@ const CSSProperties = {
   textAlign: textAlign,
   textAlignLast: textAlignLast,
   textAnchor: textAnchor,
+  textBox: textBox,
+  textBoxEdge: textBoxEdge,
+  textBoxTrim: textBoxTrim,
   textCombineUpright: textCombineUpright,
 
   textDecoration: textDecoration,
