@@ -462,7 +462,7 @@ function releaseTransient(entry) {
 }
 
 // `prefixHostThrows` adds Babel's file name prefix to callback throws (Babel adds it in babel.js).
-// `lineMap` maps reprint lines for debug data (Opts::line_map).
+// `lineMap` maps reprint positions for debug data (Opts::line_map).
 function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHostThrows = true, lineMap = undefined) {
   transforms++;
   let out;

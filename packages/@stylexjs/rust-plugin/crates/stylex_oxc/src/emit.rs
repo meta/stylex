@@ -721,7 +721,13 @@ pub(crate) fn map_spec<'s>(
     .map(|c| (c.span.start, c.span.end))
     .collect();
   let input = match &opts.input_source_map {
-    Some(serde_json::Value::Bool(true)) => read_comment_map(program, code, opts, edits),
+    Some(serde_json::Value::Bool(true)) => {
+      let (map, spans) = read_comment_map(&program.comments, code, opts);
+      for s in spans {
+        edits.replace(s, String::new());
+      }
+      map.as_ref().and_then(InputMap::parse)
+    },
     Some(v) => InputMap::parse(v),
     None => None,
   };
@@ -737,12 +743,12 @@ pub(crate) fn map_spec<'s>(
 }
 
 /// Babel's `normalizeFile`. The last inline `sourceMappingURL` comment wins over external ones.
-fn read_comment_map(
-  program: &Program<'_>,
+/// Returns the map and the comments to remove.
+pub(crate) fn read_comment_map(
+  comments: &[oxc_ast::Comment],
   code: &str,
   opts: &Opts,
-  edits: &mut Edits,
-) -> Option<InputMap> {
+) -> (Option<serde_json::Value>, Vec<Span>) {
   let body = |c: &oxc_ast::Comment| -> &str {
     let t = &code[c.span.start as usize..c.span.end as usize];
     if let Some(rest) = t.strip_prefix("//") {
@@ -760,7 +766,7 @@ fn read_comment_map(
   let mut external: Option<String> = None;
   let mut inline_spans = vec![];
   let mut external_spans = vec![];
-  for c in program.comments.iter() {
+  for c in comments {
     let t = body(c);
     if let Some(m) = inline_re.captures(t) {
       inline_spans.push(c.span);
@@ -771,21 +777,19 @@ fn read_comment_map(
     }
   }
   if let Some(b64) = inline {
-    for s in inline_spans {
-      edits.replace(s, String::new());
-    }
-    let bytes = base64_decode(&b64)?;
-    return InputMap::parse(&serde_json::from_slice(&bytes).ok()?);
+    let map = base64_decode(&b64).and_then(|b| serde_json::from_slice(&b).ok());
+    return (map, inline_spans);
   }
   if let Some(u) = external {
-    for s in external_spans {
-      edits.replace(s, String::new());
-    }
-    let dir = Path::new(opts.filename.as_deref()?).parent()?;
-    let text = std::fs::read_to_string(dir.join(u)).ok()?;
-    return InputMap::parse(&serde_json::from_str(&text).ok()?);
+    let map = opts
+      .filename
+      .as_deref()
+      .and_then(|f| Path::new(f).parent())
+      .and_then(|dir| std::fs::read_to_string(dir.join(u)).ok())
+      .and_then(|text| serde_json::from_str(&text).ok());
+    return (map, external_spans);
   }
-  None
+  (None, vec![])
 }
 
 fn base64_decode(s: &str) -> Option<Vec<u8>> {

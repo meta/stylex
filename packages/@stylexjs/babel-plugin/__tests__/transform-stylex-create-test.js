@@ -5819,6 +5819,176 @@ describe('@stylexjs/babel-plugin', () => {
           }
         `);
       });
+
+      describe('with `inputSourceMap`', () => {
+        const originalSource = `
+          // This comment is removed by the first transform.
+          // So is this one.
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            // And this one.
+            foo: {
+              color: 'red'
+            },
+            // And this one.
+            'bar-baz': {
+              display: 'block'
+            }
+          });
+        `;
+
+        // The first of two transforms, which moves the styles to other lines.
+        function preprocess(opts) {
+          return transformSync(originalSource, {
+            babelrc: false,
+            comments: false,
+            configFile: false,
+            sourceMaps: true,
+            ...opts,
+          });
+        }
+
+        function getDebugData(source, inputSourceMap, pluginOptions) {
+          const { code } = transformSync(source, {
+            babelrc: false,
+            configFile: false,
+            filename: '/html/build/components/Foo.js',
+            inputSourceMap,
+            plugins: [[stylexPlugin, { debug: true, ...pluginOptions }]],
+            sourceMaps: false,
+          });
+          return [...code.matchAll(/\$\$css: "(.*)"/g)].map(
+            (match) => match[1],
+          );
+        }
+
+        test('uses the original file and line', () => {
+          const { code, map } = preprocess({
+            sourceFileName: '../../src/Foo.react.js',
+          });
+          expect(getDebugData(code, map)).toMatchInlineSnapshot(`
+            [
+              "src/Foo.react.js:7",
+              "src/Foo.react.js:11",
+            ]
+          `);
+        });
+
+        test('uses `sourceRoot`', () => {
+          const { code, map } = preprocess({
+            sourceFileName: 'widgets/Foo.react.js',
+            sourceRoot: '/html/src',
+          });
+          expect(getDebugData(code, map)).toMatchInlineSnapshot(`
+            [
+              "widgets/Foo.react.js:7",
+              "widgets/Foo.react.js:11",
+            ]
+          `);
+        });
+
+        test('uses `file:` URLs', () => {
+          const { code, map } = preprocess({
+            sourceFileName: 'file:///html/my%20src/Foo.react.js',
+          });
+          expect(getDebugData(code, map)).toMatchInlineSnapshot(`
+            [
+              "my src/Foo.react.js:7",
+              "my src/Foo.react.js:11",
+            ]
+          `);
+        });
+
+        test('passes the original path to `debugFilePath`', () => {
+          const { code, map } = preprocess({
+            sourceFileName: '../../src/Foo.react.js',
+          });
+          const debugFilePath = (filePath) => filePath;
+          expect(getDebugData(code, map, { debugFilePath }))
+            .toMatchInlineSnapshot(`
+            [
+              "/html/src/Foo.react.js:7",
+              "/html/src/Foo.react.js:11",
+            ]
+          `);
+        });
+
+        test('uses the transformed file without an input source map', () => {
+          const { code } = preprocess();
+          expect(getDebugData(code, undefined)).toMatchInlineSnapshot(`
+            [
+              "components/Foo.js:3",
+              "components/Foo.js:6",
+            ]
+          `);
+        });
+
+        test('uses the transformed file for a position with no mapping', () => {
+          const { code, map } = preprocess({
+            sourceFileName: '../../src/Foo.react.js',
+          });
+          // Only keep the mappings of the first 5 lines.
+          const mappings = map.mappings.split(';').slice(0, 5).join(';');
+          expect(getDebugData(code, { ...map, mappings }))
+            .toMatchInlineSnapshot(`
+            [
+              "src/Foo.react.js:7",
+              "components/Foo.js:6",
+            ]
+          `);
+        });
+
+        test('uses the original line for a source without a filename', () => {
+          const { code, map } = preprocess();
+          expect(map.sources).toEqual(['unknown']);
+          for (const source of ['unknown', '<stdin>', null]) {
+            expect(getDebugData(code, { ...map, sources: [source] })).toEqual([
+              'components/Foo.js:7',
+              'components/Foo.js:11',
+            ]);
+          }
+        });
+
+        test('uses the original file and line with `sections`', () => {
+          const { code, map } = preprocess({
+            sourceFileName: '../../src/Foo.react.js',
+          });
+          const sections = [{ offset: { line: 0, column: 0 }, map }];
+          expect(getDebugData(code, { version: 3, sections }))
+            .toMatchInlineSnapshot(`
+            [
+              "src/Foo.react.js:7",
+              "src/Foo.react.js:11",
+            ]
+          `);
+        });
+
+        test('uses the transformed file for a malformed source map', () => {
+          const { code, map } = preprocess();
+          for (const malformedMap of [
+            { version: 3 },
+            { ...map, sources: undefined },
+            { version: 3, sections: [{}] },
+          ]) {
+            expect(getDebugData(code, malformedMap)).toEqual([
+              'components/Foo.js:3',
+              'components/Foo.js:6',
+            ]);
+          }
+        });
+
+        test('uses the transformed file for a source that is not a file', () => {
+          const { code, map } = preprocess({
+            sourceFileName: 'webpack://app/src/Foo.react.js',
+          });
+          expect(getDebugData(code, map)).toMatchInlineSnapshot(`
+            [
+              "components/Foo.js:3",
+              "components/Foo.js:6",
+            ]
+          `);
+        });
+      });
     });
 
     // LEGACY (TODO: Remove)

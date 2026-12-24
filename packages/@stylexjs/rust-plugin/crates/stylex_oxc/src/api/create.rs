@@ -1,5 +1,8 @@
 //! `stylex.create`.
 
+use std::borrow::Cow;
+use std::cell::LazyCell;
+
 use crate::fx::HashMap;
 
 use crate::fx::IndexMap;
@@ -11,10 +14,11 @@ use crate::api::atoms::dev_class_name;
 use crate::api::{dynamic, first_arg};
 use crate::css::*;
 use crate::diagnostics::{self as err, Res, StxErr, bail};
-use crate::emit::{StyleVar, print_create};
+use crate::emit::{StyleVar, print_create, read_comment_map};
 use crate::eval::{Eval, Scope};
 use crate::options::Opts;
 use crate::resolve::short_filename;
+use crate::sourcemap::InputMap;
 use crate::transform::{Cx, Pass2};
 use crate::value::{Obj, Val, js_string};
 
@@ -287,13 +291,18 @@ impl<'c> Cx<'c> {
       && self.opts.debug_data_prop
       && let Expression::ObjectExpression(o) = arg.without_parentheses()
     {
-      let short = short_filename(self.opts.filename.as_deref().unwrap_or(""), self.opts);
+      let short =
+        LazyCell::new(|| short_filename(self.opts.filename.as_deref().unwrap_or(""), self.opts));
       for p in &o.properties {
         if let ObjectPropertyKind::ObjectProperty(p) = p
           && let Some(k) = p.key.static_name()
         {
           let (line, col) = crate::code_frame::line_col(self.code, p.span.start as usize);
-          let line = original_line(self.opts, line, col);
+          let (line, _) = original_position(self.opts, line, col);
+          let (short, line) = match self.input_position(p.span.start) {
+            Some((file, line)) => (short_filename(&file, self.opts).into(), line),
+            None => (Cow::Borrowed(short.as_str()), line),
+          };
           if !short.is_empty() {
             tags.insert(
               crate::eval::str_of(k.as_js_str()),
@@ -304,6 +313,26 @@ impl<'c> Cx<'c> {
       }
     }
     tags
+  }
+
+  /// The file and line an `offset` of the compiled text has in the `inputSourceMap`.
+  fn input_position(&self, offset: u32) -> Option<(String, usize)> {
+    let map = self
+      .input_map
+      .get_or_init(|| match self.opts.input_source_map.as_ref()? {
+        serde_json::Value::Bool(true) => {
+          let (map, _) = read_comment_map(self.comments, self.code, self.opts);
+          InputMap::parse_any(&map?)
+        },
+        map => InputMap::parse_any(map),
+      })
+      .as_ref()?;
+    let offset = self
+      .lowered
+      .map_or(offset, |segs| crate::parse::to_original(segs, offset));
+    let (line, col) = crate::code_frame::line_col(self.original, offset as usize);
+    let (line, col) = original_position(self.opts, line, col);
+    map.original_position(line, col, self.opts.filename.as_deref().unwrap_or(""))
   }
 
   pub(crate) fn compile_create<'p, 'a>(
@@ -674,15 +703,15 @@ pub(crate) fn flow_cast_follows(code: &str, end: u32) -> bool {
   !(ty.starts_with("const") && !ident(&ty[5..]))
 }
 
-/// The file's line for a position in the compiled text, through `Opts::line_map` for a reprint.
-fn original_line(opts: &Opts, line: usize, col: usize) -> usize {
+/// The file's position for one in the compiled text, through `Opts::line_map` for a reprint.
+fn original_position(opts: &Opts, line: usize, col: usize) -> (usize, usize) {
   let Some(map) = &opts.line_map else {
-    return line;
+    return (line, col);
   };
   let (l, c) = (line as u32, col as u32);
-  let i = map.partition_point(|&(ml, mc, _)| (ml, mc) <= (l, c));
+  let i = map.partition_point(|&[ml, mc, ..]| (ml, mc) <= (l, c));
   match i.checked_sub(1).map(|j| map[j]) {
-    Some((ml, _, orig)) if ml == l => orig as usize,
-    _ => line,
+    Some([ml, _, ol, oc]) if ml == l => (ol as usize, oc as usize),
+    _ => (line, col),
   }
 }

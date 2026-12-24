@@ -390,3 +390,30 @@ fn map_flow_lowered_chains_with_input_source_map() {
     );
   }
 }
+
+#[test]
+fn debug_data_uses_the_input_source_map() {
+  let debug = |code: &str, map: Value| {
+    let out = compile(
+      code,
+      json!({ "filename": "/p/build/a.js", "debug": true, "inputSourceMap": map }),
+    );
+    let code = code_of(&out);
+    let tag = code.split("$$css: \"").nth(1).unwrap();
+    tag.split('"').next().unwrap().to_string()
+  };
+  let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({\n  a: { color: 'red' } });\n";
+  let mut up = shifted_map(code, 10, 2);
+  assert_eq!(debug(code, up.clone()), "build/up.js:13");
+  // The map can come from the file's comment.
+  let comment = format!(
+    "{code}//# sourceMappingURL=data:application/json;base64,{}\n",
+    base64(up.to_string().as_bytes())
+  );
+  assert_eq!(debug(&comment, json!(true)), "build/up.js:13");
+  up["sourceRoot"] = json!("../src");
+  assert_eq!(debug(code, up.clone()), "src/up.js:13");
+  up["sources"] = json!(["<stdin>"]);
+  assert_eq!(debug(code, up), "build/a.js:13");
+  assert_eq!(debug(code, json!({ "version": 3 })), "build/a.js:3");
+}
