@@ -1041,14 +1041,13 @@ const stylexValidStyles = {
               }
             }
 
-            const isBackgroundBlendModeFormatError =
-              key === 'backgroundBlendMode' &&
+            const isListSeparatorFormatError =
               typeof message === 'string' &&
               message.indexOf(
-                'backgroundBlendMode values must be separated by a comma and a space',
+                key + ' values must be separated by a comma and a space',
               ) !== -1;
 
-            const finalMessage = isBackgroundBlendModeFormatError
+            const finalMessage = isListSeparatorFormatError
               ? message.split('\n')[0]
               : `${key} value must be one of:\n${message}${
                   key === 'lineHeight'
