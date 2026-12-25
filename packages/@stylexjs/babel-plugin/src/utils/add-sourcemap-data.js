@@ -8,10 +8,13 @@
  */
 
 import type { NodePath } from '@babel/traverse';
+import type { TraceMap } from '@jridgewell/trace-mapping';
 import type { CompiledNamespaces, MutableCompiledNamespaces } from '../shared';
 
 import * as t from '@babel/types';
+import { AnyMap, traceSegment } from '@jridgewell/trace-mapping';
 import path from 'node:path';
+import url from 'node:url';
 import StateManager from './state-manager';
 
 function getPackagePrefix(absolutePath: string): ?string {
@@ -71,6 +74,65 @@ function createShortFilename(
   }
 }
 
+type OriginalPosition = $ReadOnly<{ filename: string, line: number }>;
+
+/**
+ * Parses the input source map. It is only used for debug data, so a map that
+ * can't be parsed is ignored.
+ */
+function parseInputMap(
+  inputMap: ?{ toObject(): { +[string]: unknown }, ... },
+): ?TraceMap {
+  if (inputMap == null) {
+    return null;
+  }
+  try {
+    return new AnyMap(inputMap.toObject());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tools use a placeholder when a transform is not given a filename, e.g.
+ * 'unknown' (Babel) or '<stdin>' (esbuild).
+ */
+function isPlaceholderSource(source: ?string): boolean {
+  return !source || source === 'unknown' || /^<.*>$/.test(source);
+}
+
+/**
+ * Finds the original file and line of a position in the file being compiled.
+ * Relative sources are relative to that file. Returns null if there is no
+ * mapping, or if the source is not a file, e.g. a 'webpack://' URL.
+ */
+function getOriginalPosition(
+  inputMap: TraceMap,
+  position: { +line: number, +column: number, ... },
+  filename: string,
+): ?OriginalPosition {
+  try {
+    const segment = traceSegment(inputMap, position.line - 1, position.column);
+    if (segment == null || segment.length === 1) {
+      return null;
+    }
+    const line = segment[2] + 1;
+    if (isPlaceholderSource(inputMap.sources[segment[1]])) {
+      return { filename, line };
+    }
+    const source = inputMap.resolvedSources[segment[1]];
+    if (source.startsWith('file:///')) {
+      return { filename: url.fileURLToPath(source), line };
+    }
+    if (/^[\w+.-]+:\/\//.test(source)) {
+      return null;
+    }
+    return { filename: path.resolve(path.dirname(filename), source), line };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Adds sourceMap data to objects created with stylex.create.
  * Populates the '$$css' property, which the runtime uses to produce a
@@ -82,11 +144,11 @@ export function addSourceMapData(
   state: StateManager,
 ): CompiledNamespaces {
   const result: MutableCompiledNamespaces = {};
+  // $FlowFixMe[prop-missing] (this repo's flow_modules types for babel are incomplete)
+  const currentFile = babelPath.hub.file;
+  const sourceMap = currentFile.codeMap;
+  const inputMap = parseInputMap(currentFile.inputMap);
   for (const [key, value] of Object.entries(obj)) {
-    // $FlowFixMe[prop-missing] (this repo's flow_modules types for babel are incomplete)
-    const currentFile = babelPath.hub.file;
-    const sourceMap = currentFile.codeMap;
-
     // Find the line number of a given style object
     const styleNodePath = babelPath
       // $FlowFixMe[prop-missing]
@@ -107,6 +169,7 @@ export function addSourceMapData(
 
       // Find the original line number in the source
       let originalLineNumber = generatedLineNumber;
+      let originalFilename = currentFile.opts.filename || '';
       if (sourceMap && originalLineNumber) {
         const originalPosition = sourceMap.originalPositionFor({
           line: generatedLineNumber,
@@ -119,13 +182,20 @@ export function addSourceMapData(
             `Could not determine original line number for key: ${key}`,
           );
         }
+      } else if (inputMap && styleNodePath.node.loc) {
+        const originalPosition = getOriginalPosition(
+          inputMap,
+          styleNodePath.node.loc.start,
+          originalFilename,
+        );
+        if (originalPosition != null) {
+          originalFilename = originalPosition.filename;
+          originalLineNumber = originalPosition.line;
+        }
       }
 
       // Add the file name and line number information to the compiled style
-      const shortFilename = createShortFilename(
-        currentFile.opts.filename || '',
-        state,
-      );
+      const shortFilename = createShortFilename(originalFilename, state);
       result[key] = {
         ...value,
         $$css:

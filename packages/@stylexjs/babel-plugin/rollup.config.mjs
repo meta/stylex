@@ -44,7 +44,12 @@ const config = {
   },
   external: process.env['HASTE']
     ? external
-    : [...external, '@dual-bundle/import-meta-resolve', '@stylexjs/stylex'],
+    : [
+        ...external,
+        '@dual-bundle/import-meta-resolve',
+        '@jridgewell/trace-mapping',
+        '@stylexjs/stylex',
+      ],
   plugins: [
     babel({ babelHelpers: 'bundled', extensions, include: ['./src/**/*'] }),
     nodeResolve({

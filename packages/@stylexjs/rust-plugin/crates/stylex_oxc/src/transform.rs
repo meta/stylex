@@ -1,5 +1,7 @@
 //! The driver. Parse, pass 1, pass 2, emit. Keep changes small (one dispatch line per new API).
 
+use std::cell::OnceCell;
+
 use crate::fx::{HashMap, HashSet};
 
 use crate::fx::IndexMap;
@@ -16,6 +18,7 @@ use crate::imports::build_scope;
 use crate::options::Opts;
 use crate::parse;
 use crate::resolve::file_name_for_hashing;
+use crate::sourcemap::InputMap;
 
 pub struct Output {
   pub code: String,
@@ -97,6 +100,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
     uid_next: HashMap::default(),
     original: code,
     lowered: parsed.lowered.as_deref(),
+    input_map: OnceCell::new(),
     has_create_text: memchr::memmem::find(parsed.code.as_bytes(), b"create").is_some(),
     comments: &program.comments,
   };
@@ -154,6 +158,8 @@ pub(crate) struct Cx<'c> {
   /// The source text, and the Flow lowering when `code` is lowered text. Emit maps through it.
   pub(crate) original: &'c str,
   pub(crate) lowered: Option<&'c [parse::Seg]>,
+  /// The `inputSourceMap`, parsed for debug data.
+  pub(crate) input_map: OnceCell<Option<InputMap>>,
   /// The program's comments, in source order (spans index `code`).
   pub(crate) comments: &'c [oxc_ast::Comment],
 }

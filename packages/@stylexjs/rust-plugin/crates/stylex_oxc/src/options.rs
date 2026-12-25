@@ -57,8 +57,8 @@ pub struct Opts {
   pub source_maps: bool,
   /// `inputSourceMap`. A map object or JSON, or `true` to read the file's `sourceMappingURL`.
   pub input_source_map: Option<J>,
-  /// Printed-to-original line map from js/babel.js, so debug `file:line` data uses source lines.
-  pub line_map: Option<Vec<(u32, u32, u32)>>,
+  /// Printed-to-original positions from js/babel.js, so debug `file:line` data uses source lines.
+  pub line_map: Option<Vec<[u32; 4]>>,
   /// When to parse as Flow (`flow` option). See `parse.rs`.
   pub flow: crate::parse::FlowOptions,
   /// Set by js/babel.js. The output reports edits (`Output::edits`) to apply to Babel's AST.

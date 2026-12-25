@@ -87,6 +87,18 @@ function syntaxPlugins(filename: string): Array<PluginItem> {
   ];
 }
 
+// Rollup composes plugin source maps itself. Clearing `file.inputMap` after
+// StyleX reads it keeps Babel from composing the upstream map a second time
+// when `sourceMaps: true` is active (e.g. via `babel.config`).
+function clearInputSourceMapPlugin(): PluginItem {
+  return {
+    name: 'stylex-clear-input-source-map',
+    post(file: $FlowFixMe) {
+      file.inputMap = null;
+    },
+  };
+}
+
 function replaceFileName(original: string, css: string) {
   if (!original.includes('[hash]')) {
     return original;
@@ -261,23 +273,41 @@ export default function stylexPlugin({
           // The Babel path below fails the same way, with Babel's message and code frame.
         }
       }
-      result ??= await transformAsync(inputCode, {
-        babelrc: false,
-        ...(configFile !== undefined && { configFile }),
-        filename: id,
-        presets,
-        plugins: [
-          ...plugins,
-          ...syntaxPlugins(id),
-          getStylexBabelPlugin().withOptions({
-            ...options,
-            importSources,
-            dev,
-            unstable_moduleResolution,
-          }),
-        ],
-        caller,
-      });
+      // $FlowExpectedError[object-this-reference]
+      const self = this;
+
+      if (result == null) {
+        let inputSourceMap: $FlowFixMe;
+        if (options.debug ?? dev) {
+          if (typeof self?.getCombinedSourcemap === 'function') {
+            try {
+              const map = self.getCombinedSourcemap();
+              if (map && typeof map === 'object') {
+                inputSourceMap = map;
+              }
+            } catch {}
+          }
+        }
+        result = await transformAsync(inputCode, {
+          babelrc: false,
+          ...(configFile !== undefined && { configFile }),
+          filename: id,
+          inputSourceMap,
+          presets,
+          plugins: [
+            ...plugins,
+            ...syntaxPlugins(id),
+            getStylexBabelPlugin().withOptions({
+              ...options,
+              importSources,
+              dev,
+              unstable_moduleResolution,
+            }),
+            ...(inputSourceMap != null ? [clearInputSourceMapPlugin] : []),
+          ],
+          caller,
+        });
+      }
       if (result == null) {
         console.warn('stylex: transformAsync returned null');
         return { code: inputCode };
@@ -287,9 +317,6 @@ export default function stylexPlugin({
         console.warn('stylex: transformAsync returned null code');
         return { code: inputCode };
       }
-
-      // $FlowExpectedError[object-this-reference]
-      const self = this;
 
       if (self.meta.watchMode) {
         const ast = self.parse(code);

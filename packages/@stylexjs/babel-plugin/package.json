@@ -24,6 +24,7 @@
     "@babel/traverse": "^7.26.8",
     "@babel/types": "^7.26.8",
     "@dual-bundle/import-meta-resolve": "^4.1.0",
+    "@jridgewell/trace-mapping": "^0.3.28",
     "@stylexjs/shared": "0.19.2",
     "@stylexjs/stylex": "0.19.2",
     "postcss-value-parser": "^4.1.0"

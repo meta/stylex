@@ -7,7 +7,11 @@
 
 'use strict';
 
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'path';
+import { transformSync } from '@babel/core';
+import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping';
 import rollup from 'rollup';
 import { babel } from '@rollup/plugin-babel';
 import commonjs from '@rollup/plugin-commonjs';
@@ -256,7 +260,7 @@ describe('rollup-plugin-stylex', () => {
           bar: {
             "display-k1xSpc": "x1lliihq",
             "width-kzqmXN": "xh8yej3",
-            $$css: "@stylexjs/rollup-plugin:__tests__/__fixtures__/otherStyles.js:14"
+            $$css: "@stylexjs/rollup-plugin:__tests__/__fixtures__/otherStyles.js:15"
           }
         };
 
@@ -342,7 +346,7 @@ describe('rollup-plugin-stylex', () => {
             "marginLeft-koQZXg": null,
             "marginRight-km5ZXQ": null,
             "marginTop-keoZOQ": "xlrshdv",
-            $$css: "@stylexjs/rollup-plugin:__tests__/__fixtures__/index.js:24"
+            $$css: "@stylexjs/rollup-plugin:__tests__/__fixtures__/index.js:26"
           }
         };
         function App() {
@@ -423,5 +427,115 @@ describe('rollup-plugin-stylex', () => {
       }
       "
     `);
+  });
+
+  describe('input source map forwarding', () => {
+    it('maps data-style-src to the original line without double-composing bundle source maps', async () => {
+      const tempDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'stylex-rollup-sourcemap-'),
+      );
+      try {
+        const entry = path.join(tempDir, 'Component.js');
+        const babelConfigPath = path.join(tempDir, 'babel.config.json');
+        fs.writeFileSync(
+          babelConfigPath,
+          JSON.stringify({ sourceMaps: true }),
+          'utf8',
+        );
+        // Line 7: `foo: {`, Line 11: `export const marker = 'ok';`
+        const originalSource = [
+          '// Comment 1 removed by prior plugin.',
+          '// Comment 2 removed by prior plugin.',
+          '// Comment 3 removed by prior plugin.',
+          "import * as stylex from '@stylexjs/stylex';",
+          'export const styles = stylex.create({',
+          '  // Comment 4 removed by prior plugin.',
+          '  foo: {',
+          "    color: 'red',",
+          '  },',
+          '});',
+          "export const marker = 'ok';",
+        ].join('\n');
+        fs.writeFileSync(entry, originalSource, 'utf8');
+
+        const stripCommentsPlugin = {
+          name: 'strip-comments',
+          transform(code, id) {
+            if (id !== entry) return null;
+            const res = transformSync(code, {
+              babelrc: false,
+              configFile: false,
+              comments: false,
+              filename: id,
+              sourceMaps: true,
+            });
+            return { code: res.code, map: res.map };
+          },
+        };
+
+        const bundle = await rollup.rollup({
+          external: ['@stylexjs/stylex'],
+          input: entry,
+          plugins: [
+            stripCommentsPlugin,
+            stylexPlugin({
+              dev: true,
+              debug: true,
+              fileName: 'stylex.css',
+              babelConfig: { configFile: babelConfigPath },
+              lightningcssOptions: { minify: false },
+            }),
+          ],
+        });
+
+        const { output } = await bundle.generate({
+          file: path.join(tempDir, 'bundle.js'),
+          format: 'es',
+          sourcemap: true,
+        });
+        const chunk = output.find((item) => item.type === 'chunk');
+        expect(chunk.code).toContain('Component.js:7');
+
+        // Verify the final Rollup source map maps `marker` to its true original
+        // line (11), rather than double-applying the upstream line offset.
+        const lines = chunk.code.split('\n');
+        const markerLineIndex = lines.findIndex((line) =>
+          line.includes('marker'),
+        );
+        expect(markerLineIndex).toBeGreaterThanOrEqual(0);
+        const tracer = new TraceMap(chunk.map);
+        const pos = originalPositionFor(tracer, {
+          line: markerLineIndex + 1,
+          column: lines[markerLineIndex].indexOf('marker'),
+        });
+        expect(pos.line).toBe(11);
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('does not call getCombinedSourcemap when dev and debug are off', async () => {
+      const plugin = stylexPlugin({
+        dev: false,
+        babelConfig: { configFile: false },
+      });
+      plugin.buildStart();
+      const getCombinedSourcemap = jest.fn();
+      const ctx = {
+        meta: { watchMode: false },
+        getCombinedSourcemap,
+      };
+      const source = `
+        import * as stylex from '@stylexjs/stylex';
+        export const styles = stylex.create({ foo: { color: 'red' } });
+      `;
+      const result = await plugin.transform.call(
+        ctx,
+        source,
+        '/virtual/Component.js',
+      );
+      expect(result).not.toBeNull();
+      expect(getCombinedSourcemap).not.toHaveBeenCalled();
+    });
   });
 });

@@ -272,6 +272,18 @@ function syntaxPlugins(filename) {
   ];
 }
 
+// Rollup and Vite compose plugin source maps themselves. Clearing `file.inputMap`
+// after StyleX reads it keeps Babel from composing the upstream map a second time
+// when `sourceMaps: true` is active (e.g. via `babel.config` or #1966).
+function clearInputSourceMapPlugin() {
+  return {
+    name: 'stylex-clear-input-source-map',
+    post(file) {
+      file.inputMap = null;
+    },
+  };
+}
+
 export const unpluginFactory = (userOptions = {}, metaOptions) => {
   // framework :: 'rollup' | 'vite' | 'rolldown' | 'farm' | 'unloader'
   const framework = metaOptions?.framework;
@@ -380,7 +392,52 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     : path.join(process.cwd(), 'node_modules', '.stylex');
   const DISK_RULES_PATH = path.join(DISK_RULES_DIR, 'rules.json');
 
-  async function runBabelTransform(inputCode, filename, callerName) {
+  const needsDebugSourceMap = Boolean(stylexOptions.debug ?? dev);
+
+  function getUpstreamSourceMap(ctx) {
+    if (!ctx) {
+      return { inputSourceMap: undefined, clearInputMapAfterTransform: false };
+    }
+    // Rollup, Vite, and Rolldown compose plugin source maps themselves. Only pay
+    // the cost of `getCombinedSourcemap()` when debug metadata is enabled.
+    if (typeof ctx.getCombinedSourcemap === 'function') {
+      if (!needsDebugSourceMap) {
+        return {
+          inputSourceMap: undefined,
+          clearInputMapAfterTransform: false,
+        };
+      }
+      try {
+        const map = ctx.getCombinedSourcemap();
+        if (map && typeof map === 'object') {
+          return { inputSourceMap: map, clearInputMapAfterTransform: true };
+        }
+      } catch {}
+      return { inputSourceMap: undefined, clearInputMapAfterTransform: false };
+    }
+    // Webpack and Rspack expose the incoming loader source map via
+    // `getNativeBuildContext()` and expect loaders to compose maps themselves.
+    if (typeof ctx.getNativeBuildContext === 'function') {
+      try {
+        const rawMap = ctx.getNativeBuildContext()?.inputSourceMap;
+        if (rawMap && typeof rawMap === 'object') {
+          return { inputSourceMap: rawMap, clearInputMapAfterTransform: false };
+        }
+        if (typeof rawMap === 'string') {
+          const parsed = JSON.parse(rawMap);
+          if (parsed && typeof parsed === 'object') {
+            return {
+              inputSourceMap: parsed,
+              clearInputMapAfterTransform: false,
+            };
+          }
+        }
+      } catch {}
+    }
+    return { inputSourceMap: undefined, clearInputMapAfterTransform: false };
+  }
+
+  async function runBabelTransform(inputCode, filename, callerName, ctx) {
     const caller = {
       name: callerName,
       supportsStaticESM: true,
@@ -400,10 +457,13 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
         // The Babel path below fails the same way, with Babel's message and code frame.
       }
     }
+    const { inputSourceMap, clearInputMapAfterTransform } =
+      getUpstreamSourceMap(ctx);
     const result = await transformAsync(inputCode, {
       babelrc: false,
       ...(configFile !== undefined && { configFile }),
       filename,
+      ...(inputSourceMap != null && { inputSourceMap }),
       presets,
       plugins: [
         ...plugins,
@@ -415,6 +475,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
           dev,
           unstable_moduleResolution,
         }),
+        ...(clearInputMapAfterTransform ? [clearInputSourceMapPlugin] : []),
       ],
       caller,
     });
@@ -599,7 +660,14 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       const basename = path.basename(id);
       const file = path.join(dir, basename.split('?')[0] || basename);
 
-      const result = await runBabelTransform(code, file, '@stylexjs/unplugin');
+      // $FlowExpectedError[incompatible-use]
+      const ctx = this;
+      const result = await runBabelTransform(
+        code,
+        file,
+        '@stylexjs/unplugin',
+        ctx,
+      );
       const { metadata } = result;
       if (!stylexOptions.runtimeInjection) {
         const hasRules =
@@ -619,8 +687,6 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
 
       // Rollup/Vite watch-mode support: collect stylex metadata from cached deps
       // Only when running in rollup-like context
-      // $FlowExpectedError[incompatible-use]
-      const ctx = this;
       if (
         ctx &&
         ctx.meta &&
