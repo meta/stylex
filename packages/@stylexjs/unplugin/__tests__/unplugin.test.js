@@ -33,6 +33,37 @@ describe('@stylexjs/unplugin', () => {
     expect(result).toBeNull();
   });
 
+  test('returns a source map from the Babel transform', async () => {
+    const plugin = unplugin.raw({});
+    if (typeof plugin.buildStart === 'function') {
+      plugin.buildStart();
+    }
+    const source = [
+      "import * as stylex from '@stylexjs/stylex';",
+      "const styles = stylex.create({ foo: { color: 'red' } });",
+      'export default styles;',
+    ].join('\n');
+    const result = await plugin.transform(source, '/virtual/example.js');
+    expect(result).not.toBeNull();
+    expect(result.map).not.toBeNull();
+    expect(result.map.mappings).toEqual(expect.any(String));
+  });
+
+  test('respects babelConfig.sourceMaps set to false', async () => {
+    const plugin = unplugin.raw({ babelConfig: { sourceMaps: false } });
+    if (typeof plugin.buildStart === 'function') {
+      plugin.buildStart();
+    }
+    const source = [
+      "import * as stylex from '@stylexjs/stylex';",
+      "const styles = stylex.create({ foo: { color: 'red' } });",
+      'export default styles;',
+    ].join('\n');
+    const result = await plugin.transform(source, '/virtual/example.js');
+    expect(result).not.toBeNull();
+    expect(result.map).toBeNull();
+  });
+
   // Regression: https://github.com/facebook/stylex/issues/2015
   // After a successful transform, replacing the module with code that has no
   // StyleX import used to skip cleanup (shouldHandle early-return). Removing
