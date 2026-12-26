@@ -280,7 +280,12 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     dev = process.env.NODE_ENV === 'development' ||
       process.env.BABEL_ENV === 'development',
     unstable_moduleResolution = { type: 'commonJS', rootDir: process.cwd() },
-    babelConfig: { plugins = [], presets = [], configFile } = {},
+    babelConfig: {
+      plugins = [],
+      presets = [],
+      configFile,
+      sourceMaps = true,
+    } = {},
     importSources = BUILT_IN_IMPORT_SOURCES,
     useCSSLayers = false,
     lightningcssOptions,
@@ -402,6 +407,7 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     }
     const result = await transformAsync(inputCode, {
       babelrc: false,
+      sourceMaps,
       ...(configFile !== undefined && { configFile }),
       filename,
       presets,
