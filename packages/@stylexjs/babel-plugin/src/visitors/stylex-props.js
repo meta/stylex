@@ -204,13 +204,14 @@ export default function transformStylexProps(
       index++;
       // eslint-disable-next-line no-loop-func, no-inner-declarations
       function MemberExpression(path: NodePath<t.MemberExpression>) {
-        const object = path.get('object').node;
+        const objectPath = path.get('object');
         const property = path.get('property').node;
         const computed = path.node.computed;
         let objName: string | null = null;
         let propName: number | string | null = null;
-        if (object.type === 'Identifier' && state.styleMap.has(object.name)) {
-          objName = object.name;
+        const resolvedKey = state.resolveStyleVarKey(objectPath);
+        if (resolvedKey != null) {
+          objName = resolvedKey;
 
           if (property.type === 'Identifier' && !computed) {
             propName = property.name;
@@ -373,35 +374,27 @@ function parseNullableStyle(
     const callee = path.get('callee');
     if (callee.isMemberExpression()) {
       const obj = callee.get('object');
-      if (obj.isIdentifier() && state.styleMap.has(obj.node.name)) {
+      if (state.resolveStyleVarKey(obj) != null) {
         return 'other';
       }
     }
     return 'other';
   }
 
-  if (t.isMemberExpression(node)) {
-    const { object, property, computed: computed } = node;
-    let objName = null;
+  if (path.isMemberExpression()) {
+    const { property, computed } = path.node;
+    const objName = state.resolveStyleVarKey(path.get('object'));
     let propName: null | number | string = null;
-    if (
-      object.type === 'Identifier' &&
-      state.styleMap.has(object.name) &&
-      property.type === 'Identifier' &&
-      !computed
-    ) {
-      objName = object.name;
-      propName = property.name;
-    }
-    if (
-      object.type === 'Identifier' &&
-      state.styleMap.has(object.name) &&
-      (property.type === 'StringLiteral' ||
-        property.type === 'NumericLiteral') &&
-      computed
-    ) {
-      objName = object.name;
-      propName = property.value;
+    if (objName != null) {
+      if (property.type === 'Identifier' && !computed) {
+        propName = property.name;
+      } else if (
+        (property.type === 'StringLiteral' ||
+          property.type === 'NumericLiteral') &&
+        computed
+      ) {
+        propName = property.value;
+      }
     }
 
     if (objName != null && propName != null) {

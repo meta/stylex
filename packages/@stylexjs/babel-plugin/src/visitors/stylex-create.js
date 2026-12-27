@@ -285,8 +285,11 @@ export default function transformStyleXCreate(
       const stylesToRemember = Object.fromEntries(
         Object.entries(compiledStyles),
       );
-      state.styleMap.set(varName, stylesToRemember);
-      state.styleVars.set(varName, path.parentPath as $FlowFixMe);
+      state.registerStyleVar(
+        path.parentPath as $FlowFixMe,
+        varName,
+        stylesToRemember,
+      );
     }
 
     const resultAst = convertObjectToAST(compiledStyles);
@@ -615,9 +618,20 @@ function legacyExpandShorthands(
 
 function isTopLevel(path: NodePath<>): boolean {
   if (path.isStatement()) {
-    return (
-      path.parentPath?.isProgram() || path.parentPath?.isExportDeclaration()
-    );
+    const parentPath = path.parentPath;
+    if (parentPath == null) {
+      return false;
+    }
+    if (parentPath.isProgram() || parentPath.isExportDeclaration()) {
+      return true;
+    }
+    if (
+      parentPath.node.type === 'TSModuleBlock' ||
+      parentPath.node.type === 'TSModuleDeclaration'
+    ) {
+      return isTopLevel(parentPath);
+    }
+    return false;
   }
   return path.parentPath != null && isTopLevel(path.parentPath);
 }

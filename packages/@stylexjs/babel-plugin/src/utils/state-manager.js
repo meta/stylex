@@ -26,7 +26,9 @@ import { moduleResolve } from '@dual-bundle/import-meta-resolve';
 import {
   addDefaultImport,
   addNamedImport,
+  getMemberExpressionChain,
   getProgramStatement,
+  getTSNamespaceChain,
 } from './ast-helpers';
 import { defaultOptions } from '../shared/utils/default-options';
 
@@ -196,6 +198,9 @@ export default class StateManager {
   // `stylex.create` calls
   +styleMap: Map<string, CompiledNamespaces> = new Map();
   +styleVars: Map<string, NodePath<>> = new Map();
+  +styleBindingKeys: Map<mixed, string> = new Map();
+  +namespaceStyleKeys: Map<string, string> = new Map();
+  nextStyleVarId: number = 0;
 
   // results of `stylex.create` calls that should be kept
   +styleVarsToKeep: Set<[string, true | string, true | Array<string>]> =
@@ -813,6 +818,76 @@ export default class StateManager {
     memberExpression: [string, true | string, true | Array<string>],
   ): void {
     this.styleVarsToKeep.add(memberExpression);
+  }
+
+  registerStyleVar(
+    varDeclaratorPath: NodePath<>,
+    varName: string,
+    styles: CompiledNamespaces,
+  ): string {
+    const nsChain = getTSNamespaceChain(varDeclaratorPath);
+    const key =
+      nsChain.length > 0 ? `${varName}#${this.nextStyleVarId++}` : varName;
+    this.styleMap.set(key, styles);
+    this.styleVars.set(key, varDeclaratorPath);
+
+    const binding = varDeclaratorPath.scope.getBinding(varName);
+    if (binding != null) {
+      this.styleBindingKeys.set(binding, key);
+    }
+
+    const parentStmt = varDeclaratorPath.parentPath;
+    if (
+      nsChain.length > 0 &&
+      parentStmt != null &&
+      parentStmt.parentPath?.isExportNamedDeclaration()
+    ) {
+      this.namespaceStyleKeys.set([...nsChain, varName].join('.'), key);
+    }
+
+    return key;
+  }
+
+  resolveStyleVarKey(exprPath: NodePath<>): ?string {
+    if (exprPath.isIdentifier()) {
+      const name = exprPath.node.name;
+      const binding = exprPath.scope?.getBinding(name);
+      if (binding != null && this.styleBindingKeys.has(binding)) {
+        return this.styleBindingKeys.get(binding) ?? null;
+      }
+      if (
+        this.styleMap.has(name) &&
+        (binding == null || binding.scope.path.isProgram())
+      ) {
+        return name;
+      }
+      return null;
+    }
+
+    if (exprPath.isMemberExpression()) {
+      const chain = getMemberExpressionChain(exprPath);
+      if (chain != null && chain.length > 1) {
+        const binding = exprPath.scope?.getBinding(chain[0]);
+        if (
+          binding != null &&
+          !binding.scope.path.isProgram() &&
+          binding.path.node.type !== 'TSModuleDeclaration'
+        ) {
+          return null;
+        }
+        const nsChain = getTSNamespaceChain(exprPath);
+        for (let i = nsChain.length; i >= 0; i--) {
+          const fullKey = [...nsChain.slice(0, i), ...chain].join('.');
+          const resolved = this.namespaceStyleKeys.get(fullKey);
+          if (resolved != null) {
+            return resolved;
+          }
+        }
+        return null;
+      }
+    }
+
+    return null;
   }
 }
 

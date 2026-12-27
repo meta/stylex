@@ -3745,4 +3745,113 @@ describe('@stylexjs/babel-plugin', () => {
       `);
     });
   });
+
+  describe('[transform] stylex.props() in TypeScript namespaces', () => {
+    test('compiles stylex.create and stylex.props inside multiple namespaces without collision', () => {
+      const output = transformTypeScript(`
+        import * as stylex from '@stylexjs/stylex';
+
+        namespace A {
+          const styles = stylex.create({
+            foo: { color: 'red' },
+          });
+          export function Foo() {
+            return <div {...stylex.props(styles.foo)} />;
+          }
+        }
+
+        namespace B {
+          const styles = stylex.create({
+            foo: { color: 'blue' },
+          });
+          export function Bar() {
+            return <div {...stylex.props(styles.foo)} />;
+          }
+        }
+      `);
+
+      expect(output).not.toContain('stylex.props');
+      expect(output).not.toContain('stylex.create');
+      expect(output).toContain('color:red');
+      expect(output).toContain('color:blue');
+    });
+
+    test('compiles stylex.props referencing exported namespace styles', () => {
+      const output = transformTypeScript(`
+        import * as stylex from '@stylexjs/stylex';
+
+        export namespace Theme {
+          export const styles = stylex.create({
+            primary: { color: 'green' },
+          });
+          export namespace Nested {
+            export const inner = stylex.create({
+              accent: { backgroundColor: 'yellow' },
+            });
+          }
+        }
+
+        export function App() {
+          return <div {...stylex.props(Theme.styles.primary, Theme.Nested.inner.accent)} />;
+        }
+      `);
+
+      expect(output).not.toContain('stylex.props');
+      expect(output).toContain('color:green');
+      expect(output).toContain('background-color:yellow');
+    });
+
+    test('resolves relative namespace chains inside nested namespaces and ignores shadowed bindings', () => {
+      const output = transformTypeScript(`
+        import * as stylex from '@stylexjs/stylex';
+
+        export namespace A {
+          export namespace B {
+            export const styles = stylex.create({
+              foo: { color: 'purple' },
+            });
+          }
+          export namespace C {
+            export function InsideSibling() {
+              return <div {...stylex.props(B.styles.foo)} />;
+            }
+          }
+          export function InsideParent() {
+            return <div {...stylex.props(B.styles.foo)} />;
+          }
+          export function Shadowed(B: { styles: { foo: unknown } }) {
+            return <div {...stylex.props(B.styles.foo)} />;
+          }
+        }
+      `);
+
+      expect(output).toContain('color:purple');
+      expect(output).toContain('<div className="');
+      expect(output).toContain('stylex.props(B.styles.foo)');
+    });
+
+    test('compiles stylex() merge inside namespaces and with Namespace.styles', () => {
+      const output = transformTypeScript(`
+        import stylex from '@stylexjs/stylex';
+
+        export namespace Theme {
+          export const styles = stylex.create({
+            primary: { color: 'teal' },
+          });
+        }
+
+        namespace Local {
+          const styles = stylex.create({
+            base: { backgroundColor: 'silver' },
+          });
+          export const cls = stylex(styles.base, Theme.styles.primary);
+        }
+      `);
+
+      expect(output).not.toContain('stylex(');
+      expect(output).not.toContain('stylex.create');
+      expect(output).toContain('color:teal');
+      expect(output).toContain('background-color:silver');
+    });
+  });
 });
