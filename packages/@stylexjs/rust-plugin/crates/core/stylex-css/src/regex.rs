@@ -43,5 +43,15 @@ pub static PSEUDO_PART_REGEX: Lazy<Regex> = Lazy::new(|| {
   Regex::new(r"::[a-zA-Z-]+|:[a-zA-Z-]+(?:\([^)]*\))?").expect("Pseudo part regex is valid")
 });
 
+// Matches a word of a `background-position` value. It can touch a comma, `)` or
+// `!important`. An escape such as `\,` and the test in `style(--x : end)` are
+// not split.
+pub static POSITION_WORD: Lazy<Regex> = Lazy::new(|| {
+  Regex::new(
+    r"(?:--(?:\\[0-9a-fA-F]{1,6} |\\.|[^ )\\])+ : [^)]*|\\[0-9a-fA-F]{1,6} |\\.|[^ ,)!\\])+",
+  )
+  .expect("Position word regex is valid")
+});
+
 // Matches .stylex or .consts file imports with optional extensions (.ts, .js,
 // .tsx, .jsx)

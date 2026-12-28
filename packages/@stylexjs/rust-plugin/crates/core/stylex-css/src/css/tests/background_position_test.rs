@@ -16,6 +16,13 @@ const CASES: &[(&str, &str, Option<&str>)] = &[
     Some("var(--end,top left)!important"),
   ),
   ("attr(end px,0px)", "attr(end px,0px)", None),
+  (r"var(--a\,end)", r"var(--a\,end)", None),
+  (r"var(--a\2c end)", r"var(--a\2c end)", None),
+  (
+    r"if(style(--x : end) and style(--a\ b : end) : top end)",
+    r"if(style(--x : end) and style(--a\ b : end) : top right)",
+    Some(r"if(style(--x : end) and style(--a\ b : end) : top left)"),
+  ),
 ];
 
 #[test]

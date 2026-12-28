@@ -2,13 +2,14 @@ use crate::constants::{
   cursor_flip::CURSOR_FLIP,
   logical_to_rtl::{INLINE_TO_RTL, LOGICAL_TO_RTL, LOGICAL_VALUE_TO_RTL},
 };
-use crate::css::generate_ltr::POSITION_DELIMITERS;
 use crate::enums::style_resolution::StyleResolution;
 use crate::postcss_value_parser::{NodeKind, ValueParser, stringify, unit};
+use crate::regex::POSITION_WORD;
 use crate::structures::{
   pair::{Pair, PairCow},
   stylex_state_options::StyleXStateOptions,
 };
+use regex::Captures;
 
 fn logical_to_physical_rtl(input: &str) -> Option<&'static str> {
   // Only logical keywords flip; physical values yield `None`, leaving `rtl` unset.
@@ -25,24 +26,18 @@ fn property_to_rtl<'a>(pair: &'a Pair, options: &StyleXStateOptions) -> Option<P
       .map(|value| PairCow::new(pair.key.as_str(), value)),
     "background-position" => {
       // Only a bare `start`/`end` gets an `rtl` rule, and then camel-case inset keys flip too.
-      if !pair
-        .value
-        .split(POSITION_DELIMITERS)
-        .any(|word| matches!(word, "start" | "end"))
+      if !POSITION_WORD
+        .find_iter(&pair.value)
+        .any(|word| matches!(word.as_str(), "start" | "end"))
       {
         return None;
       }
 
-      let mut new_val = String::with_capacity(pair.value.len());
-      for part in pair.value.split_inclusive(POSITION_DELIMITERS) {
-        let word = part.trim_end_matches(POSITION_DELIMITERS);
-        new_val.push_str(match word {
-          "start" | "insetInlineStart" => "right",
-          "end" | "insetInlineEnd" => "left",
-          other => other,
-        });
-        new_val.push_str(&part[word.len()..]);
-      }
+      let new_val = POSITION_WORD.replace_all(&pair.value, |word: &Captures| match &word[0] {
+        "start" | "insetInlineStart" => "right".to_owned(),
+        "end" | "insetInlineEnd" => "left".to_owned(),
+        other => other.to_owned(),
+      });
 
       Some(PairCow::new(pair.key.as_str(), new_val))
     },

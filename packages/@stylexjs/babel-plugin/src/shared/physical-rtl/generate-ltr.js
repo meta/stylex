@@ -41,6 +41,12 @@ const inlinePropertyToLTR: $ReadOnly<{
   'inset-inline-end': ([_key, val]) => ['right', val],
 };
 
+// A word of a `background-position` value. It can touch a comma, `)` or
+// `!important`. An escape such as `\,` and the test in `style(--x : end)` are
+// not split.
+export const positionWord: RegExp =
+  /((?:--(?:\\[\da-f]{1,6} |\\.|[^ )\\])+ : [^)]*|\\[\da-f]{1,6} |\\.|[^ ,)!\\])+)/i;
+
 const propertyToLTR: $ReadOnly<{
   [key: string]: ($ReadOnly<[string, string]>) => $ReadOnly<[string, string]>,
 }> = {
@@ -69,8 +75,7 @@ const propertyToLTR: $ReadOnly<{
   'background-position': ([key, val]) => [
     key,
     val
-      // A keyword can also touch a comma, `)` or `!important`.
-      .split(/([ ,)!])/)
+      .split(positionWord)
       .map((word) =>
         word === 'start' || word === 'insetInlineStart'
           ? 'left'

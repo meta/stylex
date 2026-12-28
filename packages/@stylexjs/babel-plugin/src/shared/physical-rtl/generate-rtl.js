@@ -9,6 +9,7 @@
 
 import type { StyleXOptions } from '../common-types';
 import { defaultOptions } from '../utils/default-options';
+import { positionWord } from './generate-ltr';
 import parser from 'postcss-value-parser';
 
 const cursorFlip: $ReadOnly<{ [string]: string }> = {
@@ -143,8 +144,7 @@ const propertyToRTL: $ReadOnly<{
   // 'inset-inline-end': ([key, val]) => ['left', val],
 
   'background-position': ([key, val]) => {
-    // A keyword can also touch a comma, `)` or `!important`.
-    const words = val.split(/([ ,)!])/);
+    const words = val.split(positionWord);
     if (!words.includes('start') && !words.includes('end')) {
       return null;
     }

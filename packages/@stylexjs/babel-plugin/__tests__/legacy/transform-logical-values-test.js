@@ -390,6 +390,26 @@ describe('@stylexjs/babel-plugin', () => {
       `);
     });
 
+    test('[legacy] value of "backgroundPosition" property with a keyword inside a name', () => {
+      expect(
+        transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({ x: { backgroundPosition: 'var(--a\\\\,end) var(--a\\\\2c end), if(style(--x: end) and style(--a\\\\ b: end): top end)' } });
+          const classnames = stylex(styles.x);
+        `),
+      ).toMatchInlineSnapshot(`
+        "import _inject from "@stylexjs/stylex/lib/stylex-inject";
+        var _inject2 = _inject;
+        import stylex from 'stylex';
+        _inject2({
+          ltr: ".x1h3fkrv{background-position:var(--a\\\\,end) var(--a\\\\2c end),if(style(--x : end) and style(--a\\\\ b : end) : top right)}",
+          rtl: ".x1h3fkrv{background-position:var(--a\\\\,end) var(--a\\\\2c end),if(style(--x : end) and style(--a\\\\ b : end) : top left)}",
+          priority: 2000
+        });
+        const classnames = "x1h3fkrv";"
+      `);
+    });
+
     test('[legacy] value of "paddingInline" property', () => {
       expect(
         transform(
