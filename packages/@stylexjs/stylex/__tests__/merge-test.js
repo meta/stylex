@@ -63,6 +63,109 @@ describe('merge', () => {
     }
   });
 
+  test('returns the same result before and after a call is cached', () => {
+    const a = { color: 'red', width: 'w', $$css: 'a.js:1' };
+    const b = { color: 'blue', $$css: 'b.js:1' };
+    // The last style is new, then seen once, then cached
+    for (let i = 0; i < 4; i++) {
+      expect(merge([a, b])).toEqual(['w blue', null, 'a.js:1; b.js:1']);
+    }
+    expect(merge([b])).toEqual(['blue', null, 'b.js:1']);
+    expect(merge([b, a])).toEqual(['red w', null, 'b.js:1; a.js:1']);
+  });
+
+  test('merges a style with itself', () => {
+    const a = { color: 'red', $$css: 'a.js:1' };
+    for (let i = 0; i < 4; i++) {
+      expect(merge([a, a])).toEqual(styleq([a, a]));
+      expect(merge([a])).toEqual(styleq([a]));
+    }
+  });
+
+  test('remembers styles with four or more properties next to an inline style', () => {
+    const countReads = (style) => {
+      let reads = 0;
+      const counted = new Proxy(style, {
+        ownKeys(target) {
+          reads++;
+          return Reflect.ownKeys(target);
+        },
+      });
+      merge([counted, { top: 1 }]);
+      reads = 0;
+      merge([counted, { top: 1 }]);
+      return reads;
+    };
+    const three = { color: 'c', margin: 'm', padding: 'p', $$css: true };
+    expect(countReads(three)).toBe(1);
+    expect(countReads({ ...three, width: 'w' })).toBe(0);
+  });
+
+  test('ignores an inline style that later styles override', () => {
+    const a = { color: 'red', width: 'w', $$css: true };
+    const b = { color: 'blue', $$css: true };
+    for (let i = 0; i < 4; i++) {
+      expect(merge([a, { color: 'green' }, b])).toEqual(['w blue', null, '']);
+      expect(merge([a, b])).toEqual(['w blue', null, '']);
+    }
+  });
+
+  test('ignores items that are not styles', () => {
+    const a = { color: 'red', $$css: true };
+    for (let i = 0; i < 3; i++) {
+      expect(merge([a, 'text', 5, true, ''])).toEqual(['red', null, '']);
+    }
+  });
+
+  test('supports merges started by a getter', () => {
+    const a = { color: 'red', width: 'w', $$css: true };
+    const inline = {
+      get opacity() {
+        merge([{ color: 'blue', width: 1 }]);
+        return 1;
+      },
+      color: 'green',
+    };
+    expect(merge([a, inline])).toEqual([
+      'w',
+      { opacity: 1, color: 'green' },
+      '',
+    ]);
+  });
+
+  test('reads a style again after one of its getters throws', () => {
+    let fail = true;
+    const a = {
+      color: 'red',
+      margin: 'm',
+      padding: 'p',
+      opacity: 'o',
+      get width() {
+        if (fail) {
+          throw new Error('fail');
+        }
+        return 'w';
+      },
+      $$css: true,
+    };
+    expect(() => merge([a, { top: 1 }])).toThrow('fail');
+    fail = false;
+    for (let i = 0; i < 3; i++) {
+      expect(merge([a, { top: 1 }])).toEqual(['red m p o w', { top: 1 }, '']);
+    }
+  });
+
+  test('merges deeply nested arrays', () => {
+    const a = { color: 'red', $$css: true };
+    let nested = a;
+    for (let i = 0; i < 20000; i++) {
+      nested = [nested];
+    }
+    for (let i = 0; i < 3; i++) {
+      expect(merge([nested])).toEqual(['red', null, '']);
+    }
+  });
+
   test('handles many distinct properties', () => {
     const many = {};
     for (let i = 0; i < 2000; i++) {

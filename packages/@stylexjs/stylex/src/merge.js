@@ -13,249 +13,259 @@ type StyleObject = { +[string]: mixed };
 type InlineStyle = { [string]: string | number };
 type MergeResult = [string, InlineStyle | null, string];
 
-type Shape = {
-  +ids: $ReadOnlyArray<number>,
-  +values: $ReadOnlyArray<string | null>,
+// The result of merging a sequence of compiled styles, from last to first.
+// `first` is the result for the first style seen before them, `firstStyle`.
+// Both are kept in memory as long as the node.
+// `next` holds the results for the other ones. In the root it holds null for a
+// style that was seen only once.
+type CacheNode = {
   +className: string,
-  +debug: string,
+  +debugString: string,
+  firstStyle: StyleObject | null,
+  first: CacheNode | null,
+  next: WeakMap<StyleObject, CacheNode | null> | null,
 };
 
-// [className, ids it defines, debug string after it, next level of the cache]
-type CacheEntry = [string, $ReadOnlyArray<number>, string, Cache];
-type Cache = WeakMap<StyleObject, CacheEntry>;
+// Where to go on in an array once the array nested in it is done
+type Position = {
+  +list: $ReadOnlyArray<mixed>,
+  +index: number,
+  +outer: Position | null,
+};
+
+// [id, className, id, className, ...]
+type Shape = Array<$FlowFixMe>;
+
+const root: CacheNode = {
+  className: '',
+  debugString: '',
+  // Never set here, so that styles used only once can be garbage collected
+  firstStyle: null,
+  first: null,
+  next: new WeakMap(),
+};
+
+const shapes: WeakMap<StyleObject, Shape> = new WeakMap();
 
 // Every property name gets a small integer id. A merge marks the ids it has
-// seen with the current generation, so checking a key is one array read.
+// seen with its own number, so checking a property is one array read.
+// The array starts large because growing it as ids are added is slower.
 const ids: Map<string, number> = new Map();
-let marks: Int32Array = new Int32Array(512);
+// A getter can start another merge while the outer call owns its marks.
+let freeMarks: Array<number> | null = new Array<number>(512).fill(0);
 let generation = 0;
+// Results of calls nested deeper than this are not looked up, so `findNode`
+// can't overflow the stack.
+const MAX_DEPTH = 100;
 
 function idFor(key: string): number {
   let id = ids.get(key);
   if (id === undefined) {
     id = ids.size;
     ids.set(key, id);
-    if (id >= marks.length) {
-      const grown = new Int32Array(marks.length * 2);
-      grown.set(marks);
-      marks = grown;
-    }
   }
   return id;
 }
 
-const shapes: WeakMap<StyleObject, Shape> = new WeakMap();
-
-function shapeOf(style: StyleObject, warn: boolean = true): Shape {
-  const cached = shapes.get(style);
-  if (cached !== undefined) {
-    return cached;
+// Returns whether this is the first time the merge sees the property.
+function mark(marks: Array<number>, id: number, current: number): boolean {
+  if (marks[id] === current) {
+    return false;
   }
-  const shapeIds: Array<number> = [];
-  const values: Array<string | null> = [];
-  let className = '';
-  let debug = '';
-  for (const key in style) {
-    const value = style[key];
-    if (key === '$$css') {
-      if (value !== true) {
-        debug = String(value);
+  marks[id] = current;
+  return true;
+}
+
+function nextNode(node: CacheNode, style: StyleObject): ?CacheNode {
+  return node.firstStyle === style
+    ? node.first
+    : node.next && node.next.get(style);
+}
+
+// Returns the cached result for all of the styles. Only compiled styles are in
+// the cache, so nothing has to be read from the styles themselves.
+function findNode(
+  styles: $ReadOnlyArray<mixed>,
+  parent: CacheNode,
+  depth: number,
+): ?CacheNode {
+  let node: ?CacheNode = parent;
+  for (let i = styles.length - 1; node && i >= 0; i--) {
+    const item = styles[i];
+    if (item) {
+      if (Array.isArray(item)) {
+        node = depth < MAX_DEPTH ? findNode(item, node, depth + 1) : null;
+      } else {
+        // $FlowFixMe[incompatible-type] other truthy values are never found
+        node = nextNode(node, item);
       }
-    } else if (typeof value === 'string' || value === null) {
-      shapeIds.push(idFor(key));
-      values.push(value);
-      if (value !== null) {
-        className = className ? className + ' ' + value : value;
-      }
-    } else if (warn) {
-      warnInvalid(key, value);
     }
   }
-  const shape = { ids: shapeIds, values, className, debug };
-  shapes.set(style, shape);
-  return shape;
+  return node;
 }
-
-function warnInvalid(key: string, value: mixed): void {
-  console.error(
-    `stylex: ${key} typeof ${String(value)} is not "string" or "null".`,
-  );
-}
-
-function isCompiled(style: StyleObject): boolean {
-  return style.$$css != null;
-}
-
-const rootCache: Cache = new WeakMap();
 
 /**
  * Merges StyleX styles into [className, inlineStyle, debugString].
- * Later styles win. This is a faster replacement for styleq with the same
- * output, including its cache of previously merged sequences. Like that
- * cache, it assumes compiled style objects are never mutated.
+ * Later styles win, with the same output as styleq. Results of compiled
+ * styles are cached by identity, so compiled style objects must never change.
  */
 export function merge(styles: $ReadOnlyArray<mixed>): MergeResult {
-  if (styles.length === 0) {
-    return ['', null, ''];
-  }
-  if (styles.length === 1) {
-    const only = styles[0];
-    if (only == null || typeof only !== 'object') {
-      return ['', null, ''];
-    }
-    if (!Array.isArray(only) && isCompiled(only)) {
-      const shape = shapeOf(only);
-      return [shape.className, null, shape.debug];
-    }
-  }
+  const node = findNode(styles, root, 0);
+  return node ? [node.className, null, node.debugString] : compute(styles);
+}
 
-  generation++;
-  if (generation === 0x7fffffff) {
-    generation = 1;
-    marks.fill(0);
+function saveShape(style: StyleObject): void {
+  const shape = [] as Shape;
+  for (const key in style) {
+    const value = style[key];
+    if (key !== '$$css' && (typeof value === 'string' || value === null)) {
+      shape.push(idFor(key), value);
+    }
   }
-  const current = generation;
+  shapes.set(style, shape);
+}
 
+function compute(styles: $ReadOnlyArray<mixed>): MergeResult {
+  const marks = freeMarks || [];
+  freeMarks = null;
+  const current = ++generation;
   let className = '';
   let inlineStyle: InlineStyle | null = null;
   let debugString = '';
-  let nextCache: Cache | null = rootCache;
-  // ids from cache hits, marked only if a later style needs them
-  let pending: Array<$ReadOnlyArray<number>> | null = null;
+  // The current position in the cache
+  let node: CacheNode | null = root;
+  let isDynamic = false;
 
-  const stack: Array<mixed> = [...styles];
-  while (stack.length > 0) {
-    const item = stack.pop();
+  // Iterate over styles from last to first, without copying any array
+  let list: $ReadOnlyArray<mixed> = styles;
+  let index = styles.length;
+  let outer: Position | null = null;
+  while (index > 0 || outer) {
+    if (index === 0 && outer) {
+      list = outer.list;
+      index = outer.index;
+      outer = outer.outer;
+    }
+    const item = list[--index];
     if (item == null || typeof item !== 'object') {
       continue;
     }
     if (Array.isArray(item)) {
-      for (let i = 0; i < item.length; i++) {
-        stack.push(item[i]);
+      if (index > 0) {
+        outer = { list, index, outer };
+      }
+      list = item;
+      index = item.length;
+      continue;
+    }
+
+    const style: StyleObject = item;
+    const css = style.$$css;
+    if (css == null) {
+      let subStyle: InlineStyle | null = null;
+      for (const key in style) {
+        const value = style[key];
+        if (value !== undefined && mark(marks, idFor(key), current)) {
+          // Results can't be reused after this
+          node = null;
+          isDynamic = true;
+          if (value !== null) {
+            if (subStyle === null) {
+              subStyle = {} as InlineStyle;
+            }
+            // $FlowFixMe[incompatible-type] inline values are passed through as-is
+            subStyle[key] = value;
+          }
+        }
+      }
+      if (subStyle) {
+        inlineStyle = inlineStyle ? { ...subStyle, ...inlineStyle } : subStyle;
       }
       continue;
     }
-    const style: StyleObject = item;
 
-    if (isCompiled(style)) {
-      let chunk = '';
-      const entry = nextCache != null ? nextCache.get(style) : undefined;
-      if (entry !== undefined) {
-        chunk = entry[0];
-        debugString = entry[2];
-        if (pending === null) {
-          pending = [entry[1]];
-        } else {
-          pending.push(entry[1]);
-        }
-        nextCache = entry[3];
-      } else {
-        if (pending !== null) {
-          markAll(pending, current);
-          pending = null;
-        }
-        // Shapes come from single-style calls and big objects read uncached.
-        const shape = shapes.get(style);
-        const added: Array<number> | null = nextCache != null ? [] : null;
-        if (shape !== undefined) {
-          for (let i = 0; i < shape.ids.length; i++) {
-            const id = shape.ids[i];
-            if (marks[id] !== current) {
-              marks[id] = current;
-              if (added !== null) {
-                added.push(id);
-              }
-              const value = shape.values[i];
-              if (value !== null) {
-                chunk = chunk ? chunk + ' ' + value : value;
-              }
-            }
-          }
-          if (shape.debug !== '') {
-            debugString = debugString
-              ? shape.debug + '; ' + debugString
-              : shape.debug;
-          }
-        } else {
-          let count = 0;
-          for (const key in style) {
-            count++;
-            const value = style[key];
-            if (key === '$$css') {
-              if (value !== true) {
-                const debug = String(value);
-                debugString = debugString ? debug + '; ' + debugString : debug;
-              }
-            } else if (typeof value === 'string' || value === null) {
-              const id = idFor(key);
-              if (marks[id] !== current) {
-                marks[id] = current;
-                if (added !== null) {
-                  added.push(id);
-                }
-                if (value !== null) {
-                  chunk = chunk ? chunk + ' ' + value : value;
-                }
-              }
-            } else {
-              warnInvalid(key, value);
-            }
-          }
-          // Uncached reads store shapes for objects with more than 4 keys.
-          if (nextCache == null && count > 4) {
-            shapeOf(style, false);
-          }
-        }
-        if (nextCache != null && added !== null) {
-          const child: Cache = new WeakMap();
-          nextCache.set(style, [chunk, added, debugString, child]);
-          nextCache = child;
-        }
+    const cached = node && nextNode(node, style);
+
+    // Mark the properties, and collect the class names of those that the merge
+    // had not seen. Reading a style's properties is slow, so they are remembered
+    // for a style that was found in the cache, and for the big ones if
+    // `isDynamic`.
+    let chunk = '';
+    const shape = shapes.get(style);
+    if (shape && cached) {
+      // The class names are already in the cached result
+      for (let i = 0; i < shape.length; i += 2) {
+        marks[shape[i]] = current;
       }
-      if (chunk) {
-        className = className ? chunk + ' ' + className : chunk;
+    } else if (shape) {
+      for (let i = 0; i < shape.length; i += 2) {
+        const value = shape[i + 1];
+        if (mark(marks, shape[i], current) && value !== null) {
+          chunk += chunk ? ' ' + value : value;
+        }
       }
     } else {
-      if (pending !== null) {
-        markAll(pending, current);
-        pending = null;
-      }
-      let subStyle: InlineStyle | null = null;
-      for (const prop in style) {
-        const value = style[prop];
-        if (value !== undefined) {
-          const id = idFor(prop);
-          if (marks[id] !== current) {
-            if (value != null) {
-              if (subStyle == null) {
-                const empty: InlineStyle = {};
-                subStyle = empty;
-              }
-              // $FlowFixMe[incompatible-type] inline values are passed through as-is
-              subStyle[prop] = value;
-            }
-            marks[id] = current;
-            nextCache = null;
+      let count = 0;
+      for (const key in style) {
+        count++;
+        const value = style[key];
+        if (key === '$$css') {
+          continue;
+        }
+        if (typeof value === 'string' || value === null) {
+          const id = idFor(key);
+          if (mark(marks, id, current) && value !== null) {
+            chunk += chunk ? ' ' + value : value;
           }
+        } else if (!cached) {
+          console.error(
+            `stylex: ${key} typeof ${String(value)} is not "string" or "null".`,
+          );
         }
       }
-      if (subStyle != null) {
-        inlineStyle =
-          inlineStyle == null ? subStyle : { ...subStyle, ...inlineStyle };
+      // Styles made on every call are usually small, and saving them is wasted.
+      if (cached || (isDynamic && count > 4)) {
+        saveShape(style);
+      }
+    }
+
+    if (cached) {
+      node = cached;
+      className = cached.className;
+      debugString = cached.debugString;
+      continue;
+    }
+    if (chunk) {
+      className = className ? chunk + ' ' + className : chunk;
+    }
+    if (css !== true) {
+      const debug = String(css);
+      debugString = debugString ? debug + '; ' + debugString : debug;
+    }
+
+    if (node) {
+      const parent = node;
+      // If the last style is new, only note that it was seen. This keeps
+      // one-off calls cheap.
+      node =
+        parent === root && cached === undefined
+          ? null
+          : {
+              className,
+              debugString,
+              firstStyle: null,
+              first: null,
+              next: null,
+            };
+      if (parent !== root && parent.first === null) {
+        parent.firstStyle = style;
+        parent.first = node;
+      } else {
+        parent.next = parent.next || new WeakMap();
+        parent.next.set(style, node);
       }
     }
   }
+  freeMarks = marks;
   return [className, inlineStyle, debugString];
-}
-
-function markAll(
-  pending: $ReadOnlyArray<$ReadOnlyArray<number>>,
-  current: number,
-): void {
-  for (let p = 0; p < pending.length; p++) {
-    const list = pending[p];
-    for (let i = 0; i < list.length; i++) {
-      marks[list[i]] = current;
-    }
-  }
 }
