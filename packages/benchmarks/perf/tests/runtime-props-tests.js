@@ -104,6 +104,21 @@ function runSuite(options) {
       );
     });
 
+    test('small styles with a dynamic style', () => {
+      i++;
+      stylex.props(
+        styles.large,
+        styles.disabled,
+        styles.text,
+        dynamic.spacing(i & 15),
+      );
+    });
+
+    test('big dynamic style', () => {
+      i++;
+      stylex.props(styles.root, dynamic.box(i & 255, 20, i & 15, 0, 1));
+    });
+
     suite.run();
   }
 }

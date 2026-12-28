@@ -67,4 +67,11 @@ export const styles = stylex.create({
 export const dynamic = stylex.create({
   size: (width, height) => ({ width, height }),
   spacing: (padding) => ({ padding }),
+  box: (width, height, top, left, opacity) => ({
+    width,
+    height,
+    top,
+    left,
+    opacity,
+  }),
 });
