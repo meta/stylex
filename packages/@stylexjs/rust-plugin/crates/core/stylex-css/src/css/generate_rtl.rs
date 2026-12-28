@@ -2,6 +2,7 @@ use crate::constants::{
   cursor_flip::CURSOR_FLIP,
   logical_to_rtl::{INLINE_TO_RTL, LOGICAL_TO_RTL, LOGICAL_VALUE_TO_RTL},
 };
+use crate::css::generate_ltr::map_position_words;
 use crate::enums::style_resolution::StyleResolution;
 use crate::postcss_value_parser::{NodeKind, ValueParser, stringify, unit};
 use crate::structures::{
@@ -24,28 +25,18 @@ fn property_to_rtl<'a>(pair: &'a Pair, options: &StyleXStateOptions) -> Option<P
       .map(|value| PairCow::new(pair.key.as_str(), value)),
     "background-position" => {
       // Only a bare `start`/`end` gets an `rtl` rule, and then camel-case inset keys flip too.
-      if !pair
-        .value
-        .split_whitespace()
-        .any(|word| matches!(word, "start" | "end"))
-      {
-        return None;
-      }
-
-      let mut new_val = String::with_capacity(pair.value.len());
-      for word in pair.value.split_whitespace() {
-        if !new_val.is_empty() {
-          new_val.push(' ');
+      let mut has_keyword = false;
+      let flipped = map_position_words(&pair.value, |word| {
+        has_keyword |= matches!(word, "start" | "end");
+        match word {
+          "start" | "insetInlineStart" => Some("right"),
+          "end" | "insetInlineEnd" => Some("left"),
+          _ => None,
         }
-
-        new_val.push_str(match word {
-          "start" | "insetInlineStart" => "right",
-          "end" | "insetInlineEnd" => "left",
-          other => other,
-        });
-      }
-
-      Some(PairCow::new(pair.key.as_str(), new_val))
+      });
+      flipped
+        .filter(|_| has_keyword)
+        .map(|value| PairCow::new(pair.key.as_str(), value))
     },
     "cursor" => {
       if !options.enable_legacy_value_flipping {

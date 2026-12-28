@@ -9,6 +9,7 @@
 
 import type { StyleXOptions } from '../common-types';
 import { defaultOptions } from '../utils/default-options';
+import { mapPositionWords } from './generate-ltr';
 import parser from 'postcss-value-parser';
 
 const cursorFlip: $ReadOnly<{ [string]: string }> = {
@@ -143,22 +144,16 @@ const propertyToRTL: $ReadOnly<{
   // 'inset-inline-end': ([key, val]) => ['left', val],
 
   'background-position': ([key, val]) => {
-    const words = val.split(' ');
-    if (!words.includes('start') && !words.includes('end')) {
-      return null;
-    }
-    return [
-      key,
-      words
-        .map((word) =>
-          word === 'start' || word === 'insetInlineStart'
-            ? 'right'
-            : word === 'end' || word === 'insetInlineEnd'
-              ? 'left'
-              : word,
-        )
-        .join(' '),
-    ];
+    let hasKeyword = false;
+    const flipped = mapPositionWords(val, (word) => {
+      hasKeyword = hasKeyword || word === 'start' || word === 'end';
+      return word === 'start' || word === 'insetInlineStart'
+        ? 'right'
+        : word === 'end' || word === 'insetInlineEnd'
+          ? 'left'
+          : word;
+    });
+    return hasKeyword ? [key, flipped] : null;
   },
 
   // Legacy / Incorrect value flipping

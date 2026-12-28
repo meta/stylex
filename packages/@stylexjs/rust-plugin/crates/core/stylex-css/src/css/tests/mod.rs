@@ -1,3 +1,4 @@
+mod background_position_test;
 mod common_test;
 mod normalize_value_test;
 mod support;
