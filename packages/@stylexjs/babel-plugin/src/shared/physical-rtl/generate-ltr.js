@@ -69,7 +69,8 @@ const propertyToLTR: $ReadOnly<{
   'background-position': ([key, val]) => [
     key,
     val
-      .split(' ')
+      // A keyword can also touch a comma, `)` or `!important`.
+      .split(/([ ,)!])/)
       .map((word) =>
         word === 'start' || word === 'insetInlineStart'
           ? 'left'
@@ -77,7 +78,7 @@ const propertyToLTR: $ReadOnly<{
             ? 'right'
             : word,
       )
-      .join(' '),
+      .join(''),
   ],
 };
 

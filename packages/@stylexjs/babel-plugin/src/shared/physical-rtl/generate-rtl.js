@@ -143,7 +143,8 @@ const propertyToRTL: $ReadOnly<{
   // 'inset-inline-end': ([key, val]) => ['left', val],
 
   'background-position': ([key, val]) => {
-    const words = val.split(' ');
+    // A keyword can also touch a comma, `)` or `!important`.
+    const words = val.split(/([ ,)!])/);
     if (!words.includes('start') && !words.includes('end')) {
       return null;
     }
@@ -157,7 +158,7 @@ const propertyToRTL: $ReadOnly<{
               ? 'left'
               : word,
         )
-        .join(' '),
+        .join(''),
     ];
   },
 

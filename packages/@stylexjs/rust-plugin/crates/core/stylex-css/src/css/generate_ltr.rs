@@ -31,11 +31,14 @@ fn logical_to_physical_ltr(input: &str) -> Option<&str> {
   }
 }
 
+/// A `background-position` keyword can also touch a comma, `)` or `!important`.
+pub(super) const POSITION_DELIMITERS: [char; 4] = [' ', ',', ')', '!'];
+
 fn property_to_ltr(pair: &Pair) -> PairCow<'_> {
   match pair.key.as_str() {
     "background-position" => {
       // Only logical keywords flip; otherwise borrow the original value.
-      if !pair.value.split_whitespace().any(|word| {
+      if !pair.value.split(POSITION_DELIMITERS).any(|word| {
         matches!(
           word,
           "start" | "end" | "insetInlineStart" | "insetInlineEnd"
@@ -45,16 +48,14 @@ fn property_to_ltr(pair: &Pair) -> PairCow<'_> {
       }
 
       let mut new_val = String::with_capacity(pair.value.len());
-      for word in pair.value.split_whitespace() {
-        if !new_val.is_empty() {
-          new_val.push(' ');
-        }
-
+      for part in pair.value.split_inclusive(POSITION_DELIMITERS) {
+        let word = part.trim_end_matches(POSITION_DELIMITERS);
         new_val.push_str(match word {
           "start" | "insetInlineStart" => "left",
           "end" | "insetInlineEnd" => "right",
           other => other,
         });
+        new_val.push_str(&part[word.len()..]);
       }
 
       PairCow::new(pair.key.as_str(), new_val)

@@ -353,6 +353,43 @@ describe('@stylexjs/babel-plugin', () => {
       `);
     });
 
+    test('[legacy] value of "backgroundPosition" property with several layers', () => {
+      expect(
+        transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({ x: { backgroundPosition: 'start top, end bottom' } });
+          const classnames = stylex(styles.x);
+        `),
+      ).toMatchInlineSnapshot(`
+        "import _inject from "@stylexjs/stylex/lib/stylex-inject";
+        var _inject2 = _inject;
+        import stylex from 'stylex';
+        _inject2({
+          ltr: ".x1uqprai{background-position:left top,right bottom}",
+          rtl: ".x1uqprai{background-position:right top,left bottom}",
+          priority: 2000
+        });
+        const classnames = "x1uqprai";"
+      `);
+      expect(
+        transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({ x: { backgroundPosition: 'var(--position, top end) !important' } });
+          const classnames = stylex(styles.x);
+        `),
+      ).toMatchInlineSnapshot(`
+        "import _inject from "@stylexjs/stylex/lib/stylex-inject";
+        var _inject2 = _inject;
+        import stylex from 'stylex';
+        _inject2({
+          ltr: ".x3hi50r{background-position:var(--position,top right)!important}",
+          rtl: ".x3hi50r{background-position:var(--position,top left)!important}",
+          priority: 2000
+        });
+        const classnames = "x3hi50r";"
+      `);
+    });
+
     test('[legacy] value of "paddingInline" property', () => {
       expect(
         transform(

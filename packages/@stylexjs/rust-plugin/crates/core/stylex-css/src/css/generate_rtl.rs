@@ -2,6 +2,7 @@ use crate::constants::{
   cursor_flip::CURSOR_FLIP,
   logical_to_rtl::{INLINE_TO_RTL, LOGICAL_TO_RTL, LOGICAL_VALUE_TO_RTL},
 };
+use crate::css::generate_ltr::POSITION_DELIMITERS;
 use crate::enums::style_resolution::StyleResolution;
 use crate::postcss_value_parser::{NodeKind, ValueParser, stringify, unit};
 use crate::structures::{
@@ -26,23 +27,21 @@ fn property_to_rtl<'a>(pair: &'a Pair, options: &StyleXStateOptions) -> Option<P
       // Only a bare `start`/`end` gets an `rtl` rule, and then camel-case inset keys flip too.
       if !pair
         .value
-        .split_whitespace()
+        .split(POSITION_DELIMITERS)
         .any(|word| matches!(word, "start" | "end"))
       {
         return None;
       }
 
       let mut new_val = String::with_capacity(pair.value.len());
-      for word in pair.value.split_whitespace() {
-        if !new_val.is_empty() {
-          new_val.push(' ');
-        }
-
+      for part in pair.value.split_inclusive(POSITION_DELIMITERS) {
+        let word = part.trim_end_matches(POSITION_DELIMITERS);
         new_val.push_str(match word {
           "start" | "insetInlineStart" => "right",
           "end" | "insetInlineEnd" => "left",
           other => other,
         });
+        new_val.push_str(&part[word.len()..]);
       }
 
       Some(PairCow::new(pair.key.as_str(), new_val))
