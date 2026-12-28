@@ -95,6 +95,45 @@ describe('@stylexjs/babel-plugin', () => {
       `);
     });
 
+    test('0 flex basis keeps its unit', () => {
+      expect(
+        transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({
+            basis: { flex: '0px' },
+            growAndBasis: { flex: '1 0px' },
+            basisFirst: { flex: '0rem 1 1' },
+            factors: { flex: '0 0 auto' },
+            longhand: { flexBasis: '0px' }
+          });
+        `),
+      ).toMatchInlineSnapshot(`
+        "import _inject from "@stylexjs/stylex/lib/stylex-inject";
+        var _inject2 = _inject;
+        import stylex from 'stylex';
+        _inject2({
+          ltr: ".xa2kbsg{flex:0px}",
+          priority: 2000
+        });
+        _inject2({
+          ltr: ".xoq9y23{flex:1 0px}",
+          priority: 2000
+        });
+        _inject2({
+          ltr: ".x1cx1f65{flex:0rem 1 1}",
+          priority: 2000
+        });
+        _inject2({
+          ltr: ".x3psx0u{flex:0 0 auto}",
+          priority: 2000
+        });
+        _inject2({
+          ltr: ".x1r8uery{flex-basis:0}",
+          priority: 3000
+        });"
+      `);
+    });
+
     test('preserves zero units inside a non-first function', () => {
       const code = transform(`
         import stylex from 'stylex';

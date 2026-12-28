@@ -77,6 +77,18 @@ fn leaves_values_at_and_past_the_edge_of_a_double_alone() {
   );
 }
 
+/// A unitless zero in `flex` can be a grow or shrink factor, so the basis keeps its unit.
+#[test]
+fn keeps_the_unit_of_a_zero_flex_basis() {
+  check(&[
+    ("0px", "flex", "0px"),
+    ("1 0px", "flex", "1 0px"),
+    ("0rem 1 1", "flex", "0rem 1 1"),
+    ("0 0 auto", "flex", "0 0 auto"),
+    ("0px", "flexBasis", "0"),
+  ]);
+}
+
 /// Empty, whitespace-only, and every whitespace character the scanner recognizes.
 #[test]
 fn rejects_a_value_with_no_tokens() {
