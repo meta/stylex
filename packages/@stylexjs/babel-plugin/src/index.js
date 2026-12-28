@@ -140,26 +140,26 @@ function styleXTransform(): PluginObj<> {
               // Look for variables bound to `stylex.create` calls that are used
               // outside of `stylex(...)` calls
               if (path.isReferencedIdentifier()) {
-                const { name } = path.node;
-                if (state.styleMap.has(name)) {
+                const key = state.resolveStyleVarKey(path);
+                if (key != null) {
                   const parentPath = path.parentPath;
                   if (parentPath.isMemberExpression()) {
                     const { property, computed } = parentPath.node;
                     if (property.type === 'Identifier' && !computed) {
-                      state.markComposedNamespace([name, property.name, true]);
+                      state.markComposedNamespace([key, property.name, true]);
                     } else if (property.type === 'StringLiteral' && computed) {
-                      state.markComposedNamespace([name, property.value, true]);
+                      state.markComposedNamespace([key, property.value, true]);
                     } else if (property.type === 'NumericLiteral' && computed) {
                       state.markComposedNamespace([
-                        name,
+                        key,
                         String(property.value),
                         true,
                       ]);
                     } else {
-                      state.markComposedNamespace([name, true, true]);
+                      state.markComposedNamespace([key, true, true]);
                     }
                   } else {
-                    state.markComposedNamespace([name, true, true]);
+                    state.markComposedNamespace([key, true, true]);
                   }
                 }
               }

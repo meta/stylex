@@ -180,8 +180,10 @@ export function isProgramLevel(path: NodePath<>): boolean {
     const parentPath = programPath.parentPath;
     if (
       programPath.isStatement() &&
-      !programPath.parentPath?.isProgram() &&
-      !programPath.parentPath?.isExportDeclaration()
+      !parentPath.isProgram() &&
+      !parentPath.isExportDeclaration() &&
+      parentPath.node.type !== 'TSModuleBlock' &&
+      parentPath.node.type !== 'TSModuleDeclaration'
     ) {
       return false;
     }
@@ -191,6 +193,37 @@ export function isProgramLevel(path: NodePath<>): boolean {
     programPath = parentPath;
   }
   return true;
+}
+
+export function getTSNamespaceChain(path: NodePath<>): Array<string> {
+  const names: Array<string> = [];
+  let current: ?NodePath<> = path.parentPath;
+  while (current != null && !current.isProgram()) {
+    const node = current.node;
+    if (node.type === 'TSModuleDeclaration' && node.id?.type === 'Identifier') {
+      names.unshift(node.id.name);
+    }
+    current = current.parentPath;
+  }
+  return names;
+}
+
+export function getMemberExpressionChain(path: NodePath<>): ?Array<string> {
+  if (path.isIdentifier()) {
+    return [path.node.name];
+  }
+  if (!path.isMemberExpression() || path.node.computed) {
+    return null;
+  }
+  const prop = path.node.property;
+  if (prop.type !== 'Identifier') {
+    return null;
+  }
+  const objectChain = getMemberExpressionChain(path.get('object'));
+  if (objectChain == null) {
+    return null;
+  }
+  return [...objectChain, prop.name];
 }
 
 export function getProgramStatement(path: NodePath<>): NodePath<> {

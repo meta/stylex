@@ -72,54 +72,46 @@ export default function transformStyleXMerge(
   let bailOutIndex: ?number = null;
 
   const resolvedArgs: ResolvedArgs = [];
-  for (const arg of node.arguments) {
+  for (const argPath of path.get('arguments')) {
     currentIndex++;
-    switch (arg.type) {
-      case 'MemberExpression': {
-        const resolved = parseNullableStyle(arg, state);
-        if (resolved === 'other') {
-          bailOutIndex = currentIndex;
-          bailOut = true;
-        } else {
-          resolvedArgs.push(resolved);
-        }
-        break;
+    if (argPath.isMemberExpression()) {
+      const resolved = parseNullableStyle(argPath, state);
+      if (resolved === 'other') {
+        bailOutIndex = currentIndex;
+        bailOut = true;
+      } else {
+        resolvedArgs.push(resolved);
       }
-      case 'ConditionalExpression': {
-        const { test, consequent, alternate } = arg;
-        const primary = parseNullableStyle(consequent, state);
-        const fallback = parseNullableStyle(alternate, state);
-        if (primary === 'other' || fallback === 'other') {
-          bailOutIndex = currentIndex;
-          bailOut = true;
-        } else {
-          resolvedArgs.push([test, primary, fallback]);
-          conditional++;
-        }
-        break;
+    } else if (argPath.isConditionalExpression()) {
+      const { test } = argPath.node;
+      const primary = parseNullableStyle(argPath.get('consequent'), state);
+      const fallback = parseNullableStyle(argPath.get('alternate'), state);
+      if (primary === 'other' || fallback === 'other') {
+        bailOutIndex = currentIndex;
+        bailOut = true;
+      } else {
+        resolvedArgs.push([test, primary, fallback]);
+        conditional++;
       }
-      case 'LogicalExpression': {
-        if (arg.operator !== '&&') {
-          bailOutIndex = currentIndex;
-          bailOut = true;
-          break;
-        }
-        const { left, right } = arg;
-        const leftResolved = parseNullableStyle(left, state);
-        const rightResolved = parseNullableStyle(right, state);
-        if (leftResolved !== 'other' || rightResolved === 'other') {
-          bailOutIndex = currentIndex;
-          bailOut = true;
-        } else {
-          resolvedArgs.push([left, rightResolved, null]);
-          conditional++;
-        }
-        break;
-      }
-      default:
+    } else if (argPath.isLogicalExpression()) {
+      const arg = argPath.node;
+      if (arg.operator !== '&&') {
         bailOutIndex = currentIndex;
         bailOut = true;
         break;
+      }
+      const leftResolved = parseNullableStyle(argPath.get('left'), state);
+      const rightResolved = parseNullableStyle(argPath.get('right'), state);
+      if (leftResolved !== 'other' || rightResolved === 'other') {
+        bailOutIndex = currentIndex;
+        bailOut = true;
+      } else {
+        resolvedArgs.push([arg.left, rightResolved, null]);
+        conditional++;
+      }
+    } else {
+      bailOutIndex = currentIndex;
+      bailOut = true;
     }
     if (conditional > 4) {
       bailOut = true;
@@ -141,13 +133,14 @@ export default function transformStyleXMerge(
       index++;
       // eslint-disable-next-line no-inner-declarations, no-loop-func
       function MemberExpression(path: NodePath<t.MemberExpression>) {
-        const object = path.get('object').node;
+        const objectPath = path.get('object');
         const property = path.get('property').node;
         const computed = path.node.computed;
         let objName: string | null = null;
         let propName: number | string | null = null;
-        if (object.type === 'Identifier' && state.styleMap.has(object.name)) {
-          objName = object.name;
+        const resolvedKey = state.resolveStyleVarKey(objectPath);
+        if (resolvedKey != null) {
+          objName = resolvedKey;
 
           if (property.type === 'Identifier' && !computed) {
             propName = property.name;
@@ -220,9 +213,10 @@ export default function transformStyleXMerge(
 // Otherwise it returns the string "other"
 // Which is used as an indicator to bail out of this optimization.
 function parseNullableStyle(
-  node: t.Expression,
+  path: NodePath<>,
   state: StateManager,
 ): null | StyleObject | 'other' {
+  const node = path.node;
   if (
     t.isNullLiteral(node) ||
     (t.isIdentifier(node) && node.name === 'undefined')
@@ -230,28 +224,20 @@ function parseNullableStyle(
     return null;
   }
 
-  if (t.isMemberExpression(node)) {
-    const { object, property, computed: computed } = node;
-    let objName = null;
+  if (path.isMemberExpression()) {
+    const { property, computed: computed } = path.node;
+    const objName = state.resolveStyleVarKey(path.get('object'));
     let propName: null | number | string = null;
-    if (
-      object.type === 'Identifier' &&
-      state.styleMap.has(object.name) &&
-      property.type === 'Identifier' &&
-      !computed
-    ) {
-      objName = object.name;
-      propName = property.name;
-    }
-    if (
-      object.type === 'Identifier' &&
-      state.styleMap.has(object.name) &&
-      (property.type === 'StringLiteral' ||
-        property.type === 'NumericLiteral') &&
-      computed
-    ) {
-      objName = object.name;
-      propName = property.value;
+    if (objName != null) {
+      if (property.type === 'Identifier' && !computed) {
+        propName = property.name;
+      } else if (
+        (property.type === 'StringLiteral' ||
+          property.type === 'NumericLiteral') &&
+        computed
+      ) {
+        propName = property.value;
+      }
     }
 
     if (objName != null && propName != null) {
