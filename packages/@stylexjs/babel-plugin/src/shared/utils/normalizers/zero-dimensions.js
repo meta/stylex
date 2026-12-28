@@ -18,7 +18,7 @@ const percentage = '%';
 
 /**
  * Remove units in zero values, except when required: in angles, timings, fractions, and percentages,
- * in which case make them consistent 0deg, 0s, 0fr, and 0%.
+ * in which case make them consistent 0deg, 0s, 0fr, and 0%. `flex` keeps the unit as written.
  */
 
 export default function normalizeZeroDimensions(
@@ -59,7 +59,9 @@ export default function normalizeZeroDimensions(
       node.value = '0fr';
     } else if (unit === percentage) {
       node.value = '0%';
-    } else if (!endFunction) {
+    } else if (!endFunction && key !== 'flex') {
+      // In `flex`, a unitless zero can be read as a grow or shrink factor:
+      // `flex: 0px` is `1 1 0px`, but `flex: 0` is `0 1 0%`.
       node.value = '0';
     }
   });

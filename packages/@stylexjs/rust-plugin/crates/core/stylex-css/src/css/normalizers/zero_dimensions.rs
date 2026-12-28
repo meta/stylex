@@ -6,6 +6,7 @@ const FRACTION: &str = "fr";
 const PERCENTAGE: &str = "%";
 
 /// Canonicalizes a zero with a unit (`0deg`, `0s`, or no unit outside functions).
+/// `flex` keeps the unit as written.
 ///
 /// The window extends at every function (#1750). URL bodies (#1983) and custom properties skip.
 pub fn normalize_zero_dimensions(ast: &mut ValueParser, key: &str) {
@@ -51,7 +52,9 @@ pub fn normalize_zero_dimensions(ast: &mut ValueParser, key: &str) {
         node.value = "0fr".to_owned();
       } else if unit == PERCENTAGE {
         node.value = "0%".to_owned();
-      } else if end_function == 0 {
+      } else if end_function == 0 && key != "flex" {
+        // In `flex`, a unitless zero can be read as a grow or shrink factor: `flex: 0px` is
+        // `1 1 0px`, but `flex: 0` is `0 1 0%`.
         node.value = "0".to_owned();
       }
 
