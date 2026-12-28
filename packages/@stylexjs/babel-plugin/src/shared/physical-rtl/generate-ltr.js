@@ -9,6 +9,7 @@
 
 import type { StyleXOptions } from '../common-types';
 import { defaultOptions } from '../utils/default-options';
+import parser from 'postcss-value-parser';
 
 const logicalToPhysical: $ReadOnly<{ [string]: string }> = {
   start: 'left',
@@ -41,11 +42,37 @@ const inlinePropertyToLTR: $ReadOnly<{
   'inset-inline-end': ([_key, val]) => ['right', val],
 };
 
-// A word of a `background-position` value. It can touch a comma, `)` or
-// `!important`. An escape such as `\,` and the test in `style(--x : end)` are
-// not split.
-export const positionWord: RegExp =
-  /((?:--(?:\\[\da-f]{1,6} |\\.|[^ )\\])+ : [^)]*|\\[\da-f]{1,6} |\\.|[^ ,)!\\])+)/i;
+// Maps each word of a `background-position` value that can be a keyword.
+export function mapPositionWords(
+  value: string,
+  map: (word: string) => string,
+): string {
+  const ast = parser(value);
+  ast.walk((node) => {
+    if (node.type !== 'word' && node.type !== 'function') {
+      return;
+    }
+    const text = node.value;
+    const start = node.sourceIndex;
+    const before = value.slice(Math.max(0, start - 8), start);
+    // `!important` and the `;` after an `if()` branch can touch a keyword. The
+    // next branch can touch that `;`, as in `end;style(`.
+    const [word] = text.split(/[!;]/, 1);
+    const isFunctionName = node.type === 'function' && word === text;
+    // `end` is a name in `attr(end)` and the rest of a name in `--a\2c end`.
+    if (!isFunctionName && !/(?:\(|\\[\da-f]{1,6} )$/i.test(before)) {
+      node.value = map(word) + text.slice(word.length);
+    }
+    // These hold a test or the arguments of a custom function, not a position.
+    if (
+      node.type === 'function' &&
+      /^--|(?:^|;)(?:--[^;]*|style|supports)$/i.test(text)
+    ) {
+      return false;
+    }
+  });
+  return ast.toString();
+}
 
 const propertyToLTR: $ReadOnly<{
   [key: string]: ($ReadOnly<[string, string]>) => $ReadOnly<[string, string]>,
@@ -74,16 +101,13 @@ const propertyToLTR: $ReadOnly<{
   // 'inset-inline-end': ([key, val]) => ['right', val],
   'background-position': ([key, val]) => [
     key,
-    val
-      .split(positionWord)
-      .map((word) =>
-        word === 'start' || word === 'insetInlineStart'
-          ? 'left'
-          : word === 'end' || word === 'insetInlineEnd'
-            ? 'right'
-            : word,
-      )
-      .join(''),
+    mapPositionWords(val, (word) =>
+      word === 'start' || word === 'insetInlineStart'
+        ? 'left'
+        : word === 'end' || word === 'insetInlineEnd'
+          ? 'right'
+          : word,
+    ),
   ],
 };
 

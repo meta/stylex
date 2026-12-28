@@ -410,6 +410,26 @@ describe('@stylexjs/babel-plugin', () => {
       `);
     });
 
+    test('[legacy] value of "backgroundPosition" property with a nested test or a function argument', () => {
+      expect(
+        transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({ x: { backgroundPosition: 'if(not style(--x: f(var(--y) end) end) and STYLE(--y: ")" end): top end;style(--z: end): start; else: left), --f(top, end) end' } });
+          const classnames = stylex(styles.x);
+        `),
+      ).toMatchInlineSnapshot(`
+        "import _inject from "@stylexjs/stylex/lib/stylex-inject";
+        var _inject2 = _inject;
+        import stylex from 'stylex';
+        _inject2({
+          ltr: ".x6dp8on{background-position:if(not style(--x : f(var(--y) end) end) and STYLE(--y : \\")\\" end) : top right;style(--z : end) : left; else : left),--f(top,end) right}",
+          rtl: ".x6dp8on{background-position:if(not style(--x : f(var(--y) end) end) and STYLE(--y : \\")\\" end) : top left;style(--z : end) : right; else : left),--f(top,end) left}",
+          priority: 2000
+        });
+        const classnames = "x6dp8on";"
+      `);
+    });
+
     test('[legacy] value of "paddingInline" property', () => {
       expect(
         transform(

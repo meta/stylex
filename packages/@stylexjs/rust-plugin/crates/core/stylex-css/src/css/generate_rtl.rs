@@ -2,14 +2,13 @@ use crate::constants::{
   cursor_flip::CURSOR_FLIP,
   logical_to_rtl::{INLINE_TO_RTL, LOGICAL_TO_RTL, LOGICAL_VALUE_TO_RTL},
 };
+use crate::css::generate_ltr::map_position_words;
 use crate::enums::style_resolution::StyleResolution;
 use crate::postcss_value_parser::{NodeKind, ValueParser, stringify, unit};
-use crate::regex::POSITION_WORD;
 use crate::structures::{
   pair::{Pair, PairCow},
   stylex_state_options::StyleXStateOptions,
 };
-use regex::Captures;
 
 fn logical_to_physical_rtl(input: &str) -> Option<&'static str> {
   // Only logical keywords flip; physical values yield `None`, leaving `rtl` unset.
@@ -26,20 +25,18 @@ fn property_to_rtl<'a>(pair: &'a Pair, options: &StyleXStateOptions) -> Option<P
       .map(|value| PairCow::new(pair.key.as_str(), value)),
     "background-position" => {
       // Only a bare `start`/`end` gets an `rtl` rule, and then camel-case inset keys flip too.
-      if !POSITION_WORD
-        .find_iter(&pair.value)
-        .any(|word| matches!(word.as_str(), "start" | "end"))
-      {
-        return None;
-      }
-
-      let new_val = POSITION_WORD.replace_all(&pair.value, |word: &Captures| match &word[0] {
-        "start" | "insetInlineStart" => "right".to_owned(),
-        "end" | "insetInlineEnd" => "left".to_owned(),
-        other => other.to_owned(),
+      let mut has_keyword = false;
+      let flipped = map_position_words(&pair.value, |word| {
+        has_keyword |= matches!(word, "start" | "end");
+        match word {
+          "start" | "insetInlineStart" => Some("right"),
+          "end" | "insetInlineEnd" => Some("left"),
+          _ => None,
+        }
       });
-
-      Some(PairCow::new(pair.key.as_str(), new_val))
+      flipped
+        .filter(|_| has_keyword)
+        .map(|value| PairCow::new(pair.key.as_str(), value))
     },
     "cursor" => {
       if !options.enable_legacy_value_flipping {
