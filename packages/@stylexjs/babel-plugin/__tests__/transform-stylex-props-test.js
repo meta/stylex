@@ -778,6 +778,67 @@ describe('@stylexjs/babel-plugin', () => {
         `);
       });
 
+      test('dynamic style called with constants', () => {
+        const compile = (style) =>
+          transform(`
+            import stylex from 'stylex';
+            const styles = stylex.create({ tint: (c) => (${style}) });
+            const COLORS = { a: '#fff' };
+            export function F() {
+              const tint = styles.tint(COLORS.a);
+              return stylex.props(tint);
+            }
+          `).split('export function F')[1];
+        expect(compile('{ fill: c }')).toMatchInlineSnapshot(`
+          "() {
+            const tint = styles.tint(COLORS.a);
+            return {
+              className: "x19zyb68",
+              style: {
+                "--x-fill": "#fff"
+              }
+            };
+          }"
+        `);
+        expect(compile('{ fill: c, color: "red" }')).toMatchInlineSnapshot(`
+          "() {
+            const tint = styles.tint(COLORS.a);
+            return {
+              className: "x1e2nbdu x19zyb68",
+              style: {
+                "--x-fill": "#fff"
+              }
+            };
+          }"
+        `);
+      });
+
+      test('`!=` converts the types of its operands', () => {
+        const result = transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({
+            root: { color: 0 != '0' ? 'red' : 'blue' },
+          });
+          export const result = stylex.props(styles.root);
+        `).split('export const result = ')[1];
+        expect(result).toContain('xju2f9n');
+        expect(result).not.toContain('x1e2nbdu');
+      });
+
+      test('dynamic style called with undefined omits its class', () => {
+        const result = transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({
+            tint: (c) => ({ color: { default: c, ':hover': 'blue' }, opacity: 0.5 }),
+          });
+          const tint = styles.tint(undefined);
+          export const result = stylex.props(tint);
+        `).split('export const result = ')[1];
+        expect(result).toContain('x17z2mba');
+        expect(result).toContain('xbyyjgo');
+        expect(result).not.toContain('x3d248p');
+      });
+
       test('dynamic style', () => {
         const inline = transform(`
           import stylex from 'stylex';
