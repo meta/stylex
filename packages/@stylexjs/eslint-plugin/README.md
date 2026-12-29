@@ -24,6 +24,35 @@ This will fix the missing types for `eslint` and `estree`.
 
 ## Enabling the plugin and rules
 
+### Recommended config
+
+If you use an ESLint flat config, add `configs.recommended`. It registers the
+plugin and enables the recommended rules. If you already list `@stylexjs` under
+`plugins`, remove it, because ESLint only allows a plugin to be registered once.
+
+```js
+// eslint.config.js
+import { defineConfig } from 'eslint/config';
+import stylex from '@stylexjs/eslint-plugin';
+
+export default defineConfig([stylex.configs.recommended]);
+```
+
+It enables these rules:
+
+| Rule                                    | Severity |
+| --------------------------------------- | -------- |
+| `@stylexjs/valid-styles`                | `error`  |
+| `@stylexjs/valid-shorthands`            | `error`  |
+| `@stylexjs/no-unused`                   | `error`  |
+| `@stylexjs/no-legacy-contextual-styles` | `error`  |
+| `@stylexjs/no-nonstandard-styles`       | `error`  |
+| `@stylexjs/sort-keys`                   | `warn`   |
+
+To change a rule, add it in a later config object.
+
+### Manual setup
+
 Once you've installed the npm package you can enable the plugin and rules by
 opening your ESLint configuration file and adding the plugin and rules.
 

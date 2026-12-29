@@ -27,6 +27,17 @@ fixes for common errors.
 
 <DevInstallExample dev={[`@stylexjs/eslint-plugin`]} />
 
+With an ESLint flat config, use the recommended config:
+
+```tsx title="eslint.config.js"
+import { defineConfig } from 'eslint/config';
+import stylex from '@stylexjs/eslint-plugin';
+
+export default defineConfig([stylex.configs.recommended]);
+```
+
+With the older `.eslintrc` format, add the plugin and rules yourself:
+
 ```tsx title=".eslintrc.js"
 module.exports = {
   plugins: ['@stylexjs'],
