@@ -2994,6 +2994,26 @@ describe('@stylexjs/babel-plugin', () => {
         `);
       });
 
+      test('adds the same unit to a number as a static style does', () => {
+        const { code } = transform(
+          `
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            root: (size) => ({
+              backgroundSize: size,
+              gridAutoRows: size,
+              r: size,
+            })
+          });
+        `,
+        );
+        for (const prop of ['backgroundSize', 'gridAutoRows', 'r']) {
+          expect(code).toContain(
+            `"--x-${prop}": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(size)`,
+          );
+        }
+      });
+
       describe('safe conditional checks', () => {
         test('template literal expressions', () => {
           const { code, metadata } = transform(`
