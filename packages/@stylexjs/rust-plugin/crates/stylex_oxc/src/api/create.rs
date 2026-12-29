@@ -24,6 +24,8 @@ pub(crate) struct Created {
   pub(crate) tags: HashMap<String, String>,
   /// Arrow-function text for dynamic namespaces.
   pub(crate) dyn_text: HashMap<String, String>,
+  /// `dyn_text` with each hoisted object in place of its name, for the evaluator.
+  pub(crate) dyn_eval: HashMap<String, String>,
   /// `compiled` as a shared value, once `into_val` moved it. Emit prints from it.
   pub(crate) val: Option<Val>,
   /// For namespaces whose compiled object had its own `$$css` key: that key's compiled value.
@@ -227,17 +229,13 @@ impl<'c> Cx<'c> {
     // Dev class names use the variable only when the call is the declarator's init, as in Babel.
     let mut created = self.compile_create(scope, c, stmt_start, named.then_some(name.as_str()))?;
     self.register(std::mem::take(&mut created.rules), stmt_start);
-    let calls: HashMap<String, crate::eval::DynCall> = created
-      .dyn_text
-      .iter()
+    let calls: HashMap<String, crate::eval::DynCall> = std::mem::take(&mut created.dyn_eval)
+      .into_iter()
       .map(|(ns, text)| {
         // The evaluator reads the text as code, so drop the map's marks.
-        let text = crate::emit::without_reuse_marks(text);
-        let call = match dyn_call_error(&text) {
-          Some(m) => crate::eval::DynCall::Throw(m),
-          None => crate::eval::DynCall::Run(text, c.span.start),
-        };
-        (ns.clone(), call)
+        let text = crate::emit::without_reuse_marks(&text);
+        let at = c.span.start;
+        (ns, crate::eval::DynCall { text, at })
       })
       .collect();
     if !calls.is_empty() {
@@ -374,6 +372,7 @@ impl<'c> Cx<'c> {
       }
     }
     let mut dyn_text = HashMap::default();
+    let mut dyn_eval = HashMap::default();
     // Babel walks namespaces in JS key order. Hoisted `_temp` names follow it.
     let mut ordered: Vec<_> = fns.iter().collect();
     ordered.sort_by_key(|(ns, _)| {
@@ -413,12 +412,16 @@ impl<'c> Cx<'c> {
         )
       };
       let mut text = text;
+      let mut eval_text = text.clone();
       for (i, obj) in hoisted.into_iter().enumerate() {
         // Babel hoists before registering this create's rules, so the constant goes before them.
         let name = self.hoist_const(scope, stmt_start, "temp", &obj);
-        text = text.replace(&format!("\u{0}{i}"), &name);
+        let mark = format!("\u{0}{i}");
+        text = text.replace(&mark, &name);
+        eval_text = eval_text.replace(&mark, &obj);
       }
       dyn_text.insert(ns.clone(), text);
+      dyn_eval.insert(ns.clone(), eval_text);
     }
     // Babel injects `Object.entries(injectedStyles)`, so integer-like class names come first.
     let rules = js_order_rules(rules);
@@ -427,6 +430,7 @@ impl<'c> Cx<'c> {
       rules,
       tags,
       dyn_text,
+      dyn_eval,
       val: None,
       css_orig: HashMap::default(),
     })
@@ -620,14 +624,6 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       && self.scope.imports.api(&c.callee) == Some("create")
       && !self.style_calls.contains(&(c.span.start, c.span.end))
   }
-}
-
-/// Babel's error for a compiled dynamic arrow whose first element reads an unbound `_temp`.
-fn dyn_call_error(text: &str) -> Option<&'static str> {
-  let body = text.split_once("=> [")?.1.trim_start();
-  body
-    .starts_with("_temp")
-    .then_some(crate::diagnostics::UNDEFINED_CONST)
 }
 
 /// The `create` call under parentheses, `as` and `satisfies`, when `e` is such a wrapper.
