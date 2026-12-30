@@ -433,7 +433,11 @@ export default function transformStyleXCreate(
                     controllingExpr = expr;
                     exprList.push(
                       t.conditionalExpression(
-                        t.binaryExpression('!=', expr, t.nullLiteral()),
+                        t.binaryExpression(
+                          '!=',
+                          t.cloneNode(expr),
+                          t.nullLiteral(),
+                        ),
                         t.stringLiteral(clsWithSpace),
                         t.stringLiteral(''),
                       ),
