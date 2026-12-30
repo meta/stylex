@@ -8,6 +8,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
 
 use crate::api::atoms::dev_class_name;
+use crate::api::dynamic::Hoist;
 use crate::api::{dynamic, first_arg};
 use crate::css::*;
 use crate::diagnostics::{self as err, Res, StxErr, bail};
@@ -373,6 +374,7 @@ impl<'c> Cx<'c> {
     }
     let mut dyn_text = HashMap::default();
     let mut dyn_eval = HashMap::default();
+    let mut shared_consts: HashMap<Hoist, String> = HashMap::default();
     // Babel walks namespaces in JS key order. Hoisted `_temp` names follow it.
     let mut ordered: Vec<_> = fns.iter().collect();
     ordered.sort_by_key(|(ns, _)| {
@@ -390,13 +392,13 @@ impl<'c> Cx<'c> {
         .get(ns)
         .map(|t| js_string(t))
         .unwrap_or_else(|| "true".into());
-      let mut hoisted: Vec<String> = vec![];
+      let mut hoisted: Vec<Hoist> = vec![];
       let text = {
         let code = self.code;
         let legacy = self.opts.css.style_resolution == StyleResolution::LegacyExpandShorthands;
-        let mut hoist = |obj: String| {
-          hoisted.push(obj);
-          format!("\u{0}{}", hoisted.len() - 1)
+        let mut hoist = |hoist: Hoist| {
+          hoisted.push(hoist);
+          format!("\u{0}{}\u{0}", hoisted.len() - 1)
         };
         dynamic::build_fn(
           comp,
@@ -413,12 +415,35 @@ impl<'c> Cx<'c> {
       };
       let mut text = text;
       let mut eval_text = text.clone();
-      for (i, obj) in hoisted.into_iter().enumerate() {
+      for (i, hoist) in hoisted.into_iter().enumerate() {
         // Babel hoists before registering this create's rules, so the constant goes before them.
-        let name = self.hoist_const(scope, stmt_start, "temp", &obj);
-        let mark = format!("\u{0}{i}");
+        let name = match (&hoist, shared_consts.get(&hoist)) {
+          (_, Some(name)) => name.clone(),
+          (Hoist::Object { text, .. }, None) => self.hoist_const(scope, stmt_start, "temp", text),
+          (Hoist::Cache { key, .. }, None) => {
+            let cache = self.hoist_const(scope, stmt_start, "temp", "{}");
+            let cached = format!("{cache}[style[{key}]]");
+            let get_style = format!("style => {cached} || ({cached} = style)");
+            self.hoist_const(scope, stmt_start, "temp", &get_style)
+          },
+        };
+        let mark = format!("\u{0}{i}\u{0}");
         text = text.replace(&mark, &name);
-        eval_text = eval_text.replace(&mark, &obj);
+        eval_text = match &hoist {
+          Hoist::Object { text, .. } => eval_text.replace(&mark, text),
+          // The evaluator can't run the function, as it writes to its cache. The style in its
+          // argument is equal.
+          Hoist::Cache { .. } => eval_text.replace(&mark, ""),
+        };
+        if !matches!(
+          hoist,
+          Hoist::Object {
+            is_shared: false,
+            ..
+          }
+        ) {
+          shared_consts.insert(hoist, name);
+        }
       }
       dyn_text.insert(ns.clone(), text);
       dyn_eval.insert(ns.clone(), eval_text);

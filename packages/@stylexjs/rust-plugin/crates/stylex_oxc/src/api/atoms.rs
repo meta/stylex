@@ -303,11 +303,19 @@ impl<'x, 'c, 's, 'p, 'a> AtomsVisitor<'x, 'c, 's, 'p, 'a> {
     else {
       return Ok(true);
     };
+    let mut style = |class: &str| {
+      let obj = format!(
+        "{{\n{}: {class},\n\"$$css\": true\n}}",
+        js_string(&prop_key)
+      );
+      self
+        .cx
+        .hoist_const(self.scope, self.stmt_start, "temp", &obj)
+    };
+    let (on, off) = (style(&js_string(&class_name)), style("null"));
     let init = format!(
-      "{{\n{}: _v => [{{\n{}: _v != null ? {} : _v,\n\"$$css\": true\n}}, {{\n{}: _v != null ? _v : undefined\n}}]\n}}",
+      "{{\n{}: _v => [_v !== undefined && (_v != null ? {on} : {off}), {{\n{}: _v != null ? _v : undefined\n}}]\n}}",
       js_key(&property),
-      js_string(&prop_key),
-      js_string(&class_name),
       js_string(&var_name)
     );
     let name = self

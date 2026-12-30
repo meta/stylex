@@ -2744,6 +2744,390 @@ describe('@stylexjs/babel-plugin', () => {
           `);
         });
 
+        test('adds the debug string once for properties with several classes', () => {
+          const { code } = transform(
+            `
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({
+              root: (a, b, c) => ({
+                width: { default: a, ':hover': 1 },
+                height: { default: a, ':hover': b, ':active': c },
+                color: { default: b, ':hover': 'blue' },
+              }),
+            });
+          `,
+            { debug: true, filename: '/html/js/a.js' },
+          );
+          expect(code).toMatchInlineSnapshot(`
+            "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              "width-kzqmXN": "x11ymkkh x17bexio",
+              $$css: "js/a.js:4"
+            };
+            const _temp2 = {
+              "width-kzqmXN": "x17bexio",
+              $$css: "js/a.js:4"
+            };
+            const _temp3 = {
+              "height-kZKoxP": "xfk3xky x3ovwv6 xljt7nz",
+              $$css: true
+            };
+            const _temp4 = {
+              "height-kZKoxP": "xfk3xky x3ovwv6 ",
+              $$css: true
+            };
+            const _temp5 = {
+              "height-kZKoxP": "xfk3xky xljt7nz",
+              $$css: true
+            };
+            const _temp6 = {
+              "height-kZKoxP": "xfk3xky ",
+              $$css: true
+            };
+            const _temp7 = {
+              "height-kZKoxP": "x3ovwv6 xljt7nz",
+              $$css: true
+            };
+            const _temp8 = {
+              "height-kZKoxP": "x3ovwv6 ",
+              $$css: true
+            };
+            const _temp9 = {
+              "height-kZKoxP": "xljt7nz",
+              $$css: true
+            };
+            const _temp0 = {
+              "height-kZKoxP": "",
+              $$css: true
+            };
+            const _temp1 = {
+              "color-kMwMTN": "x3d248p x17z2mba",
+              $$css: true
+            };
+            const _temp10 = {
+              "color-kMwMTN": "x17z2mba",
+              $$css: true
+            };
+            export const styles = {
+              root: (a, b, c) => [a != null ? _temp : _temp2, a != null ? b != null ? c != null ? _temp3 : _temp4 : c != null ? _temp5 : _temp6 : b != null ? c != null ? _temp7 : _temp8 : c != null ? _temp9 : _temp0, b != null ? _temp1 : _temp10, {
+                "--x-1xmrurk": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(a),
+                "--x-l1z0du": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(a),
+                "--x-ruv6nc": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(b),
+                "--x-1kzbuxa": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(c),
+                "--x-4xs81a": b != null ? b : undefined
+              }]
+            };"
+          `);
+        });
+
+        test('caches the outcomes of four or more dynamic values', () => {
+          const { code } = transform(`
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({
+              root: (p, b, c, d) => ({
+                color: {
+                  default: p.color,
+                  ':hover': b,
+                  ':active': c,
+                  ':focus': d,
+                },
+              }),
+            });
+          `);
+          expect(code).toMatchInlineSnapshot(`
+            "import * as stylex from '@stylexjs/stylex';
+            const _temp = {};
+            const _temp2 = style => _temp[style["kMwMTN"]] || (_temp[style["kMwMTN"]] = style);
+            export const styles = {
+              root: (p, b, c, d) => [_temp2({
+                kMwMTN: (p.color != null ? "x3d248p " : "") + (b != null ? "x1qvlgnj " : "") + (c != null ? "xx746rz " : "") + (d != null ? "x152n5rj" : ""),
+                $$css: true
+              }), {
+                "--x-4xs81a": p.color != null ? p.color : undefined,
+                "--x-1113oo7": b != null ? b : undefined,
+                "--x-hxnnmm": c != null ? c : undefined,
+                "--x-8tbbve": d != null ? d : undefined
+              }]
+            };"
+          `);
+
+          // eslint-disable-next-line no-new-func
+          const styles = new Function(
+            code.replace(/import .*;/, '').replace('export const', 'const') +
+              'return styles;',
+          )();
+          const [style] = styles.root({ color: 'red' }, 'a', null, 'b');
+          expect(styles.root({ color: 'blue' }, 'c', null, 'd')[0]).toBe(style);
+          expect(styles.root({ color: 'red' }, 'a', 'b', 'c')[0]).not.toBe(
+            style,
+          );
+          let reads = 0;
+          const props = {
+            get color() {
+              reads++;
+              return 'red';
+            },
+          };
+          expect(styles.root(props, 'a', null, 'b')[0]).toBe(style);
+          // One for the class, and two for the inline style
+          expect(reads).toBe(3);
+
+          // The same values are missing, but the others have changed
+          const [, first] = styles.root({ color: 'red' }, 'a', null, 'b');
+          styles.root({ color: 'red' }, 'a', 'b', 'c');
+          const [again, latest] = styles.root(
+            { color: 'blue' },
+            'c',
+            undefined,
+            'd',
+          );
+          expect(again).toBe(style);
+          expect(Object.values(first)).toEqual(['red', 'a', undefined, 'b']);
+          expect(Object.values(latest)).toEqual(['blue', 'c', undefined, 'd']);
+        });
+
+        test('caches one style per set of missing values, for each property', () => {
+          const { code } = transform(`
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({
+              color: (a, b, c, d) => ({
+                color: { default: a, ':hover': b, ':active': c, ':focus': d },
+              }),
+              sameColor: (a, b, c, d) => ({
+                color: { default: a, ':hover': b, ':active': c, ':focus': d },
+              }),
+              otherColor: (a, b, c, d) => ({
+                color: { default: a, ':hover': b, ':active': c, ':visited': d },
+              }),
+              fill: (a, b, c, d) => ({
+                fill: { default: a, ':hover': b, ':active': c, ':focus': d },
+              }),
+            });
+          `);
+          // eslint-disable-next-line no-new-func
+          const styles = new Function(
+            code.replace(/import .*;/, '').replace('export const', 'const') +
+              'return styles;',
+          )();
+
+          const seen = { color: new Map(), fill: new Map() };
+          // Every combination of null, undefined and a value, with new values in
+          // the second round
+          for (const round of ['first', 'second']) {
+            for (let i = 0; i < 3 ** 4; i++) {
+              const args = [0, 1, 2, 3].map(
+                (n) =>
+                  [null, undefined, `${round}-${n}`][
+                    Math.floor(i / 3 ** n) % 3
+                  ],
+              );
+              const present = args.map((arg) => arg != null).join();
+              for (const name of Object.keys(seen)) {
+                const [style, inlineStyle] = styles[name](...args);
+                if (!seen[name].has(present)) {
+                  seen[name].set(present, style);
+                }
+                expect(style).toBe(seen[name].get(present));
+                expect(Object.values(inlineStyle)).toEqual(
+                  args.map((arg) => arg ?? undefined),
+                );
+              }
+              const color = seen.color.get(present);
+              expect(styles.sameColor(...args)[0]).toBe(color);
+              // Without the last value, the classes are the same
+              expect(styles.otherColor(...args)[0] === color).toBe(
+                args[3] == null,
+              );
+            }
+          }
+
+          // No style is shared between sets of missing values, or properties
+          const all = [...seen.color.values(), ...seen.fill.values()];
+          expect(all.length).toBe(2 * 2 ** 4);
+          expect(new Set(all).size).toBe(all.length);
+        });
+
+        test('keeps hoisted styles apart by property and debug string', () => {
+          const { code } = transform(
+            `
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({
+              one: (a) => ({ color: a }),
+              sameOne: (a) => ({ color: a }),
+              four: (a, b, c, d) => ({
+                color: { default: a, ':hover': b, ':active': c, ':focus': d },
+              }),
+              sameFour: (a, b, c, d) => ({
+                color: { default: a, ':hover': b, ':active': c, ':focus': d },
+              }),
+              both: (a, b, c, d) => ({
+                color: { default: a, ':hover': b, ':active': c, ':focus': d },
+                width: { default: a, ':hover': b, ':active': c, ':focus': d },
+                height: { default: a, ':hover': b, ':active': c, ':focus': d },
+              }),
+            });
+          `,
+            { debug: true, filename: '/html/js/a.js' },
+          );
+          // eslint-disable-next-line no-new-func
+          const styles = new Function(
+            code.replace(/import .*;/, '').replace('export const', 'const') +
+              'return styles;',
+          )();
+
+          expect(styles.one('a')[0].$$css).toBe('js/a.js:4');
+          expect(styles.sameOne('a')[0].$$css).toBe('js/a.js:5');
+          expect(styles.four('a', 'b', 'c', 'd')[0].$$css).toBe('js/a.js:6');
+          expect(styles.sameFour('a', 'b', 'c', 'd')[0].$$css).toBe(
+            'js/a.js:9',
+          );
+
+          const countClasses = (...args) => {
+            const { $$css: _, ...classes } = Object.assign(
+              {},
+              ...styles.both(...args).slice(0, -1),
+            );
+            return Object.fromEntries(
+              Object.entries(classes).map(([key, value]) => [
+                key,
+                value.trim().split(' ').length,
+              ]),
+            );
+          };
+          // The second call must not get the styles of the first one
+          expect(countClasses('a', 'b', 'c', 'd')).toEqual({
+            'color-kMwMTN': 4,
+            'width-kzqmXN': 4,
+            'height-kZKoxP': 4,
+          });
+          expect(countClasses('a', null, 'c', null)).toEqual({
+            'color-kMwMTN': 2,
+            'width-kzqmXN': 2,
+            'height-kZKoxP': 2,
+          });
+        });
+
+        test('checks the same property of different objects separately', () => {
+          const { code } = transform(`
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({
+              root: (a, b) => ({
+                color: { default: a.color, ':hover': b.color },
+              }),
+            });
+          `);
+          // eslint-disable-next-line no-new-func
+          const styles = new Function(
+            code.replace(/import .*;/, '').replace('export const', 'const') +
+              'return styles;',
+          )();
+          const red = { color: 'red' };
+          const none = { color: null };
+          const getClasses = (a, b) => styles.root(a, b)[0].kMwMTN.trim();
+          expect(getClasses(red, none)).toBe('x3d248p');
+          expect(getClasses(none, red)).toBe('x1qvlgnj');
+        });
+
+        test('hoists the outcomes of up to three dynamic values', () => {
+          const { code } = transform(`
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({
+              one: (a) => ({ color: { default: a, ':hover': 'blue' } }),
+              two: (a, b) => ({ color: { default: a, ':hover': b } }),
+              same: (a) => ({
+                color: { default: a, ':hover': a, ':active': a },
+              }),
+              three: (a, b, c) => ({
+                color: { default: a, ':hover': b, ':active': c },
+              }),
+              four: (a, b, c, d) => ({
+                color: { default: a, ':hover': b, ':active': c, ':focus': d },
+              }),
+            });
+          `);
+          expect(code).toMatchInlineSnapshot(`
+            "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              kMwMTN: "x3d248p x17z2mba",
+              $$css: true
+            };
+            const _temp2 = {
+              kMwMTN: "x17z2mba",
+              $$css: true
+            };
+            const _temp3 = {
+              kMwMTN: "x3d248p x1qvlgnj",
+              $$css: true
+            };
+            const _temp4 = {
+              kMwMTN: "x3d248p ",
+              $$css: true
+            };
+            const _temp5 = {
+              kMwMTN: "x1qvlgnj",
+              $$css: true
+            };
+            const _temp6 = {
+              kMwMTN: "",
+              $$css: true
+            };
+            const _temp7 = {
+              kMwMTN: "x3d248p x1qvlgnj xx746rz",
+              $$css: true
+            };
+            const _temp8 = {
+              kMwMTN: "x3d248p x1qvlgnj ",
+              $$css: true
+            };
+            const _temp9 = {
+              kMwMTN: "x3d248p xx746rz",
+              $$css: true
+            };
+            const _temp0 = {
+              kMwMTN: "x1qvlgnj xx746rz",
+              $$css: true
+            };
+            const _temp1 = {
+              kMwMTN: "x1qvlgnj ",
+              $$css: true
+            };
+            const _temp10 = {
+              kMwMTN: "xx746rz",
+              $$css: true
+            };
+            const _temp11 = {};
+            const _temp12 = style => _temp11[style["kMwMTN"]] || (_temp11[style["kMwMTN"]] = style);
+            export const styles = {
+              one: a => [a != null ? _temp : _temp2, {
+                "--x-4xs81a": a != null ? a : undefined
+              }],
+              two: (a, b) => [a != null ? b != null ? _temp3 : _temp4 : b != null ? _temp5 : _temp6, {
+                "--x-4xs81a": a != null ? a : undefined,
+                "--x-1113oo7": b != null ? b : undefined
+              }],
+              same: a => [a != null ? _temp7 : _temp6, {
+                "--x-4xs81a": a != null ? a : undefined,
+                "--x-1113oo7": a != null ? a : undefined,
+                "--x-hxnnmm": a != null ? a : undefined
+              }],
+              three: (a, b, c) => [a != null ? b != null ? c != null ? _temp7 : _temp8 : c != null ? _temp9 : _temp4 : b != null ? c != null ? _temp0 : _temp1 : c != null ? _temp10 : _temp6, {
+                "--x-4xs81a": a != null ? a : undefined,
+                "--x-1113oo7": b != null ? b : undefined,
+                "--x-hxnnmm": c != null ? c : undefined
+              }],
+              four: (a, b, c, d) => [_temp12({
+                kMwMTN: (a != null ? "x3d248p " : "") + (b != null ? "x1qvlgnj " : "") + (c != null ? "xx746rz " : "") + (d != null ? "x152n5rj" : ""),
+                $$css: true
+              }), {
+                "--x-4xs81a": a != null ? a : undefined,
+                "--x-1113oo7": b != null ? b : undefined,
+                "--x-hxnnmm": c != null ? c : undefined,
+                "--x-8tbbve": d != null ? d : undefined
+              }]
+            };"
+          `);
+        });
+
         test('media queries', () => {
           const { code, metadata } = transform(
             `
@@ -2973,6 +3357,14 @@ describe('@stylexjs/babel-plugin', () => {
         expect(code).toMatchInlineSnapshot(`
           "import * as stylex from '@stylexjs/stylex';
           const _temp = {
+            kmVPX3: "x1fozly0",
+            $$css: true
+          };
+          const _temp2 = {
+            kmVPX3: "",
+            $$css: true
+          };
+          const _temp3 = {
             kg3NbH: null,
             kuDDbn: null,
             kE3dHu: null,
@@ -2984,10 +3376,7 @@ describe('@stylexjs/babel-plugin', () => {
             "$$css": true
           };
           export const styles = {
-            root: padding => [_temp, padding !== undefined && {
-              kmVPX3: padding != null ? "x1fozly0" : "",
-              $$css: true
-            }, {
+            root: padding => [_temp3, padding !== undefined && (padding != null ? _temp : _temp2), {
               "--x-padding": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(padding)
             }]
           };"
@@ -3833,14 +4222,19 @@ describe('@stylexjs/babel-plugin', () => {
         expect(code).toMatchInlineSnapshot(`
           "import * as stylex from '@stylexjs/stylex';
           const _temp = {
+            kMwMTN: "x14rh7hd",
+            $$css: true
+          };
+          const _temp2 = {
+            kMwMTN: "",
+            $$css: true
+          };
+          const _temp3 = {
             kWkggS: "xrkmrrc",
             "$$css": true
           };
           export const styles = {
-            root: color => [_temp, color !== undefined && {
-              kMwMTN: color != null ? "x14rh7hd" : "",
-              $$css: true
-            }, {
+            root: color => [_temp3, color !== undefined && (color != null ? _temp : _temp2), {
               "--x-color": color != null ? color : undefined
             }]
           };"
@@ -3885,7 +4279,18 @@ describe('@stylexjs/babel-plugin', () => {
             root: (props) => ({
               color: props?.a?.b,
               backgroundColor: props.getColor?.(),
-            })
+            }),
+            two: (props) => ({
+              color: { default: props.a?.b, ':hover': props.a?.c },
+            }),
+            four: (props) => ({
+              color: {
+                default: props.a?.b,
+                ':hover': props.a?.c,
+                ':active': props.a?.d,
+                ':focus': props.a?.e,
+              },
+            }),
           });
         `,
           { ast: true, babelrc: false, plugins: [stylexPlugin] },
@@ -3904,6 +4309,35 @@ describe('@stylexjs/babel-plugin', () => {
         expect(new Set(nodes).size).toBe(nodes.length);
       });
 
+      test('style functions share hoisted objects', () => {
+        const { code } = transform(`
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            small: (width) => ({ width }),
+            large: (width) => ({ width }),
+          });
+        `);
+        expect(code).toMatchInlineSnapshot(`
+          "import * as stylex from '@stylexjs/stylex';
+          const _temp = {
+            kzqmXN: "x5lhr3w",
+            $$css: true
+          };
+          const _temp2 = {
+            kzqmXN: "",
+            $$css: true
+          };
+          export const styles = {
+            small: width => [width !== undefined && (width != null ? _temp : _temp2), {
+              "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width)
+            }],
+            large: width => [width !== undefined && (width != null ? _temp : _temp2), {
+              "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width)
+            }]
+          };"
+        `);
+      });
+
       test('style function and object', () => {
         const { code, metadata } = transform(`
           import * as stylex from '@stylexjs/stylex';
@@ -3918,11 +4352,16 @@ describe('@stylexjs/babel-plugin', () => {
         `);
         expect(code).toMatchInlineSnapshot(`
           "import * as stylex from '@stylexjs/stylex';
+          const _temp = {
+            kMwMTN: "x14rh7hd",
+            $$css: true
+          };
+          const _temp2 = {
+            kMwMTN: "",
+            $$css: true
+          };
           export const styles = {
-            one: color => [color !== undefined && {
-              kMwMTN: color != null ? "x14rh7hd" : "",
-              $$css: true
-            }, {
+            one: color => [color !== undefined && (color != null ? _temp : _temp2), {
               "--x-color": color != null ? color : undefined
             }],
             two: {
@@ -3976,14 +4415,24 @@ describe('@stylexjs/babel-plugin', () => {
         // NOTE: the generated variable name is a little weird, but valid.
         expect(code).toMatchInlineSnapshot(`
           "import * as stylex from '@stylexjs/stylex';
+          const _temp = {
+            "--background-color": "xwn82o0",
+            $$css: true
+          };
+          const _temp2 = {
+            "--background-color": "",
+            $$css: true
+          };
+          const _temp3 = {
+            "--otherColor": "xp3hsad",
+            $$css: true
+          };
+          const _temp4 = {
+            "--otherColor": "",
+            $$css: true
+          };
           export const styles = {
-            root: (bgColor, otherColor) => [bgColor !== undefined && {
-              "--background-color": bgColor != null ? "xwn82o0" : "",
-              $$css: true
-            }, otherColor !== undefined && {
-              "--otherColor": otherColor != null ? "xp3hsad" : "",
-              $$css: true
-            }, {
+            root: (bgColor, otherColor) => [bgColor !== undefined && (bgColor != null ? _temp : _temp2), otherColor !== undefined && (otherColor != null ? _temp3 : _temp4), {
               "--x---background-color": bgColor != null ? bgColor : undefined,
               "--x---otherColor": otherColor != null ? otherColor : undefined
             }]
@@ -4042,11 +4491,16 @@ describe('@stylexjs/babel-plugin', () => {
           // Check that dynamic number values get units where appropriate
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              kzqmXN: "x5lhr3w",
+              $$css: true
+            };
+            const _temp2 = {
+              kzqmXN: "",
+              $$css: true
+            };
             export const styles = {
-              root: width => [width !== undefined && {
-                kzqmXN: width != null ? "x5lhr3w" : "",
-                $$css: true
-              }, {
+              root: width => [width !== undefined && (width != null ? _temp : _temp2), {
                 "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width)
               }]
             };"
@@ -4090,15 +4544,20 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
+              kzqmXN: "x5lhr3w",
+              $$css: true
+            };
+            const _temp2 = {
+              kzqmXN: "",
+              $$css: true
+            };
+            const _temp3 = {
               kWkggS: "xrkmrrc",
               kZKoxP: "x16ye13r",
               "$$css": true
             };
             export const styles = {
-              root: width => [_temp, width !== undefined && {
-                kzqmXN: width != null ? "x5lhr3w" : "",
-                $$css: true
-              }, {
+              root: width => [_temp3, width !== undefined && (width != null ? _temp : _temp2), {
                 "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width),
                 "--x-height": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100)
               }]
@@ -4173,11 +4632,16 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             import { vars } from 'vars.stylex.js';
+            const _temp = {
+              "--x1anmu0j": "x5fq457",
+              $$css: true
+            };
+            const _temp2 = {
+              "--x1anmu0j": "",
+              $$css: true
+            };
             export const styles = {
-              root: width => [width !== undefined && {
-                "--x1anmu0j": width != null ? "x5fq457" : "",
-                $$css: true
-              }, {
+              root: width => [width !== undefined && (width != null ? _temp : _temp2), {
                 "--x---x1anmu0j": width != null ? width : undefined
               }]
             };"
@@ -4640,14 +5104,19 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
+              kMwMTN: "x14rh7hd",
+              $$css: true
+            };
+            const _temp2 = {
+              kMwMTN: "",
+              $$css: true
+            };
+            const _temp3 = {
               kWkggS: "xl8spv7",
               "$$css": true
             };
             export const styles = {
-              root: (color, isDark) => [_temp, (isDark ? color : 'black') !== undefined && {
-                kMwMTN: (isDark ? color : 'black') != null ? "x14rh7hd" : "",
-                $$css: true
-              }, {
+              root: (color, isDark) => [_temp3, (isDark ? color : 'black') !== undefined && ((isDark ? color : 'black') != null ? _temp : _temp2), {
                 "--x-backgroundColor": (isDark ? 'black' : 'white') != null ? isDark ? 'black' : 'white' : undefined,
                 "--x-color": (isDark ? color : 'black') != null ? isDark ? color : 'black' : undefined
               }]
@@ -4813,14 +5282,24 @@ describe('@stylexjs/babel-plugin', () => {
           `);
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              kWkggS: "x1j2k28p",
+              $$css: true
+            };
+            const _temp2 = {
+              kWkggS: "",
+              $$css: true
+            };
+            const _temp3 = {
+              kMwMTN: "x1qvlgnj",
+              $$css: true
+            };
+            const _temp4 = {
+              kMwMTN: "",
+              $$css: true
+            };
             export const styles = {
-              root: color => [color !== undefined && {
-                kWkggS: color != null ? "x1j2k28p" : "",
-                $$css: true
-              }, color !== undefined && {
-                kMwMTN: color != null ? "x1qvlgnj" : "",
-                $$css: true
-              }, {
+              root: color => [color !== undefined && (color != null ? _temp : _temp2), color !== undefined && (color != null ? _temp3 : _temp4), {
                 "--x-1e2mv7m": color != null ? color : undefined,
                 "--x-1113oo7": color != null ? color : undefined
               }]
@@ -4882,11 +5361,40 @@ describe('@stylexjs/babel-plugin', () => {
           `);
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              kMwMTN: "x1qvlgnj xx746rz x152n5rj x126ychx",
+              $$css: true
+            };
+            const _temp2 = {
+              kMwMTN: "x1qvlgnj xx746rz x126ychx",
+              $$css: true
+            };
+            const _temp3 = {
+              kMwMTN: "x1qvlgnj x152n5rj x126ychx",
+              $$css: true
+            };
+            const _temp4 = {
+              kMwMTN: "x1qvlgnj x126ychx",
+              $$css: true
+            };
+            const _temp5 = {
+              kMwMTN: "xx746rz x152n5rj x126ychx",
+              $$css: true
+            };
+            const _temp6 = {
+              kMwMTN: "xx746rz x126ychx",
+              $$css: true
+            };
+            const _temp7 = {
+              kMwMTN: "x152n5rj x126ychx",
+              $$css: true
+            };
+            const _temp8 = {
+              kMwMTN: "x126ychx",
+              $$css: true
+            };
             export const styles = {
-              root: (hover, active, focus) => [{
-                kMwMTN: (hover != null ? "x1qvlgnj " : "") + (active != null ? "xx746rz " : "") + (focus != null ? "x152n5rj " : "") + "x126ychx",
-                $$css: true
-              }, {
+              root: (hover, active, focus) => [hover != null ? active != null ? focus != null ? _temp : _temp2 : focus != null ? _temp3 : _temp4 : active != null ? focus != null ? _temp5 : _temp6 : focus != null ? _temp7 : _temp8, {
                 "--x-1113oo7": hover != null ? hover : undefined,
                 "--x-hxnnmm": active != null ? active : undefined,
                 "--x-8tbbve": focus != null ? focus : undefined
@@ -4975,14 +5483,24 @@ describe('@stylexjs/babel-plugin', () => {
           `);
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              kxBb7d: "xaigonn",
+              $$css: true
+            };
+            const _temp2 = {
+              kxBb7d: "",
+              $$css: true
+            };
+            const _temp3 = {
+              kB1Fuz: "x1p1099i",
+              $$css: true
+            };
+            const _temp4 = {
+              kB1Fuz: "",
+              $$css: true
+            };
             export const styles = {
-              foo: (a, b) => [a !== undefined && {
-                kxBb7d: a != null ? "xaigonn" : "",
-                $$css: true
-              }, b !== undefined && {
-                kB1Fuz: b != null ? "x1p1099i" : "",
-                $$css: true
-              }, {
+              foo: (a, b) => [a !== undefined && (a != null ? _temp : _temp2), b !== undefined && (b != null ? _temp3 : _temp4), {
                 "--x-1g451k2": a != null ? a : undefined,
                 "--x-19erzii": b != null ? b : undefined
               }]
@@ -5041,11 +5559,16 @@ describe('@stylexjs/babel-plugin', () => {
           `);
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              k8Qsv1: "x1mzl164",
+              $$css: true
+            };
+            const _temp2 = {
+              k8Qsv1: "",
+              $$css: true
+            };
             export const styles = {
-              foo: color => [color !== undefined && {
-                k8Qsv1: color != null ? "x1mzl164" : "",
-                $$css: true
-              }, {
+              foo: color => [color !== undefined && (color != null ? _temp : _temp2), {
                 "--x-163tekb": color != null ? color : undefined
               }]
             };"
@@ -5087,11 +5610,16 @@ describe('@stylexjs/babel-plugin', () => {
           `);
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              k8pbKx: "x18fgbt0",
+              $$css: true
+            };
+            const _temp2 = {
+              k8pbKx: "",
+              $$css: true
+            };
             export const styles = {
-              foo: width => [width !== undefined && {
-                k8pbKx: width != null ? "x18fgbt0" : "",
-                $$css: true
-              }, {
+              foo: width => [width !== undefined && (width != null ? _temp : _temp2), {
                 "--x-msahdu": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width)
               }]
             };"
@@ -5191,11 +5719,16 @@ describe('@stylexjs/babel-plugin', () => {
           `);
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              kB1Fuz: "x1p1099i",
+              $$css: true
+            };
+            const _temp2 = {
+              kB1Fuz: "",
+              $$css: true
+            };
             export const styles = {
-              repro: color => [color !== undefined && {
-                kB1Fuz: color != null ? "x1p1099i" : "",
-                $$css: true
-              }, {
+              repro: color => [color !== undefined && (color != null ? _temp : _temp2), {
                 "--x-19erzii": color != null ? color : undefined
               }]
             };"
@@ -5241,11 +5774,16 @@ describe('@stylexjs/babel-plugin', () => {
           `);
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              kzqmXN: "x11ymkkh xwr9iet x1bai16n",
+              $$css: true
+            };
+            const _temp2 = {
+              kzqmXN: "x11ymkkh xwr9iet ",
+              $$css: true
+            };
             export const styles = {
-              root: (a, b, c) => [{
-                kzqmXN: "x11ymkkh " + "xwr9iet " + (c != null ? "x1bai16n" : ""),
-                $$css: true
-              }, {
+              root: (a, b, c) => [c != null ? _temp : _temp2, {
                 "--x-1xmrurk": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)('color-mix(' + color + ', blue)'),
                 "--x-wm47pl": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(b),
                 "--x-1obb2yn": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(c)
@@ -5323,11 +5861,40 @@ describe('@stylexjs/babel-plugin', () => {
           `);
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              kMwMTN: "x3d248p x1iuwwch x5268pl",
+              $$css: true
+            };
+            const _temp2 = {
+              kMwMTN: "x3d248p x1iuwwch ",
+              $$css: true
+            };
+            const _temp3 = {
+              kMwMTN: "x3d248p x5268pl",
+              $$css: true
+            };
+            const _temp4 = {
+              kMwMTN: "x3d248p ",
+              $$css: true
+            };
+            const _temp5 = {
+              kMwMTN: "x1iuwwch x5268pl",
+              $$css: true
+            };
+            const _temp6 = {
+              kMwMTN: "x1iuwwch ",
+              $$css: true
+            };
+            const _temp7 = {
+              kMwMTN: "x5268pl",
+              $$css: true
+            };
+            const _temp8 = {
+              kMwMTN: "",
+              $$css: true
+            };
             export const styles = {
-              root: (a, b, c) => [{
-                kMwMTN: (a != null ? "x3d248p " : "") + (b != null ? "x1iuwwch " : "") + (c != null ? "x5268pl" : ""),
-                $$css: true
-              }, {
+              root: (a, b, c) => [a != null ? b != null ? c != null ? _temp : _temp2 : c != null ? _temp3 : _temp4 : b != null ? c != null ? _temp5 : _temp6 : c != null ? _temp7 : _temp8, {
                 "--x-4xs81a": a != null ? a : undefined,
                 "--x-b262sw": b != null ? b : undefined,
                 "--x-wu2acw": c != null ? c : undefined
@@ -5407,11 +5974,40 @@ describe('@stylexjs/babel-plugin', () => {
           `);
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              kGuDYH: "xww4jgc xfqys7t x13w7uki",
+              $$css: true
+            };
+            const _temp2 = {
+              kGuDYH: "xww4jgc xfqys7t ",
+              $$css: true
+            };
+            const _temp3 = {
+              kGuDYH: "xww4jgc x13w7uki",
+              $$css: true
+            };
+            const _temp4 = {
+              kGuDYH: "xww4jgc ",
+              $$css: true
+            };
+            const _temp5 = {
+              kGuDYH: "xfqys7t x13w7uki",
+              $$css: true
+            };
+            const _temp6 = {
+              kGuDYH: "xfqys7t ",
+              $$css: true
+            };
+            const _temp7 = {
+              kGuDYH: "x13w7uki",
+              $$css: true
+            };
+            const _temp8 = {
+              kGuDYH: "",
+              $$css: true
+            };
             export const styles = {
-              root: (a, b, c) => [{
-                kGuDYH: (a != null ? "xww4jgc " : "") + (b != null ? "xfqys7t " : "") + (c != null ? "x13w7uki" : ""),
-                $$css: true
-              }, {
+              root: (a, b, c) => [a != null ? b != null ? c != null ? _temp : _temp2 : c != null ? _temp3 : _temp4 : b != null ? c != null ? _temp5 : _temp6 : c != null ? _temp7 : _temp8, {
                 "--x-19zvkyr": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(a),
                 "--x-1xajcet": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(b),
                 "--x-ke45ok": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(c)
@@ -5490,11 +6086,40 @@ describe('@stylexjs/babel-plugin', () => {
           `);
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
+            const _temp = {
+              kGuDYH: "xww4jgc x1845opi x1j86d60",
+              $$css: true
+            };
+            const _temp2 = {
+              kGuDYH: "xww4jgc x1845opi ",
+              $$css: true
+            };
+            const _temp3 = {
+              kGuDYH: "xww4jgc x1j86d60",
+              $$css: true
+            };
+            const _temp4 = {
+              kGuDYH: "xww4jgc ",
+              $$css: true
+            };
+            const _temp5 = {
+              kGuDYH: "x1845opi x1j86d60",
+              $$css: true
+            };
+            const _temp6 = {
+              kGuDYH: "x1845opi ",
+              $$css: true
+            };
+            const _temp7 = {
+              kGuDYH: "x1j86d60",
+              $$css: true
+            };
+            const _temp8 = {
+              kGuDYH: "",
+              $$css: true
+            };
             export const styles = {
-              root: (a, b, c) => [{
-                kGuDYH: ((a ? '16px' : undefined) != null ? "xww4jgc " : "") + ((b ? '18px' : undefined) != null ? "x1845opi " : "") + ((c ? '20px' : undefined) != null ? "x1j86d60" : ""),
-                $$css: true
-              }, {
+              root: (a, b, c) => [(a ? '16px' : undefined) != null ? (b ? '18px' : undefined) != null ? (c ? '20px' : undefined) != null ? _temp : _temp2 : (c ? '20px' : undefined) != null ? _temp3 : _temp4 : (b ? '18px' : undefined) != null ? (c ? '20px' : undefined) != null ? _temp5 : _temp6 : (c ? '20px' : undefined) != null ? _temp7 : _temp8, {
                 "--x-19zvkyr": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(a ? '16px' : undefined),
                 "--x-1bks2es": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(b ? '18px' : undefined),
                 "--x-q0n1i6": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(c ? '20px' : undefined)
@@ -6230,6 +6855,30 @@ describe('@stylexjs/babel-plugin', () => {
           var _inject2 = _inject;
           import stylex from 'stylex';
           const _temp = {
+            k71WvV: "x17e2bsb xtcj1g9",
+            $$css: true
+          };
+          const _temp2 = {
+            k71WvV: "xtcj1g9",
+            $$css: true
+          };
+          const _temp3 = {
+            k1K539: "xg6eqc8 xgrn1a3",
+            $$css: true
+          };
+          const _temp4 = {
+            k1K539: "xgrn1a3",
+            $$css: true
+          };
+          const _temp5 = {
+            keTefX: "x19ja4a5 x2tye95",
+            $$css: true
+          };
+          const _temp6 = {
+            keTefX: "x2tye95",
+            $$css: true
+          };
+          const _temp7 = {
             kWkggS: "xrkmrrc",
             keoZOQ: "x1gkbulp",
             "$$css": true
@@ -6279,12 +6928,7 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 0
           });
           export const styles = {
-            default: margin => [_temp, {
-              k71WvV: (margin != null ? "x17e2bsb " : "") + "xtcj1g9",
-              k1K539: (margin != null ? "xg6eqc8 " : "") + "xgrn1a3",
-              keTefX: (margin != null ? "x19ja4a5 " : "") + "x2tye95",
-              $$css: true
-            }, {
+            default: margin => [_temp7, margin != null ? _temp : _temp2, margin != null ? _temp3 : _temp4, margin != null ? _temp5 : _temp6, {
               "--x-14mfytm": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(margin),
               "--x-yepcm9": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(margin + 4),
               "--x-marginTop": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(margin - 4)

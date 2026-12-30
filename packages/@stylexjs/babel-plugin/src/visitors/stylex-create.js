@@ -29,8 +29,35 @@ import {
 import { convertObjectToAST } from '../utils/js-to-ast';
 import { messages } from '../shared';
 import { evaluateStyleXCreateArg } from './parse-stylex-create-arg';
+import { styleCaches } from '../utils/evaluate-path';
 import flatMapExpandedShorthands from '../shared/preprocess-rules';
 import { hoistExpression, pathReplaceHoisted } from '../utils/ast-helpers';
+
+// Each condition doubles the number of hoisted objects. With more conditions, cache
+// the first object for each class string.
+const MAX_HOISTED_CONDITIONS = 3;
+
+// Hoists a function that returns the first style it got with the same classes.
+function hoistStyleCache(path: NodePath<>, key: string): t.Expression {
+  const cache = hoistExpression(path, t.objectExpression([]));
+  const style = t.identifier('style');
+  const cached = () =>
+    t.memberExpression(
+      t.cloneNode(cache),
+      t.memberExpression(t.cloneNode(style), t.stringLiteral(key), true),
+      true,
+    );
+  const getStyle = t.arrowFunctionExpression(
+    [style],
+    t.logicalExpression(
+      '||',
+      cached(),
+      t.assignmentExpression('=', cached(), t.cloneNode(style)),
+    ),
+  );
+  styleCaches.add(getStyle);
+  return hoistExpression(path, getStyle);
+}
 
 function isSafeToSkipNullCheck(expr: t.Expression): boolean {
   if (t.isTemplateLiteral(expr)) return true;
@@ -292,6 +319,8 @@ export default function transformStyleXCreate(
     const resultAst = convertObjectToAST(compiledStyles);
 
     if (fns != null) {
+      const hoistedStyles = new Map<string, t.Expression>();
+
       resultAst.properties = resultAst.properties.map((prop) => {
         if (t.isObjectProperty(prop)) {
           const key =
@@ -349,11 +378,14 @@ export default function transformStyleXCreate(
 
               const staticProps: Array<t.ObjectProperty> = [];
 
-              const conditionalProps: Array<t.ObjectProperty> = [];
-
               const guardedProps: Array<{
+                +key: string,
+                +classes: ReadonlyArray<{
+                  +className: string,
+                  +expr: t.Expression | null,
+                }>,
+                +exprs: ReadonlyArray<t.Expression>,
                 +prop: t.ObjectProperty,
-                +expr: t.Expression,
               }> = [];
 
               value.properties.forEach((prop) => {
@@ -391,7 +423,11 @@ export default function transformStyleXCreate(
                   : [];
 
                 let isStatic = true;
-                let controllingExpr: t.Expression | null = null;
+                const controllingExprs: Array<t.Expression> = [];
+                const classes: Array<{
+                  +className: string,
+                  +expr: t.Expression | null,
+                }> = [];
                 const exprList: t.Expression[] = [];
 
                 classList.forEach((cls, index) => {
@@ -430,7 +466,19 @@ export default function transformStyleXCreate(
 
                   if (expr && !isSafeToSkipNullCheck(expr)) {
                     isStatic = false;
-                    controllingExpr = expr;
+                    const value = expr;
+                    let condition = controllingExprs.find(
+                      (other) =>
+                        other === value ||
+                        (t.isIdentifier(other) &&
+                          t.isIdentifier(value) &&
+                          other.name === value.name),
+                    );
+                    if (condition == null) {
+                      condition = value;
+                      controllingExprs.push(condition);
+                    }
+                    classes.push({ className: clsWithSpace, expr: condition });
                     exprList.push(
                       t.conditionalExpression(
                         t.binaryExpression(
@@ -443,6 +491,7 @@ export default function transformStyleXCreate(
                       ),
                     );
                   } else {
+                    classes.push({ className: clsWithSpace, expr: null });
                     exprList.push(t.stringLiteral(clsWithSpace));
                   }
                 });
@@ -456,19 +505,21 @@ export default function transformStyleXCreate(
 
                 if (isStatic) {
                   staticProps.push(t.objectProperty(objProp.key, joined));
-                } else if (classList.length === 1 && controllingExpr != null) {
-                  const guardExpr = controllingExpr;
-                  guardedProps.push({
-                    prop: t.objectProperty(objProp.key, joined),
-                    expr: guardExpr,
-                  });
                 } else {
-                  conditionalProps.push(t.objectProperty(objProp.key, joined));
+                  guardedProps.push({
+                    key: propKey,
+                    classes,
+                    exprs: controllingExprs,
+                    prop: t.objectProperty(objProp.key, joined),
+                  });
                 }
               });
 
               let staticObj = null;
-              let conditionalObj = null;
+              // Properties with several classes add the debug string once between them.
+              const taggedProp = guardedProps.find(
+                ({ classes }) => classes.length > 1,
+              );
 
               if (staticProps.length > 0) {
                 staticProps.push(
@@ -477,28 +528,89 @@ export default function transformStyleXCreate(
                 staticObj = t.objectExpression(staticProps);
               }
 
-              if (conditionalProps.length > 0) {
-                conditionalProps.push(
-                  t.objectProperty(t.identifier('$$css'), cssTagValue),
-                );
-                conditionalObj = t.objectExpression(conditionalProps);
-              }
-
-              const guardedObjs = guardedProps.map(({ prop, expr }) =>
-                t.logicalExpression(
-                  '&&',
-                  t.binaryExpression(
-                    '!==',
-                    t.cloneNode(expr),
-                    t.identifier('undefined'),
-                  ),
-                  t.objectExpression([
+              // Hoist the outcomes, so that every call returns the same objects and
+              // `stylex.props` can cache them.
+              const guardedObjs = guardedProps.map((guardedProp) => {
+                const { key, classes, exprs, prop } = guardedProp;
+                const isSingle = classes.length === 1;
+                const $$css =
+                  t.isStringLiteral(cssTagValue) &&
+                  (isSingle || guardedProp === taggedProp)
+                    ? cssTagValue.value
+                    : true;
+                const hoistStyle = (value: string) => {
+                  const id = JSON.stringify([key, value, $$css]);
+                  let hoisted = hoistedStyles.get(id);
+                  if (hoisted == null) {
+                    hoisted = hoistExpression(
+                      path,
+                      convertObjectToAST({ [key]: value, $$css }),
+                    );
+                    hoistedStyles.set(id, hoisted);
+                  }
+                  return t.cloneNode(hoisted);
+                };
+                if (exprs.length > MAX_HOISTED_CONDITIONS) {
+                  const createStyle = t.objectExpression([
                     prop,
                     t.objectProperty(
                       t.identifier('$$css'),
-                      t.cloneNode(cssTagValue),
+                      typeof $$css === 'string'
+                        ? t.stringLiteral($$css)
+                        : t.booleanLiteral(true),
                     ),
-                  ]),
+                  ]);
+                  const id = JSON.stringify([key, $$css]);
+                  let cache = hoistedStyles.get(id);
+                  if (cache == null) {
+                    cache = hoistStyleCache(path, key);
+                    hoistedStyles.set(id, cache);
+                  }
+                  return t.callExpression(t.cloneNode(cache), [createStyle]);
+                }
+                const select = (
+                  index: number,
+                  nullish: ReadonlyArray<t.Expression>,
+                ): t.Expression => {
+                  if (index === exprs.length) {
+                    return hoistStyle(
+                      classes
+                        .filter(
+                          ({ expr }) => expr == null || !nullish.includes(expr),
+                        )
+                        .map(({ className }) => className)
+                        .join(''),
+                    );
+                  }
+                  const expr = exprs[index];
+                  return t.conditionalExpression(
+                    t.binaryExpression(
+                      '!=',
+                      t.cloneNode(expr),
+                      t.nullLiteral(),
+                    ),
+                    select(index + 1, nullish),
+                    select(index + 1, [...nullish, expr]),
+                  );
+                };
+                const style = select(0, []);
+                return isSingle
+                  ? t.logicalExpression(
+                      '&&',
+                      t.binaryExpression(
+                        '!==',
+                        t.cloneNode(exprs[0]),
+                        t.identifier('undefined'),
+                      ),
+                      style,
+                    )
+                  : style;
+              });
+
+              // Properties with several classes come last in the class name.
+              const [singleObjs, multipleObjs] = [true, false].map((isSingle) =>
+                guardedObjs.filter(
+                  (_, i) => (guardedProps[i].classes.length === 1) === isSingle,
                 ),
               );
 
@@ -507,16 +619,12 @@ export default function transformStyleXCreate(
                   t.objectProperty(t.stringLiteral(key), val.expression),
                 ),
               );
-              if (
-                staticObj != null ||
-                conditionalObj != null ||
-                guardedObjs.length > 0
-              ) {
+              if (staticObj != null || guardedObjs.length > 0) {
                 finalFnValue = t.arrayExpression(
                   [
                     staticObj && hoistExpression(path, staticObj),
-                    ...guardedObjs,
-                    conditionalObj,
+                    ...singleObjs,
+                    ...multipleObjs,
                     finalFnValue,
                   ].filter(Boolean),
                 );

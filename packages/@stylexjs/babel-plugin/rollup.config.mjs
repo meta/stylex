@@ -100,7 +100,7 @@ const browserConfig = {
           case '@babel/types':
             return `import { packages } from '@babel/standalone';
 export const {
-  arrayExpression, arrowFunctionExpression, binaryExpression, booleanLiteral,
+  arrayExpression, arrowFunctionExpression, assignmentExpression, binaryExpression, booleanLiteral,
   callExpression, cloneNode, conditionalExpression, expressionStatement, identifier,
   importDeclaration, isAssignmentExpression, isBinaryExpression, isBooleanLiteral,
   isCallExpression, isClass, isConditionalExpression, isExpression,
