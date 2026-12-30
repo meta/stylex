@@ -18,7 +18,10 @@ const merge = (styles) => {
 };
 
 // Merges without a cache, to compare with
-const uncachedStyleq = styleq.factory({ disableCache: true });
+const uncachedStyleq = styleq.factory({
+  disableCache: true,
+  disableMix: true,
+});
 const mergeUncached = (styles) => {
   const [className, inlineStyle, debugString] = uncachedStyleq(styles);
   const entries = Object.entries(inlineStyle ?? {}).filter(
@@ -48,15 +51,19 @@ describe('merge', () => {
     expect(merge([a])).toEqual(['red p1', null, '']);
   });
 
-  test('inline styles merge with compiled styles', () => {
+  test('inline styles are separate from compiled styles', () => {
     const a = { color: 'red', opacity: 'o1', $$css: true };
     expect(merge([a, { opacity: 0.5, width: undefined }])).toEqual([
-      'red',
+      'red o1',
       { opacity: 0.5 },
       '',
     ]);
-    expect(merge([{ opacity: 0.5 }, a])).toEqual(['red o1', null, '']);
-    expect(merge([a, { opacity: null }])).toEqual(['red', null, '']);
+    expect(merge([{ opacity: 0.5 }, a])).toEqual([
+      'red o1',
+      { opacity: 0.5 },
+      '',
+    ]);
+    expect(merge([a, { opacity: null }])).toEqual(['red o1', null, '']);
   });
 
   test('keeps the order of class names with dynamic styles', () => {

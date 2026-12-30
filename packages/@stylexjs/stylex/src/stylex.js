@@ -66,8 +66,36 @@ import { styleq } from 'styleq';
 
 const merge: (
   styles: ReadonlyArray<unknown>,
-) => [string, Readonly<{ [key: string]: string | number }> | null, string] =
-  styleq as $FlowFixMe;
+) => [string, Readonly<{ [key: string]: string | number }> | null, string] = (
+  styleq as $FlowFixMe
+).factory({ disableMix: true });
+
+type InlineStyle = Readonly<{ [key: string]: string | number }>;
+
+const withoutNullish = (style: InlineStyle): InlineStyle | null => {
+  let hasNullish = false;
+  let hasValue = false;
+  for (const key in style) {
+    if (style[key] == null) {
+      hasNullish = true;
+    } else {
+      hasValue = true;
+    }
+  }
+  if (!hasValue) {
+    return null;
+  }
+  if (!hasNullish) {
+    return style;
+  }
+  const result: { [key: string]: string | number } = {};
+  for (const key in style) {
+    if (style[key] != null) {
+      result[key] = style[key];
+    }
+  }
+  return result;
+};
 
 const errorForFn = (name: string) =>
   new Error(
@@ -155,7 +183,8 @@ export function props(
   'data-style-src'?: string,
   style?: Readonly<{ [key: string]: string | number }>,
 }> {
-  const [className, style, dataStyleSrc] = merge(styles);
+  const [className, inlineStyle, dataStyleSrc] = merge(styles);
+  const style = inlineStyle != null ? withoutNullish(inlineStyle) : null;
   const result: {
     className?: string,
     'data-style-src'?: string,

@@ -646,7 +646,7 @@ fn flatten_arg<'b, 'a>(e: Option<&'b Expression<'a>>, out: &mut Vec<Option<&'b E
   }
 }
 
-/// `styleq` (the runtime `merge`). Returns the class name, inline style and debug string.
+/// `styleq` with `disableMix`, as in the runtime `stylex.props`. Returns the class name, inline style and debug string.
 pub(crate) fn styleq(styles: &[&Obj]) -> (String, Option<Obj>, String) {
   let compiled =
     |s: &Obj| matches!(s.get("$$css"), Some(v) if !matches!(v, Val::Null | Val::Undefined));
@@ -671,24 +671,15 @@ pub(crate) fn styleq(styles: &[&Obj]) -> (String, Option<Obj>, String) {
   };
   for style in styles.iter().rev() {
     if !compiled(style) {
-      let mut sub = Obj::default();
-      for (prop, value) in style.iter() {
-        if matches!(value, Val::Undefined) || !defined.insert(prop.as_str()) {
-          continue;
-        }
-        if !matches!(value, Val::Null) {
-          sub.insert(prop.clone(), value.clone());
-        }
+      let mut merged: Obj = (*style).clone();
+      if let Some(later) = inline.take() {
+        merged.extend(
+          later
+            .into_iter()
+            .filter(|(_, v)| !matches!(v, Val::Undefined)),
+        );
       }
-      if !sub.is_empty() {
-        inline = Some(match inline.take() {
-          None => sub,
-          Some(prev) => {
-            sub.extend(prev);
-            sub
-          },
-        });
-      }
+      inline = Some(merged);
       continue;
     }
     let mut chunk = String::new();
@@ -714,6 +705,14 @@ pub(crate) fn styleq(styles: &[&Obj]) -> (String, Option<Obj>, String) {
       };
     }
   }
+  let inline = inline
+    .map(|style| {
+      style
+        .into_iter()
+        .filter(|(_, v)| !matches!(v, Val::Null | Val::Undefined))
+        .collect::<Obj>()
+    })
+    .filter(|style| !style.is_empty());
   // styleq does not dedupe class names: two keys can compile to the same class.
   (class_name, inline, debug)
 }

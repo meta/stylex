@@ -783,6 +783,31 @@ describe('@stylexjs/babel-plugin', () => {
         `);
       });
 
+      test('dynamic style called with a nullish constant', () => {
+        const compile = (style, args) =>
+          transform(`
+            import stylex from 'stylex';
+            const styles = stylex.create({ tint: (a, b) => (${style}) });
+            const tint = styles.tint(${args});
+            export const result = stylex.props(tint);
+          `).split('export const result = ')[1];
+        for (const nullish of ['undefined', 'null']) {
+          const result = compile(
+            '{ color: a, backgroundColor: b }',
+            `${nullish}, "blue"`,
+          );
+          expect(result).toContain('"--x-backgroundColor": "blue"');
+          expect(result).not.toContain('"--x-color"');
+
+          const hover = compile(
+            '{ color: { default: a, ":hover": b } }',
+            `${nullish}, "blue"`,
+          );
+          expect(hover).toContain('"blue"');
+          expect(hover).not.toMatch(/undefined|null/);
+        }
+      });
+
       test('dynamic style called with constants', () => {
         const compile = (style) =>
           transform(`
