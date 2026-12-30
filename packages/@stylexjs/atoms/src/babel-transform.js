@@ -23,6 +23,7 @@ const ATOMS_SOURCE = '@stylexjs/atoms';
  * @param {function} compile.convertObjectToAST - Converts JS object to babel AST
  * @param {function} compile.hoistExpression - Hoists an expression to module scope
  * @param {function} compile.injectDevClassNames - Adds dev class names
+ * @param {function} compile.hash - Hashes a string
  * @returns {object} Babel visitor
  */
 function createUtilityStylesVisitor(state, compile) {
@@ -253,7 +254,8 @@ function compileStaticStyle(path, styleInfo, state, compile) {
  */
 function compileDynamicStyle(path, styleInfo, state, compile) {
   const { property, value } = styleInfo;
-  const varName = `--x-${property}`;
+  // The same name as for a flat value in `stylex.create`.
+  const varName = `--x-${compile.hash(`${property}_`)}`;
   const rawStyle = { [property]: `var(${varName})` };
   const styleInput = { __inline__: rawStyle };
 

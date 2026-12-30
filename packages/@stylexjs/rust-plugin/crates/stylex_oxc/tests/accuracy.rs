@@ -359,11 +359,29 @@ fn repeated_dynamic_key_has_one_inline_variable() {
   let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({b: (v, w) => ({ ['--a']: v, ['--a']: w })});\n";
   let out = compile(code, json!({"filename": "/app/a.js"}));
   let text = code_of(&out);
-  assert_eq!(text.matches("\"--x---a\"").count(), 1, "{text}");
+  assert_eq!(text.matches("\"--x-kv0qg8\"").count(), 1, "{text}");
   assert!(
-    text.contains("\"--x---a\": (w) != null ? (w) : undefined"),
+    text.contains("\"--x-kv0qg8\": (w) != null ? (w) : undefined"),
     "{text}"
   );
+}
+
+// A variable with the name of a property used to share the variable of its dynamic style.
+#[test]
+fn dynamic_variables_do_not_collide_with_custom_properties() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({\n  root: (color) => ({color}),\n  custom: {'--x-color': 'blue'},\n});\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let text = code_of(&out);
+  assert!(text.contains("\"--x-xxw2lg\": (color) != null"), "{text}");
+  assert_eq!(text.matches("--x-color").count(), 1, "{text}");
+}
+
+#[test]
+fn dynamic_variables_of_nested_and_flat_values_do_not_collide() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({\n  root: (a, b) => ({'--tone_default': a, '--tone': {default: b}}),\n});\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let text = code_of(&out);
+  assert_eq!(text.matches("\"--x-").count(), 2, "{text}");
 }
 
 // In dev, an integer-like key enumerates before the dev class name, as in Babel's object.
@@ -403,7 +421,7 @@ fn inline_style_objects_in_props() {
     json!({"filename": "/app/a.js"}),
   );
   let text = code_of(&out);
-  assert!(text.contains("\"--x-color\": \"red\""), "{text}");
+  assert!(text.contains("\"--x-xxw2lg\": \"red\""), "{text}");
 }
 
 // A file the host parsed as a script is sloppy. Legacy octal literals and `with` compile.

@@ -660,10 +660,10 @@ describe('@stylexjs/babel-plugin', () => {
         };
         export const styles = {
           node: padding => [_temp, padding !== undefined && {
-            kmVPX3: padding != null ? "x1fozly0" : "",
+            kmVPX3: padding != null ? "xio77ul" : "",
             $$css: true
           }, {
-            "--x-padding": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(padding)
+            "--x-qeq0s6": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(padding)
           }]
         };"
       `);
@@ -672,9 +672,9 @@ describe('@stylexjs/babel-plugin', () => {
         {
           "stylex": [
             [
-              "x1fozly0",
+              "xio77ul",
               {
-                "ltr": ".x1fozly0{padding:var(--x-padding)}",
+                "ltr": ".xio77ul{padding:var(--x-qeq0s6)}",
                 "rtl": null,
               },
               1000,
@@ -688,9 +688,9 @@ describe('@stylexjs/babel-plugin', () => {
               3000,
             ],
             [
-              "--x-padding",
+              "--x-qeq0s6",
               {
-                "ltr": "@property --x-padding { syntax: "*"; inherits: false;}",
+                "ltr": "@property --x-qeq0s6 { syntax: "*"; inherits: false;}",
                 "rtl": null,
               },
               0,

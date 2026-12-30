@@ -5,6 +5,7 @@ use crate::fx::HashMap;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
+use stylex_css::utils::hash::create_hash;
 use stylex_css::utils::number::to_js_string;
 
 use crate::api::create::{compiled_ns_to_val, stylex_create_set_with};
@@ -284,7 +285,8 @@ impl<'x, 'c, 's, 'p, 'a> AtomsVisitor<'x, 'c, 's, 'p, 'a> {
     let Some(property) = self.cx.atoms.dynamic_style(c) else {
       return Ok(false);
     };
-    let var_name = format!("--x-{property}");
+    // The same name as for a flat value in `stylex.create`.
+    let var_name = format!("--x-{}", create_hash(&format!("{property}_")));
     let (entries, mut rules) = self
       .cx
       .compile_atom(&property, &format!("var({var_name})"))?;
