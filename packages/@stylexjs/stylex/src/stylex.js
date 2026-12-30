@@ -62,7 +62,12 @@ export type {
   PositionTry,
 };
 
-import { merge } from './merge';
+import { styleq } from 'styleq';
+
+const merge: (
+  styles: ReadonlyArray<unknown>,
+) => [string, Readonly<{ [key: string]: string | number }> | null, string] =
+  styleq as $FlowFixMe;
 
 const errorForFn = (name: string) =>
   new Error(
