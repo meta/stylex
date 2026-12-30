@@ -104,6 +104,32 @@ function runSuite(options) {
       );
     });
 
+    test('dynamic styles, with :hover', () => {
+      i++;
+      stylex.props(styles.root, dynamic.hover(i & 1 ? 'red' : 'green'));
+    });
+
+    test('dynamic styles, with an occasional null value', () => {
+      i++;
+      stylex.props(
+        styles.root,
+        dynamic.states('red', i % 10 === 0 ? null : 'green', 'blue'),
+      );
+    });
+
+    test('dynamic styles, with four values and an occasional null', () => {
+      i++;
+      stylex.props(
+        styles.root,
+        dynamic.allStates(
+          'red',
+          i % 10 === 0 ? null : 'green',
+          'blue',
+          'black',
+        ),
+      );
+    });
+
     suite.run();
   }
 }

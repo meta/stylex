@@ -67,4 +67,16 @@ export const styles = stylex.create({
 export const dynamic = stylex.create({
   size: (width, height) => ({ width, height }),
   spacing: (padding) => ({ padding }),
+  hover: (color) => ({ color: { default: color, ':hover': 'blue' } }),
+  states: (color, hover, focus) => ({
+    color: { default: color, ':hover': hover, ':focus': focus },
+  }),
+  allStates: (color, hover, focus, active) => ({
+    color: {
+      default: color,
+      ':hover': hover,
+      ':focus': focus,
+      ':active': active,
+    },
+  }),
 });
