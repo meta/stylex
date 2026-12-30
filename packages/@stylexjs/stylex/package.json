@@ -21,6 +21,12 @@
       "import": "./lib/es/types/StyleXTypes.mjs",
       "require": "./lib/cjs/types/StyleXTypes.js"
     },
+    "./lib/types/StyleXCSSTypes": {
+      "types": "./lib/es/types/StyleXCSSTypes.d.ts"
+    },
+    "./lib/cjs/types/StyleXCSSTypes": {
+      "types": "./lib/cjs/types/StyleXCSSTypes.d.ts"
+    },
     "./package.json": "./package.json"
   },
   "repository": {

@@ -97,11 +97,16 @@ async function generateTypes(inputDir, outputDir, rootDir) {
             monorepoPackage.prettier,
           );
 
+          // TypeScript Prefers `NodePath` unlike `NodePath<>` in Flow
+          // `flow-api-translator` doesn't handle this case yet.
+          let tsContents = postProcessTSOutput(outputTSContents);
+          if (tsOutputName === 'StyleXCSSTypes.d.ts') {
+            tsContents = keepLiterals(tsContents);
+          }
+
           await fsPromises.writeFile(
             outputFullPath.replace(/\.js$/, '.d.ts'),
-            // TypeScript Prefers `NodePath` unlike `NodePath<>` in Flow
-            // `flow-api-translator` doesn't handle this case yet.
-            postProcessTSOutput(outputTSContents),
+            tsContents,
           );
         } catch (err) {
           console.log(`Failed to process file: ${inputFullPath}`);
@@ -132,6 +137,24 @@ function postProcessTSOutput(outputCode) {
   const result = outputCode.replace(/<>/g, '');
 
   return result;
+}
+
+// A union with `string` loses its literals in TypeScript, and editors stop
+// suggesting them. `string & {}` accepts the same values and keeps them.
+function keepLiterals(outputCode) {
+  const lines = outputCode.split('\n').map((line) =>
+    line
+      .split(' ')
+      .map((word, i, words) => {
+        const isMember = words[i - 1] === '|' || words[i - 1] === '=';
+        if (isMember && word === 'string') return 'AnyString';
+        if (isMember && word === 'string;') return 'AnyString;';
+        return word;
+      })
+      .join(' '),
+  );
+
+  return [...lines, 'type AnyString = string & {};', ''].join('\n');
 }
 
 const args = yargs(process.argv)
