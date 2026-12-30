@@ -290,15 +290,12 @@ impl<'c> Cx<'c> {
       let short = short_filename(self.opts.filename.as_deref().unwrap_or(""), self.opts);
       for p in &o.properties {
         if let ObjectPropertyKind::ObjectProperty(p) = p
-          && let Some(k) = p.key.static_name()
+          && let Some(k) = authored_key(self.code, p)
         {
           let (line, col) = crate::code_frame::line_col(self.code, p.span.start as usize);
           let line = original_line(self.opts, line, col);
           if !short.is_empty() {
-            tags.insert(
-              crate::eval::str_of(k.as_js_str()),
-              format!("{short}:{line}"),
-            );
+            tags.entry(k).or_insert_with(|| format!("{short}:{line}"));
           }
         }
       }
@@ -672,6 +669,22 @@ pub(crate) fn flow_cast_follows(code: &str, end: u32) -> bool {
   };
   let ty = ty.trim_start();
   !(ty.starts_with("const") && !ident(&ty[5..]))
+}
+
+fn authored_key(code: &str, p: &ObjectProperty) -> Option<String> {
+  if let PropertyKey::StaticIdentifier(i) = &p.key {
+    return Some(i.name.to_string());
+  }
+  let key = p.key.as_expression()?.without_parentheses();
+  if p.computed && flow_cast_follows(code, key.span().end) {
+    return None;
+  }
+  match key {
+    Expression::Identifier(i) => Some(i.name.to_string()),
+    Expression::StringLiteral(s) => Some(crate::eval::str_of(s.value)),
+    Expression::NumericLiteral(n) => Some(to_js_string(n.value)),
+    _ => None,
+  }
 }
 
 /// The file's line for a position in the compiled text, through `Opts::line_map` for a reprint.

@@ -20,6 +20,15 @@ const asConst = stylex.create({
 
 const parens = ((stylex.create({c: {padding: 2}})): {c: StaticStyles<>});
 
+const red = 'red';
+const gray = 'gray';
+export const keys = stylex.create({
+  [red as string]: {color: 'red'},
+  ['blue' as string]: {color: 'blue'},
+  [('green': string)]: {color: 'green'},
+  [gray as const]: {color: 'gray'},
+});
+
 export function Box(): React.Node {
   const inner = stylex.create({d: {opacity: 0.5}}) as {d: StaticStyles<>};
   return (
