@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.20.0 (Dec 15, 2026)
+- Breaking: `styleResolution` now defaults to `application-order`, so the last
+  style applied wins for shorthands and longhands too. Set
+  `styleResolution: 'property-specificity'` to keep the previous behavior.
+- Add `@stylexjs/rust-plugin`, a native StyleX compiler written in Rust that
+  compiles TypeScript and Flow. Use it with `compiler: 'rust'` in `unplugin`,
+  `rollup-plugin`, `postcss-plugin` and the CLI, or with
+  `@stylexjs/rust-plugin/babel`.
+- `postcss-plugin`: add `withStylex` for Next.js, which compiles StyleX without
+  a Babel config.
+- Replace `styleq` with a faster internal merge in `stylex.props`.
+- Keep shorthand resets as `null` in dynamic styles.
+- Sort compiler output by UTF-16 code units and speed up `processStylexRules` on
+  large builds.
+- `unplugin`: minify StyleX CSS with the bundler's setting, reuse Vite's
+  `css.lightningcss` options, and prefix Vite virtual module IDs with `\0`.
+- ESLint: fix `valid-styles` on ESLint 9 and 10, accept tokens in nested values,
+  nested `stylex.when` conditions and `calc()` in `outlineOffset`, and declare
+  `eslint` as a peer dependency.
+
 ## 0.19.2 (Nov 11, 2026)
 - Fix `positionTry` emitting every declaration twice and stop adding ancestor
   selectors and specificity to `@position-try` rules.

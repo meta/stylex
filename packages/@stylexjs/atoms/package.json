@@ -1,6 +1,6 @@
 {
   "name": "@stylexjs/atoms",
-  "version": "0.19.2",
+  "version": "0.20.0",
   "description": "Atomic style helpers for StyleX.",
   "license": "MIT",
   "main": "src/index.js",
@@ -19,10 +19,10 @@
   },
   "sideEffects": false,
   "peerDependencies": {
-    "@stylexjs/stylex": "0.19.2"
+    "@stylexjs/stylex": "0.20.0"
   },
   "devDependencies": {
-    "scripts": "0.19.2"
+    "scripts": "0.20.0"
   },
   "files": [
     "src"

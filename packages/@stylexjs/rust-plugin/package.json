@@ -1,6 +1,6 @@
 {
   "name": "@stylexjs/rust-plugin",
-  "version": "0.19.2",
+  "version": "0.20.0",
   "description": "StyleX compiler on oxc, with a Babel plugin drop-in.",
   "main": "js/index.js",
   "exports": {

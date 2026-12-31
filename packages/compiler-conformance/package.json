@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "compiler-conformance",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "description": "Implementation-neutral golden fixtures describing the StyleX compiler contract.",
   "repository": {
     "type": "git",
