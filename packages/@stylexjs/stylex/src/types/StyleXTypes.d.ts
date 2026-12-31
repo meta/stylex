@@ -206,8 +206,12 @@ export type InlineStyles = {
   _opaque: typeof StyleXInlineStylesTag;
 };
 
+// Turns `string & {}` back into `string`. `Readonly<string & {}>` is an object
+// type that isn't assignable to `string`.
+type PlainString<T> = T extends string ? (string extends T ? string : T) : T;
+
 type _GenStylePropType<CSS extends UserAuthoredStyles> = Readonly<{
-  [Key in keyof CSS]: StyleXClassNameFor<Key, Readonly<CSS[Key]>>;
+  [Key in keyof CSS]: StyleXClassNameFor<Key, Readonly<PlainString<CSS[Key]>>>;
 }> &
   Partial<{
     [Key in Exclude<keyof CSSPropertiesWithExtras, keyof CSS>]: never;
