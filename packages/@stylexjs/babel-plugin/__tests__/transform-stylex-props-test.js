@@ -530,11 +530,11 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 3000
           });
           _inject2({
-            ltr: ".xb4nw82{opacity:var(--x-opacity)}",
+            ltr: ".xomsln5{opacity:var(--x-p65i4j)}",
             priority: 3000
           });
           _inject2({
-            ltr: "@property --x-opacity { syntax: \\"*\\"; inherits: false;}",
+            ltr: "@property --x-p65i4j { syntax: \\"*\\"; inherits: false;}",
             priority: 0
           });
           const styles = {
@@ -543,10 +543,10 @@ describe('@stylexjs/babel-plugin', () => {
               $$css: "npm-package:js/node_modules/npm-package/dist/components/Foo.react.js:4"
             },
             opacity: opacity => [opacity !== undefined && {
-              "opacity-kSiTet": opacity != null ? "xb4nw82" : "",
+              "opacity-kSiTet": opacity != null ? "xomsln5" : "",
               $$css: "npm-package:js/node_modules/npm-package/dist/components/Foo.react.js:7"
             }, {
-              "--x-opacity": opacity != null ? opacity : undefined
+              "--x-p65i4j": opacity != null ? opacity : undefined
             }]
           };
           function Foo() {
@@ -796,19 +796,19 @@ describe('@stylexjs/babel-plugin', () => {
           var _inject2 = _inject;
           import stylex from 'stylex';
           _inject2({
-            ltr: ".x14rh7hd{color:var(--x-color)}",
+            ltr: ".x1nywowy{color:var(--x-xxw2lg)}",
             priority: 3000
           });
           _inject2({
-            ltr: "@property --x-color { syntax: \\"*\\"; inherits: false;}",
+            ltr: "@property --x-xxw2lg { syntax: \\"*\\"; inherits: false;}",
             priority: 0
           });
           const styles = {
             color: c => [c !== undefined && {
-              kMwMTN: c != null ? "x14rh7hd" : "",
+              kMwMTN: c != null ? "x1nywowy" : "",
               $$css: true
             }, {
-              "--x-color": c != null ? c : undefined
+              "--x-xxw2lg": c != null ? c : undefined
             }]
           };
           stylex.props(styles.color(color));"
@@ -819,19 +819,19 @@ describe('@stylexjs/babel-plugin', () => {
           import stylex from 'stylex';
           import css from '@stylexjs/atoms';
           _inject2({
-            ltr: ".x14rh7hd{color:var(--x-color)}",
+            ltr: ".x1nywowy{color:var(--x-xxw2lg)}",
             priority: 3000
           });
           _inject2({
-            ltr: "@property --x-color { syntax: \\"*\\"; inherits: false;}",
+            ltr: "@property --x-xxw2lg { syntax: \\"*\\"; inherits: false;}",
             priority: 0
           });
           const _temp = {
             color: _v => [{
-              "kMwMTN": _v != null ? "x14rh7hd" : _v,
+              "kMwMTN": _v != null ? "x1nywowy" : _v,
               "$$css": true
             }, {
-              "--x-color": _v != null ? _v : undefined
+              "--x-xxw2lg": _v != null ? _v : undefined
             }]
           };
           stylex.props(_temp.color(color));"
@@ -854,19 +854,19 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 3000
           });
           _inject2({
-            ltr: ".x14rh7hd{color:var(--x-color)}",
+            ltr: ".x1nywowy{color:var(--x-xxw2lg)}",
             priority: 3000
           });
           _inject2({
-            ltr: "@property --x-color { syntax: \\"*\\"; inherits: false;}",
+            ltr: "@property --x-xxw2lg { syntax: \\"*\\"; inherits: false;}",
             priority: 0
           });
           const _temp = {
             color: _v => [{
-              "kMwMTN": _v != null ? "x14rh7hd" : _v,
+              "kMwMTN": _v != null ? "x1nywowy" : _v,
               "$$css": true
             }, {
-              "--x-color": _v != null ? _v : undefined
+              "--x-xxw2lg": _v != null ? _v : undefined
             }]
           };
           const _temp2 = {
@@ -892,19 +892,19 @@ describe('@stylexjs/babel-plugin', () => {
           import stylex from 'stylex';
           import css from '@stylexjs/atoms';
           _inject2({
-            ltr: ".xb4nw82{opacity:var(--x-opacity)}",
+            ltr: ".xomsln5{opacity:var(--x-p65i4j)}",
             priority: 3000
           });
           _inject2({
-            ltr: "@property --x-opacity { syntax: \\"*\\"; inherits: false;}",
+            ltr: "@property --x-p65i4j { syntax: \\"*\\"; inherits: false;}",
             priority: 0
           });
           const styles = {
             opacity: o => [o !== undefined && {
-              kSiTet: o != null ? "xb4nw82" : "",
+              kSiTet: o != null ? "xomsln5" : "",
               $$css: true
             }, {
-              "--x-opacity": o != null ? o : undefined
+              "--x-p65i4j": o != null ? o : undefined
             }]
           };
           _inject2({
@@ -934,35 +934,35 @@ describe('@stylexjs/babel-plugin', () => {
           import stylex from 'stylex';
           import css from '@stylexjs/atoms';
           _inject2({
-            ltr: ".xb4nw82{opacity:var(--x-opacity)}",
+            ltr: ".xomsln5{opacity:var(--x-p65i4j)}",
             priority: 3000
           });
           _inject2({
-            ltr: "@property --x-opacity { syntax: \\"*\\"; inherits: false;}",
+            ltr: "@property --x-p65i4j { syntax: \\"*\\"; inherits: false;}",
             priority: 0
           });
           const styles = {
             opacity: o => [o !== undefined && {
-              kSiTet: o != null ? "xb4nw82" : "",
+              kSiTet: o != null ? "xomsln5" : "",
               $$css: true
             }, {
-              "--x-opacity": o != null ? o : undefined
+              "--x-p65i4j": o != null ? o : undefined
             }]
           };
           _inject2({
-            ltr: ".x14rh7hd{color:var(--x-color)}",
+            ltr: ".x1nywowy{color:var(--x-xxw2lg)}",
             priority: 3000
           });
           _inject2({
-            ltr: "@property --x-color { syntax: \\"*\\"; inherits: false;}",
+            ltr: "@property --x-xxw2lg { syntax: \\"*\\"; inherits: false;}",
             priority: 0
           });
           const _temp = {
             color: _v => [{
-              "kMwMTN": _v != null ? "x14rh7hd" : _v,
+              "kMwMTN": _v != null ? "x1nywowy" : _v,
               "$$css": true
             }, {
-              "--x-color": _v != null ? _v : undefined
+              "--x-xxw2lg": _v != null ? _v : undefined
             }]
           };
           stylex.props(_temp.color(color), styles.opacity(0.5));"
@@ -1075,35 +1075,35 @@ describe('@stylexjs/babel-plugin', () => {
             import stylex from 'stylex';
             import css from '@stylexjs/atoms';
             _inject2({
-              ltr: ".x14rh7hd{color:var(--x-color)}",
+              ltr: ".x1nywowy{color:var(--x-xxw2lg)}",
               priority: 3000
             });
             _inject2({
-              ltr: "@property --x-color { syntax: \\"*\\"; inherits: false;}",
+              ltr: "@property --x-xxw2lg { syntax: \\"*\\"; inherits: false;}",
               priority: 0
             });
             const _temp = {
               color: _v => [{
-                "kMwMTN": _v != null ? "x14rh7hd" : _v,
+                "kMwMTN": _v != null ? "x1nywowy" : _v,
                 "$$css": true
               }, {
-                "--x-color": _v != null ? _v : undefined
+                "--x-xxw2lg": _v != null ? _v : undefined
               }]
             };
             _inject2({
-              ltr: ".xl8spv7{background-color:var(--x-backgroundColor)}",
+              ltr: ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
               priority: 3000
             });
             _inject2({
-              ltr: "@property --x-backgroundColor { syntax: \\"*\\"; inherits: false;}",
+              ltr: "@property --x-1g9omj0 { syntax: \\"*\\"; inherits: false;}",
               priority: 0
             });
             const _temp2 = {
               backgroundColor: _v => [{
-                "kWkggS": _v != null ? "xl8spv7" : _v,
+                "kWkggS": _v != null ? "x1tlnyjm" : _v,
                 "$$css": true
               }, {
-                "--x-backgroundColor": _v != null ? _v : undefined
+                "--x-1g9omj0": _v != null ? _v : undefined
               }]
             };
             stylex.props(isActive ? _temp.color(activeColor) : _temp2.backgroundColor(inactiveBg));"
@@ -1163,19 +1163,19 @@ describe('@stylexjs/babel-plugin', () => {
               priority: 2000
             });
             _inject2({
-              ltr: ".x14rh7hd{color:var(--x-color)}",
+              ltr: ".x1nywowy{color:var(--x-xxw2lg)}",
               priority: 3000
             });
             _inject2({
-              ltr: "@property --x-color { syntax: \\"*\\"; inherits: false;}",
+              ltr: "@property --x-xxw2lg { syntax: \\"*\\"; inherits: false;}",
               priority: 0
             });
             const _temp = {
               color: _v => [{
-                "kMwMTN": _v != null ? "x14rh7hd" : _v,
+                "kMwMTN": _v != null ? "x1nywowy" : _v,
                 "$$css": true
               }, {
-                "--x-color": _v != null ? _v : undefined
+                "--x-xxw2lg": _v != null ? _v : undefined
               }]
             };
             const _temp2 = {
@@ -1289,19 +1289,19 @@ describe('@stylexjs/babel-plugin', () => {
               priority: 3000
             });
             _inject2({
-              ltr: ".x14rh7hd{color:var(--x-color)}",
+              ltr: ".x1nywowy{color:var(--x-xxw2lg)}",
               priority: 3000
             });
             _inject2({
-              ltr: "@property --x-color { syntax: \\"*\\"; inherits: false;}",
+              ltr: "@property --x-xxw2lg { syntax: \\"*\\"; inherits: false;}",
               priority: 0
             });
             const _temp = {
               color: _v => [{
-                "kMwMTN": _v != null ? "x14rh7hd" : _v,
+                "kMwMTN": _v != null ? "x1nywowy" : _v,
                 "$$css": true
               }, {
-                "--x-color": _v != null ? _v : undefined
+                "--x-xxw2lg": _v != null ? _v : undefined
               }]
             };
             const _temp2 = {

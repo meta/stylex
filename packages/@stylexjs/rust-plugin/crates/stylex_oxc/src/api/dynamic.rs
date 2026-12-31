@@ -269,8 +269,10 @@ fn evaluate_partial<'b, 'a>(
               obj.insert(key, v);
             },
             None => {
+              // Hash the variable name to reduce collisions with custom properties.
+              // The final `_` keeps flat values apart from the paths of nested ones.
               let var_name = if key_path.is_empty() {
-                format!("--x-{key}")
+                format!("--x-{}", create_hash(&format!("{key}_")))
               } else {
                 format!("--x-{}", create_hash(&path.join("_")))
               };

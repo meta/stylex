@@ -108,7 +108,7 @@ describe('custom path evaluation works as expected', () => {
     expect(result.value).toEqual({
       default: {
         borderStyle: 'dashed',
-        borderWidth: 'var(--x-borderWidth)',
+        borderWidth: 'var(--x-zv6pr6)',
         overflow: 'hidden',
       },
     });
@@ -122,7 +122,7 @@ describe('custom path evaluation works as expected', () => {
             },
           ],
           {
-            "--x-borderWidth": {
+            "--x-zv6pr6": {
               "expression": {
                 "arguments": [
                   {
@@ -238,7 +238,7 @@ describe('custom path evaluation works as expected', () => {
       default: {
         overflow: 'hidden',
         borderStyle: 'dashed',
-        borderWidth: 'var(--x-borderWidth)',
+        borderWidth: 'var(--x-zv6pr6)',
       },
     });
     expect(removeLoc(result.fns)).toMatchInlineSnapshot(`
@@ -251,7 +251,7 @@ describe('custom path evaluation works as expected', () => {
             },
           ],
           {
-            "--x-borderWidth": {
+            "--x-zv6pr6": {
               "expression": {
                 "arguments": [
                   {

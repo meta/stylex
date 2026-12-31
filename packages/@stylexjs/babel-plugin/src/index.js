@@ -47,6 +47,7 @@ import transformStyleXCreateThemeNested from './visitors/stylex-create-theme-nes
 import { createUtilityStylesVisitor } from '@stylexjs/atoms/babel-transform';
 import { convertObjectToAST } from './utils/js-to-ast';
 import styleXCreateSet from './shared/stylex-create';
+import { utils } from './shared';
 import { compareStrings } from './shared/utils/compare-strings';
 import { getProgramPath, hoistExpression } from './utils/ast-helpers';
 import { injectDevClassNames } from './utils/dev-classname';
@@ -180,6 +181,7 @@ function styleXTransform(): PluginObj<> {
             convertObjectToAST,
             hoistExpression,
             injectDevClassNames,
+            hash: utils.hash,
           });
           path.traverse(atomsVisitor);
 

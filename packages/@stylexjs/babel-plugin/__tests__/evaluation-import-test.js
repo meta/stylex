@@ -393,19 +393,19 @@ describe('Evaluation of imported values works based on configuration', () => {
         import 'otherFile.stylex';
         import { MyTheme } from 'otherFile.stylex';
         _inject2({
-          ltr: ".__hashed_var__1w8wjxo{--__hashed_var__1jqb1tb:var(--x---__hashed_var__1jqb1tb)}",
+          ltr: ".__hashed_var__1mrouun{--__hashed_var__1jqb1tb:var(--x-7oz2b7)}",
           priority: 1
         });
         _inject2({
-          ltr: "@property --x---__hashed_var__1jqb1tb { syntax: \\"*\\"; inherits: false;}",
+          ltr: "@property --x-7oz2b7 { syntax: \\"*\\"; inherits: false;}",
           priority: 0
         });
         const styles = {
           color: color => [color !== undefined && {
-            "--__hashed_var__1jqb1tb": color != null ? "__hashed_var__1w8wjxo" : "",
+            "--__hashed_var__1jqb1tb": color != null ? "__hashed_var__1mrouun" : "",
             $$css: true
           }, {
-            "--x---__hashed_var__1jqb1tb": color != null ? color : undefined
+            "--x-7oz2b7": color != null ? color : undefined
           }]
         };
         stylex.props(styles.color('red'));"
@@ -413,17 +413,17 @@ describe('Evaluation of imported values works based on configuration', () => {
       expect(transformation.metadata.stylex).toMatchInlineSnapshot(`
         [
           [
-            "__hashed_var__1w8wjxo",
+            "__hashed_var__1mrouun",
             {
-              "ltr": ".__hashed_var__1w8wjxo{--__hashed_var__1jqb1tb:var(--x---__hashed_var__1jqb1tb)}",
+              "ltr": ".__hashed_var__1mrouun{--__hashed_var__1jqb1tb:var(--x-7oz2b7)}",
               "rtl": null,
             },
             1,
           ],
           [
-            "--x---__hashed_var__1jqb1tb",
+            "--x-7oz2b7",
             {
-              "ltr": "@property --x---__hashed_var__1jqb1tb { syntax: "*"; inherits: false;}",
+              "ltr": "@property --x-7oz2b7 { syntax: "*"; inherits: false;}",
               "rtl": null,
             },
             0,

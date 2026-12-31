@@ -14,6 +14,7 @@ export interface CompileUtils {
     name: unknown,
     state: unknown,
   ) => unknown;
+  hash: (value: string) => string;
 }
 
 export declare function createUtilityStylesVisitor(

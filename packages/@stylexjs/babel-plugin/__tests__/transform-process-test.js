@@ -239,10 +239,10 @@ describe('@stylexjs/babel-plugin', () => {
             $$css: "components/main.js:71"
           },
           dynamic: color => [color !== undefined && {
-            "color-kMwMTN": color != null ? "x14rh7hd" : "",
+            "color-kMwMTN": color != null ? "x1nywowy" : "",
             $$css: "components/main.js:74"
           }, {
-            "--x-color": color != null ? color : undefined
+            "--x-xxw2lg": color != null ? color : undefined
           }]
         };"
       `);
@@ -252,7 +252,7 @@ describe('@stylexjs/babel-plugin', () => {
           enableLTRRTLComments: false,
         }),
       ).toMatchInlineSnapshot(`
-        "@property --x-color { syntax: "*"; inherits: false;}
+        "@property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
         :root, .xsg933n{--xpqh4lw:blue;--x8nt2k2:10px;--xkxfyv:red;}
@@ -269,7 +269,7 @@ describe('@stylexjs/babel-plugin', () => {
         @media (max-width: 500px){@media (max-width: 1000px){.xqiy1ys.xqiy1ys.xqiy1ys:not(#\\#):not(#\\#){border-color:yellow}}}
         .x13ah0pd:not(#\\#):not(#\\#):not(#\\#){animation-name:x35atj5-B}
         .xrkmrrc:not(#\\#):not(#\\#):not(#\\#){background-color:red}
-        .x14rh7hd:not(#\\#):not(#\\#):not(#\\#){color:var(--x-color)}
+        .x1nywowy:not(#\\#):not(#\\#):not(#\\#){color:var(--x-xxw2lg)}
         html:not([dir='rtl']) .x1kmio9f:not(#\\#):not(#\\#):not(#\\#){float:left}
         html[dir='rtl'] .x1kmio9f:not(#\\#):not(#\\#):not(#\\#){float:right}
         .x18abd1y:not(#\\#):not(#\\#):not(#\\#){outline-color:var(--xkxfyv)}
@@ -332,10 +332,10 @@ describe('@stylexjs/babel-plugin', () => {
             $$css: "main.js:71"
           },
           dynamic: color => [color !== undefined && {
-            "color-kMwMTN": color != null ? "x14rh7hd" : "",
+            "color-kMwMTN": color != null ? "x1nywowy" : "",
             $$css: "main.js:74"
           }, {
-            "--x-color": color != null ? color : undefined
+            "--x-xxw2lg": color != null ? color : undefined
           }]
         };"
       `);
@@ -347,7 +347,7 @@ describe('@stylexjs/babel-plugin', () => {
       ).toMatchInlineSnapshot(`
         "
         @layer priority1, priority2, priority3, priority4;
-        @property --x-color { syntax: "*"; inherits: false;}
+        @property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         @layer priority1{
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
@@ -371,7 +371,7 @@ describe('@stylexjs/babel-plugin', () => {
         @layer priority4{
         .x13ah0pd{animation-name:x35atj5-B}
         .xrkmrrc{background-color:red}
-        .x14rh7hd{color:var(--x-color)}
+        .x1nywowy{color:var(--x-xxw2lg)}
         html:not([dir='rtl']) .x1kmio9f{float:left}
         html[dir='rtl'] .x1kmio9f{float:right}
         .x18abd1y{outline-color:var(--xkxfyv)}
@@ -463,7 +463,7 @@ describe('@stylexjs/babel-plugin', () => {
       ).toMatchInlineSnapshot(`
         "
         @layer reset, typography, priority1, priority2, priority3, priority4;
-        @property --x-color { syntax: "*"; inherits: false;}
+        @property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         @layer priority1{
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
@@ -487,7 +487,7 @@ describe('@stylexjs/babel-plugin', () => {
         @layer priority4{
         .x13ah0pd{animation-name:x35atj5-B}
         .xrkmrrc{background-color:red}
-        .x14rh7hd{color:var(--x-color)}
+        .x1nywowy{color:var(--x-xxw2lg)}
         html:not([dir='rtl']) .x1kmio9f{float:left}
         html[dir='rtl'] .x1kmio9f{float:right}
         .x18abd1y{outline-color:var(--xkxfyv)}
@@ -514,7 +514,7 @@ describe('@stylexjs/babel-plugin', () => {
       ).toMatchInlineSnapshot(`
         "
         @layer priority1, priority2, priority3, priority4, overrides, xds.theme;
-        @property --x-color { syntax: "*"; inherits: false;}
+        @property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         @layer priority1{
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
@@ -538,7 +538,7 @@ describe('@stylexjs/babel-plugin', () => {
         @layer priority4{
         .x13ah0pd{animation-name:x35atj5-B}
         .xrkmrrc{background-color:red}
-        .x14rh7hd{color:var(--x-color)}
+        .x1nywowy{color:var(--x-xxw2lg)}
         html:not([dir='rtl']) .x1kmio9f{float:left}
         html[dir='rtl'] .x1kmio9f{float:right}
         .x18abd1y{outline-color:var(--xkxfyv)}
@@ -566,7 +566,7 @@ describe('@stylexjs/babel-plugin', () => {
       ).toMatchInlineSnapshot(`
         "
         @layer reset, priority1, priority2, priority3, priority4, xds.theme;
-        @property --x-color { syntax: "*"; inherits: false;}
+        @property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         @layer priority1{
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
@@ -590,7 +590,7 @@ describe('@stylexjs/babel-plugin', () => {
         @layer priority4{
         .x13ah0pd{animation-name:x35atj5-B}
         .xrkmrrc{background-color:red}
-        .x14rh7hd{color:var(--x-color)}
+        .x1nywowy{color:var(--x-xxw2lg)}
         html:not([dir='rtl']) .x1kmio9f{float:left}
         html[dir='rtl'] .x1kmio9f{float:right}
         .x18abd1y{outline-color:var(--xkxfyv)}
@@ -617,7 +617,7 @@ describe('@stylexjs/babel-plugin', () => {
       ).toMatchInlineSnapshot(`
         "
         @layer stylex.priority1, stylex.priority2, stylex.priority3, stylex.priority4;
-        @property --x-color { syntax: "*"; inherits: false;}
+        @property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         @layer stylex.priority1{
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
@@ -641,7 +641,7 @@ describe('@stylexjs/babel-plugin', () => {
         @layer stylex.priority4{
         .x13ah0pd{animation-name:x35atj5-B}
         .xrkmrrc{background-color:red}
-        .x14rh7hd{color:var(--x-color)}
+        .x1nywowy{color:var(--x-xxw2lg)}
         html:not([dir='rtl']) .x1kmio9f{float:left}
         html[dir='rtl'] .x1kmio9f{float:right}
         .x18abd1y{outline-color:var(--xkxfyv)}
@@ -670,7 +670,7 @@ describe('@stylexjs/babel-plugin', () => {
       ).toMatchInlineSnapshot(`
         "
         @layer reset, typography, stylex.priority1, stylex.priority2, stylex.priority3, stylex.priority4, xds.theme;
-        @property --x-color { syntax: "*"; inherits: false;}
+        @property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         @layer stylex.priority1{
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
@@ -694,7 +694,7 @@ describe('@stylexjs/babel-plugin', () => {
         @layer stylex.priority4{
         .x13ah0pd{animation-name:x35atj5-B}
         .xrkmrrc{background-color:red}
-        .x14rh7hd{color:var(--x-color)}
+        .x1nywowy{color:var(--x-xxw2lg)}
         html:not([dir='rtl']) .x1kmio9f{float:left}
         html[dir='rtl'] .x1kmio9f{float:right}
         .x18abd1y{outline-color:var(--xkxfyv)}
@@ -723,7 +723,7 @@ describe('@stylexjs/babel-plugin', () => {
       ).toMatchInlineSnapshot(`
         "
         @layer xds.reset, xds.typography, xds.base.priority1, xds.base.priority2, xds.base.priority3, xds.base.priority4, xds.theme;
-        @property --x-color { syntax: "*"; inherits: false;}
+        @property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         @layer xds.base.priority1{
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
@@ -747,7 +747,7 @@ describe('@stylexjs/babel-plugin', () => {
         @layer xds.base.priority4{
         .x13ah0pd{animation-name:x35atj5-B}
         .xrkmrrc{background-color:red}
-        .x14rh7hd{color:var(--x-color)}
+        .x1nywowy{color:var(--x-xxw2lg)}
         html:not([dir='rtl']) .x1kmio9f{float:left}
         html[dir='rtl'] .x1kmio9f{float:right}
         .x18abd1y{outline-color:var(--xkxfyv)}
@@ -775,7 +775,7 @@ describe('@stylexjs/babel-plugin', () => {
       ).toMatchInlineSnapshot(`
         "
         @layer priority1, priority2, priority3, priority4;
-        @property --x-color { syntax: "*"; inherits: false;}
+        @property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         @layer priority1{
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
@@ -799,7 +799,7 @@ describe('@stylexjs/babel-plugin', () => {
         @layer priority4{
         .x13ah0pd{animation-name:x35atj5-B}
         .xrkmrrc{background-color:red}
-        .x14rh7hd{color:var(--x-color)}
+        .x1nywowy{color:var(--x-xxw2lg)}
         html:not([dir='rtl']) .x1kmio9f{float:left}
         html[dir='rtl'] .x1kmio9f{float:right}
         .x18abd1y{outline-color:var(--xkxfyv)}
@@ -861,10 +861,10 @@ describe('@stylexjs/babel-plugin', () => {
             $$css: "main.js:71"
           },
           dynamic: color => [color !== undefined && {
-            "color-kMwMTN": color != null ? "x14rh7hd" : "",
+            "color-kMwMTN": color != null ? "x1nywowy" : "",
             $$css: "main.js:74"
           }, {
-            "--x-color": color != null ? color : undefined
+            "--x-xxw2lg": color != null ? color : undefined
           }]
         };"
       `);
@@ -875,7 +875,7 @@ describe('@stylexjs/babel-plugin', () => {
           legacyDisableLayers: true,
         }),
       ).toMatchInlineSnapshot(`
-        "@property --x-color { syntax: "*"; inherits: false;}
+        "@property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
         :root, .xsg933n{--xpqh4lw:blue;--x8nt2k2:10px;--xkxfyv:red;}
@@ -892,7 +892,7 @@ describe('@stylexjs/babel-plugin', () => {
         @media (max-width: 500px){@media (max-width: 1000px){.xqiy1ys.xqiy1ys.xqiy1ys{border-color:yellow}}}
         .x13ah0pd{animation-name:x35atj5-B}
         .xrkmrrc{background-color:red}
-        .x14rh7hd{color:var(--x-color)}
+        .x1nywowy{color:var(--x-xxw2lg)}
         html:not([dir='rtl']) .x1kmio9f{float:left}
         html[dir='rtl'] .x1kmio9f{float:right}
         .x18abd1y{outline-color:var(--xkxfyv)}
@@ -1167,7 +1167,7 @@ describe('@stylexjs/babel-plugin', () => {
           legacyDisableLayers: true,
         }),
       ).toMatchInlineSnapshot(`
-        "@property --x-color { syntax: "*"; inherits: false;}
+        "@property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
         :root, .xsg933n{--xpqh4lw:blue;--x8nt2k2:10px;--xkxfyv:red;}
@@ -1184,7 +1184,7 @@ describe('@stylexjs/babel-plugin', () => {
         @media (max-width: 500px){@media (max-width: 1000px){.xqiy1ys.xqiy1ys.xqiy1ys{border-color:yellow}}}
         .x13ah0pd{animation-name:x35atj5-B}
         .xrkmrrc{background-color:red}
-        .x14rh7hd{color:var(--x-color)}
+        .x1nywowy{color:var(--x-xxw2lg)}
         /* @ltr begin */.x1kmio9f{float:left}/* @ltr end */
         /* @rtl begin */.x1kmio9f{float:right}/* @rtl end */
         .x18abd1y{outline-color:var(--xkxfyv)}
@@ -1209,7 +1209,7 @@ describe('@stylexjs/babel-plugin', () => {
           legacyDisableLayers: true,
         }),
       ).toMatchInlineSnapshot(`
-        "@property --x-color { syntax: "*"; inherits: false;}
+        "@property --x-xxw2lg { syntax: "*"; inherits: false;}
         @keyframes x35atj5-B{0%{box-shadow:1px 2px 3px 4px red;color:yellow;}100%{box-shadow:10px 20px 30px 40px green;color:var(--orange-theme-color);}}
         :root, .xbiwvf9{--x19twipt:2px;--xypjos2:4px;--x1ec7iuc:8px;}
         :root, .xsg933n{--xpqh4lw:blue;--x8nt2k2:10px;--xkxfyv:red;}
@@ -1225,10 +1225,10 @@ describe('@stylexjs/babel-plugin', () => {
         @media (max-width: 1000px){.xio2edn.xio2edn{border-color:var(--xpqh4lw)}}
         @media (max-width: 500px){@media (max-width: 1000px){.xqiy1ys.xqiy1ys.xqiy1ys{border-color:yellow}}}
         .x13ah0pd{animation-name:x35atj5-B}
-        .x14rh7hd{color:var(--x-color)}
         .x18abd1y{outline-color:var(--xkxfyv)}
         /* @ltr begin */.x1kmio9f{float:left}/* @ltr end */
         /* @rtl begin */.x1kmio9f{float:right}/* @rtl end */
+        .x1nywowy{color:var(--x-xxw2lg)}
         .x1skrh0i{text-shadow:1px 2px 3px 4px red}
         .xrkmrrc{background-color:red}
         .xfy810d.xfy810d:where(.x-default-marker:focus *){background-color:green}

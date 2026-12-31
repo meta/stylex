@@ -2985,10 +2985,10 @@ describe('@stylexjs/babel-plugin', () => {
           };
           export const styles = {
             root: padding => [_temp, padding !== undefined && {
-              kmVPX3: padding != null ? "x1fozly0" : "",
+              kmVPX3: padding != null ? "xio77ul" : "",
               $$css: true
             }, {
-              "--x-padding": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(padding)
+              "--x-qeq0s6": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(padding)
             }]
           };"
         `);
@@ -3008,14 +3008,14 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kWkggS: "xl8spv7",
-              kMwMTN: "x14rh7hd",
+              kWkggS: "x1tlnyjm",
+              kMwMTN: "x1nywowy",
               "$$css": true
             };
             export const styles = {
               root: color => [_temp, {
-                "--x-backgroundColor": \`\${color}\` != null ? \`\${color}\` : undefined,
-                "--x-color": \`\${color}px\` != null ? \`\${color}px\` : undefined
+                "--x-1g9omj0": \`\${color}\` != null ? \`\${color}\` : undefined,
+                "--x-xxw2lg": \`\${color}px\` != null ? \`\${color}px\` : undefined
               }]
             };"
           `);
@@ -3023,33 +3023,33 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x14rh7hd",
+                  "x1nywowy",
                   {
-                    "ltr": ".x14rh7hd{color:var(--x-color)}",
+                    "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-color",
+                  "--x-xxw2lg",
                   {
-                    "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -3074,9 +3074,9 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kzqmXN: "x5lhr3w",
-              kZKoxP: "x16ye13r",
-              kogj98: "xb9ncqk",
+              kzqmXN: "xqekstz",
+              kZKoxP: "x143vzat",
+              kogj98: "xnn2rcc",
               kUOVxO: null,
               keTefX: null,
               koQZXg: null,
@@ -3085,7 +3085,7 @@ describe('@stylexjs/babel-plugin', () => {
               kqGvvJ: null,
               keoZOQ: null,
               k1K539: null,
-              kmVPX3: "x1fozly0",
+              kmVPX3: "xio77ul",
               kg3NbH: null,
               kuDDbn: null,
               kE3dHu: null,
@@ -3098,10 +3098,10 @@ describe('@stylexjs/babel-plugin', () => {
             };
             export const styles = {
               root: (width, height) => [_temp, {
-                "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100),
-                "--x-height": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height * 2),
-                "--x-margin": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width - 50),
-                "--x-padding": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height / 2)
+                "--x-w8q71h": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100),
+                "--x-opzwbe": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height * 2),
+                "--x-1fvu6tu": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width - 50),
+                "--x-qeq0s6": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height / 2)
               }]
             };"
           `);
@@ -3109,65 +3109,65 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "x5lhr3w",
+                  "xqekstz",
                   {
-                    "ltr": ".x5lhr3w{width:var(--x-width)}",
+                    "ltr": ".xqekstz{width:var(--x-w8q71h)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "x16ye13r",
+                  "x143vzat",
                   {
-                    "ltr": ".x16ye13r{height:var(--x-height)}",
+                    "ltr": ".x143vzat{height:var(--x-opzwbe)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "xb9ncqk",
+                  "xnn2rcc",
                   {
-                    "ltr": ".xb9ncqk{margin:var(--x-margin)}",
+                    "ltr": ".xnn2rcc{margin:var(--x-1fvu6tu)}",
                     "rtl": null,
                   },
                   1000,
                 ],
                 [
-                  "x1fozly0",
+                  "xio77ul",
                   {
-                    "ltr": ".x1fozly0{padding:var(--x-padding)}",
+                    "ltr": ".xio77ul{padding:var(--x-qeq0s6)}",
                     "rtl": null,
                   },
                   1000,
                 ],
                 [
-                  "--x-width",
+                  "--x-w8q71h",
                   {
-                    "ltr": "@property --x-width { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-w8q71h { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-height",
+                  "--x-opzwbe",
                   {
-                    "ltr": "@property --x-height { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-opzwbe { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-margin",
+                  "--x-1fvu6tu",
                   {
-                    "ltr": "@property --x-margin { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1fvu6tu { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-padding",
+                  "--x-qeq0s6",
                   {
-                    "ltr": "@property --x-padding { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-qeq0s6 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -3190,14 +3190,14 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kSiTet: "xb4nw82",
-              k3aq6I: "xsqj5wx",
+              kSiTet: "xomsln5",
+              k3aq6I: "xlijgs4",
               "$$css": true
             };
             export const styles = {
               root: value => [_temp, {
-                "--x-opacity": -value != null ? -value : undefined,
-                "--x-transform": +value != null ? +value : undefined
+                "--x-p65i4j": -value != null ? -value : undefined,
+                "--x-1b6tv0t": +value != null ? +value : undefined
               }]
             };"
           `);
@@ -3205,33 +3205,33 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xb4nw82",
+                  "xomsln5",
                   {
-                    "ltr": ".xb4nw82{opacity:var(--x-opacity)}",
+                    "ltr": ".xomsln5{opacity:var(--x-p65i4j)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "xsqj5wx",
+                  "xlijgs4",
                   {
-                    "ltr": ".xsqj5wx{transform:var(--x-transform)}",
+                    "ltr": ".xlijgs4{transform:var(--x-1b6tv0t)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-opacity",
+                  "--x-p65i4j",
                   {
-                    "ltr": "@property --x-opacity { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-p65i4j { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-transform",
+                  "--x-1b6tv0t",
                   {
-                    "ltr": "@property --x-transform { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1b6tv0t { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -3254,14 +3254,14 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kWkggS: "xl8spv7",
-              kMwMTN: "x14rh7hd",
+              kWkggS: "x1tlnyjm",
+              kMwMTN: "x1nywowy",
               "$$css": true
             };
             export const styles = {
               root: color => [_temp, {
-                "--x-backgroundColor": (color || 'red') != null ? color || 'red' : undefined,
-                "--x-color": (color || 'black') != null ? color || 'black' : undefined
+                "--x-1g9omj0": (color || 'red') != null ? color || 'red' : undefined,
+                "--x-xxw2lg": (color || 'black') != null ? color || 'black' : undefined
               }]
             };"
           `);
@@ -3269,33 +3269,33 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x14rh7hd",
+                  "x1nywowy",
                   {
-                    "ltr": ".x14rh7hd{color:var(--x-color)}",
+                    "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-color",
+                  "--x-xxw2lg",
                   {
-                    "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -3363,14 +3363,14 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kWkggS: "xl8spv7",
-              kMwMTN: "x14rh7hd",
+              kWkggS: "x1tlnyjm",
+              kMwMTN: "x1nywowy",
               "$$css": true
             };
             export const styles = {
               root: color => [_temp, {
-                "--x-backgroundColor": (color ?? 'red') != null ? color ?? 'red' : undefined,
-                "--x-color": (color ?? 'black') != null ? color ?? 'black' : undefined
+                "--x-1g9omj0": (color ?? 'red') != null ? color ?? 'red' : undefined,
+                "--x-xxw2lg": (color ?? 'black') != null ? color ?? 'black' : undefined
               }]
             };"
           `);
@@ -3378,33 +3378,33 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x14rh7hd",
+                  "x1nywowy",
                   {
-                    "ltr": ".x14rh7hd{color:var(--x-color)}",
+                    "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-color",
+                  "--x-xxw2lg",
                   {
-                    "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -3426,12 +3426,12 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kWkggS: "xl8spv7",
+              kWkggS: "x1tlnyjm",
               "$$css": true
             };
             export const styles = {
               root: (color, isDark) => [_temp, {
-                "--x-backgroundColor": (isDark ? 'black' : 'white') != null ? isDark ? 'black' : 'white' : undefined
+                "--x-1g9omj0": (isDark ? 'black' : 'white') != null ? isDark ? 'black' : 'white' : undefined
               }]
             };"
           `);
@@ -3439,17 +3439,17 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -3471,12 +3471,12 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kWkggS: "xl8spv7",
+              kWkggS: "x1tlnyjm",
               "$$css": true
             };
             export const styles = {
               root: (color, isDark) => [_temp, {
-                "--x-backgroundColor": (isDark ? 'black' : 'white') != null ? isDark ? 'black' : 'white' : undefined
+                "--x-1g9omj0": (isDark ? 'black' : 'white') != null ? isDark ? 'black' : 'white' : undefined
               }]
             };"
           `);
@@ -3484,17 +3484,17 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -3519,18 +3519,18 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kzqmXN: "x5lhr3w",
-              kZKoxP: "x16ye13r",
-              kWkggS: "xl8spv7",
-              kMwMTN: "x14rh7hd",
+              kzqmXN: "xqekstz",
+              kZKoxP: "x143vzat",
+              kWkggS: "x1tlnyjm",
+              kMwMTN: "x1nywowy",
               "$$css": true
             };
             export const styles = {
               root: (width, height, color) => [_temp, {
-                "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100 || 200),
-                "--x-height": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height * 2 ?? 300),
-                "--x-backgroundColor": (\`\${color}\` || 'red') != null ? \`\${color}\` || 'red' : undefined,
-                "--x-color": (-color || 'black') != null ? -color || 'black' : undefined
+                "--x-w8q71h": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100 || 200),
+                "--x-opzwbe": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height * 2 ?? 300),
+                "--x-1g9omj0": (\`\${color}\` || 'red') != null ? \`\${color}\` || 'red' : undefined,
+                "--x-xxw2lg": (-color || 'black') != null ? -color || 'black' : undefined
               }]
             };"
           `);
@@ -3538,65 +3538,65 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "x5lhr3w",
+                  "xqekstz",
                   {
-                    "ltr": ".x5lhr3w{width:var(--x-width)}",
+                    "ltr": ".xqekstz{width:var(--x-w8q71h)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "x16ye13r",
+                  "x143vzat",
                   {
-                    "ltr": ".x16ye13r{height:var(--x-height)}",
+                    "ltr": ".x143vzat{height:var(--x-opzwbe)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x14rh7hd",
+                  "x1nywowy",
                   {
-                    "ltr": ".x14rh7hd{color:var(--x-color)}",
+                    "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-width",
+                  "--x-w8q71h",
                   {
-                    "ltr": "@property --x-width { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-w8q71h { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-height",
+                  "--x-opzwbe",
                   {
-                    "ltr": "@property --x-height { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-opzwbe { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-color",
+                  "--x-xxw2lg",
                   {
-                    "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -3626,11 +3626,11 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kWkggS: "xl8spv7",
-              kMwMTN: "x14rh7hd",
-              kzqmXN: "x5lhr3w",
-              kZKoxP: "x16ye13r",
-              kogj98: "xb9ncqk",
+              kWkggS: "x1tlnyjm",
+              kMwMTN: "x1nywowy",
+              kzqmXN: "xqekstz",
+              kZKoxP: "x143vzat",
+              kogj98: "xnn2rcc",
               kUOVxO: null,
               keTefX: null,
               koQZXg: null,
@@ -3639,7 +3639,7 @@ describe('@stylexjs/babel-plugin', () => {
               kqGvvJ: null,
               keoZOQ: null,
               k1K539: null,
-              kmVPX3: "x1fozly0",
+              kmVPX3: "xio77ul",
               kg3NbH: null,
               kuDDbn: null,
               kE3dHu: null,
@@ -3648,22 +3648,22 @@ describe('@stylexjs/babel-plugin', () => {
               k8WAf4: null,
               kLKAdn: null,
               kGO01o: null,
-              kGuDYH: "xdmh292",
-              kSiTet: "xb4nw82",
-              k3aq6I: "xsqj5wx",
+              kGuDYH: "x48u8mc",
+              kSiTet: "xomsln5",
+              k3aq6I: "xlijgs4",
               "$$css": true
             };
             export const styles = {
               root: (isDark, isLarge, isActive, width, height, color) => [_temp, {
-                "--x-backgroundColor": (isDark ? isLarge ? 'black' : 'gray' : isActive ? 'blue' : 'white') != null ? isDark ? isLarge ? 'black' : 'gray' : isActive ? 'blue' : 'white' : undefined,
-                "--x-color": (isDark ? color || 'white' : color ?? 'black') != null ? isDark ? color || 'white' : color ?? 'black' : undefined,
-                "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(isLarge ? width + 100 : width - 50),
-                "--x-height": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(isActive ? height * 2 : height / 2),
-                "--x-margin": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(isDark ? width + height || 20 : width - height ?? 10),
-                "--x-padding": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(isLarge ? width * height + 50 : width / height - 25),
-                "--x-fontSize": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(isDark ? isLarge ? width + 20 : width - 10 : isActive ? height + 15 : height - 5),
-                "--x-opacity": (isLarge ? isActive ? 1 : 0.8 : isDark ? 0.9 : 0.7) != null ? isLarge ? isActive ? 1 : 0.8 : isDark ? 0.9 : 0.7 : undefined,
-                "--x-transform": (isActive ? isLarge ? 'scale(1.2)' : 'scale(1.1)' : isDark ? 'rotate(5deg)' : 'rotate(-5deg)') != null ? isActive ? isLarge ? 'scale(1.2)' : 'scale(1.1)' : isDark ? 'rotate(5deg)' : 'rotate(-5deg)' : undefined
+                "--x-1g9omj0": (isDark ? isLarge ? 'black' : 'gray' : isActive ? 'blue' : 'white') != null ? isDark ? isLarge ? 'black' : 'gray' : isActive ? 'blue' : 'white' : undefined,
+                "--x-xxw2lg": (isDark ? color || 'white' : color ?? 'black') != null ? isDark ? color || 'white' : color ?? 'black' : undefined,
+                "--x-w8q71h": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(isLarge ? width + 100 : width - 50),
+                "--x-opzwbe": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(isActive ? height * 2 : height / 2),
+                "--x-1fvu6tu": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(isDark ? width + height || 20 : width - height ?? 10),
+                "--x-qeq0s6": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(isLarge ? width * height + 50 : width / height - 25),
+                "--x-soeybw": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(isDark ? isLarge ? width + 20 : width - 10 : isActive ? height + 15 : height - 5),
+                "--x-p65i4j": (isLarge ? isActive ? 1 : 0.8 : isDark ? 0.9 : 0.7) != null ? isLarge ? isActive ? 1 : 0.8 : isDark ? 0.9 : 0.7 : undefined,
+                "--x-1b6tv0t": (isActive ? isLarge ? 'scale(1.2)' : 'scale(1.1)' : isDark ? 'rotate(5deg)' : 'rotate(-5deg)') != null ? isActive ? isLarge ? 'scale(1.2)' : 'scale(1.1)' : isDark ? 'rotate(5deg)' : 'rotate(-5deg)' : undefined
               }]
             };"
           `);
@@ -3671,145 +3671,145 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x14rh7hd",
+                  "x1nywowy",
                   {
-                    "ltr": ".x14rh7hd{color:var(--x-color)}",
+                    "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x5lhr3w",
+                  "xqekstz",
                   {
-                    "ltr": ".x5lhr3w{width:var(--x-width)}",
+                    "ltr": ".xqekstz{width:var(--x-w8q71h)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "x16ye13r",
+                  "x143vzat",
                   {
-                    "ltr": ".x16ye13r{height:var(--x-height)}",
+                    "ltr": ".x143vzat{height:var(--x-opzwbe)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "xb9ncqk",
+                  "xnn2rcc",
                   {
-                    "ltr": ".xb9ncqk{margin:var(--x-margin)}",
+                    "ltr": ".xnn2rcc{margin:var(--x-1fvu6tu)}",
                     "rtl": null,
                   },
                   1000,
                 ],
                 [
-                  "x1fozly0",
+                  "xio77ul",
                   {
-                    "ltr": ".x1fozly0{padding:var(--x-padding)}",
+                    "ltr": ".xio77ul{padding:var(--x-qeq0s6)}",
                     "rtl": null,
                   },
                   1000,
                 ],
                 [
-                  "xdmh292",
+                  "x48u8mc",
                   {
-                    "ltr": ".xdmh292{font-size:var(--x-fontSize)}",
+                    "ltr": ".x48u8mc{font-size:var(--x-soeybw)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "xb4nw82",
+                  "xomsln5",
                   {
-                    "ltr": ".xb4nw82{opacity:var(--x-opacity)}",
+                    "ltr": ".xomsln5{opacity:var(--x-p65i4j)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "xsqj5wx",
+                  "xlijgs4",
                   {
-                    "ltr": ".xsqj5wx{transform:var(--x-transform)}",
+                    "ltr": ".xlijgs4{transform:var(--x-1b6tv0t)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-color",
+                  "--x-xxw2lg",
                   {
-                    "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-width",
+                  "--x-w8q71h",
                   {
-                    "ltr": "@property --x-width { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-w8q71h { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-height",
+                  "--x-opzwbe",
                   {
-                    "ltr": "@property --x-height { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-opzwbe { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-margin",
+                  "--x-1fvu6tu",
                   {
-                    "ltr": "@property --x-margin { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1fvu6tu { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-padding",
+                  "--x-qeq0s6",
                   {
-                    "ltr": "@property --x-padding { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-qeq0s6 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-fontSize",
+                  "--x-soeybw",
                   {
-                    "ltr": "@property --x-fontSize { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-soeybw { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-opacity",
+                  "--x-p65i4j",
                   {
-                    "ltr": "@property --x-opacity { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-p65i4j { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-transform",
+                  "--x-1b6tv0t",
                   {
-                    "ltr": "@property --x-transform { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1b6tv0t { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -3838,10 +3838,10 @@ describe('@stylexjs/babel-plugin', () => {
           };
           export const styles = {
             root: color => [_temp, color !== undefined && {
-              kMwMTN: color != null ? "x14rh7hd" : "",
+              kMwMTN: color != null ? "x1nywowy" : "",
               $$css: true
             }, {
-              "--x-color": color != null ? color : undefined
+              "--x-xxw2lg": color != null ? color : undefined
             }]
           };"
         `);
@@ -3857,17 +3857,17 @@ describe('@stylexjs/babel-plugin', () => {
                 3000,
               ],
               [
-                "x14rh7hd",
+                "x1nywowy",
                 {
-                  "ltr": ".x14rh7hd{color:var(--x-color)}",
+                  "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                   "rtl": null,
                 },
                 3000,
               ],
               [
-                "--x-color",
+                "--x-xxw2lg",
                 {
-                  "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                  "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                   "rtl": null,
                 },
                 0,
@@ -3875,6 +3875,45 @@ describe('@stylexjs/babel-plugin', () => {
             ],
           }
         `);
+      });
+
+      test('style function variables do not collide with custom properties', () => {
+        const { code } = transform(`
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            root: (color) => ({ color }),
+            custom: { '--x-color': 'blue' },
+          });
+        `);
+        expect(code).toMatchInlineSnapshot(`
+          "import * as stylex from '@stylexjs/stylex';
+          export const styles = {
+            root: color => [color !== undefined && {
+              kMwMTN: color != null ? "x1nywowy" : "",
+              $$css: true
+            }, {
+              "--x-xxw2lg": color != null ? color : undefined
+            }],
+            custom: {
+              "--x-color": "xbgfyqd",
+              $$css: true
+            }
+          };"
+        `);
+      });
+
+      test('style function variables of nested and flat values do not collide', () => {
+        const countNames = (style) => {
+          const { code } = transform(`
+            import * as stylex from '@stylexjs/stylex';
+            export const styles = stylex.create({ root: (a, b) => (${style}) });
+          `);
+          return new Set(code.match(/"--x-[^"]+"/g)).size;
+        };
+        expect(
+          countNames("{ '--tone_default': a, '--tone': { default: b } }"),
+        ).toBe(2);
+        expect(countNames("{ '--tone': a, '--tone_': b }")).toBe(2);
       });
 
       test('style function and object', () => {
@@ -3893,10 +3932,10 @@ describe('@stylexjs/babel-plugin', () => {
           "import * as stylex from '@stylexjs/stylex';
           export const styles = {
             one: color => [color !== undefined && {
-              kMwMTN: color != null ? "x14rh7hd" : "",
+              kMwMTN: color != null ? "x1nywowy" : "",
               $$css: true
             }, {
-              "--x-color": color != null ? color : undefined
+              "--x-xxw2lg": color != null ? color : undefined
             }],
             two: {
               kMwMTN: "x1mqxbix",
@@ -3908,9 +3947,9 @@ describe('@stylexjs/babel-plugin', () => {
           {
             "stylex": [
               [
-                "x14rh7hd",
+                "x1nywowy",
                 {
-                  "ltr": ".x14rh7hd{color:var(--x-color)}",
+                  "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                   "rtl": null,
                 },
                 3000,
@@ -3924,9 +3963,9 @@ describe('@stylexjs/babel-plugin', () => {
                 3000,
               ],
               [
-                "--x-color",
+                "--x-xxw2lg",
                 {
-                  "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                  "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                   "rtl": null,
                 },
                 0,
@@ -3951,14 +3990,14 @@ describe('@stylexjs/babel-plugin', () => {
           "import * as stylex from '@stylexjs/stylex';
           export const styles = {
             root: (bgColor, otherColor) => [bgColor !== undefined && {
-              "--background-color": bgColor != null ? "xwn82o0" : "",
+              "--background-color": bgColor != null ? "xvxo6sy" : "",
               $$css: true
             }, otherColor !== undefined && {
-              "--otherColor": otherColor != null ? "xp3hsad" : "",
+              "--otherColor": otherColor != null ? "xw0qavz" : "",
               $$css: true
             }, {
-              "--x---background-color": bgColor != null ? bgColor : undefined,
-              "--x---otherColor": otherColor != null ? otherColor : undefined
+              "--x-5db0xc": bgColor != null ? bgColor : undefined,
+              "--x-1xh7r96": otherColor != null ? otherColor : undefined
             }]
           };"
         `);
@@ -3966,33 +4005,33 @@ describe('@stylexjs/babel-plugin', () => {
           {
             "stylex": [
               [
-                "xwn82o0",
+                "xvxo6sy",
                 {
-                  "ltr": ".xwn82o0{--background-color:var(--x---background-color)}",
+                  "ltr": ".xvxo6sy{--background-color:var(--x-5db0xc)}",
                   "rtl": null,
                 },
                 1,
               ],
               [
-                "xp3hsad",
+                "xw0qavz",
                 {
-                  "ltr": ".xp3hsad{--otherColor:var(--x---otherColor)}",
+                  "ltr": ".xw0qavz{--otherColor:var(--x-1xh7r96)}",
                   "rtl": null,
                 },
                 1,
               ],
               [
-                "--x---background-color",
+                "--x-5db0xc",
                 {
-                  "ltr": "@property --x---background-color { syntax: "*"; inherits: false;}",
+                  "ltr": "@property --x-5db0xc { syntax: "*"; inherits: false;}",
                   "rtl": null,
                 },
                 0,
               ],
               [
-                "--x---otherColor",
+                "--x-1xh7r96",
                 {
-                  "ltr": "@property --x---otherColor { syntax: "*"; inherits: false;}",
+                  "ltr": "@property --x-1xh7r96 { syntax: "*"; inherits: false;}",
                   "rtl": null,
                 },
                 0,
@@ -4017,10 +4056,10 @@ describe('@stylexjs/babel-plugin', () => {
             "import * as stylex from '@stylexjs/stylex';
             export const styles = {
               root: width => [width !== undefined && {
-                kzqmXN: width != null ? "x5lhr3w" : "",
+                kzqmXN: width != null ? "xqekstz" : "",
                 $$css: true
               }, {
-                "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width)
+                "--x-w8q71h": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width)
               }]
             };"
           `);
@@ -4028,17 +4067,17 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "x5lhr3w",
+                  "xqekstz",
                   {
-                    "ltr": ".x5lhr3w{width:var(--x-width)}",
+                    "ltr": ".xqekstz{width:var(--x-w8q71h)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "--x-width",
+                  "--x-w8q71h",
                   {
-                    "ltr": "@property --x-width { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-w8q71h { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -4064,16 +4103,16 @@ describe('@stylexjs/babel-plugin', () => {
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
               kWkggS: "xrkmrrc",
-              kZKoxP: "x16ye13r",
+              kZKoxP: "x143vzat",
               "$$css": true
             };
             export const styles = {
               root: width => [_temp, width !== undefined && {
-                kzqmXN: width != null ? "x5lhr3w" : "",
+                kzqmXN: width != null ? "xqekstz" : "",
                 $$css: true
               }, {
-                "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width),
-                "--x-height": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100)
+                "--x-w8q71h": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width),
+                "--x-opzwbe": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100)
               }]
             };"
           `);
@@ -4081,9 +4120,9 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "x5lhr3w",
+                  "xqekstz",
                   {
-                    "ltr": ".x5lhr3w{width:var(--x-width)}",
+                    "ltr": ".xqekstz{width:var(--x-w8q71h)}",
                     "rtl": null,
                   },
                   4000,
@@ -4097,25 +4136,25 @@ describe('@stylexjs/babel-plugin', () => {
                   3000,
                 ],
                 [
-                  "x16ye13r",
+                  "x143vzat",
                   {
-                    "ltr": ".x16ye13r{height:var(--x-height)}",
+                    "ltr": ".x143vzat{height:var(--x-opzwbe)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "--x-width",
+                  "--x-w8q71h",
                   {
-                    "ltr": "@property --x-width { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-w8q71h { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-height",
+                  "--x-opzwbe",
                   {
-                    "ltr": "@property --x-height { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-opzwbe { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -4148,10 +4187,10 @@ describe('@stylexjs/babel-plugin', () => {
             import { vars } from 'vars.stylex.js';
             export const styles = {
               root: width => [width !== undefined && {
-                "--x1anmu0j": width != null ? "x5fq457" : "",
+                "--x1anmu0j": width != null ? "x67dgqn" : "",
                 $$css: true
               }, {
-                "--x---x1anmu0j": width != null ? width : undefined
+                "--x-117o70r": width != null ? width : undefined
               }]
             };"
           `);
@@ -4159,17 +4198,17 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "x5fq457",
+                  "x67dgqn",
                   {
-                    "ltr": ".x5fq457{--x1anmu0j:var(--x---x1anmu0j)}",
+                    "ltr": ".x67dgqn{--x1anmu0j:var(--x-117o70r)}",
                     "rtl": null,
                   },
                   1,
                 ],
                 [
-                  "--x---x1anmu0j",
+                  "--x-117o70r",
                   {
-                    "ltr": "@property --x---x1anmu0j { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-117o70r { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -4194,14 +4233,14 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kWkggS: "xl8spv7",
-              kMwMTN: "x14rh7hd",
+              kWkggS: "x1tlnyjm",
+              kMwMTN: "x1nywowy",
               "$$css": true
             };
             export const styles = {
               root: color => [_temp, {
-                "--x-backgroundColor": \`\${color}\` != null ? \`\${color}\` : undefined,
-                "--x-color": \`\${color}px\` != null ? \`\${color}px\` : undefined
+                "--x-1g9omj0": \`\${color}\` != null ? \`\${color}\` : undefined,
+                "--x-xxw2lg": \`\${color}px\` != null ? \`\${color}px\` : undefined
               }]
             };"
           `);
@@ -4209,33 +4248,33 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x14rh7hd",
+                  "x1nywowy",
                   {
-                    "ltr": ".x14rh7hd{color:var(--x-color)}",
+                    "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-color",
+                  "--x-xxw2lg",
                   {
-                    "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -4260,9 +4299,9 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kzqmXN: "x5lhr3w",
-              kZKoxP: "x16ye13r",
-              kogj98: "xb9ncqk",
+              kzqmXN: "xqekstz",
+              kZKoxP: "x143vzat",
+              kogj98: "xnn2rcc",
               kUOVxO: null,
               keTefX: null,
               koQZXg: null,
@@ -4271,7 +4310,7 @@ describe('@stylexjs/babel-plugin', () => {
               kqGvvJ: null,
               keoZOQ: null,
               k1K539: null,
-              kmVPX3: "x1fozly0",
+              kmVPX3: "xio77ul",
               kg3NbH: null,
               kuDDbn: null,
               kE3dHu: null,
@@ -4284,10 +4323,10 @@ describe('@stylexjs/babel-plugin', () => {
             };
             export const styles = {
               root: (width, height) => [_temp, {
-                "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100),
-                "--x-height": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height * 2),
-                "--x-margin": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width - 50),
-                "--x-padding": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height / 2)
+                "--x-w8q71h": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100),
+                "--x-opzwbe": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height * 2),
+                "--x-1fvu6tu": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width - 50),
+                "--x-qeq0s6": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height / 2)
               }]
             };"
           `);
@@ -4295,65 +4334,65 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "x5lhr3w",
+                  "xqekstz",
                   {
-                    "ltr": ".x5lhr3w{width:var(--x-width)}",
+                    "ltr": ".xqekstz{width:var(--x-w8q71h)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "x16ye13r",
+                  "x143vzat",
                   {
-                    "ltr": ".x16ye13r{height:var(--x-height)}",
+                    "ltr": ".x143vzat{height:var(--x-opzwbe)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "xb9ncqk",
+                  "xnn2rcc",
                   {
-                    "ltr": ".xb9ncqk{margin:var(--x-margin)}",
+                    "ltr": ".xnn2rcc{margin:var(--x-1fvu6tu)}",
                     "rtl": null,
                   },
                   1000,
                 ],
                 [
-                  "x1fozly0",
+                  "xio77ul",
                   {
-                    "ltr": ".x1fozly0{padding:var(--x-padding)}",
+                    "ltr": ".xio77ul{padding:var(--x-qeq0s6)}",
                     "rtl": null,
                   },
                   1000,
                 ],
                 [
-                  "--x-width",
+                  "--x-w8q71h",
                   {
-                    "ltr": "@property --x-width { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-w8q71h { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-height",
+                  "--x-opzwbe",
                   {
-                    "ltr": "@property --x-height { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-opzwbe { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-margin",
+                  "--x-1fvu6tu",
                   {
-                    "ltr": "@property --x-margin { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1fvu6tu { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-padding",
+                  "--x-qeq0s6",
                   {
-                    "ltr": "@property --x-padding { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-qeq0s6 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -4376,14 +4415,14 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kSiTet: "xb4nw82",
-              k3aq6I: "xsqj5wx",
+              kSiTet: "xomsln5",
+              k3aq6I: "xlijgs4",
               "$$css": true
             };
             export const styles = {
               root: value => [_temp, {
-                "--x-opacity": -value != null ? -value : undefined,
-                "--x-transform": +value != null ? +value : undefined
+                "--x-p65i4j": -value != null ? -value : undefined,
+                "--x-1b6tv0t": +value != null ? +value : undefined
               }]
             };"
           `);
@@ -4391,33 +4430,33 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xb4nw82",
+                  "xomsln5",
                   {
-                    "ltr": ".xb4nw82{opacity:var(--x-opacity)}",
+                    "ltr": ".xomsln5{opacity:var(--x-p65i4j)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "xsqj5wx",
+                  "xlijgs4",
                   {
-                    "ltr": ".xsqj5wx{transform:var(--x-transform)}",
+                    "ltr": ".xlijgs4{transform:var(--x-1b6tv0t)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-opacity",
+                  "--x-p65i4j",
                   {
-                    "ltr": "@property --x-opacity { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-p65i4j { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-transform",
+                  "--x-1b6tv0t",
                   {
-                    "ltr": "@property --x-transform { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1b6tv0t { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -4440,14 +4479,14 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kWkggS: "xl8spv7",
-              kMwMTN: "x14rh7hd",
+              kWkggS: "x1tlnyjm",
+              kMwMTN: "x1nywowy",
               "$$css": true
             };
             export const styles = {
               root: color => [_temp, {
-                "--x-backgroundColor": (color || 'red') != null ? color || 'red' : undefined,
-                "--x-color": (color || 'black') != null ? color || 'black' : undefined
+                "--x-1g9omj0": (color || 'red') != null ? color || 'red' : undefined,
+                "--x-xxw2lg": (color || 'black') != null ? color || 'black' : undefined
               }]
             };"
           `);
@@ -4455,33 +4494,33 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x14rh7hd",
+                  "x1nywowy",
                   {
-                    "ltr": ".x14rh7hd{color:var(--x-color)}",
+                    "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-color",
+                  "--x-xxw2lg",
                   {
-                    "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -4549,14 +4588,14 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kWkggS: "xl8spv7",
-              kMwMTN: "x14rh7hd",
+              kWkggS: "x1tlnyjm",
+              kMwMTN: "x1nywowy",
               "$$css": true
             };
             export const styles = {
               root: color => [_temp, {
-                "--x-backgroundColor": (color ?? 'red') != null ? color ?? 'red' : undefined,
-                "--x-color": (color ?? 'black') != null ? color ?? 'black' : undefined
+                "--x-1g9omj0": (color ?? 'red') != null ? color ?? 'red' : undefined,
+                "--x-xxw2lg": (color ?? 'black') != null ? color ?? 'black' : undefined
               }]
             };"
           `);
@@ -4564,33 +4603,33 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x14rh7hd",
+                  "x1nywowy",
                   {
-                    "ltr": ".x14rh7hd{color:var(--x-color)}",
+                    "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-color",
+                  "--x-xxw2lg",
                   {
-                    "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -4613,16 +4652,16 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kWkggS: "xl8spv7",
+              kWkggS: "x1tlnyjm",
               "$$css": true
             };
             export const styles = {
               root: (color, isDark) => [_temp, (isDark ? color : 'black') !== undefined && {
-                kMwMTN: (isDark ? color : 'black') != null ? "x14rh7hd" : "",
+                kMwMTN: (isDark ? color : 'black') != null ? "x1nywowy" : "",
                 $$css: true
               }, {
-                "--x-backgroundColor": (isDark ? 'black' : 'white') != null ? isDark ? 'black' : 'white' : undefined,
-                "--x-color": (isDark ? color : 'black') != null ? isDark ? color : 'black' : undefined
+                "--x-1g9omj0": (isDark ? 'black' : 'white') != null ? isDark ? 'black' : 'white' : undefined,
+                "--x-xxw2lg": (isDark ? color : 'black') != null ? isDark ? color : 'black' : undefined
               }]
             };"
           `);
@@ -4630,33 +4669,33 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x14rh7hd",
+                  "x1nywowy",
                   {
-                    "ltr": ".x14rh7hd{color:var(--x-color)}",
+                    "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-color",
+                  "--x-xxw2lg",
                   {
-                    "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -4681,18 +4720,18 @@ describe('@stylexjs/babel-plugin', () => {
           expect(code).toMatchInlineSnapshot(`
             "import * as stylex from '@stylexjs/stylex';
             const _temp = {
-              kzqmXN: "x5lhr3w",
-              kZKoxP: "x16ye13r",
-              kWkggS: "xl8spv7",
-              kMwMTN: "x14rh7hd",
+              kzqmXN: "xqekstz",
+              kZKoxP: "x143vzat",
+              kWkggS: "x1tlnyjm",
+              kMwMTN: "x1nywowy",
               "$$css": true
             };
             export const styles = {
               root: (width, height, color) => [_temp, {
-                "--x-width": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100 || 200),
-                "--x-height": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height * 2 ?? 300),
-                "--x-backgroundColor": (\`\${color}\` || 'red') != null ? \`\${color}\` || 'red' : undefined,
-                "--x-color": (-color || 'black') != null ? -color || 'black' : undefined
+                "--x-w8q71h": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(width + 100 || 200),
+                "--x-opzwbe": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(height * 2 ?? 300),
+                "--x-1g9omj0": (\`\${color}\` || 'red') != null ? \`\${color}\` || 'red' : undefined,
+                "--x-xxw2lg": (-color || 'black') != null ? -color || 'black' : undefined
               }]
             };"
           `);
@@ -4700,65 +4739,65 @@ describe('@stylexjs/babel-plugin', () => {
             {
               "stylex": [
                 [
-                  "x5lhr3w",
+                  "xqekstz",
                   {
-                    "ltr": ".x5lhr3w{width:var(--x-width)}",
+                    "ltr": ".xqekstz{width:var(--x-w8q71h)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "x16ye13r",
+                  "x143vzat",
                   {
-                    "ltr": ".x16ye13r{height:var(--x-height)}",
+                    "ltr": ".x143vzat{height:var(--x-opzwbe)}",
                     "rtl": null,
                   },
                   4000,
                 ],
                 [
-                  "xl8spv7",
+                  "x1tlnyjm",
                   {
-                    "ltr": ".xl8spv7{background-color:var(--x-backgroundColor)}",
+                    "ltr": ".x1tlnyjm{background-color:var(--x-1g9omj0)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "x14rh7hd",
+                  "x1nywowy",
                   {
-                    "ltr": ".x14rh7hd{color:var(--x-color)}",
+                    "ltr": ".x1nywowy{color:var(--x-xxw2lg)}",
                     "rtl": null,
                   },
                   3000,
                 ],
                 [
-                  "--x-width",
+                  "--x-w8q71h",
                   {
-                    "ltr": "@property --x-width { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-w8q71h { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-height",
+                  "--x-opzwbe",
                   {
-                    "ltr": "@property --x-height { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-opzwbe { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-backgroundColor",
+                  "--x-1g9omj0",
                   {
-                    "ltr": "@property --x-backgroundColor { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-1g9omj0 { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
                 ],
                 [
-                  "--x-color",
+                  "--x-xxw2lg",
                   {
-                    "ltr": "@property --x-color { syntax: "*"; inherits: false;}",
+                    "ltr": "@property --x-xxw2lg { syntax: "*"; inherits: false;}",
                     "rtl": null,
                   },
                   0,
@@ -6204,7 +6243,7 @@ describe('@stylexjs/babel-plugin', () => {
           import stylex from 'stylex';
           const _temp = {
             kWkggS: "xrkmrrc",
-            keoZOQ: "x1gkbulp",
+            keoZOQ: "xm4mps0",
             "$$css": true
           };
           _inject2({
@@ -6236,7 +6275,7 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 3130
           });
           _inject2({
-            ltr: ".x1gkbulp{margin-top:var(--x-marginTop)}",
+            ltr: ".xm4mps0{margin-top:var(--x-1d1y8sv)}",
             priority: 4000
           });
           _inject2({
@@ -6248,7 +6287,7 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 0
           });
           _inject2({
-            ltr: "@property --x-marginTop { syntax: \\"*\\"; inherits: false;}",
+            ltr: "@property --x-1d1y8sv { syntax: \\"*\\"; inherits: false;}",
             priority: 0
           });
           export const styles = {
@@ -6260,7 +6299,7 @@ describe('@stylexjs/babel-plugin', () => {
             }, {
               "--x-14mfytm": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(margin),
               "--x-yepcm9": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(margin + 4),
-              "--x-marginTop": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(margin - 4)
+              "--x-1d1y8sv": (val => typeof val === "number" ? val + "px" : val != null ? val : undefined)(margin - 4)
             }]
           };"
         `);

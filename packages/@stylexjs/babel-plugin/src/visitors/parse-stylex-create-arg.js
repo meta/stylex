@@ -181,11 +181,11 @@ function evaluatePartialObjectRecursively(
         const result = evaluate(valuePath, traversalState, functions);
         if (!result.confident) {
           const fullKeyPath = [...keyPath, key];
+          // Hash the variable name to reduce collisions with custom properties.
+          // The final `_` keeps flat values apart from the paths of nested ones.
           const varName =
             '--x-' +
-            (keyPath.length > 0
-              ? utils.hash([...keyPath, key].join('_'))
-              : key);
+            utils.hash(keyPath.length > 0 ? fullKeyPath.join('_') : `${key}_`);
           obj[key] = `var(${varName})`;
           const node = valuePath.node;
           if (!t.isExpression(node)) {

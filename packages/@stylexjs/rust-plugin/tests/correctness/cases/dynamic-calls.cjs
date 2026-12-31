@@ -29,7 +29,7 @@ cases['array-value-printed'] = (compile) => {
   let found = null;
   const walk = (n) => {
     if (n == null || typeof n !== 'object') return;
-    if (n.type === 'ObjectProperty' && (n.key.value ?? n.key.name) === '--x-textShadow') found = n.value.type;
+    if (n.type === 'ObjectProperty' && (n.key.value ?? n.key.name) === '--x-mric95') found = n.value.type;
     for (const v of Object.values(n)) (Array.isArray(v) ? v : [v]).forEach(walk);
   };
   walk(parser.parse(code, { sourceType: 'module', plugins: ['jsx'] }).program);
