@@ -9,7 +9,7 @@
 
 jest.autoMockOff();
 
-import { transformSync } from '@babel/core';
+import { transformSync, types as t } from '@babel/core';
 import stylexPlugin from '../src/index';
 
 function transform(source, opts = {}) {
@@ -3875,6 +3875,33 @@ describe('@stylexjs/babel-plugin', () => {
             ],
           }
         `);
+      });
+
+      test('style function output does not share nodes', () => {
+        const { ast } = transformSync(
+          `
+          import * as stylex from '@stylexjs/stylex';
+          export const styles = stylex.create({
+            root: (props) => ({
+              color: props?.a?.b,
+              backgroundColor: props.getColor?.(),
+            })
+          });
+        `,
+          { ast: true, babelrc: false, plugins: [stylexPlugin] },
+        );
+        const nodes = [];
+        t.traverseFast(ast, (node) => {
+          if (
+            t.isOptionalMemberExpression(node) ||
+            t.isOptionalCallExpression(node)
+          ) {
+            nodes.push(node);
+          }
+        });
+        // Other plugins compile each use in place, e.g., `?.` for older browsers.
+        expect(nodes.length).toBeGreaterThan(0);
+        expect(new Set(nodes).size).toBe(nodes.length);
       });
 
       test('style function and object', () => {

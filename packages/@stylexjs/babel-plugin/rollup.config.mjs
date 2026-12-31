@@ -101,7 +101,7 @@ const browserConfig = {
             return `import { packages } from '@babel/standalone';
 export const {
   arrayExpression, arrowFunctionExpression, binaryExpression, booleanLiteral,
-  callExpression, conditionalExpression, expressionStatement, identifier,
+  callExpression, cloneNode, conditionalExpression, expressionStatement, identifier,
   importDeclaration, isAssignmentExpression, isBinaryExpression, isBooleanLiteral,
   isCallExpression, isClass, isConditionalExpression, isExpression,
   isExpressionStatement, isFunction, isIdentifier, isImportDeclaration,
@@ -109,7 +109,7 @@ export const {
   isNumericLiteral, isObjectExpression, isObjectProperty, isPrivateName,
   isSpreadElement, isStringLiteral, isTemplateLiteral, isUnaryExpression,
   isUpdateExpression, isValidIdentifier, isVariableDeclaration, jsxAttribute,
-  jsxIdentifier, jsxSpreadAttribute, memberExpression, nullLiteral, numericLiteral, objectExpression,
+  jsxIdentifier, jsxSpreadAttribute, logicalExpression, memberExpression, nullLiteral, numericLiteral, objectExpression,
   objectProperty, stringLiteral, unaryExpression, variableDeclaration, variableDeclarator
 } = packages.types;`;
           default:
