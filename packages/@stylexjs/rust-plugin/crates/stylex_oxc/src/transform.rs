@@ -100,7 +100,8 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
     has_create_text: memchr::memmem::find(parsed.code.as_bytes(), b"create").is_some(),
     comments: &program.comments,
   };
-  let scope = build_scope(program, opts);
+  let mut scope = build_scope(program, opts);
+  scope.code = parsed.code;
   clock.lap(crate::stages::SCOPE);
   let sx_possible = opts
     .sx_prop_name

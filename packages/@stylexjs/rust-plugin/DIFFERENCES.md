@@ -10,6 +10,7 @@ Output matches `@stylexjs/babel-plugin` except in the cases below.
 | Comments inside replaced calls | The replacement gets none, as with Babel's plugin. Which comments survive can differ. |
 | Source maps for Flow files with `component`, `hook` or `match` and an `inputSourceMap` | The input map is composed in lowered coordinates. |
 | Lines inside a multi-line `match` argument in expression position | The argument moves into an IIFE, as hermes-parser does it. |
+| A shorthand that `legacy-expand-shorthands` splits (`margin`, `listStyle`...) set to an object with a `trim` method, `margin: {trim: () => '1px'}` or an `env` `String` object | Babel calls the method. The compiler treats every object as a value that is not text. |
 
 ## Babel crashes and bugs
 
@@ -47,6 +48,7 @@ differently.
 |---|---|
 | Calling `Object.prototype` methods on a plain `env` object | Plain `env` objects cross as data. Reading them live would cost a round trip per read. |
 | An `env` function that calls a file's arrow function after the transform | The syntax tree is gone by then, so it throws. |
+| An `env` function with side effects (a counter) in a `keyframes()` or `positionTry()` binding another API reads | The compiler can evaluate the binding again, so the function can run more often or in another order. |
 
 ## Syntax errors
 

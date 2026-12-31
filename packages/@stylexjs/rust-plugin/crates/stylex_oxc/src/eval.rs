@@ -68,6 +68,8 @@ pub struct Scope<'p, 'a> {
   /// Objects whose prototype is not `Object.prototype` (set by a `__proto__` key), with it.
   /// Holding the object keeps its address unique.
   pub protos: RefCell<Vec<(std::rc::Rc<Obj>, Val)>>,
+  /// The text spans index (empty for a program the transform does not edit).
+  pub code: &'a str,
 }
 
 /// What Babel's evaluator does when it calls a compiled dynamic style arrow.
@@ -103,6 +105,12 @@ pub struct Eval<'s, 'p, 'a> {
   pub side: Vec<Rule>,
   depth: u32,
   resolving: Vec<u32>,
+  /// The call that is the whole initializer of the binding being read, if it is one.
+  binding_call: Option<oxc_span::Span>,
+  /// Where the API call being compiled starts (`u32::MAX` when not known).
+  call_start: u32,
+  /// The initializer of the last declarator `resolve_ident` read, parentheses and all.
+  last_init: std::cell::Cell<Option<&'p Expression<'a>>>,
   /// Names bound by an enclosing dynamic style function (never static).
   pub shadowed: HashSet<String>,
   /// The first reason evaluation stopped, as Babel words it.
@@ -451,6 +459,9 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       side: vec![],
       depth: 0,
       resolving: vec![],
+      binding_call: None,
+      call_start: u32::MAX,
+      last_init: Default::default(),
       shadowed: HashSet::default(),
       deopt: None,
       locals: vec![],
@@ -479,19 +490,47 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
 
   /// Whether Babel's visitor for `self.api` passes `helper` to `evaluate()`.
   fn helper_allowed(&self, helper: &str) -> bool {
-    match self.api {
-      "create" => matches!(
-        helper,
-        "firstThatWorks" | "keyframes" | "positionTry" | "defaultMarker" | "unstable_conditional"
-      ),
-      "defineVars" | "createTheme" => {
-        matches!(helper, "keyframes" | "positionTry" | "unstable_conditional")
-      },
-      "keyframes" | "positionTry" => helper == "firstThatWorks",
-      "viewTransitionClass" => matches!(helper, "firstThatWorks" | "keyframes"),
-      "props" | "attrs" | "default" => helper == "defaultMarker",
-      _ => false,
+    api_helper(self.api, helper)
+  }
+
+  /// Whether Babel has already replaced the `defaultMarker()` call `c` with its value, as its
+  /// traversal does on reaching one before the API call it is compiling.
+  fn marker_replaced(&self, helper: &str, c: &CallExpression<'a>) -> bool {
+    helper == "defaultMarker" && self.api != "defineConsts" && c.span.end <= self.call_start
+  }
+
+  /// Evaluates the arguments of the API call `c` (see `marker_replaced`).
+  pub fn at(mut self, c: &CallExpression<'a>) -> Self {
+    self.call_start = c.span.start;
+    self
+  }
+
+  /// Whether Babel's own visitor for `helper` has already replaced `c` with its value: a
+  /// `keyframes()` or `positionTry()` before the API call, the whole initializer of a binding read.
+  fn compiled_before(&self, helper: &str, c: &CallExpression<'a>) -> bool {
+    matches!(helper, "keyframes" | "positionTry")
+      && self.binding_call == Some(c.span)
+      && c.span.end <= self.call_start
+  }
+
+  /// The argument of a `keyframes()` or `positionTry()` call. One that Babel compiled before
+  /// (see `compiled_before`) is evaluated as that declaration's own API evaluated it.
+  fn eval_api_arg(&mut self, api: &'static str, c: &CallExpression<'a>) -> Res<Option<Val>> {
+    let Some(ex) = c.arguments.first().and_then(|a| a.as_expression()) else {
+      return self.unsupported_call(c);
+    };
+    if !self.compiled_before(api, c) {
+      return self.eval(ex);
     }
+    let outer = (self.api, self.call_start);
+    (self.api, self.call_start) = (api, c.span.start);
+    let v = self.eval(ex);
+    (self.api, self.call_start) = outer;
+    // Babel's own compile of that declaration has already failed.
+    if let Ok(None) = v {
+      return crate::diagnostics::bail_at(&crate::diagnostics::non_static(api), sp(c.span));
+    }
+    v
   }
 
   /// The error for a failed evaluation: Babel's deopt reason at its span, or `fallback`.
@@ -1067,7 +1106,16 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         let side = self.side.len();
         let failed = self.failed.len();
         self.resolving.push(key);
+        // A call here is a declarator's whole initializer, maybe in parentheses (not a cast).
+        let call = self
+          .last_init
+          .get()
+          .and_then(|e| whole_call(e, self.scope.code))
+          .filter(|c| c.span == init.span())
+          .map(|c| c.span);
+        let outer = std::mem::replace(&mut self.binding_call, call);
         let r = self.eval(init);
+        self.binding_call = outer;
         self.resolving.pop();
         // A value that met a failure is not cached. Babel records the failure again on each read.
         if cacheable
@@ -1128,6 +1176,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           Resolved::Node("VariableDeclarator", b.decl)
         } else {
           visited.push((b.decl.0, b.decl.1, 1));
+          self.last_init.set(Some(init));
           self.resolve_expr(init, visited)
         }
       },
@@ -1547,7 +1596,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   fn call(&mut self, c: &CallExpression<'a>) -> Res<Option<Val>> {
-    if let Some(f) = self.when_fn(&c.callee) {
+    if let Some(f) = self.when_fn(&c.callee).filter(|_| self.api == "create") {
       let Some(args) = self.eval_args(&c.arguments)? else {
         return Ok(None);
       };
@@ -1572,7 +1621,9 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       .scope
       .imports
       .api(&c.callee)
-      .filter(|a| self.helper_allowed(a))
+      .filter(|a| {
+        self.helper_allowed(a) || self.compiled_before(a, c) || self.marker_replaced(a, c)
+      })
       .map(String::from);
     match api.as_deref() {
       Some("unstable_conditional") => {
@@ -1589,33 +1640,28 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         return Ok(Some(css::first_that_works(args)));
       },
       Some("positionTry") => {
-        let Some(ex) = c.arguments.first().and_then(|a| a.as_expression()) else {
-          return self.unsupported_call(c);
-        };
-        let Some(v) = self.eval(ex)? else {
+        let Some(v) = self.eval_api_arg("positionTry", c)? else {
           return Ok(None);
         };
         let Val::Obj(style) = v else {
           return self.unsupported_call(c);
         };
         let (name, inj) = crate::api::position_try::stylex_position_try(&style, self.opts)?;
-        if !self.side.iter().any(|(n, _)| n == &name) {
+        // Read through a binding that compiled it, the rule is already out.
+        if self.helper_allowed("positionTry") && !self.side.iter().any(|(n, _)| n == &name) {
           self.side.push((name.clone(), inj));
         }
         return Ok(Some(Val::Str(name)));
       },
       Some("keyframes") => {
-        let Some(ex) = c.arguments.first().and_then(|a| a.as_expression()) else {
-          return self.unsupported_call(c);
-        };
-        let Some(v) = self.eval(ex)? else {
+        let Some(v) = self.eval_api_arg("keyframes", c)? else {
           return Ok(None);
         };
         let Val::Obj(frames) = v else {
           return self.unsupported_call(c);
         };
         let (name, inj) = crate::api::keyframes::stylex_keyframes(&frames, self.opts)?;
-        if !self.side.iter().any(|(n, _)| n == &name) {
+        if self.helper_allowed("keyframes") && !self.side.iter().any(|(n, _)| n == &name) {
           self.side.push((name.clone(), inj));
         }
         return Ok(Some(Val::Str(name)));
@@ -1926,6 +1972,61 @@ fn run_compiled_arrow(
     return Ok(None);
   };
   ev.call_value(&f, args).map(Some)
+}
+
+/// The call an initializer is, maybe in parentheses. Not one under a Flow cast, which the parser
+/// sees blanked: `code` still has the type between the call and the `)`.
+pub(crate) fn whole_call<'b, 'a>(
+  mut e: &'b Expression<'a>,
+  code: &str,
+) -> Option<&'b CallExpression<'a>> {
+  while let Expression::ParenthesizedExpression(p) = e {
+    let gap = code.get(p.expression.span().end as usize..p.span.end as usize - 1);
+    if !gap.is_none_or(only_comments) {
+      return None;
+    }
+    e = &p.expression;
+  }
+  match e {
+    Expression::CallExpression(c) => Some(c),
+    _ => None,
+  }
+}
+
+/// Whether `s` is only whitespace and comments.
+fn only_comments(mut s: &str) -> bool {
+  loop {
+    s = s.trim_start();
+    if let Some(rest) = s.strip_prefix("/*") {
+      let Some(end) = rest.find("*/") else {
+        return false;
+      };
+      s = &rest[end + 2..];
+    } else if let Some(rest) = s.strip_prefix("//") {
+      s = rest
+        .find(['\n', '\r', '\u{2028}', '\u{2029}'])
+        .map_or("", |i| &rest[i..]);
+    } else {
+      return s.is_empty();
+    }
+  }
+}
+
+/// Whether Babel's visitor for `api` passes `helper` to `evaluate()`.
+fn api_helper(api: &str, helper: &str) -> bool {
+  match api {
+    "create" => matches!(
+      helper,
+      "firstThatWorks" | "keyframes" | "positionTry" | "defaultMarker"
+    ),
+    "defineVars" | "createTheme" | "unstable_defineVarsNested" | "unstable_createThemeNested" => {
+      matches!(helper, "keyframes" | "positionTry" | "unstable_conditional")
+    },
+    "keyframes" | "positionTry" => helper == "firstThatWorks",
+    "viewTransitionClass" => matches!(helper, "firstThatWorks" | "keyframes"),
+    "props" | "attrs" | "default" => helper == "defaultMarker",
+    _ => false,
+  }
 }
 
 #[cfg(test)]

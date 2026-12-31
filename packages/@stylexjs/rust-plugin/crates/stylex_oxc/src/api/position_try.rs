@@ -5,7 +5,7 @@ use oxc_ast::ast::*;
 
 use crate::api::{first_arg, static_object};
 use crate::css::*;
-use crate::diagnostics::{self as err, Res, bail};
+use crate::diagnostics::{Res, bail};
 use crate::eval::{Eval, Scope};
 use crate::options::Opts;
 use crate::transform::Cx;
@@ -53,13 +53,9 @@ impl<'c> Cx<'c> {
     c: &CallExpression<'a>,
     api: &str,
   ) -> Res<(String, Vec<Rule>)> {
-    let mut ev = Eval::new(scope, self.opts);
+    let mut ev = Eval::for_api(scope, self.opts, "positionTry").at(c);
     let arg = first_arg(c, api)?;
     let style = ev.eval(arg)?;
-    // Babel's top-level positionTry only knows firstThatWorks, not inline keyframes.
-    if !ev.side.is_empty() {
-      bail(&err::non_static(api))?;
-    }
     let style = static_object(style, api)?;
     if style
       .keys()

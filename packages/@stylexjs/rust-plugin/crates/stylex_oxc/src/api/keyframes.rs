@@ -15,9 +15,14 @@ use stylex_css::utils::string::dashify;
 
 pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> {
   let mut expanded: IndexMap<String, Vec<(String, String)>> = IndexMap::default();
+  let empty = Obj::default();
   for (frame_key, frame) in frames {
-    let Val::Obj(frame) = frame else {
-      bail("Every frame within a keyframes() call must be an object.")?
+    // Babel reads a frame with `Object.entries()`, so inline a boolean or number is an empty frame.
+    let frame = match frame {
+      Val::Obj(frame) => &**frame,
+      Val::Bool(_) | Val::Num(_) => &empty,
+      Val::Null | Val::Undefined => bail("Cannot convert undefined or null to object")?,
+      _ => bail("Every frame within a keyframes() call must be an object.")?,
     };
     let mut pairs: IndexMap<String, String> = IndexMap::default();
     for (k, v) in frame.iter() {
@@ -92,19 +97,32 @@ impl<'c> Cx<'c> {
     scope: &Scope<'p, 'a>,
     c: &CallExpression<'a>,
   ) -> Res<(String, Vec<Rule>)> {
-    let mut ev = Eval::new(scope, self.opts);
+    let mut ev = Eval::for_api(scope, self.opts, "keyframes").at(c);
     let arg = first_arg(c, "keyframes")?;
     // Babel only takes an object literal here (a local constant is rejected).
     if !matches!(arg, Expression::ObjectExpression(_)) {
       bail(&err::non_style_object("keyframes"))?;
     }
     let frames = ev.eval(arg)?;
-    // Babel's top-level keyframes knows firstThatWorks only.
-    if !ev.side.is_empty() {
-      bail(&err::non_static("keyframes"))?;
-    }
     // Babel ignores the deopt reason here and always reports a non-static value.
     let frames = static_object(frames, "keyframes")?;
+    // Babel checks every frame is an object (`null` passes) before it expands any. Inline
+    // keyframes() calls are not checked.
+    if frames.values().any(|frame| {
+      matches!(
+        frame,
+        Val::Undefined
+          | Val::Bool(_)
+          | Val::Num(_)
+          | Val::Str(_)
+          | Val::Arr(_)
+          | Val::Closure(..)
+          | Val::JsFn(_)
+          | Val::JsObj(_, true)
+      )
+    }) {
+      bail("Every frame within a keyframes() call must be an object.")?;
+    }
     let (anim, inj) = stylex_keyframes(&frames, self.opts)?;
     Ok((anim.clone(), vec![(anim, inj)]))
   }
@@ -113,9 +131,12 @@ impl<'c> Cx<'c> {
 impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   /// `keyframes`, `positionTry` and `viewTransitionClass` below the top level. Babel compiles them.
   pub(crate) fn nested_named_api(&mut self, d: &VariableDeclarator<'a>) -> bool {
-    let (BindingPattern::BindingIdentifier(id), Some(Expression::CallExpression(c))) =
-      (&d.id, &d.init)
-    else {
+    let (BindingPattern::BindingIdentifier(id), Some(c)) = (
+      &d.id,
+      d.init
+        .as_ref()
+        .and_then(|e| crate::eval::whole_call(e, self.cx.code)),
+    ) else {
       return false;
     };
     if self.cx.handled.contains(&c.span.start) {

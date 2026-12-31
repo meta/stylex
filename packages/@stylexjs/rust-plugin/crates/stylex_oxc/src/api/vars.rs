@@ -380,7 +380,7 @@ impl<'c> Cx<'c> {
       )?
     };
     let arg = first_arg(c, "defineVars")?;
-    let mut ev = Eval::new(scope, self.opts);
+    let mut ev = Eval::for_api(scope, self.opts, "defineVars").at(c);
     ev.types_calls = true;
     let pre = match pre_eval(&mut ev, arg)? {
       Some(Pre::O(m)) => m,
@@ -444,13 +444,14 @@ impl<'c> Cx<'c> {
     c: &CallExpression<'a>,
     name: &str,
   ) -> Res<(Obj, Vec<Rule>)> {
-    let mut ev = Eval::new(scope, self.opts);
+    let mut ev = Eval::new(scope, self.opts).at(c);
     if c.arguments.len() != 2 {
       bail(&err::arg_len("createTheme", 2))?;
     }
     let Some(theme) = ev.eval(c.arguments[0].as_expression().unwrap())? else {
       bail(&err::non_static("createTheme"))?
     };
+    ev.api = "createTheme";
     let overrides = static_object(
       eval_typed(&mut ev, c.arguments[1].as_expression().unwrap())?,
       "createTheme",
@@ -501,9 +502,18 @@ impl<'c> Cx<'c> {
     file_hash_name: Option<&String>,
     api: &str,
   ) -> Res<()> {
-    let mut ev = Eval::new(scope, self.opts);
-    let arg = first_arg(c, api)?;
     let consts = api != "unstable_defineVarsNested";
+    let arg = first_arg(c, api)?;
+    let mut ev = Eval::for_api(
+      scope,
+      self.opts,
+      if consts {
+        "unstable_defineConstsNested"
+      } else {
+        "unstable_defineVarsNested"
+      },
+    )
+    .at(c);
     let v = if consts {
       ev.eval(arg)?
     } else {
@@ -538,7 +548,7 @@ impl<'c> Cx<'c> {
     if c.arguments.len() != 2 {
       bail(&err::arg_len(api, 2))?;
     }
-    let mut ev = Eval::new(scope, self.opts);
+    let mut ev = Eval::new(scope, self.opts).at(c);
     let theme = match ev.eval(c.arguments[0].as_expression().unwrap())? {
       Some(Val::Obj(o)) => o,
       // An imported group is Babel's var-group proxy. It spreads no keys and only its hash is known.
@@ -554,6 +564,7 @@ impl<'c> Cx<'c> {
     if !matches!(theme.get("__varGroupHash__"), Some(Val::Str(s)) if !s.is_empty()) {
       bail("Can only override variables theme created with unstable_defineVarsNested().")?;
     }
+    ev.api = "unstable_createThemeNested";
     let overrides = static_object(
       eval_typed(&mut ev, c.arguments[1].as_expression().unwrap())?,
       api,
@@ -910,12 +921,12 @@ impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
     };
     let mut refs = SelfRefs {
       name: &self.self_name,
-      ev: Eval::new(self.scope, self.opts),
+      ev: Eval::for_api(self.scope, self.opts, "defineVars"),
       deps: Default::default(),
     };
     oxc_ast_visit::Visit::visit_expression(&mut refs, body);
     deps.extend(refs.deps);
-    let mut ev = Eval::new(self.scope, self.opts);
+    let mut ev = Eval::for_api(self.scope, self.opts, "defineVars");
     let r = match pre_eval(&mut ev, body) {
       Ok(Some(r)) => r,
       _ => bail(&err::non_static("defineVars"))?,

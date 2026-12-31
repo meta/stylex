@@ -135,10 +135,26 @@ pub(crate) fn expand(key: &str, value: &Val, opts: &Opts) -> Res<Vec<(String, Va
     "paddingBlock",
     "paddingInline",
   ];
-  let empty = opts.css.style_resolution == StyleResolution::LegacyExpandShorthands
-    && SPLIT.contains(&key)
-    && matches!(value, Val::Str(s) if splits_to_nothing(s));
-  match f.apply(val_to_raw(value)) {
+  let split =
+    opts.css.style_resolution == StyleResolution::LegacyExpandShorthands && SPLIT.contains(&key);
+  let empty = split && matches!(value, Val::Str(s) if splits_to_nothing(s));
+  // splitValue calls `value.trim()` on anything but text, a number or null (an object or a
+  // boolean in keyframes(), say), and the TypeError goes to propertyValidationMode.
+  let not_text = matches!(
+    value,
+    Val::Bool(_)
+      | Val::Obj(_)
+      | Val::Closure(..)
+      | Val::JsFn(_)
+      | Val::JsObj(..)
+      | Val::VarsProxy(_)
+  );
+  let pairs = if split && not_text {
+    Err("str.trim is not a function".to_string())
+  } else {
+    f.apply(val_to_raw(value))
+  };
+  match pairs {
     Ok(pairs) => {
       let all_missing = empty && pairs.iter().all(|OrderPair(_, v)| v.is_none());
       Ok(
