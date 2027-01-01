@@ -4,7 +4,7 @@ use stylex_css::utils::number::{is_js_whitespace, parse_js_float, to_js_string};
 
 use crate::diagnostics::{Res, StxErr};
 use crate::value::{
-  Obj, Val, js_order, js_pow, js_str, same_value, strict_eq, to_int32, to_number, to_uint32,
+  Array, Obj, Val, js_order, js_pow, js_str, same_value, strict_eq, to_int32, to_number, to_uint32,
 };
 
 pub type ProxyStr<'x> = &'x dyn Fn(&str, &str) -> String;
@@ -140,7 +140,7 @@ pub fn set_host_wanted() {
   HOST_WANTED.with(|w| w.set(true));
 }
 
-/// `String.prototype[name]` in the host Node, for ICU work. Without a host, records the need.
+/// Use Node's ICU data and regular expression engine. Without a host, record the need.
 fn host_string_method(name: &str, this: &str, args: &[Val]) -> Option<Res<Val>> {
   let mut req = vec![
     Val::Str("strmethod".into()),
@@ -216,11 +216,7 @@ fn own_entries(v: &Val, what: &str) -> Res<Vec<(String, Val)>> {
       return type_error(format!("Cannot convert undefined or null to object{what}"));
     },
     Val::Obj(o) => o.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-    Val::Arr(a) => a
-      .iter()
-      .enumerate()
-      .map(|(i, v)| (i.to_string(), v.clone()))
-      .collect(),
+    Val::Arr(a) => a.entries().collect(),
     Val::Str(s) => utf16(s)
       .iter()
       .enumerate()
@@ -451,7 +447,8 @@ pub fn call_static(
         .collect();
       if method == "getOwnPropertyNames" {
         match arg(args, 0) {
-          Val::Arr(_) | Val::Str(_) => keys.push(Val::Str("length".into())),
+          Val::Arr(a) => keys.insert(a.len(), Val::Str("length".into())),
+          Val::Str(_) => keys.push(Val::Str("length".into())),
           _ => {},
         }
       }
@@ -480,7 +477,7 @@ pub fn call_static(
         return type_error(format!("{} is not iterable", js_str(&arg(args, 0), ps)));
       };
       let mut o = Obj::default();
-      for it in std::rc::Rc::unwrap_or_clone(items) {
+      for it in std::rc::Rc::unwrap_or_clone(items.items) {
         let (k, v) = match &it {
           Val::Arr(kv) => (
             kv.first().cloned().unwrap_or(Val::Undefined),
@@ -523,7 +520,7 @@ pub fn call_static(
       for (i, it) in items.into_iter().enumerate() {
         let k = js_str(&call(&f, vec![it.clone(), Val::Num(i as f64)])?, ps);
         match o.entry(k).or_insert_with(|| Val::Arr(vec![].into())) {
-          Val::Arr(a) => std::rc::Rc::make_mut(a).push(it),
+          Val::Arr(a) => std::rc::Rc::make_mut(&mut a.items).push(it),
           _ => unreachable!(),
         }
       }
@@ -745,11 +742,13 @@ const STRING_METHODS: &[&str] = &[
   "includes",
   "indexOf",
   "lastIndexOf",
+  "match",
   "padEnd",
   "padStart",
   "repeat",
   "replace",
   "replaceAll",
+  "search",
   "slice",
   "split",
   "startsWith",
@@ -771,6 +770,7 @@ const STRING_METHODS: &[&str] = &[
 const ARRAY_METHODS: &[&str] = &[
   "at",
   "concat",
+  "copyWithin",
   "every",
   "filter",
   "find",
@@ -790,6 +790,7 @@ const ARRAY_METHODS: &[&str] = &[
   "reverse",
   "slice",
   "some",
+  "splice",
   "toReversed",
   "toSpliced",
   "with",
@@ -832,6 +833,8 @@ pub fn unbound_number_method(name: &str) -> String {
 
 pub fn call_method(this: &Val, name: &str, args: &[Val], call: CallFn, ps: ProxyStr) -> Res<Val> {
   match this {
+    Val::Str(s) if matches!(name, "match" | "search") => host_string_method(name, s, args)
+      .unwrap_or_else(|| type_error(format!("{name}() needs the host"))),
     Val::Str(s) if name == "localeCompare" => {
       let that = js_str(&arg(args, 0), ps);
       if !s.is_ascii() || !that.is_ascii() || args.len() > 1 {
@@ -1304,7 +1307,7 @@ fn expand_replacement(rep: &str, matched: &str) -> String {
   out
 }
 
-fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr) -> Res<Val> {
+fn array_method(a: &Array, name: &str, args: &[Val], call: CallFn, ps: ProxyStr) -> Res<Val> {
   let len = a.len();
   let f = arg(args, 0);
   let check_fn = |f: &Val| -> Res<()> {
@@ -1314,7 +1317,15 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
       type_error(format!("{} is not a function", js_str(f, ps)))
     }
   };
-  let arr = || Val::Arr(a.to_vec().into());
+  let arr = || Val::Arr(a.clone());
+  // Methods that return the receiver keep its named properties. Copies only have indices.
+  let updated = |items: Vec<Val>| {
+    let mut result = Array::from(items);
+    if matches!(name, "reverse" | "sort" | "fill" | "copyWithin") {
+      result.props = a.props.clone();
+    }
+    Val::Arr(result)
+  };
   let idx = |i: usize| Val::Num(i as f64);
   Ok(match name {
     "toString" => Val::Str(js_str(&arr(), ps)),
@@ -1347,26 +1358,34 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
       }
     },
     "includes" => Val::Bool(
-      a[rel_pos(&arg(args, 1), len)..]
+      a[rel_index(&arg(args, 1), len, 0.0)..]
         .iter()
-        .any(|e| same_value_zero(e, &arg(args, 0))),
+        .any(|e| same_value_zero(e, &f)),
     ),
     "indexOf" => Val::Num(
       a.iter()
         .enumerate()
-        .skip(rel_pos(&arg(args, 1), len))
-        .find(|(_, e)| strict_eq(e, &arg(args, 0)))
+        .skip(rel_index(&arg(args, 1), len, 0.0))
+        .find(|(_, e)| strict_eq(e, &f))
         .map(|(i, _)| i as f64)
         .unwrap_or(-1.0),
     ),
-    "lastIndexOf" => Val::Num(
-      a.iter()
-        .enumerate()
-        .rev()
-        .find(|(_, e)| strict_eq(e, &arg(args, 0)))
-        .map(|(i, _)| i as f64)
-        .unwrap_or(-1.0),
-    ),
+    "lastIndexOf" => {
+      // The bound is inclusive. An offset before the first element searches nothing.
+      let end = if args.len() < 2 {
+        len
+      } else {
+        let n = to_integer(num(args, 1));
+        let i = if n < 0.0 { len as f64 + n } else { n };
+        (i + 1.0).clamp(0.0, len as f64) as usize
+      };
+      Val::Num(
+        a[..end]
+          .iter()
+          .rposition(|e| strict_eq(e, &f))
+          .map_or(-1.0, |i| i as f64),
+      )
+    },
     "slice" => {
       let s = rel_index(&arg(args, 0), len, 0.0);
       let e = rel_index(&arg(args, 1), len, len as f64);
@@ -1386,15 +1405,26 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
       }
       Val::Arr(out.into())
     },
-    "reverse" | "toReversed" => Val::Arr(a.iter().rev().cloned().collect::<Vec<_>>().into()),
-    // ES2023 copies, which Babel calls on Node.
-    "toSpliced" => {
-      let start = rel_index(&arg(args, 0), len, 0.0);
+    "reverse" | "toReversed" => updated(a.iter().rev().cloned().collect()),
+    "copyWithin" => {
+      let target = rel_index(&f, len, 0.0);
+      let start = rel_index(&arg(args, 1), len, 0.0);
+      let end = rel_index(&arg(args, 2), len, len as f64);
+      let count = end.saturating_sub(start).min(len - target);
+      let mut out = a.to_vec();
+      out[target..target + count].clone_from_slice(&a[start..start + count]);
+      updated(out)
+    },
+    "splice" | "toSpliced" => {
+      let start = rel_index(&f, len, 0.0);
       let skip = match args.len() {
         0 => 0,
         1 => len - start,
         _ => (to_integer(to_number(&args[1])).max(0.0) as usize).min(len - start),
       };
+      if name == "splice" {
+        return Ok(Val::Arr(a[start..start + skip].to_vec().into()));
+      }
       let mut out = a[..start].to_vec();
       out.extend(args.iter().skip(2).cloned());
       out.extend(a[start + skip..].iter().cloned());
@@ -1441,7 +1471,7 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
       for x in out.iter_mut().take(e).skip(s) {
         *x = arg(args, 0);
       }
-      Val::Arr(out.into())
+      updated(out)
     },
     "sort" | "toSorted" => {
       let mut out = a.to_vec();
@@ -1458,7 +1488,7 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
         keyed.sort_by(|x, y| x.0.cmp(&y.0));
         let mut out: Vec<Val> = keyed.into_iter().map(|(_, v)| v).collect();
         out.extend(std::iter::repeat_n(Val::Undefined, undef));
-        Val::Arr(out.into())
+        updated(out)
       } else {
         if !f.is_fn() {
           return type_error(format!(
@@ -1487,7 +1517,7 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
           }
         }
         out.extend(std::iter::repeat_n(Val::Undefined, undef));
-        Val::Arr(out.into())
+        updated(out)
       }
     },
     "map" | "forEach" | "filter" | "flatMap" | "some" | "every" | "find" | "findIndex"
@@ -1504,7 +1534,7 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
         match name {
           "map" => out.push(r),
           "flatMap" => match r {
-            Val::Arr(b) => out.extend(std::rc::Rc::unwrap_or_clone(b)),
+            Val::Arr(b) => out.extend(std::rc::Rc::unwrap_or_clone(b.items)),
             r => out.push(r),
           },
           "filter" => {

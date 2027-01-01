@@ -103,12 +103,8 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
   let mut scope = build_scope(program, opts);
   scope.code = parsed.code;
   clock.lap(crate::stages::SCOPE);
-  let sx_possible = opts
-    .sx_prop_name
-    .as_ref()
-    .is_some_and(|n| memchr::memmem::find(code.as_bytes(), format!("{n}=").as_bytes()).is_some());
   if scope.imports.is_empty()
-    && !sx_possible
+    && !parse::may_have_sx_prop(code, opts)
     && memchr::memmem::find(code.as_bytes(), crate::api::atoms::ATOMS_SOURCE.as_bytes()).is_none()
   {
     if opts.rewrite_aliases {

@@ -18,10 +18,16 @@ function canonical(compile, code, opts = {}) {
 }
 
 const programs = {
+  'space-before-equals': "import { styles } from './styles'; export const view = <div sx ={styles.a} />;",
+  'newline-before-equals': 'export const view = <div sx\n={styles.a} />;',
+  'comment-before-equals': 'export const view = <div sx /* theme */ ={styles.a} />;',
+  'line-comment-before-equals': 'export const view = <div sx // theme\n={styles.a} />;',
   'props-with-unknown-style': 'export const C = () => <><div sx={styles.root} /><b {...stylex.props(styles.a)} /></>;',
 };
 
 const cases = {};
+cases['custom-name-before-equals'] = (compile) =>
+  canonical(compile, 'export const view = <div css = {styles.a} />;', { sxPropName: 'css' });
 for (const [name, code] of Object.entries(programs)) {
   cases[name] = (compile) => canonical(compile, code);
 }

@@ -265,24 +265,29 @@ fn may_have_type_args(code: &str, ret: &ParserReturn) -> bool {
   f.0
 }
 
-/// True when the transform would return the file unchanged. Such files skip both parsers.
-pub fn cannot_use_stylex(code: &str, opts: &Opts) -> bool {
-  use crate::options::ImportSource;
-  if opts.rewrite_aliases || code.contains(crate::api::atoms::ATOMS_SOURCE) {
-    return false;
-  }
-  // `sx={...}`, with any whitespace before the `=`.
-  // memmem finds the same matches as `match_indices` (even for an empty name), faster.
-  let sx_assigned = |n: &str| {
-    let at = |i: usize| code[i + n.len()..].trim_start().starts_with('=');
+/// Both fast paths must allow whitespace and comments before the equals sign.
+/// Leave the actual attribute check to the JSX visitor.
+pub(crate) fn may_have_sx_prop(code: &str, opts: &Opts) -> bool {
+  opts.sx_prop_name.as_deref().is_some_and(|n| {
+    let at = |i: usize| {
+      let rest =
+        code[i + n.len()..].trim_start_matches(stylex_css::utils::number::is_js_whitespace);
+      rest.starts_with('=') || rest.starts_with("/*") || rest.starts_with("//")
+    };
     if n.is_empty() {
       code.match_indices(n).any(|(i, _)| at(i))
     } else {
       memchr::memmem::find_iter(code.as_bytes(), n.as_bytes()).any(at)
     }
-  };
-  if let Some(n) = &opts.sx_prop_name
-    && sx_assigned(n)
+  })
+}
+
+/// True when the transform would return the file unchanged. Such files skip both parsers.
+pub fn cannot_use_stylex(code: &str, opts: &Opts) -> bool {
+  use crate::options::ImportSource;
+  if opts.rewrite_aliases
+    || code.contains(crate::api::atoms::ATOMS_SOURCE)
+    || may_have_sx_prop(code, opts)
   {
     return false;
   }

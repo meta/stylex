@@ -19,6 +19,13 @@ const programs = {
 };
 
 const cases = {};
+// Keep the line terminator between a parameter comment and the generated comma or closing paren.
+for (const [name, params] of [
+  ['comment-before-close', 'x // width in pixels\n  '],
+  ['comment-before-comma', 'x: number // width in pixels\r, y: number'],
+]) {
+  cases[name] = (compile) => compile(H + 'export const styles = stylex.create({box: (' + params + ') => ({width: x})});\n').code;
+}
 for (const [name, code] of Object.entries(programs)) cases[name] = (compile) => outcome(compile, code);
 // Babel prints a folded array value as an object keyed by index (convertObjectToAST).
 cases['array-value-printed'] = (compile) => {

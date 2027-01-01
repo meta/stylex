@@ -209,7 +209,7 @@ impl Drop for InProgress {
 fn contains_host_ref(v: &Val) -> bool {
   match v {
     Val::JsObj(..) | Val::JsFn(_) => true,
-    Val::Arr(a) => a.iter().any(contains_host_ref),
+    Val::Arr(a) => a.values().any(contains_host_ref),
     Val::Obj(o) => o.values().any(contains_host_ref),
     _ => false,
   }
@@ -218,7 +218,7 @@ fn contains_host_ref(v: &Val) -> bool {
 fn contains_closure(v: &Val) -> bool {
   match v {
     Val::Closure(..) => true,
-    Val::Arr(a) => a.iter().any(contains_closure),
+    Val::Arr(a) => a.values().any(contains_closure),
     Val::Obj(o) => o.values().any(contains_closure),
     _ => false,
   }
@@ -646,7 +646,8 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       Val::Arr(a) => key
         .parse::<usize>()
         .ok()
-        .map(|i| a.get(i).cloned().unwrap_or(Val::Undefined)),
+        .map(|i| a.get(i).cloned().unwrap_or(Val::Undefined))
+        .or_else(|| a.named(key).cloned()),
       Val::VarsProxy(p) => Some(self.proxy_get(&p.0, &p.1, key)),
       _ => None,
     }
@@ -725,7 +726,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
             .cloned()
             .unwrap_or(Val::Undefined)
         } else {
-          Val::Undefined
+          a.named(key).cloned().unwrap_or(Val::Undefined)
         }
       },
       Val::Obj(o) => match o.get(key) {
@@ -931,11 +932,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
                   self.set_key(&mut out, &mut proto, k, v);
                 }
               },
-              Some(Val::Arr(a)) => {
-                for (i, v) in std::rc::Rc::unwrap_or_clone(a).into_iter().enumerate() {
-                  out.insert(i.to_string(), v);
-                }
-              },
+              Some(Val::Arr(a)) => out.extend(a.entries()),
               Some(Val::Str(st)) => {
                 for (i, c) in stylex_css::utils::lone::units(&st).enumerate() {
                   out.insert(
@@ -1425,7 +1422,9 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         match &r {
           Val::Obj(o) => Val::Bool(o.contains_key(&key)),
           Val::Arr(a) => Val::Bool(
-            key == "length" || (is_index_key(&key) && key.parse::<usize>().unwrap() < a.len()),
+            key == "length"
+              || (is_index_key(&key) && key.parse::<usize>().unwrap() < a.len())
+              || a.named(&key).is_some(),
           ),
           Val::VarsProxy(..) | Val::JsFn(_) | Val::Closure(..) => Val::Bool(false),
           v => {
@@ -1927,7 +1926,7 @@ pub fn call_js(id: u32, args: &[Val]) -> Option<Result<Val, String>> {
 /// Identity of two evaluated objects or arrays; `None` unless both are one of those.
 fn same_object(l: &Val, r: &Val) -> Option<bool> {
   match (l, r) {
-    (Val::Arr(x), Val::Arr(y)) => Some(std::rc::Rc::ptr_eq(x, y)),
+    (Val::Arr(x), Val::Arr(y)) => Some(std::rc::Rc::ptr_eq(&x.items, &y.items)),
     (Val::Obj(x), Val::Obj(y)) => Some(std::rc::Rc::ptr_eq(x, y)),
     _ => None,
   }

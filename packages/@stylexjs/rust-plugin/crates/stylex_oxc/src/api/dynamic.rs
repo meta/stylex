@@ -40,6 +40,8 @@ pub struct DynFn<'b, 'a> {
 
 pub type DynFns<'b, 'a> = IndexMap<String, DynFn<'b, 'a>>;
 
+const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+
 /// The first top-level `,` in `text[from..limit]`, or `limit`. Runs over the Flow-typed original.
 fn annotation_end(text: &str, from: usize, limit: usize) -> usize {
   let b = text.as_bytes();
@@ -66,7 +68,7 @@ fn annotation_end(text: &str, from: usize, limit: usize) -> usize {
         continue;
       },
       b'/' if b.get(i + 1) == Some(&b'/') => {
-        i = text[i..].find('\n').map_or(end, |k| i + k);
+        i = text[i..].find(LINE_TERMINATORS).map_or(end, |k| i + k);
         continue;
       },
       _ => {},
@@ -206,7 +208,9 @@ pub fn evaluate_create_arg<'b, 'a>(
         original.get(start as usize..end).map_or_else(
           || source_of(p.span.start, p.span.end),
           |t| {
-            let t = t.trim_end();
+            // A trailing line comment must end before the generated comma or closing paren.
+            let t =
+              t.trim_end_matches(|c: char| c.is_whitespace() && !LINE_TERMINATORS.contains(&c));
             // The parameter node Babel's plugin reuses: its tokens map to themselves.
             let start = start as usize;
             if lowered.is_none() && code.get(start..start + t.len()) == Some(t) {

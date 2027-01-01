@@ -263,7 +263,8 @@ function hostRef(value, fns) {
 // serde_json stops at 128 levels and a reply adds two. Deeper values cross as references.
 const MAX_JSON_DEPTH = 100;
 
-// Bridge JSON between JS and Rust is plain JSON plus these single-key objects.
+// Bridge JSON between JS and Rust is plain JSON plus these tagged objects.
+//   {__oxsArray: items, props}      a match array with enumerable named properties
 //   {__oxsFn: id}                   a JS function, `fns[id]` is {fn, self}
 //   {__oxsRef: id, t}               a value read live through HOST_OP, `t` is 'object' or 'symbol'
 //   {__oxsClosure: [owner, index]}  a function from the compiled file (see runClosure in main.js)
@@ -301,6 +302,11 @@ function encodeValue(value, fns, self = undefined, seen = new Set(), depth = 0) 
     // A hole reads as undefined.
     out = [];
     for (let i = 0; i < value.length; i++) out.push(i in value ? encodeValue(value[i], fns, value, seen, depth + 1) : { __oxs: 'undefined' });
+    // JSON.stringify on a match array would lose its named properties.
+    if (Object.hasOwn(value, 'index') && Object.hasOwn(value, 'input')) {
+      const { index, input, groups } = value;
+      out = { __oxsArray: out, props: encodeValue({ index, input, groups }, fns, value, seen, depth + 1) };
+    }
   } else {
     out = {};
     for (const k of Object.keys(value)) out[encodeString(k)] = encodeValue(value[k], fns, value, seen, depth + 1);
@@ -314,6 +320,9 @@ function decodeValue(value, refs) {
   if (value == null || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map((v) => decodeValue(v, refs));
   const keys = Object.keys(value);
+  if (keys.length === 2 && Array.isArray(value.__oxsArray) && Object.hasOwn(value, 'props')) {
+    return Object.assign(decodeValue(value.__oxsArray, refs), decodeValue(value.props, refs));
+  }
   if (keys.length === 1 && keys[0] === '__oxsClosure') return refs ? refs.closure(value.__oxsClosure) : undefined;
   if (keys.length === 1 && keys[0] === '__oxsFn' && refs) return refs.fn(value.__oxsFn);
   if (keys.length === 1 && keys[0] === '__oxsRef' && refs) return refs.obj(value.__oxsRef);

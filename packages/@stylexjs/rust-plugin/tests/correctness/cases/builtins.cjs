@@ -12,6 +12,34 @@ function out(compile, expr) {
 }
 
 module.exports = {
+  'array-search-from-index'(compile) {
+    return [
+      '[1, 2].includes(1, -1)',
+      '[1, 2, 1].indexOf(1, -1)',
+      '[1, 2].indexOf(1, -5)',
+      '[1, 2, 1].lastIndexOf(1, 1)',
+      '[1, 2, 1].lastIndexOf(1, -2.5)',
+      '[1, 2, 1].lastIndexOf(1, -4)',
+      '[1, 2, 1].lastIndexOf(1, undefined)',
+      '[1, 2, 1].lastIndexOf(1)',
+    ].map((expr) => out(compile, expr));
+  },
+  'splice-removed-elements'(compile) {
+    return [
+      '[2, 4, 6].splice(0, 1)[0]',
+      '[2, 4, 6].splice(-2).join()',
+      '[2, 4, 6].splice(1, 9, 8).join()',
+      '[2, 4, 6].splice(1, undefined).length',
+      '[2, 4, 6].splice().length',
+    ].map((expr) => out(compile, expr));
+  },
+  'copy-within-overlap'(compile) {
+    return [
+      '[1, 2, 3, 4].copyWithin(1, 0).join()',
+      '[1, 2, 3, 4].copyWithin(0, -3, -1).join()',
+      '[1, 2, 3, 4].copyWithin(-1, 1, 0).join()',
+    ].map((expr) => out(compile, expr));
+  },
   'hex-strings-round-half-even'(compile) {
     return [out(compile, "Number('0x20000000000001')"), out(compile, "Number('0x20000000000003')"), out(compile, "Number('0b' + '1'.repeat(60))")];
   },

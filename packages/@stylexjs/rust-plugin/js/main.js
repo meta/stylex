@@ -81,7 +81,7 @@ function makeCallJs(fns, state) {
       case 'math':
         return [Math[args[1]](...args.slice(2)), undefined];
       case 'strmethod':
-        // Text whose result needs Unicode or ICU tables (crate::builtins::host_string_method).
+        // Use Node's ICU data and regular expression engine (crate::builtins::host_string_method).
         return [String.prototype[args[1]].apply(args[2], args.slice(3)), undefined];
     }
     throw new Error(`unknown host request ${args[0]}`);

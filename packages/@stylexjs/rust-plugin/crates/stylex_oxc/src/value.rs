@@ -13,7 +13,7 @@ pub enum Val {
   Bool(bool),
   Num(f64),
   Str(String),
-  Arr(Rc<Vec<Val>>),
+  Arr(Array),
   Obj(Rc<Obj>),
   /// A `defineVars` export of another `.stylex` file (file, export). `Rc` keeps `Val` small.
   VarsProxy(Rc<(String, String)>),
@@ -26,6 +26,54 @@ pub enum Val {
 }
 
 pub type Obj = IndexMap<String, Val>;
+
+/// A match is an array of captures with additional enumerable properties.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Array {
+  pub items: Rc<Vec<Val>>,
+  pub props: Option<Rc<Obj>>,
+}
+
+impl From<Vec<Val>> for Array {
+  fn from(items: Vec<Val>) -> Self {
+    Self {
+      items: items.into(),
+      props: None,
+    }
+  }
+}
+
+impl std::ops::Deref for Array {
+  type Target = [Val];
+  fn deref(&self) -> &[Val] {
+    &self.items
+  }
+}
+
+impl Array {
+  pub fn named(&self, key: &str) -> Option<&Val> {
+    self.props.as_ref()?.get(key)
+  }
+
+  pub fn values(&self) -> impl Iterator<Item = &Val> {
+    self
+      .iter()
+      .chain(self.props.iter().flat_map(|p| p.values()))
+  }
+
+  pub fn entries(&self) -> impl Iterator<Item = (String, Val)> {
+    let indexed = self
+      .iter()
+      .enumerate()
+      .map(|(i, v)| (i.to_string(), v.clone()));
+    let named = self
+      .props
+      .iter()
+      .flat_map(|p| p.iter())
+      .map(|(k, v)| (k.clone(), v.clone()));
+    indexed.chain(named)
+  }
+}
 
 impl Val {
   pub fn truthy(&self) -> bool {
@@ -104,7 +152,15 @@ impl Val {
         }
       },
       Val::Str(s) => J::String(s.clone()),
-      Val::Arr(a) => J::Array(a.iter().map(Val::to_bridge_json).collect()),
+      Val::Arr(a) => {
+        let items = J::Array(a.iter().map(Val::to_bridge_json).collect());
+        match &a.props {
+          Some(props) => {
+            serde_json::json!({ "__oxsArray": items, "props": Val::Obj(props.clone()).to_bridge_json() })
+          },
+          None => items,
+        }
+      },
       Val::Obj(o) => J::Object(
         o.iter()
           .map(|(k, v)| (k.clone(), v.to_bridge_json()))
@@ -128,6 +184,15 @@ pub fn from_bridge_json(j: &J) -> Val {
     J::String(s) => Val::Str(s.clone()),
     J::Array(a) => Val::Arr(a.iter().map(from_bridge_json).collect::<Vec<_>>().into()),
     J::Object(o) => {
+      if o.len() == 2
+        && let (Some(J::Array(items)), Some(props)) = (o.get("__oxsArray"), o.get("props"))
+        && let Val::Obj(props) = from_bridge_json(props)
+      {
+        return Val::Arr(Array {
+          items: Rc::new(items.iter().map(from_bridge_json).collect()),
+          props: Some(props),
+        });
+      }
       if o.len() == 1 {
         if let Some(J::String(t)) = o.get("__oxs") {
           return match t.as_str() {

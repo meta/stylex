@@ -632,7 +632,7 @@ fn flatten_entry(
           for (property, v) in expand(key, each, opts)? {
             let e = equivalent.entry(property).or_default();
             match v {
-              Val::Arr(vs) => e.extend(std::rc::Rc::unwrap_or_clone(vs)),
+              Val::Arr(vs) => e.extend(std::rc::Rc::unwrap_or_clone(vs.items)),
               v => e.push(v),
             }
           }
