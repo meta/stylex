@@ -185,6 +185,11 @@ raw('ctx/create-default-marker', "export const s = stylex.create({ a: { color: s
 
 // Babel's path.resolve() follows constant bindings without the evaluator's checks.
 create('resolve/stops-at-violation', 'a', { pre: "const a = b;\nlet b = 'red';\nb = 'blue';" });
+// It follows an alias past a parameter of the same name. The value it ends at may still read one.
+create('resolve/alias-past-parameter', 'f(2)', { prop: 'opacity', pre: 'const a = 10;\nconst b = a;\nconst f = (a) => b + a;' });
+create('resolve/alias-past-callback-parameter', '[1, 2].map((a) => a + b).join()', { pre: 'const a = 10;\nconst b = a;' });
+create('resolve/expression-sees-parameter', 'f(2)', { prop: 'opacity', pre: 'const a = 10;\nconst b = a + 1;\nconst f = (a) => b;' });
+raw('resolve/alias-of-enclosing-parameter', 'export function g(a) {\n  const b = a;\n  const f = (a) => b + a;\n  const styles = stylex.create({ a: { opacity: f(2) } });\n  return styles;\n}');
 create('resolve/cycle', 'o1.p', { pre: 'const v1 = v2;\nconst v2 = v1;\nconst o1 = { p: 1, a: v2 };' });
 create('seen/failed-node-again', "o1[k]", {
   pre: "const k = 'a';\nvar v1 = ({a: 1, [(0.5 ? v2 : 0x10)]: 1});\nlet v2 = v1;\nconst o1 = { p: (7 || ({...v1, z: 2})), a: v2 };",
