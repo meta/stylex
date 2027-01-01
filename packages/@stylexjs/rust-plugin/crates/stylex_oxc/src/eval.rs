@@ -152,6 +152,8 @@ enum Resolved<'p, 'a> {
   Expr(&'p Expression<'a>),
   /// A top-level name whose StyleX call the transform already compiled.
   Value(String),
+  /// A parameter of an enclosing function, read by name as the evaluated function's parameter.
+  Local(Val),
   /// A path without a node (`let x;`).
   NoNode,
   /// A node evaluation refuses, with Babel's type name and its span.
@@ -1007,10 +1009,8 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     let pos = span.start;
     let here = Some(sp(span));
     // Babel's `functions.identifiers`, checked by name before any binding.
-    for frame in self.locals.iter().rev() {
-      if let Some(v) = frame.get(name) {
-        return Ok(Some(v.clone()));
-      }
+    if let Some(v) = self.local(name) {
+      return Ok(Some(v.clone()));
     }
     if self
       .scope
@@ -1133,6 +1133,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         r
       },
       Some(Resolved::Value(n)) => Ok(self.scope.values.get(&n).cloned()),
+      Some(Resolved::Local(v)) => Ok(Some(v)),
       Some(Resolved::NoNode) => self.fail(PATH_WITHOUT_NODE, None),
       Some(Resolved::Node(ty, span)) => {
         // Babel leaves a failed node in `seen`, so the next read is `Currently evaluating`.
@@ -1143,6 +1144,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         self.fail(unsupported_expression(ty), Some(span))
       },
     }
+  }
+
+  /// The argument a parameter of the function being evaluated holds.
+  fn local(&self, name: &str) -> Option<&Val> {
+    self.locals.iter().rev().find_map(|frame| frame.get(name))
   }
 
   /// Babel's `_resolve` for an identifier. `None` is `_resolve` returning `undefined`.
@@ -1182,6 +1188,8 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       },
       BindKind::Var(None) => Resolved::NoNode,
       BindKind::Pattern => Resolved::Node("VariableDeclarator", b.decl),
+      // Babel evaluates the parameter's own identifier, which it looks up by name first.
+      BindKind::Other("Identifier") if let Some(v) = self.local(name) => Resolved::Local(v.clone()),
       BindKind::Other(ty) => Resolved::Node(ty, b.decl),
     };
     // `this.find(p => p.node === ret.node)`: the reference sits inside what it resolved to.
@@ -1207,9 +1215,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   ) -> Resolved<'p, 'a> {
     let inner = e.without_parentheses();
     if let Expression::Identifier(id) = inner {
-      if self.locals.iter().any(|f| f.contains_key(id.name.as_str())) {
-        return Resolved::Expr(inner);
-      }
       let at = sp(id.span);
       if visited.contains(&(at.0, at.1, 2)) {
         return Resolved::Expr(inner);
