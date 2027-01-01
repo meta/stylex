@@ -8,6 +8,8 @@ use stylex_css::utils::number::{is_js_whitespace, to_js_string};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
+  /// Absent array slot. Indexed reads see undefined, enumeration skips it.
+  Hole,
   Undefined,
   Null,
   Bool(bool),
@@ -51,6 +53,33 @@ impl std::ops::Deref for Array {
 }
 
 impl Array {
+  fn slot(&self, index: usize) -> Option<&Val> {
+    self.get(index).filter(|v| !matches!(v, Val::Hole))
+  }
+
+  pub fn read(&self, index: usize) -> &Val {
+    self.slot(index).unwrap_or(&Val::Undefined)
+  }
+
+  /// Array iteration reads every index, including absent ones.
+  pub fn elements(&self) -> impl DoubleEndedIterator<Item = &Val> {
+    (0..self.len()).map(|i| self.read(i))
+  }
+
+  /// Only indices present on the array, in ascending order.
+  pub fn indexed(&self) -> impl DoubleEndedIterator<Item = (usize, &Val)> {
+    self
+      .iter()
+      .enumerate()
+      .filter(|(_, v)| !matches!(v, Val::Hole))
+  }
+
+  pub fn has_own(&self, key: &str) -> bool {
+    key == "length"
+      || self.named(key).is_some()
+      || (is_index_key(key) && self.slot(key.parse().unwrap()).is_some())
+  }
+
   pub fn named(&self, key: &str) -> Option<&Val> {
     self.props.as_ref()?.get(key)
   }
@@ -62,10 +91,7 @@ impl Array {
   }
 
   pub fn entries(&self) -> impl Iterator<Item = (String, Val)> {
-    let indexed = self
-      .iter()
-      .enumerate()
-      .map(|(i, v)| (i.to_string(), v.clone()));
+    let indexed = self.indexed().map(|(i, v)| (i.to_string(), v.clone()));
     let named = self
       .props
       .iter()
@@ -78,7 +104,7 @@ impl Array {
 impl Val {
   pub fn truthy(&self) -> bool {
     match self {
-      Val::Undefined | Val::Null => false,
+      Val::Hole | Val::Undefined | Val::Null => false,
       Val::Bool(b) => *b,
       Val::Num(n) => *n != 0.0 && !n.is_nan(),
       Val::Str(s) => !s.is_empty(),
@@ -89,7 +115,7 @@ impl Val {
   /// `String(value)` for primitives.
   pub fn to_js_string(&self) -> Option<String> {
     Some(match self {
-      Val::Undefined => "undefined".into(),
+      Val::Hole | Val::Undefined => "undefined".into(),
       Val::Null => "null".into(),
       Val::Bool(b) => b.to_string(),
       Val::Num(n) => to_js_string(*n),
@@ -107,7 +133,7 @@ impl Val {
 
   pub fn type_of(&self) -> &'static str {
     match self {
-      Val::Undefined => "undefined",
+      Val::Hole | Val::Undefined => "undefined",
       Val::Null | Val::Arr(_) | Val::Obj(_) | Val::VarsProxy(..) => "object",
       Val::Bool(_) => "boolean",
       Val::Num(_) => "number",
@@ -138,6 +164,7 @@ impl Val {
   pub fn to_bridge_json(&self) -> J {
     let tag = |s: &str| serde_json::json!({ "__oxs": s });
     match self {
+      Val::Hole => tag("hole"),
       Val::Undefined => tag("undefined"),
       Val::Null => J::Null,
       Val::Bool(b) => J::Bool(*b),
@@ -196,6 +223,7 @@ pub fn from_bridge_json(j: &J) -> Val {
       if o.len() == 1 {
         if let Some(J::String(t)) = o.get("__oxs") {
           return match t.as_str() {
+            "hole" => Val::Hole,
             "undefined" => Val::Undefined,
             "NaN" => Val::Num(f64::NAN),
             "Infinity" => Val::Num(f64::INFINITY),
@@ -255,7 +283,7 @@ pub fn js_str(v: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> String {
         if i > 0 {
           out.push(',');
         }
-        if !matches!(e, Val::Undefined | Val::Null) {
+        if !matches!(e, Val::Hole | Val::Undefined | Val::Null) {
           out.push_str(&js_str(e, proxy_str));
         }
       }
@@ -458,6 +486,7 @@ pub fn js_pow(x: f64, y: f64) -> f64 {
 /// Prints a value as a JS expression (Babel reprints it, so layout does not matter).
 pub fn to_js(v: &Val, out: &mut String) {
   match v {
+    Val::Hole => {},
     Val::Undefined => out.push_str("undefined"),
     Val::Null => out.push_str("null"),
     Val::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -477,6 +506,9 @@ pub fn to_js(v: &Val, out: &mut String) {
           out.push_str(", ");
         }
         to_js(e, out);
+      }
+      if matches!(a.last(), Some(Val::Hole)) {
+        out.push(',');
       }
       out.push(']');
     },

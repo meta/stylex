@@ -646,7 +646,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       Val::Arr(a) => key
         .parse::<usize>()
         .ok()
-        .map(|i| a.get(i).cloned().unwrap_or(Val::Undefined))
+        .map(|i| a.read(i).clone())
         .or_else(|| a.named(key).cloned()),
       Val::VarsProxy(p) => Some(self.proxy_get(&p.0, &p.1, key)),
       _ => None,
@@ -722,9 +722,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         if key == "length" {
           Val::Num(a.len() as f64)
         } else if is_index_key(key) {
-          a.get(key.parse::<usize>().unwrap())
-            .cloned()
-            .unwrap_or(Val::Undefined)
+          a.read(key.parse::<usize>().unwrap()).clone()
         } else {
           a.named(key).cloned().unwrap_or(Val::Undefined)
         }
@@ -1421,11 +1419,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         let key = js_str(&l, &ps);
         match &r {
           Val::Obj(o) => Val::Bool(o.contains_key(&key)),
-          Val::Arr(a) => Val::Bool(
-            key == "length"
-              || (is_index_key(&key) && key.parse::<usize>().unwrap() < a.len())
-              || a.named(&key).is_some(),
-          ),
+          Val::Arr(a) => Val::Bool(a.has_own(&key)),
           Val::VarsProxy(..) | Val::JsFn(_) | Val::Closure(..) => Val::Bool(false),
           v => {
             return builtins::type_error(format!(

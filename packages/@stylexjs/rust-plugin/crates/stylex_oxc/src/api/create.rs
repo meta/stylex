@@ -65,8 +65,7 @@ pub(crate) fn convert_object_to_ast(v: &Val, out: &mut String) {
   let entries: Vec<(std::borrow::Cow<str>, &Val)> = match v {
     Val::Obj(o) => o.iter().map(|(k, v)| (k.as_str().into(), v)).collect(),
     Val::Arr(a) => a
-      .iter()
-      .enumerate()
+      .indexed()
       .map(|(i, v)| (i.to_string().into(), v))
       .collect(),
     v => return crate::value::to_js(v, out),

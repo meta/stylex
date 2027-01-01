@@ -41,6 +41,20 @@ module.exports = {
       get: () => [, 'x'],
     });
   },
+  'sparse-array-from-host'(compile) {
+    return out(compile, 'export const s = stylex.create({a: {width: Object.keys(stylex.env.get()).length}});\n', {
+      get: () => [, undefined],
+    });
+  },
+  'sparse-array-options-cache'(compile) {
+    const code = 'export const s = stylex.create({a: {width: Object.keys(stylex.env.values).length}});\n';
+    return [Array(2), [undefined, undefined], Array(2)].map((values) => out(compile, code, { values }));
+  },
+  'sparse-array-to-host'(compile) {
+    return out(compile, 'export const s = stylex.create({a: {width: stylex.env.count(Array(2).concat(undefined))}});\n', {
+      count: (a) => Object.keys(a).length,
+    });
+  },
   'host-object-identity'(compile) {
     const m = new Map();
     return out(compile, "export const s = stylex.create({a: {color: stylex.env.m === stylex.env.m ? 'red' : 'blue'}});\n", { m });

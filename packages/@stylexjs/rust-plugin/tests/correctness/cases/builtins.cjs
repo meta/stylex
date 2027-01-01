@@ -12,6 +12,77 @@ function out(compile, expr) {
 }
 
 module.exports = {
+  'sparse-callbacks'(compile) {
+    return [
+      "Array(2).map(() => '1').join('').length",
+      "[undefined, undefined].map(() => '1').join('').length",
+      "Array(3).fill('x', 1, 2).map((v, i) => i).join('-')",
+      'Array(2).filter(() => true).length',
+      'Array(2).every(() => false)',
+      'Array(2).some(() => true)',
+      'Array(2).findIndex(v => v === undefined)',
+      'Array(2).reduce(n => n + 1, 0)',
+      'Array(2).concat(4).reduceRight((n, v) => n + v)',
+      'Array(2).reduce((n, v) => n + v)',
+    ].map((expr) => out(compile, expr));
+  },
+  'sparse-properties'(compile) {
+    return [
+      'Array(2).includes(undefined)',
+      'Array(2).indexOf(undefined)',
+      'Array(2).concat(undefined).indexOf(undefined)',
+      '[undefined].concat(Array(2)).lastIndexOf(undefined)',
+      'Array(2)[1] === undefined',
+      '0 in Array(2)',
+      'Array(2).hasOwnProperty(0)',
+      'Object.hasOwn(Array(2), 1)',
+      'Object.keys(Array(3).fill(1, 1, 2)).join()',
+      'Object.getOwnPropertyNames(Array(2)).join()',
+    ].map((expr) => out(compile, expr));
+  },
+  'sparse-copies'(compile) {
+    return [
+      'Object.keys(Array(3).map(() => 1).slice(1)).length',
+      'Object.keys(Array(2).concat(1).reverse()).join()',
+      'Object.keys(Array(2).concat(1).copyWithin(2, 0)).length',
+      'Object.keys(Array(2).splice(0, 1)).length',
+      'Object.keys(Array(2).concat(2, undefined, 1).sort()).join()',
+      'Array(2).concat(1).flat().length',
+      '[1].flatMap(() => Array(2)).length',
+      'Object.keys(Array.from(Array(2))).length',
+      'Object.keys(Array(2).toReversed()).length',
+      'Object.keys(Array(2).toSpliced()).length',
+      'Object.keys(Array(2).toSorted()).length',
+      'Object.keys(Array(2).with(0, 1)).length',
+    ].map((expr) => out(compile, expr));
+  },
+  'own-length'(compile) {
+    return [
+      "[1, 2].hasOwnProperty('length')",
+      "Array(2).hasOwnProperty('length')",
+      "'hi'.hasOwnProperty('length')",
+      "Object.keys([1, 2]).includes('length')",
+    ].map((expr) => out(compile, expr));
+  },
+  'replace-substitutions'(compile) {
+    return [
+      "'abc'.replace('b', \"$'\")",
+      "'abc'.replace('b', '$`')",
+      "'ababa'.replaceAll('b', \"[$`|$&|$']\")",
+      "'abc'.replace('b', \"$$'-$&-$1-$$-$\")",
+      "'abc'.replace('b', () => \"$'\")",
+    ].map((expr) => out(compile, expr));
+  },
+  'replace-utf16'(compile) {
+    return [
+      "'😀'.replaceAll('', 'x').length",
+      "'😀'.replaceAll('', 'x').charCodeAt(2)",
+      "'😀'.replaceAll('', (m, i) => String(i)).charCodeAt(2)",
+      "'😀'.replace('\\uD83D', 'x').charCodeAt(0)",
+      "'😀'.replaceAll('', '').codePointAt(0)",
+      "'😀'.replace('', 'x').length",
+    ].map((expr) => out(compile, expr));
+  },
   'array-search-from-index'(compile) {
     return [
       '[1, 2].includes(1, -1)',

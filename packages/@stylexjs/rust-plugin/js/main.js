@@ -154,6 +154,10 @@ function isPlain(v) {
   }
   return p;
 }
+// Both cache keys and snapshots must distinguish an absent slot from an own undefined.
+const HOLE = Symbol('array hole');
+const arraySlot = (a, i) => (i in a ? a[i] : HOLE);
+
 // A string that is equal for equal options. Functions, symbols and host objects key by identity.
 function keyOf(v, seen) {
   switch (typeof v) {
@@ -180,7 +184,7 @@ function keyOf(v, seen) {
   let out;
   if (Array.isArray(v)) {
     out = '[';
-    for (const x of v) out += `${keyOf(x, seen)},`;
+    for (let i = 0; i < v.length; i++) out += `${keyOf(arraySlot(v, i), seen)},`;
     out += ']';
   } else {
     out = '{';
@@ -249,7 +253,7 @@ function snapValue(v, out, depth) {
   out.push(OPEN);
   if (Array.isArray(v)) {
     out.push(v.length);
-    for (let i = 0; i < v.length; i++) if (!snapValue(v[i], out, depth + 1)) return false;
+    for (let i = 0; i < v.length; i++) if (!snapValue(arraySlot(v, i), out, depth + 1)) return false;
   } else {
     for (const k in v) {
       out.push(k);
@@ -281,7 +285,7 @@ function matchValue(v, snap, i) {
     if (snap[i] !== v.length) return -1;
     i++;
     for (let j = 0; j < v.length; j++) {
-      i = matchValue(v[j], snap, i);
+      i = matchValue(arraySlot(v, j), snap, i);
       if (i < 0) return -1;
     }
   } else {

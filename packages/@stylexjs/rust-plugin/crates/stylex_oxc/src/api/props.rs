@@ -730,8 +730,7 @@ pub(crate) fn flatten_styles<'v>(v: &'v Val, out: &mut Vec<&'v Obj>) {
 fn as_object_literal(v: Val) -> Val {
   match v {
     Val::Arr(a) => Val::Obj(
-      a.iter()
-        .enumerate()
+      a.indexed()
         .map(|(i, e)| (i.to_string(), as_object_literal(e.clone())))
         .collect::<crate::value::Obj>()
         .into(),
@@ -1035,8 +1034,7 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
               .collect(),
           ),
           Ok(Some(Val::Arr(a))) => Some(
-            a.iter()
-              .enumerate()
+            a.indexed()
               .filter(|(_, v)| **v != Val::Null)
               .map(|(i, _)| i.to_string())
               .collect(),
