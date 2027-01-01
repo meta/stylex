@@ -102,6 +102,17 @@ impl Array {
 }
 
 impl Val {
+  /// Joining JS strings can put the two halves of a surrogate pair back together.
+  /// Restore the code point before comparing, iterating, or emitting the string.
+  pub(crate) fn joined(s: String) -> Self {
+    use stylex_css::utils::lone;
+    if lone::is_on() && lone::has_mapped_range(&s) {
+      Self::Str(lone::from_units(&lone::units(&s).collect::<Vec<_>>()))
+    } else {
+      Self::Str(s)
+    }
+  }
+
   pub fn truthy(&self) -> bool {
     match self {
       Val::Hole | Val::Undefined | Val::Null => false,
@@ -417,13 +428,15 @@ pub fn to_uint32(n: f64) -> u32 {
   m as u32
 }
 
-/// `a === b`. Objects compare by identity, which static values never share.
+/// `a === b`. Clones of an evaluated object share its allocation.
 pub fn strict_eq(a: &Val, b: &Val) -> bool {
   match (a, b) {
     (Val::Undefined, Val::Undefined) | (Val::Null, Val::Null) => true,
     (Val::Bool(x), Val::Bool(y)) => x == y,
     (Val::Num(x), Val::Num(y)) => x == y,
     (Val::Str(x), Val::Str(y)) => x == y,
+    (Val::Arr(x), Val::Arr(y)) => Rc::ptr_eq(&x.items, &y.items),
+    (Val::Obj(x), Val::Obj(y)) => Rc::ptr_eq(x, y),
     (Val::JsFn(x), Val::JsFn(y)) => x == y,
     (Val::JsObj(x, _), Val::JsObj(y, _)) => x == y,
     (Val::Closure(a, b), Val::Closure(c, d)) => a == c && b == d,

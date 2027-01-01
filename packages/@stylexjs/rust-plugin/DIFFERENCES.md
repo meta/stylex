@@ -20,6 +20,7 @@ Output matches `@stylexjs/babel-plugin` except in the cases below.
 | A style key named like an `Object.prototype` method, `{toString: 4}` | Babel finds the prototype function and emits a broken rule. |
 | A style read through `!` in TypeScript, `stylex.props(styles!.a)` | Babel removes the `styles` object that its output still reads. |
 | A styles object read by name inside a props() call that stays for run time, `stylex.props(x.y, c ? styles : null)` | Babel removes the `styles` object that its output still reads. |
+| `stylex.props(...Object.values(styles))` or `stylex.attrs(...Object.values(styles))` with static styles | Babel can remove the declaration while keeping the call. Rust folds the call and removes the declaration only if no other use needs it. |
 | `@babel/plugin-transform-modules-commonjs` before StyleX | Babel loses the export and leaves calls unfolded. The compiler runs first. |
 | A getter in a `declare class` under hermes-parser without Flow stripping | Babel prints syntax no parser reads. |
 

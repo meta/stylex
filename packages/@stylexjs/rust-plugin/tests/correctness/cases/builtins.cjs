@@ -2,9 +2,9 @@
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 
-function out(compile, expr) {
+function out(compile, expr, declarations = '') {
   try {
-    const r = compile(H + `export const s = stylex.create({a: {content: '"' + String(${expr}) + '"'}});\n`);
+    const r = compile(H + declarations + `export const s = stylex.create({a: {content: '"' + String(${expr}) + '"'}});\n`);
     return r.metadata.stylex.map((x) => x[1].ltr);
   } catch (e) {
     return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
@@ -12,6 +12,44 @@ function out(compile, expr) {
 }
 
 module.exports = {
+  'object-and-array-identity'(compile) {
+    return [
+      'Object.is(x, x)',
+      'Object.is(x, alias)',
+      'Object.is(x, {a: []})',
+      'Object.is(x.a, alias.a)',
+      'Object.is(x.a, [])',
+      'Object.is(make(), make())',
+      'Object.is(made, made)',
+      'Object.is(make, make)',
+      // Babel starts a fresh evaluation for each array element.
+      '[x].includes(x)',
+      '[x, x].map((v, i, a) => a[0] === a[1])[0]',
+      'Object.is(NaN, NaN)',
+      'Object.is(0, -0)',
+    ].map((expr) => out(compile, expr, 'const x = {a: []}, alias = x, make = () => ({}), made = make();\n'));
+  },
+  'array-search-by-reference'(compile) {
+    return [
+      '[{}].map(v => [v].includes(v))[0]',
+      '[{}].map(v => [{}].includes(v))[0]',
+      '[{}].map(v => [{}, v].indexOf(v))[0]',
+      '[[]].map(v => [v, [], v].lastIndexOf(v))[0]',
+      '[{}].map((v, i, a) => a.includes(v))[0]',
+    ].map((expr) => out(compile, expr));
+  },
+  'reassembled-utf16'(compile) {
+    return [
+      "'😀'.split('').join('') === '😀'",
+      "Array.from('😀'.split('').join('')).length",
+      "'😀'.slice(0, 1) + '😀'.slice(1) === '😀'",
+      "'😀'.charAt(0).concat('😀'.charAt(1)) === '😀'",
+      "`${'😀'[0]}${'😀'[1]}` === '😀'",
+      "String.fromCodePoint(55357, 56832) === '😀'",
+      "('😀'[1] + '😀'[0]).repeat(2).slice(1, -1) === '😀'",
+      "['😀'[1], '😀'[0]].join('').charCodeAt(0)",
+    ].map((expr) => out(compile, expr));
+  },
   'sparse-callbacks'(compile) {
     return [
       "Array(2).map(() => '1').join('').length",

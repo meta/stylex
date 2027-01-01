@@ -1,6 +1,6 @@
 //! Import discovery and a binding table with Babel's scoping, violations and mutations.
 
-use crate::fx::{HashMap, HashSet};
+use crate::fx::{HashMap, HashSet, IndexSet};
 use std::path::PathBuf;
 
 use oxc_ast::ast::*;
@@ -15,7 +15,7 @@ use crate::resolve::{file_path_resolver, is_theme_import, resolve_vars_import};
 #[derive(Default)]
 pub struct Imports {
   /// Locals bound to the StyleX namespace (`import * as stylex`, default imports, `{from, as}`).
-  pub ns: HashSet<String>,
+  pub ns: IndexSet<String>,
   /// Named imports: local -> imported name.
   pub named: HashMap<String, String>,
   /// Locals bound to a `.stylex` file export: local -> (canonical file, export name).

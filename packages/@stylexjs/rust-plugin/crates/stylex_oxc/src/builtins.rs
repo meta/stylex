@@ -347,7 +347,7 @@ pub fn call_static(
           None => return Err(thrown(format!("Invalid code point {}", js_str(a, ps)))),
         }
       }
-      Ok(Val::Str(s))
+      Ok(Val::joined(s))
     },
     ("Number", "isFinite") => Ok(Val::Bool(
       matches!(arg(args, 0), Val::Num(n) if n.is_finite()),
@@ -1124,7 +1124,7 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
       for p in &parts {
         out.push_str(p);
       }
-      Val::Str(out)
+      Val::joined(out)
     },
     "includes" | "startsWith" | "endsWith" | "indexOf" | "lastIndexOf" => {
       let needle = utf16(&str_arg(0));
@@ -1198,7 +1198,7 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
         ));
       }
       check_len(n * len as f64)?;
-      Val::Str(s.repeat(n as usize))
+      Val::joined(s.repeat(n as usize))
     },
     "slice" => {
       let a = rel_index(&arg(args, 0), len, 0.0);
@@ -1306,7 +1306,7 @@ fn array_method(a: &Array, name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
         .collect();
       let seps = std::iter::repeat_n(sep.as_str(), parts.len().saturating_sub(1));
       check_joined_len(parts.iter().map(String::as_str).chain(seps))?;
-      Val::Str(parts.join(&sep))
+      Val::joined(parts.join(&sep))
     },
     "at" => {
       let i = to_integer(num(args, 0));

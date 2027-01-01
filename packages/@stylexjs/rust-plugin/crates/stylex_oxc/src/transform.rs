@@ -90,7 +90,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
     uids: HashSet::default(),
     handled: HashSet::default(),
     header: String::new(),
-    runtime_ns: None,
+    runtime_ns: vec![],
     edits: Edits::default(),
     atoms: Default::default(),
     type_refs: parsed.type_refs.clone(),
@@ -138,7 +138,8 @@ pub(crate) struct Cx<'c> {
   pub(crate) handled: HashSet<u32>,
   /// Imports to prepend (the sx runtime binding).
   pub(crate) header: String,
-  pub(crate) runtime_ns: Option<String>,
+  /// Namespace imports added by JSX, in the order they became available.
+  pub(crate) runtime_ns: Vec<String>,
   pub(crate) edits: Edits,
   /// Names used in Flow type positions. Babel counts them as references, so their styles stay.
   pub(crate) type_refs: Vec<String>,
@@ -283,7 +284,7 @@ impl<'c> Cx<'c> {
 
     clock.lap(crate::stages::PASS1);
     self.atoms_pass(program, &mut scope)?;
-    scope.imports.sx_ns = crate::api::props::new_sx_namespace(&scope, self.opts, program);
+    scope.imports.sx_ns = crate::api::props::new_sx_namespace(&scope, &mut self, program);
     // Pass 2: inline props/attrs/stylex() calls and record remaining style references.
     let mut v2 = Pass2 {
       cx: &mut self,

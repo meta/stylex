@@ -61,7 +61,7 @@ pub struct Scope<'p, 'a> {
   pub used_imports: RefCell<crate::fx::IndexSet<(u32, (u32, u32))>>,
   /// Names exported through `export { a, b }`.
   pub exported: HashSet<String>,
-  /// Initializer evaluations by (start, API, imports disabled). Keeps constant chains linear.
+  /// Primitive initializer values by (start, API, imports disabled). Keeps constant chains linear.
   pub const_cache: RefCell<HashMap<(u32, &'static str, bool), Val>>,
   /// Compiled dynamic namespaces, for a call in an evaluated position (a props() branch).
   pub dyn_calls: HashMap<String, HashMap<String, DynCall>>,
@@ -92,8 +92,6 @@ struct Closure<'a> {
   f: *const ArrowFunctionExpression<'a>,
   params: Vec<String>,
   captured: Vec<HashMap<String, Val>>,
-  /// The closure call it was made in (`Eval::activation`).
-  activation: u32,
 }
 
 static EVAL_IDS: AtomicU32 = AtomicU32::new(1);
@@ -118,9 +116,9 @@ pub struct Eval<'s, 'p, 'a> {
   /// Babel's `functions.identifiers`: closure parameters while a closure runs.
   locals: Vec<HashMap<String, Val>>,
   closures: Vec<Closure<'a>>,
-  /// The running closure call (0 outside any). Babel caches each node's value per call.
-  activation: u32,
-  activations: u32,
+  /// Initializer values in this Babel `evaluate()` call. Objects and functions share
+  /// identity within this call, but a fresh evaluation gets its own instances.
+  seen: HashMap<u32, Val>,
   id: u32,
   /// Babel's `disableImports` (props, defineConsts): imported names are not evaluated.
   pub disable_imports: bool,
@@ -466,8 +464,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       deopt: None,
       locals: vec![],
       closures: vec![],
-      activation: 0,
-      activations: 0,
+      seen: HashMap::default(),
       id: EVAL_IDS.fetch_add(1, Ordering::Relaxed),
       disable_imports: false,
       types_calls: false,
@@ -789,9 +786,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   pub fn eval_member(&mut self, m: &MemberExpression<'a>) -> Res<Option<Val>> {
-    let top = self.depth == 0;
-    if top {
+    if self.depth == 0 {
       self.deopt = None;
+      self.failed.clear();
+      self.seen.clear();
     }
     self.depth += 1;
     let r = self.member(m);
@@ -803,6 +801,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     if self.depth == 0 {
       self.deopt = None;
       self.failed.clear();
+      self.seen.clear();
     }
     if self.depth > 400 {
       return Err(builtins::thrown(STACK_OVERFLOW.into()));
@@ -823,10 +822,12 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     r
   }
 
-  /// A Babel `evaluate()` call with a fresh `seen` map (array elements, a callee's object).
+  /// Babel starts a new `seen` map for array elements, a callee's object and arrow bodies.
   fn eval_fresh(&mut self, e: &Expression<'a>) -> Res<Option<Val>> {
     let saved = std::mem::take(&mut self.failed);
+    let seen = std::mem::take(&mut self.seen);
     let r = self.eval(e);
+    self.seen = seen;
     self.failed = saved;
     r
   }
@@ -863,7 +864,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
             }
           }
         }
-        Val::Str(s)
+        Val::joined(s)
       },
       Expression::ConditionalExpression(c) => {
         let Some(t) = self.eval(&c.test)? else {
@@ -965,21 +966,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           .collect();
         match params {
           Some(params) if f.get_expression().is_some() && f.params.rest.is_none() => {
-            // One arrow is one function within a call. Looks back a few closures only.
-            let ptr = &**f as *const _;
-            let n = self.closures.len();
-            if let Some(i) = (n.saturating_sub(32)..n).rev().find(|&i| {
-              std::ptr::eq(self.closures[i].f, ptr)
-                && self.closures[i].activation == self.activation
-            }) {
-              return Ok(Some(Val::Closure(self.id, i as u32)));
-            }
             let idx = self.closures.len() as u32;
             self.closures.push(Closure {
               f: &**f as *const _,
               params,
               captured: self.locals.clone(),
-              activation: self.activation,
             });
             Val::Closure(self.id, idx)
           },
@@ -1092,7 +1083,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         if self.resolving.contains(&key) {
           return self.fail("Currently evaluating", Some(sp(init.span())));
         }
-        // Closure parameters can change what an initializer means, so only cache without them.
+        if let Some(v) = self.seen.get(&key) {
+          return Ok(Some(v.clone()));
+        }
+        // Closure arguments can change what an initializer means, so only share
+        // primitive results across calls when there are no parameters in scope.
         let cache_key = (key, self.api, self.disable_imports);
         let cacheable = self.locals.is_empty();
         if cacheable && let Some(v) = self.scope.const_cache.borrow().get(&cache_key) {
@@ -1113,17 +1108,19 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         self.binding_call = outer;
         self.resolving.pop();
         // A value that met a failure is not cached. Babel records the failure again on each read.
-        if cacheable
-          && self.side.len() == side
+        if self.side.len() == side
           && self.failed.len() == failed
           && let Ok(Some(v)) = &r
-          && !contains_closure(v)
         {
-          self
-            .scope
-            .const_cache
-            .borrow_mut()
-            .insert(cache_key, v.clone());
+          if cacheable && v.is_primitive() {
+            self
+              .scope
+              .const_cache
+              .borrow_mut()
+              .insert(cache_key, v.clone());
+          } else {
+            self.seen.insert(key, v.clone());
+          }
         }
         r
       },
@@ -1379,7 +1376,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           let r = js_str(&pr, &ps);
           builtins::check_joined_len([s.as_str(), r.as_str()].into_iter())?;
           s.push_str(&r);
-          Val::Str(s)
+          Val::joined(s)
         } else {
           Val::Num(to_number(&pl) + to_number(&pr))
         }
@@ -1400,13 +1397,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       B::GreaterThan => Val::Bool(less_than(&r, &l, &ps) == Some(true)),
       B::LessEqualThan => Val::Bool(less_than(&r, &l, &ps) == Some(false)),
       B::GreaterEqualThan => Val::Bool(less_than(&l, &r, &ps) == Some(false)),
-      // Two objects or arrays compare by identity. One value read twice shares its `Rc`.
-      B::Equality => Val::Bool(same_object(&l, &r).unwrap_or_else(|| loose_eq(&l, &r, &ps))),
+      B::Equality => Val::Bool(loose_eq(&l, &r, &ps)),
       // Babel's evaluator implements `!=` as `!==`.
-      B::Inequality | B::StrictInequality => {
-        Val::Bool(!same_object(&l, &r).unwrap_or_else(|| strict_eq(&l, &r)))
-      },
-      B::StrictEquality => Val::Bool(same_object(&l, &r).unwrap_or_else(|| strict_eq(&l, &r))),
+      B::Inequality | B::StrictInequality => Val::Bool(!strict_eq(&l, &r)),
+      B::StrictEquality => Val::Bool(strict_eq(&l, &r)),
       B::BitwiseOR => Val::Num(f64::from(to_int32(num(&l)) | to_int32(num(&r)))),
       B::BitwiseAnd => Val::Num(f64::from(to_int32(num(&l)) & to_int32(num(&r)))),
       B::BitwiseXOR => Val::Num(f64::from(to_int32(num(&l)) ^ to_int32(num(&r)))),
@@ -1535,15 +1529,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           return Err(builtins::thrown(NON_CONSTANT.into()));
         };
         let saved_locals = std::mem::replace(&mut self.locals, locals);
-        let saved_failed = std::mem::take(&mut self.failed);
         let saved_deopt = self.deopt.take();
         let saved_resolving = std::mem::take(&mut self.resolving);
-        self.activations += 1;
-        let saved_activation = std::mem::replace(&mut self.activation, self.activations);
-        let r = self.eval(body);
-        self.activation = saved_activation;
+        let r = self.eval_fresh(body);
         self.locals = saved_locals;
-        self.failed = saved_failed;
         self.resolving = saved_resolving;
         let d = std::mem::replace(&mut self.deopt, saved_deopt);
         match r? {
@@ -1776,11 +1765,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
             && let Some(p) = prop_ident.map(String::from).or(prop_str)
           {
             // A separate `evaluate()`: a failure here is not the call's reason.
-            let saved = std::mem::take(&mut self.failed);
-            let r = self.sub_eval(m.object());
-            self.failed = saved;
-            let (obj, _) = r?;
-            if let Some(obj) = obj {
+            let saved = self.deopt.take();
+            let obj = self.eval_fresh(m.object());
+            self.deopt = saved;
+            if let Some(obj) = obj? {
               if is_blocked(&p) {
                 return self.fail(BLOCKED_PROPERTY_ACCESS, Some(property_span(m)));
               }
@@ -1915,15 +1903,6 @@ pub fn call_js(id: u32, args: &[Val]) -> Option<Result<Val, String>> {
   let ptr = JS_CALLER.with(std::cell::Cell::get)?;
   // SAFETY: see `with_js_caller`.
   Some(unsafe { (*ptr)(id, args) })
-}
-
-/// Identity of two evaluated objects or arrays; `None` unless both are one of those.
-fn same_object(l: &Val, r: &Val) -> Option<bool> {
-  match (l, r) {
-    (Val::Arr(x), Val::Arr(y)) => Some(std::rc::Rc::ptr_eq(&x.items, &y.items)),
-    (Val::Obj(x), Val::Obj(y)) => Some(std::rc::Rc::ptr_eq(x, y)),
-    _ => None,
-  }
 }
 
 /// Runs a compiled dynamic style arrow on evaluated arguments, as Babel does in a props() branch.

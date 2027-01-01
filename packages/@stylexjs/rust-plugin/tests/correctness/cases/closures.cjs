@@ -1,4 +1,4 @@
-// Arrow functions passed to `env` functions can be called while the transform runs, as in Babel.
+// Expression-bodied arrow functions evaluated in styles or passed to `env` functions.
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 
@@ -12,6 +12,44 @@ function out(compile, code, opts = {}) {
 }
 
 module.exports = {
+  'simple-helpers-and-captured-constant'(compile) {
+    return out(compile, H + `
+      const unit = 4;
+      const base = () => unit;
+      const size = (n, offset) => n * base() + offset;
+      export const s = stylex.create({a: {width: size(2, 1), height: size(3, 0)}});
+    `);
+  },
+  'arrow-returning-style-object'(compile) {
+    return out(compile, H + `
+      const make = (color, width) => ({color, width});
+      export const s = stylex.create({a: make('red', 2), b: make('blue', 3)});
+    `);
+  },
+  'arrow-returning-callback'(compile) {
+    return out(compile, H + `
+      const scale = factor => n => n * factor;
+      const twice = scale(2);
+      const triple = scale(3);
+      export const s = stylex.create({a: {width: [1, 2].map(twice)[1], height: triple(2)}});
+    `);
+  },
+  'typed-arrow-helper'(compile) {
+    return out(compile, H + `
+      const twice = (n: number): number => n * 2;
+      export const s = stylex.create({a: {width: twice(3)}});
+    `, { filename: '/app/src/a.ts' });
+  },
+  'reference-identity-in-arrow'(compile) {
+    return out(compile, H + `
+      const x = {};
+      const same = v => Object.is(v, v) && Object.is(x, x);
+      export const s = stylex.create({a: {color: [{}].map(same)[0] ? 'red' : 'blue'}});
+    `);
+  },
+  'arrow-with-unknown-input'(compile) {
+    return out(compile, H + 'const twice = n => n * 2; export const s = stylex.create({a: {width: twice(runtime)}});');
+  },
   'arrow-in-an-array'(compile) {
     return out(compile, H + "export const s = stylex.create({a: {color: stylex.env.f([(x) => x, () => 'red'])}});\n", {
       env: { f: (a) => a[1]() },

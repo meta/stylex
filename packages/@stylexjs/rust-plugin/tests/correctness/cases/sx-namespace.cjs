@@ -18,6 +18,11 @@ function canonical(compile, code, opts = {}) {
 }
 
 const programs = {
+  'occupied-namespace-and-uid': 'const stylex = 1, _stylex = 2; export const C = p => <div sx={p} />;',
+  'uid-skips-free-reference': "import {create} from '@stylexjs/stylex'; export const C = p => <div sx={p} />; export const x = _stylex;",
+  'shadowed-generated-import': 'export const A = p => <div sx={p}/>; export const B = ({stylex, q}) => <div sx={q}/>; export const C = p => <div sx={p}/>;',
+  'shadowed-import-and-uid': "import * as stylex from '@stylexjs/stylex'; export const C = (stylex, _stylex, p) => <div sx={p}/>;",
+  'first-namespace-in-source-order': "import * as z from '@stylexjs/stylex'; import * as a from '@stylexjs/stylex'; export const C = <div sx={p}/>;",
   'space-before-equals': "import { styles } from './styles'; export const view = <div sx ={styles.a} />;",
   'newline-before-equals': 'export const view = <div sx\n={styles.a} />;',
   'comment-before-equals': 'export const view = <div sx /* theme */ ={styles.a} />;',

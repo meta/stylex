@@ -12,7 +12,7 @@ use crate::emit::{Keep, StyleVar};
 use crate::eval::{Eval, Scope};
 use crate::imports::BindKind;
 use crate::options::{ImportSource, Opts};
-use crate::transform::Pass2;
+use crate::transform::{Cx, Pass2};
 use crate::value::{Obj, Val, js_string, to_js};
 use stylex_css::utils::number::to_js_string;
 
@@ -27,6 +27,12 @@ fn attr_text(v: &Val) -> String {
 pub(crate) enum Arg {
   Style(Option<Val>),
   Cond(String, Option<Val>, Option<Val>),
+}
+
+enum FlatArg<'b, 'a> {
+  Expr(&'b Expression<'a>),
+  StyleValues(&'b Obj),
+  Bail,
 }
 
 impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
@@ -61,7 +67,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         // Babel adds the runtime binding before it knows whether props inlines.
         let ns = self.runtime_binding(a.span.start);
         let mut flat = vec![];
-        flatten_arg(Some(e), &mut flat);
+        flatten_arg(e, &mut flat);
         let text = match self.resolve_flat(flat) {
           Err(err) => {
             self.error = Some(err);
@@ -232,7 +238,12 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     if let Some(n) = existing_runtime_ns(self.scope, self.cx.code.len(), pos) {
       return n;
     }
-    if let Some(n) = &self.cx.runtime_ns {
+    if let Some(n) = self
+      .cx
+      .runtime_ns
+      .iter()
+      .find(|n| !self.scope.bindings.is_bound(n, pos))
+    {
       return n.clone();
     }
     let existing = self.scope.imports.any_source.clone();
@@ -251,12 +262,21 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     });
     let stmt = self.stmt_start;
     self.cx.atoms.sx_after_inject = self.cx.atoms.main_inject_starts.iter().any(|s| *s <= stmt);
-    let name = new_runtime_name(self.scope, pos);
-    self.cx.header.push_str(&format!(
-      "import * as {name} from {};\n",
-      js_string(&source)
-    ));
-    self.cx.runtime_ns = Some(name.clone());
+    // The first sx prop may have reserved a name before pass 2. If a later
+    // element shadows that name, Babel prepends another namespace import.
+    let name = if self.cx.runtime_ns.is_empty()
+      && let Some(n) = &self.scope.imports.sx_ns
+      && !self.scope.bindings.is_bound(n, pos)
+    {
+      n.clone()
+    } else {
+      new_runtime_name(self.scope, self.cx, pos)
+    };
+    self.cx.header.insert_str(
+      0,
+      &format!("import * as {name} from {};\n", js_string(&source)),
+    );
+    self.cx.runtime_ns.push(name.clone());
     name
   }
 
@@ -418,20 +438,68 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     }
   }
 
+  /// Only spread the values of a statically compiled create(). Evaluating arbitrary
+  /// iterables here could discard user code or treat a dynamic style as an object.
+  fn spread_styles(&self, callee: &Expression<'a>, spread: &Expression<'a>) -> Option<&'s Obj> {
+    let Expression::CallExpression(c) = spread.without_parentheses() else {
+      return None;
+    };
+    let bindings = &self.scope.bindings;
+    if !c.callee.is_specific_member_access("Object", "values")
+      || bindings.is_bound("Object", c.span.start)
+    {
+      return None;
+    }
+    let [arg] = c.arguments.as_slice() else {
+      return None;
+    };
+    let id = arg.as_expression()?.get_identifier_reference()?;
+    let name = id.name.as_str();
+    let style = self.style_vars.get(name)?;
+    let binding = bindings.lookup(name, id.span.start)?;
+    if !style.named
+      || !style.created.dyn_text.is_empty()
+      || binding.scope != (0, u32::MAX)
+      || binding.violated
+      || binding.mutated
+      || id.span.start < style.call.end
+    {
+      return None;
+    }
+    // A parameter may shadow the namespace or named props import.
+    let callee = callee.without_parentheses();
+    let receiver = callee.as_member_expression().map_or(callee, |m| m.object());
+    let api = receiver.get_identifier_reference()?;
+    let binding = bindings.lookup(api.name.as_str(), api.span.start)?;
+    if binding.scope != (0, u32::MAX) || binding.violated || binding.mutated {
+      return None;
+    }
+    style.created.val.as_ref()?.as_obj()
+  }
+
   pub(crate) fn resolve_args(
     &mut self,
     c: &CallExpression<'a>,
   ) -> Res<Result<Vec<Arg>, Option<usize>>> {
-    let mut flat: Vec<Option<&Expression<'a>>> = Vec::with_capacity(c.arguments.len());
+    let mut flat = Vec::with_capacity(c.arguments.len());
     for a in &c.arguments {
-      // Babel bails on `(s.root: any)`. Blanked types hide the cast, so check the source.
-      if let Some(Expression::ParenthesizedExpression(p)) = a.as_expression()
-        && self.flow_cast_after(p.expression.span().end)
-      {
-        flat.push(None);
+      if let Argument::SpreadElement(s) = a {
+        flat.push(
+          self
+            .spread_styles(&c.callee, &s.argument)
+            .map_or(FlatArg::Bail, FlatArg::StyleValues),
+        );
         continue;
       }
-      flatten_arg(a.as_expression(), &mut flat);
+      // Babel bails on `(s.root: any)`. Blanked types hide the cast, so check the source.
+      let e = a.to_expression();
+      if let Expression::ParenthesizedExpression(p) = e
+        && self.flow_cast_after(p.expression.span().end)
+      {
+        flat.push(FlatArg::Bail);
+        continue;
+      }
+      flatten_arg(e, &mut flat);
     }
     self.resolve_flat(flat)
   }
@@ -459,14 +527,6 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       .unwrap_or("")
       .trim_start()
       .starts_with(':')
-  }
-
-  /// Arguments after Babel's one-level array flattening. `None` (a spread or a hole) bails.
-  pub(crate) fn resolve_flat(
-    &mut self,
-    flat: Vec<Option<&Expression<'a>>>,
-  ) -> Res<Result<Vec<Arg>, Option<usize>>> {
-    self.resolve_opt(flat)
   }
 
   /// Babel's bail-out bookkeeping. Which namespaces (and nulls) a bailed call still needs.
@@ -519,18 +579,22 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   }
 
   /// Babel's argument loop. A `||`/`??` argument overrides `bailOutIndex` and stops the loop.
-  fn resolve_opt(
-    &mut self,
-    flat: Vec<Option<&Expression<'a>>>,
-  ) -> Res<Result<Vec<Arg>, Option<usize>>> {
+  fn resolve_flat(&mut self, flat: Vec<FlatArg<'_, 'a>>) -> Res<Result<Vec<Arg>, Option<usize>>> {
     let mut out = Vec::with_capacity(flat.len());
     let mut conditional = 0;
     let mut first_bail: Option<usize> = None;
     let mut too_many = false;
     for (index, e) in flat.into_iter().enumerate() {
-      let Some(e) = e else {
-        first_bail.get_or_insert(index);
-        continue;
+      let e = match e {
+        FlatArg::Expr(e) => e,
+        FlatArg::StyleValues(styles) => {
+          out.extend(styles.values().cloned().map(|v| Arg::Style(Some(v))));
+          continue;
+        },
+        FlatArg::Bail => {
+          first_bail.get_or_insert(index);
+          continue;
+        },
       };
       if let Expression::LogicalExpression(le) = e.without_parentheses()
         && le.operator != oxc_syntax::operator::LogicalOperator::And
@@ -634,15 +698,13 @@ pub(crate) fn used_before_declaration(scope: &Scope, e: &Expression) -> bool {
 }
 
 /// Babel flattens array arguments one level deep (`argPath.get('elements')`).
-fn flatten_arg<'b, 'a>(e: Option<&'b Expression<'a>>, out: &mut Vec<Option<&'b Expression<'a>>>) {
-  match e.map(|e| (e, e.without_parentheses())) {
-    Some((_, Expression::ArrayExpression(arr))) => {
-      for el in &arr.elements {
-        out.push(el.as_expression());
-      }
-    },
-    Some((e, _)) => out.push(Some(e)),
-    None => out.push(None),
+fn flatten_arg<'b, 'a>(e: &'b Expression<'a>, out: &mut Vec<FlatArg<'b, 'a>>) {
+  if let Expression::ArrayExpression(arr) = e.without_parentheses() {
+    for el in &arr.elements {
+      out.push(el.as_expression().map_or(FlatArg::Bail, FlatArg::Expr));
+    }
+  } else {
+    out.push(FlatArg::Expr(e));
   }
 }
 
@@ -1073,15 +1135,15 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
 /// The name of the namespace import the first `sx` prop in `program` adds, when it adds one.
 pub(crate) fn new_sx_namespace(
   scope: &Scope<'_, '_>,
-  opts: &Opts,
+  cx: &mut Cx<'_>,
   program: &Program<'_>,
 ) -> Option<String> {
-  let sx = opts.sx_prop_name.as_deref()?;
-  let pos = first_sx_prop(program, sx)?;
+  let sx = cx.opts.sx_prop_name.as_deref()?;
+  let pos = first_sx_prop(program, sx, &mut cx.uids)?;
   if existing_runtime_ns(scope, program.source_text.len(), pos).is_some() {
     return None;
   }
-  Some(new_runtime_name(scope, pos))
+  Some(new_runtime_name(scope, cx, pos))
 }
 
 /// A StyleX namespace import that is the binding in scope at `pos`. `len`: the code's length.
@@ -1095,18 +1157,15 @@ fn existing_runtime_ns(scope: &Scope<'_, '_>, len: usize, pos: u32) -> Option<St
       ) || (b.scope.0 == 0 && b.scope.1 as usize >= len)
     })
   };
-  let mut names: Vec<&String> = scope.imports.ns.iter().collect();
-  names.sort();
-  names.into_iter().find(|n| imported_here(n)).cloned()
+  scope.imports.ns.iter().find(|n| imported_here(n)).cloned()
 }
 
-fn new_runtime_name(scope: &Scope<'_, '_>, pos: u32) -> String {
+fn new_runtime_name(scope: &Scope<'_, '_>, cx: &mut Cx<'_>, pos: u32) -> String {
   if scope.imports.any_source.is_some() || scope.bindings.is_bound("stylex", pos) {
-    "_stylex"
+    cx.uid("stylex", &|name| scope.declared.contains(name))
   } else {
-    "stylex"
+    "stylex".to_string()
   }
-  .to_string()
 }
 
 /// Whether `text` may hold a JSX attribute `name`. A shortcut around the tree walk below.
@@ -1122,15 +1181,23 @@ fn may_name_attribute(text: &str, name: &str) -> bool {
 }
 
 /// The first lowercase JSX element with an `sx` expression attribute, in Babel's order.
-fn first_sx_prop(program: &Program<'_>, sx: &str) -> Option<u32> {
+fn first_sx_prop(program: &Program<'_>, sx: &str, uids: &mut HashSet<String>) -> Option<u32> {
   struct Find<'s> {
     sx: &'s str,
     at: Option<u32>,
+    uids: &'s mut HashSet<String>,
   }
   impl<'a> Visit<'a> for Find<'_> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+      // generateUid also avoids capturing free references, even after the first sx.
+      if it.name.starts_with("_stylex") {
+        self.uids.insert(it.name.to_string());
+      }
+    }
+
     fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
       if self.at.is_some() {
-        return;
+        return walk::walk_jsx_opening_element(self, it);
       }
       let tag = match &it.name {
         JSXElementName::Identifier(n) => Some(n.name.as_str()),
@@ -1144,7 +1211,6 @@ fn first_sx_prop(program: &Program<'_>, sx: &str) -> Option<u32> {
       });
       if has_sx && tag.is_some_and(|t| t.chars().next().is_some_and(|c| !c.is_uppercase())) {
         self.at = Some(it.span.start);
-        return;
       }
       walk::walk_jsx_opening_element(self, it);
     }
@@ -1152,7 +1218,7 @@ fn first_sx_prop(program: &Program<'_>, sx: &str) -> Option<u32> {
   if !may_name_attribute(program.source_text, sx) {
     return None;
   }
-  let mut f = Find { sx, at: None };
+  let mut f = Find { sx, at: None, uids };
   f.visit_program(program);
   f.at
 }
