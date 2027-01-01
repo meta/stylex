@@ -1603,9 +1603,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       let Some(Val::Str(pseudo)) = args.first() else {
         return self.unsupported_call(c);
       };
+      // Babel passes `marker ?? options`.
       let m = match args.get(1) {
-        Some(m) => marker(m, self),
-        None => stylex_css::utils::when::Marker {
+        Some(m) if !matches!(m, Val::Null | Val::Undefined) => marker(m, self),
+        _ => stylex_css::utils::when::Marker {
           class_name_prefix: Some(self.opts.css.class_name_prefix.clone()),
           ..Default::default()
         },

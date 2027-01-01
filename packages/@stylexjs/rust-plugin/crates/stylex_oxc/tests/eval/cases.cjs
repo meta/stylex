@@ -190,4 +190,9 @@ create('seen/failed-node-again', "o1[k]", {
   pre: "const k = 'a';\nvar v1 = ({a: 1, [(0.5 ? v2 : 0x10)]: 1});\nlet v2 = v1;\nconst o1 = { p: (7 || ({...v1, z: 2})), a: v2 };",
 });
 
+// Babel passes `marker ?? options`, so a nullish marker is the default one.
+const when = (id, call, extra) => raw(id, `export const s = stylex.create({ a: { color: { default: 'red', [stylex.when.${call}]: 'blue' } } });`, extra);
+when('when/undefined-marker', "ancestor(':hover', undefined)");
+when('when/null-marker-prefix', "siblingBefore(':hover', null)", { options: { classNamePrefix: 'foo' } });
+
 module.exports = { cases, compose, FILENAME };
