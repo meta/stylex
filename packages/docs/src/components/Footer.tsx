@@ -13,6 +13,8 @@ import MetaOpenSource from './icons/MetaOpenSource';
 import Link from 'fumadocs-core/link';
 import { vars } from '@/theming/vars.stylex';
 
+declare const BUILD_YEAR: string;
+
 function ExternalLinkIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
     <svg
@@ -166,7 +168,7 @@ export default function Footer({
 
         <div {...stylex.props(styles.bottom)}>
           <span {...stylex.props(styles.copyright)}>
-            Copyright © {new Date().getFullYear()} Meta Platforms, Inc.
+            Copyright © {BUILD_YEAR} Meta Platforms, Inc.
           </span>
 
           <div {...stylex.props(styles.bottomSpacer)} />

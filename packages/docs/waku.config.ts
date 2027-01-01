@@ -76,6 +76,8 @@ export default defineConfig({
       },
     },
     define: {
+      // Fixed at build time, so static pages hydrate with the same year later on.
+      BUILD_YEAR: JSON.stringify(String(new Date().getFullYear())),
       STYLEX_SOURCE: JSON.stringify(playgroundDefines.stylexSource),
       STYLEX_TYPES: JSON.stringify(playgroundDefines.stylexTypes),
       REACT_TYPES: JSON.stringify(playgroundDefines.reactTypes),
