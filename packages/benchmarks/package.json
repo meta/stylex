@@ -11,11 +11,12 @@
   "dependencies": {
     "@stylexjs/babel-plugin": "0.19.2",
     "@stylexjs/rollup-plugin": "0.19.2",
+    "@stylexjs/stylex": "0.19.2",
     "benchmark": "^2.1.4",
     "brotli-size": "^4.0.0",
     "clean-css": "^5.3.3",
     "rollup": "^4.59.0",
-    "terser": "^5.3.0",
+    "terser": "^5.51.3",
     "yargs": "^18.0.0"
   },
   "engines": {

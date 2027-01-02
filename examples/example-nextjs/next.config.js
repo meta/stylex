@@ -7,8 +7,9 @@
  *
  */
 
+const { withStylex } = require('@stylexjs/postcss-plugin/next');
+
 /** @type {import('next').NextConfig} */
+const nextConfig = {};
 
-const path = require('path');
-
-module.exports = {};
+module.exports = withStylex(nextConfig);

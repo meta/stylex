@@ -24,6 +24,20 @@ option as Babel's working directory to keep config resolution consistent.
 
 ---
 
+### compiler
+
+```js
+compiler: 'babel' | 'rust'; // Default: undefined
+```
+
+When set, the plugin compiles StyleX itself and passes its other options (`dev`,
+`aliases` and so on) to the compiler. Remove the StyleX Babel plugin from your
+Babel config in that case. `'rust'` requires the experimental
+[`@stylexjs/rust-plugin`](/docs/api/configuration/rust-plugin). When undefined,
+the plugin uses the StyleX Babel plugin from your Babel config.
+
+---
+
 ### cwd
 
 ```js
@@ -63,6 +77,7 @@ When omitted, the plugin infers `importSources` from your
 StyleX sources.
 
 Precedence order is:
+
 1. explicit PostCSS `importSources`
 2. inferred from Babel config
 3. built-in defaults
@@ -99,15 +114,14 @@ in its own `@layer` and a layer-ordering header is emitted. This gives StyleX
 CSS lower specificity than any unlayered CSS in the app (per the CSS cascade:
 layered styles < unlayered styles).
 
-When your project also uses other CSS layers (e.g. a design-system
-layer, or a utility framework like Tailwind), pass an object to position
-StyleX's layers relative to yours in the
+When your project also uses other CSS layers (e.g. a design-system layer, or a
+utility framework like Tailwind), pass an object to position StyleX's layers
+relative to yours in the
 [`@layer` ordering declaration](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer)
 and to namespace them to avoid collisions:
 
 - **`before`** — extra layer names placed _before_ StyleX's priority layers in
-  the ordering header. Use this to ensure base layers are ordered before
-  StyleX.
+  the ordering header. Use this to ensure base layers are ordered before StyleX.
 - **`after`** — extra layer names placed _after_ StyleX's priority layers.
   Useful for giving a utilities layer higher precedence than StyleX.
 - **`prefix`** — string prepended to every StyleX layer name (joined with `.`).
@@ -144,6 +158,19 @@ The generated CSS begins with a layer-ordering header followed by wrapped rules:
 ```
 
 ---
+
+## Next.js
+
+`withStylex` from `@stylexjs/postcss-plugin/next` wraps your Next config. It
+reads the plugin options from your PostCSS config and compiles StyleX in JS/TS
+with webpack or Turbopack. It requires the `compiler` option. See
+[the Next.js guide](/docs/learn/installation/nextjs).
+
+```js title="next.config.js"
+const { withStylex } = require('@stylexjs/postcss-plugin/next');
+
+module.exports = withStylex({});
+```
 
 ## Debugging auto-discovery
 

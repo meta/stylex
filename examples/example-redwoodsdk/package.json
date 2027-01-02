@@ -43,7 +43,7 @@
     "shx": "^0.4.0",
     "typescript": "^5.9.3",
     "vite": "^7.3.7",
-    "wrangler": "^4.50.0"
+    "wrangler": "^4.59.1"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

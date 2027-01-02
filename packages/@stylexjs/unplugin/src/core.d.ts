@@ -19,6 +19,12 @@ export type CSSLayersConfig =
     };
 
 export type UserOptions = StyleXOptions & {
+  compiler?: 'babel' | 'rust';
+  babelConfig?: {
+    plugins?: ReadonlyArray<unknown>;
+    presets?: ReadonlyArray<unknown>;
+    configFile?: string | false;
+  };
   useCSSLayers?: CSSLayersConfig;
   enableLTRRTLComments?: boolean;
   legacyDisableLayers?: boolean;

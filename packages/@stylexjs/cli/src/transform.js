@@ -24,6 +24,7 @@ import {
 import type { TransformConfig } from './config';
 import ansis from 'ansis';
 import fs from 'node:fs';
+import { createRequire } from 'module';
 import {
   writeCache,
   readCache,
@@ -36,6 +37,49 @@ import {
   createImportPlugin,
   createModuleImportModifierPlugin,
 } from './plugins';
+
+type RustCompiler = $ReadOnly<{
+  transformSync: (
+    code: string,
+    options: { +[string]: mixed },
+  ) => $ReadOnly<{
+    code: string,
+    metadata: { +stylex: Array<Rule> },
+    warnings?: $ReadOnlyArray<string>,
+    errors?: $ReadOnlyArray<string>,
+  }>,
+  processStylexRules: typeof styleXPlugin.processStylexRules,
+  ...
+}>;
+
+function getCompiler(config: TransformConfig): 'babel' | 'rust' {
+  const { compiler = 'babel' } = config;
+  if (compiler !== 'babel' && compiler !== 'rust') {
+    throw new TypeError(
+      `@stylexjs/cli: compiler must be 'babel' or 'rust', got ${String(JSON.stringify(compiler))}`,
+    );
+  }
+  return compiler;
+}
+
+// An optional peer dependency, loaded from the project on first use.
+function loadRust(request: string): $FlowFixMe {
+  try {
+    return createRequire(path.join(process.cwd(), 'package.json'))(request);
+  } catch (error) {
+    if (
+      error?.code === 'MODULE_NOT_FOUND' &&
+      String(error.message).includes(`'${request}'`)
+    ) {
+      throw new Error(
+        "@stylexjs/cli: compiler: 'rust' needs @stylexjs/rust-plugin. Install it in your project.",
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+}
+const getRust = (): RustCompiler => loadRust('@stylexjs/rust-plugin');
 
 export async function compileDirectory(
   config: TransformConfig,
@@ -79,7 +123,11 @@ export async function compileDirectory(
     }
   }
 
-  const compiledCSS = await styleXPlugin.processStylexRules(
+  const processStylexRules =
+    getCompiler(config) === 'rust'
+      ? getRust().processStylexRules
+      : styleXPlugin.processStylexRules;
+  const compiledCSS = await processStylexRules(
     Array.from(config.state.styleXRules.values()).flat(),
     {
       useLayers: config.useCSSLayers,
@@ -167,6 +215,36 @@ export async function transformFile(
       : path.join(config.output, config.styleXBundleName),
   );
 
+  const compiler = getCompiler(config);
+  const styleXOptions = {
+    unstable_moduleResolution: {
+      type: 'commonJS',
+      // This assumes that your input and output are in the same directory
+      rootDir: path.parse(config.output).dir,
+    },
+    ...(config.styleXConfig as $FlowFixMe),
+    rewriteAliases: true,
+  };
+  // The direct path, when no Babel plugins, presets or project babel.config apply.
+  if (
+    compiler === 'rust' &&
+    config.babelPresets.length === 0 &&
+    (config.babelPluginsPre ?? []).length === 0 &&
+    (config.babelPluginsPost ?? []).length === 0 &&
+    (config.modules_EXPERIMENTAL ?? []).length === 0 &&
+    !(await hasProjectBabelConfig(inputFilePath))
+  ) {
+    try {
+      return await transformFileDirect(
+        inputFilePath,
+        styleXOptions,
+        relativeImport,
+      );
+    } catch {
+      // The Babel path below fails the same way, with Babel's message and code frame.
+    }
+  }
+
   const result = await babel.transformFileAsync(inputFilePath, {
     babelrc: false,
     presets: config.babelPresets,
@@ -174,16 +252,10 @@ export async function transformFile(
       ...(config.babelPluginsPre ?? []),
       createModuleImportModifierPlugin(outputFilePath, config),
       [
-        styleXPlugin,
-        {
-          unstable_moduleResolution: {
-            type: 'commonJS',
-            // This assumes that your input and output are in the same directory
-            rootDir: path.parse(config.output).dir,
-          },
-          ...(config.styleXConfig as $FlowFixMe),
-          rewriteAliases: true,
-        },
+        compiler === 'rust'
+          ? loadRust('@stylexjs/rust-plugin/babel')
+          : styleXPlugin,
+        styleXOptions,
       ],
       createImportPlugin(relativeImport),
       ...(config.babelPluginsPost ?? []),
@@ -197,4 +269,54 @@ export async function transformFile(
   const styleXRules: Array<Rule> = (metadata as $FlowFixMe).stylex;
 
   return [code, styleXRules];
+}
+
+// Whether Babel finds a project babel.config, which rules out the direct path.
+// With `babelrc: false` the answer is the same per working directory, so it is cached.
+const projectBabelConfigs: Map<string, Promise<boolean>> = new Map();
+function hasProjectBabelConfig(filename: string): Promise<boolean> {
+  const cwd = process.cwd();
+  let found = projectBabelConfigs.get(cwd);
+  if (found == null) {
+    found = babel
+      .loadPartialConfigAsync({ babelrc: false, filename })
+      .then((partial) => partial == null || partial.config != null);
+    projectBabelConfigs.set(cwd, found);
+  }
+  return found;
+}
+
+// The Babel path's options, and the CSS bundle import where createImportPlugin puts it.
+async function transformFileDirect(
+  inputFilePath: string,
+  styleXOptions: { +[string]: mixed },
+  relativeImport: string,
+): Promise<[?string, Array<Rule>]> {
+  const source = await fs.promises.readFile(inputFilePath, 'utf8');
+  const result = getRust().transformSync(source, {
+    ...styleXOptions,
+    filename: inputFilePath,
+    // `.js` and `.jsx` files read Flow types even without a pragma.
+    flow: /\.jsx?/.test(path.extname(inputFilePath)) ? 'detect' : false,
+  });
+  const { code } = result;
+  // Throws on syntax Babel cannot parse without presets, as the Babel path does.
+  const ast = babel.parseSync(code, {
+    babelrc: false,
+    configFile: false,
+    filename: inputFilePath,
+    sourceType: 'module',
+  });
+  for (const warning of result.warnings ?? []) console.warn(warning);
+  // Option diagnostics, logged for every file as the Babel plugin does.
+  for (const line of result.errors ?? []) console.error(line);
+  // After the last import. Re-exports load in order with imports, so this keeps CSS order.
+  const body = ast?.program?.body ?? [];
+  const css = `import ${JSON.stringify(relativeImport)};`;
+  const lastImport = body.findLast((node) => node.type === 'ImportDeclaration');
+  const [at, insert] =
+    lastImport == null && body.length > 0
+      ? [body[0].start, `${css}\n`]
+      : [lastImport?.end ?? code.length, `\n${css}`];
+  return [code.slice(0, at) + insert + code.slice(at), result.metadata.stylex];
 }

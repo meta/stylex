@@ -160,6 +160,7 @@ function createBuilder() {
       enableLTRRTLComments,
       importSources,
       isDev,
+      compiler,
     } = getConfig();
 
     const files = getFiles();
@@ -205,6 +206,7 @@ function createBuilder() {
             {
               isDev,
               shouldSkipTransformError,
+              compiler,
             },
           );
           if (result == null) {
@@ -220,6 +222,7 @@ function createBuilder() {
     const css = bundler.bundle({
       useCSSLayers,
       enableLTRRTLComments,
+      compiler,
     });
     return css;
   }

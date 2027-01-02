@@ -504,3 +504,38 @@ eslintTester.run('stylex-no-nonstandard-styles', rule.default, {
     },
   ],
 });
+
+const tsEslintTester = new ESLintTester({
+  parser: require.resolve('@typescript-eslint/parser'),
+  parserOptions: { sourceType: 'module' },
+});
+
+tsEslintTester.run('stylex-no-nonstandard-styles (typescript)', rule.default, {
+  valid: [],
+  invalid: [
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          dynamic: (index: number) => ({
+            borderTopStartRadius: index,
+          } as const),
+        });
+      `,
+      errors: [
+        {
+          message:
+            'The key "borderTopStartRadius" is not a standard CSS property. Did you mean "borderStartStartRadius"?',
+        },
+      ],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          dynamic: (index: number) => ({
+            borderStartStartRadius: index,
+          } as const),
+        });
+      `,
+    },
+  ],
+});

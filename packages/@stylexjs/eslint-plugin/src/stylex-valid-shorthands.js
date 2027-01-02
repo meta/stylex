@@ -261,7 +261,7 @@ const stylexValidShorthands = {
         }
 
         const namespacesObj = node.arguments[0];
-        if (namespacesObj.type !== 'ObjectExpression') {
+        if (namespacesObj?.type !== 'ObjectExpression') {
           return;
         }
 

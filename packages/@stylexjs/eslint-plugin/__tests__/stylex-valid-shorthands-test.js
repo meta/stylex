@@ -593,6 +593,10 @@ eslintTester.run('stylex-valid-shorthands', rule.default, {
       })
     `,
     },
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create();
+    `,
   ],
   invalid: [
     {
