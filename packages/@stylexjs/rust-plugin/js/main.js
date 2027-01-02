@@ -46,6 +46,7 @@ function makeCallJs(fns, state) {
     if (fn === undefined) {
       if (made.size >= 4096) made.clear();
       fn = runClosure(owner, idx);
+      Object.defineProperty(fn, 'name', { value: 'evaluatedFn' });
       made.set(key, fn);
     }
     return fn;
@@ -78,6 +79,8 @@ function makeCallJs(fns, state) {
         return [String(target(args[1])), undefined];
       case 'static':
         return [Object[args[2]](...args.slice(3)), undefined];
+      case 'arrayFrom':
+        return [Array.from(...args.slice(1)), undefined];
       case 'math':
         return [Math[args[1]](...args.slice(2)), undefined];
       case 'strmethod':
@@ -176,7 +179,6 @@ function keyOf(v, seen) {
       return `f${idOf(v)}`;
   }
   if (v === null) return 'n';
-  if (v instanceof RegExp) return `r${String(v)}`;
   if (!isPlain(v)) return `o${idOf(v)}`;
   // A cycle crosses as a reference to the object it meets again (encodeValue), so key its identity.
   if (seen.has(v)) return `o${idOf(v)}`;

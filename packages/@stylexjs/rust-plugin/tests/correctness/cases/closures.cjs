@@ -12,6 +12,41 @@ function out(compile, code, opts = {}) {
 }
 
 module.exports = {
+  'call-apply-bind'(compile) {
+    return out(compile, H + `
+      const twice = n => n * 2;
+      const bound = twice.bind(null);
+      export const s = stylex.create({a: {
+        width: twice.call(null, 3),
+        height: twice.apply(null, [3]),
+        top: bound(3),
+        left: twice.apply(null, {length: 1, 0: 3}),
+      }});
+    `);
+  },
+  'bind-leading-parameters'(compile) {
+    return out(compile, H + `
+      const offset = 1;
+      const scale = (factor, n) => n * factor + offset;
+      const triple = scale.bind(null, 3);
+      const fixed = triple.bind(null, 4);
+      export const s = stylex.create({a: {width: [1, 2].map(triple)[1], height: fixed()}});
+    `);
+  },
+  'apply-invalid-argument'(compile) {
+    return out(compile, H + 'const twice = n => n * 2; export const s = stylex.create({a: {width: twice.apply(null, 3)}});');
+  },
+  'evaluated-function-properties'(compile) {
+    return out(compile, H + `
+      const f = x => x * 2;
+      const g = f.bind(null);
+      export const s = stylex.create({a: {
+        width: f.__stylexParamCount,
+        height: f.toString().length,
+        content: [Object.hasOwn(f, 'length'), f.hasOwnProperty('name'), g.name, stylex.env.name(f)].join(),
+      }});
+    `, { env: { name: f => f.name } });
+  },
   'simple-helpers-and-captured-constant'(compile) {
     return out(compile, H + `
       const unit = 4;

@@ -188,7 +188,6 @@ impl<'c> Cx<'c> {
         continue;
       };
       let exported = matches!(stmt, Statement::ExportDeclaration(_));
-      let single = decl.declarations.len() == 1;
       for v in &decl.declarations {
         let (init, in_sequence) = pass1_init(v, &scope);
         let (BindingPattern::BindingIdentifier(id), Some(Expression::CallExpression(c))) =
@@ -228,7 +227,7 @@ impl<'c> Cx<'c> {
               c,
               name,
               exported,
-              (single && !in_sequence).then_some(stmt_span),
+              v.span.start,
               stmt_span.start,
               !in_sequence && !flow_cast,
             )?,
@@ -286,7 +285,10 @@ impl<'c> Cx<'c> {
     self.atoms_pass(program, &mut scope)?;
     scope.imports.sx_ns = crate::api::props::new_sx_namespace(&scope, &mut self, program);
     // Pass 2: inline props/attrs/stylex() calls and record remaining style references.
+    let spreadable =
+      crate::api::props::spread_candidates(program, &scope, &style_vars, &self.type_refs);
     let mut v2 = Pass2 {
+      spreadable,
       cx: &mut self,
       scope: &scope,
       style_vars: &style_vars,
@@ -316,11 +318,11 @@ impl<'c> Cx<'c> {
     let keep = std::mem::take(&mut v2.keep);
     clock.lap(crate::stages::PASS2);
 
-    self.emit_styles(&style_vars, &keep);
+    self.emit_styles(program, &style_vars, &keep);
     self.finish(program, &scope)
   }
 
-  pub(crate) fn uid(&mut self, base: &str, taken: &dyn Fn(&str) -> bool) -> String {
+  pub(crate) fn uid(&mut self, scope: &Scope, base: &str) -> String {
     // Babel's `generateUid`. Strip `_` and trailing digits, then try `_x`, `_x2`..`_x9`, `_x0`...
     let base = format!(
       "_{}",
@@ -343,7 +345,10 @@ impl<'c> Cx<'c> {
     };
     let mut i = self.uid_next.get(&base).copied().unwrap_or(0);
     let mut uid = name(i);
-    while self.uids.contains(&uid) || taken(&uid) {
+    while self.uids.contains(&uid)
+      || scope.declared.contains(&uid)
+      || scope.bindings.uid_refs.contains(uid.as_str())
+    {
       i += 1;
       uid = name(i);
     }
@@ -354,9 +359,7 @@ impl<'c> Cx<'c> {
 
   /// Adds `const <name> = <init>;` before the statement at `at`, with a fresh name. Returns it.
   pub(crate) fn hoist_const(&mut self, scope: &Scope, at: u32, base: &str, init: &str) -> String {
-    let name = self.uid(base, &|n| {
-      scope.consts.contains_key(n) || scope.declared.contains(n)
-    });
+    let name = self.uid(scope, base);
     self
       .injects
       .entry(at)
@@ -370,6 +373,7 @@ pub(crate) struct Pass2<'x, 'c, 's, 'p, 'a> {
   pub(crate) cx: &'x mut Cx<'c>,
   pub(crate) scope: &'s Scope<'p, 'a>,
   pub(crate) style_vars: &'s IndexMap<String, StyleVar>,
+  pub(crate) spreadable: HashSet<&'s str>,
   /// The spans of the calls in `style_vars`, so membership needs no scan per call.
   pub(crate) style_calls: HashSet<(u32, u32)>,
   pub(crate) keep: HashMap<String, Keep>,

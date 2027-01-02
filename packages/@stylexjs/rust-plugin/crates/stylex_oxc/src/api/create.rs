@@ -5,7 +5,7 @@ use crate::fx::HashMap;
 use crate::fx::IndexMap;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
-use oxc_span::{GetSpan, Span};
+use oxc_span::GetSpan;
 
 use crate::api::atoms::dev_class_name;
 use crate::api::{dynamic, first_arg};
@@ -192,23 +192,6 @@ pub fn stylex_create_set_with(
   Ok((resolved, injected, class_paths))
 }
 
-/// The declarator `name = <call>` and one adjacent comma, when the source has that simple shape.
-fn declarator_removal(code: &str, name: &str, call: Span) -> Option<Span> {
-  let before = code[..call.start as usize].trim_end();
-  let before = before.strip_suffix('=')?.trim_end();
-  let before = before.strip_suffix(name)?;
-  let start = before.len();
-  let lead = before.trim_end();
-  if let Some(l) = lead.strip_suffix(',') {
-    return Some(Span::new(l.len() as u32, call.end));
-  }
-  let after = &code[call.end as usize..];
-  let trimmed = after.trim_start();
-  let rest = trimmed.strip_prefix(',')?;
-  let skip = after.len() - rest.trim_start().len();
-  Some(Span::new(start as u32, call.end + skip as u32))
-}
-
 impl<'c> Cx<'c> {
   /// `const styles = stylex.create({...})` at the top level.
   #[allow(clippy::too_many_arguments)]
@@ -219,7 +202,7 @@ impl<'c> Cx<'c> {
     c: &CallExpression<'a>,
     name: String,
     exported: bool,
-    stmt: Option<Span>,
+    declarator: u32,
     stmt_start: u32,
     named: bool,
   ) -> Res<()> {
@@ -243,8 +226,6 @@ impl<'c> Cx<'c> {
       scope.dyn_calls.insert(name.clone(), calls);
     }
     scope.values.insert(name.clone(), created.into_val());
-    // In a declaration with several declarators, an unused create removes only its own.
-    let stmt = stmt.or_else(|| declarator_removal(self.code, &name, c.span));
     // Babel keeps the last create() per name. An earlier one is printed in full, never pruned.
     if let Some(mut earlier) = style_vars.shift_remove(&name) {
       earlier.exported = true;
@@ -254,7 +235,7 @@ impl<'c> Cx<'c> {
       name,
       StyleVar {
         exported,
-        stmt,
+        declarator,
         call: c.span,
         created,
         named,

@@ -547,10 +547,8 @@ pub fn to_js(v: &Val, out: &mut String) {
 /// True for a key a JS object enumerates first, as an array index.
 pub fn is_index_key(k: &str) -> bool {
   k == "0"
-    || (!k.is_empty()
-      && !k.starts_with('0')
-      && k.len() < 10
-      && k.bytes().all(|b| b.is_ascii_digit()))
+    || (matches!(k.as_bytes().first(), Some(b'1'..=b'9'))
+      && k.parse::<u32>().is_ok_and(|n| n < u32::MAX))
 }
 
 /// Reorders keys the way a JS object enumerates them: array-index keys first, ascending.

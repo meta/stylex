@@ -88,7 +88,9 @@ pub struct Deopt {
   pub span: Option<(u32, u32)>,
 }
 
+#[derive(Clone)]
 struct Closure<'a> {
+  binds: usize,
   f: *const ArrowFunctionExpression<'a>,
   params: Vec<String>,
   captured: Vec<HashMap<String, Val>>,
@@ -733,10 +735,14 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       },
       Val::VarsProxy(p) => self.proxy_get(&p.0, &p.1, key),
       // Babel's evaluated arrow is its `evaluatedFn` closure, `(...args) => {...}`.
-      Val::Closure(..) => match key {
-        "length" => Val::Num(0.0),
-        "name" => Val::Str("evaluatedFn".into()),
-        _ => Val::Undefined,
+      Val::Closure(owner, idx) if *owner == self.id => {
+        let closure = &self.closures[*idx as usize];
+        match key {
+          "length" => Val::Num(0.0),
+          "name" => Val::Str("bound ".repeat(closure.binds) + "evaluatedFn"),
+          "__stylexParamCount" if closure.binds == 0 => Val::Num(closure.params.len() as f64),
+          _ => Val::Undefined,
+        }
       },
       // Host values are read live, as Babel reads them.
       Val::JsObj(id, _) | Val::JsFn(id) => host_op(&[
@@ -968,6 +974,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           Some(params) if f.get_expression().is_some() && f.params.rest.is_none() => {
             let idx = self.closures.len() as u32;
             self.closures.push(Closure {
+              binds: 0,
               f: &**f as *const _,
               params,
               captured: self.locals.clone(),
@@ -1414,7 +1421,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         match &r {
           Val::Obj(o) => Val::Bool(o.contains_key(&key)),
           Val::Arr(a) => Val::Bool(a.has_own(&key)),
-          Val::VarsProxy(..) | Val::JsFn(_) | Val::Closure(..) => Val::Bool(false),
+          Val::Closure(..) => Val::Bool(
+            builtins::has_method(&r, &key) || !matches!(self.get_prop(&r, &key)?, Val::Undefined),
+          ),
+          Val::VarsProxy(..) | Val::JsFn(_) => Val::Bool(false),
           v => {
             return builtins::type_error(format!(
               "Cannot use 'in' operator to search for '{}' in {}",
@@ -1501,7 +1511,12 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   pub(crate) fn closure_arity(&self, f: &Val) -> Option<usize> {
     match f {
       Val::Closure(owner, idx) if *owner == self.id => {
-        Some(self.closures[*idx as usize].params.len())
+        let closure = &self.closures[*idx as usize];
+        Some(if closure.binds == 0 {
+          closure.params.len()
+        } else {
+          0
+        })
       },
       _ => None,
     }
@@ -1564,17 +1579,92 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   fn builtin_static(&mut self, obj: &str, method: Option<&str>, args: Vec<Val>) -> Res<Val> {
+    if obj == "Object" && method == Some("hasOwn") && matches!(args.first(), Some(Val::Closure(..)))
+    {
+      return self.closure_has_own(&args[0], args.get(1));
+    }
     let me: *mut Self = self;
+    // Array.from on a live JS iterable can call a mapper from the compiled file.
+    let _live = self.live_callback(me, &args);
     let mut call = |f: &Val, a: Vec<Val>| unsafe { (*me).call_value(f, a) };
     let ps = |f: &str, e: &str| unsafe { (*me).proxy_hash(f, e) };
     builtins::call_static(obj, method, &args, &mut call, &ps)
   }
 
   fn builtin_method(&mut self, this: &Val, name: &str, args: Vec<Val>) -> Res<Val> {
+    if let Val::Closure(owner, idx) = this
+      && *owner == self.id
+    {
+      // Arrow functions ignore the thisArg of call, apply and bind.
+      let mut rest = args.iter().skip(1);
+      return match name {
+        "call" => self.call_value(this, rest.cloned().collect()),
+        "apply" => self.call_value(
+          this,
+          self.apply_args(rest.next(), self.closures[*idx as usize].params.len())?,
+        ),
+        "bind" => {
+          // Capture the leading parameters on a fresh closure. Later calls
+          // (or another bind) supply only the remaining parameters.
+          let mut bound = self.closures[*idx as usize].clone();
+          bound.binds += 1;
+          let n = rest.len().min(bound.params.len());
+          if n > 0 {
+            bound
+              .captured
+              .push(bound.params.drain(..n).zip(rest.cloned()).collect());
+          }
+          let idx = self.closures.len() as u32;
+          self.closures.push(bound);
+          Ok(Val::Closure(self.id, idx))
+        },
+        "hasOwnProperty" => self.closure_has_own(this, args.first()),
+        "toString" if self.closures[*idx as usize].binds > 0 => {
+          Ok(Val::Str("function () { [native code] }".into()))
+        },
+        "toString" => Ok(Val::Str(crate::value::CLOSURE_SOURCE.into())),
+        "valueOf" => Ok(this.clone()),
+        _ => builtins::type_error(format!("this.{name} is not a function")),
+      };
+    }
     let me: *mut Self = self;
+    // A regular expression replacement can call a closure through the host.
+    let _live = self.live_callback(me, &args);
     let mut call = |f: &Val, a: Vec<Val>| unsafe { (*me).call_value(f, a) };
     let ps = |f: &str, e: &str| unsafe { (*me).proxy_hash(f, e) };
     builtins::call_method(this, name, &args, &mut call, &ps)
+  }
+
+  fn closure_has_own(&self, f: &Val, key: Option<&Val>) -> Res<Val> {
+    let key = js_str(key.unwrap_or(&Val::Undefined), &|file, export| {
+      self.proxy_hash(file, export)
+    });
+    Ok(Val::Bool(!matches!(
+      self.get_prop(f, &key)?,
+      Val::Undefined
+    )))
+  }
+
+  fn live_callback(&self, me: *mut Self, args: &[Val]) -> Option<Live> {
+    matches!(args, [Val::JsObj(..), Val::Closure(..), ..]).then(|| Live::push(self.id, me.cast()))
+  }
+
+  /// Function.prototype.apply reads indexed properties, even on non-iterable objects.
+  fn apply_args(&self, list: Option<&Val>, params: usize) -> Res<Vec<Val>> {
+    match list {
+      None | Some(Val::Null | Val::Undefined) => Ok(vec![]),
+      Some(v) if v.is_primitive() => {
+        builtins::type_error("CreateListFromArrayLike called on non-object".into())
+      },
+      Some(Val::Arr(a)) => Ok(a.elements().take(params).cloned().collect()),
+      Some(obj) => {
+        let len = to_number(&self.get_prop(obj, "length")?) as usize;
+        // Supported arrows have no rest parameter. Don't allocate based on an arbitrary length.
+        (0..len.min(params))
+          .map(|i| self.get_prop(obj, &i.to_string()))
+          .collect()
+      },
+    }
   }
 
   fn call(&mut self, c: &CallExpression<'a>) -> Res<Option<Val>> {

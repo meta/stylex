@@ -12,6 +12,28 @@ function out(compile, expr, declarations = '') {
 }
 
 module.exports = {
+  'sort-comparator-direction'(compile) {
+    return ['sort', 'toSorted'].flatMap((method) =>
+      ['a > b', 'a < b', 'a - b', 'b - a'].map((comparison) =>
+        out(compile, `[3, 2, 1].${method}((a, b) => ${comparison}).join()`),
+      ),
+    );
+  },
+  'split-by-utf16-units'(compile) {
+    return [
+      "'😀'.split('😀'[0]).length",
+      "'😀'.split('😀'[0])[1].charCodeAt(0)",
+      "'😀'.split('😀'[1])[0].charCodeAt(0)",
+      "'a😀b😀'.split('😀', 2).join()",
+      "'aaaa'.split('aa').length",
+      "'abc'.split('', 0).length",
+    ].map((expr) => out(compile, expr));
+  },
+  'array-index-order'(compile) {
+    return ['keys', 'values', 'entries'].map((method) =>
+      out(compile, `Object.${method}({z: 'a', 4294967295: 'b', 4294967294: 'c', '01': 'd', 1000000000: 'e', 0: 'f'}).join()`),
+    );
+  },
   'object-and-array-identity'(compile) {
     return [
       'Object.is(x, x)',

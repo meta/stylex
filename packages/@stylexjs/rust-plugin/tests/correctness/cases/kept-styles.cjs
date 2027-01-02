@@ -108,4 +108,28 @@ for (const [name, fn] of [
     );
 }
 
+// Compare the entire declaration and its neighbours after removing styles.
+const red = "stylex.create({a: {color: 'red'}})";
+const blue = "stylex.create({b: {color: 'blue'}})";
+const both = `const s = ${red}, t = ${blue}; const p = stylex.props(s.a, t.b);`;
+for (const [name, code, options] of [
+  ['remove-both', both],
+  ['remove-both-with-injection', both, { runtimeInjection: true }],
+  ['remove-middle', `const x = f(), s = ${red}, t = ${blue}, y = g();`],
+  ['remove-either-side', `const s = ${red}, x = f(), t = ${blue};`],
+  ['remove-parenthesized', `const s = (${red}), x = 1; const p = stylex.props(s.a);`],
+  ['remove-commented', `const s = /* comment */ ${red}, x = 1;`],
+  ['remove-typed', `const s: any = ${red}, x = 1;`, { filename: '/app/src/a.ts' }],
+  ['asi-before-folded-props', `const n = 1\nconst s = ${red};\nstylex.props(s.a);`],
+  ['asi-after-two-removals', `f()\n  const s = ${red};\nconst t = ${blue};\nstylex.attrs(s.a, t.b);`],
+  ['asi-before-array', `f()\nconst s = ${red};\nconst t = ${blue};\n[1, 2].map(g);`],
+  ['free-temp', 'const reading = _temp(); export const s = stylex.create({bar: n => ({width: n + 1})});'],
+  ['free-inject', `export const value = _inject('theme'); export const s = ${red};`, { runtimeInjection: true }],
+  ['shadowed-color', 'const color = "blue"; export const c = (p, color) => stylex.props(p, {$$css: true, color});'],
+  ['shadowed-key', 'const key = "color"; export const c = (p, key) => stylex.props(p, {$$css: true, [key]: "red"});'],
+  ['imported-color', 'import {color} from "./theme"; export const c = p => stylex.props(p, {$$css: true, color});'],
+]) {
+  cases[name] = (compile) => compile(H + code, options).code;
+}
+
 module.exports = cases;

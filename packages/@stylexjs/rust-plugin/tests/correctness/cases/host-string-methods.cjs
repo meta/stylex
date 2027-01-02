@@ -29,6 +29,9 @@ const exprs = {
   'nfkd-hangul': "'한'.normalize('NFKD').length",
   'bad-form-non-ascii': "'é'.normalize('X')",
   'locale-compare-options': "'a'.localeCompare('A', undefined, {sensitivity: 'base'})",
+  'locale-uppercase': "'i'.toLocaleUpperCase('tr')",
+  'locale-lowercase': "'I'.toLocaleLowerCase(['tr'])",
+  'locale-invalid': "'i'.toLocaleUpperCase('bad-locale-!')",
   'sort-locale-compare': "['b', 'ä', 'a', 'Z'].sort((x, y) => x.localeCompare(y)).join()",
 };
 

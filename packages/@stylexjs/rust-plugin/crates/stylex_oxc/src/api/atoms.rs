@@ -485,10 +485,15 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     true
   }
 
-  /// `canHoistObject`, approximated. Only top-level constants and globals are safe.
+  /// As in Babel's `canHoistObject`, resolve each reference at the use site.
   fn can_hoist(&self, it: &ObjectExpression<'a>) -> bool {
-    let program_level =
-      |n: &str| self.scope.consts.contains_key(n) || !self.scope.declared.contains(n);
+    let program_level = |id: &IdentifierReference<'_>| {
+      self
+        .scope
+        .bindings
+        .lookup(id.name.as_str(), id.span.start)
+        .is_none_or(|binding| binding.scope == (0, u32::MAX))
+    };
     for p in &it.properties {
       let ObjectPropertyKind::ObjectProperty(p) = p else {
         return false;
@@ -498,13 +503,13 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       }
       if p.computed
         && let PropertyKey::Identifier(i) = &p.key
-        && !program_level(i.name.as_str())
+        && !program_level(i)
       {
         return false;
       }
       match p.value.without_parentheses() {
         Expression::Identifier(i) => {
-          if !program_level(i.name.as_str()) {
+          if !program_level(i) {
             return false;
           }
         },

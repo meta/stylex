@@ -51,12 +51,20 @@ for (const transform of [
     assert.deepStrictEqual(actual.metadata.stylex, expected.metadata.stylex);
   }
 
-  for (const use of ['export {s};', 'export const keep = s.a;']) {
-    const { code } = transform(header + styles + render + use);
-    assert.match(code, /const s\s*=\s*\{/);
-    assert.doesNotMatch(code, /stylex\.props\(/);
-  }
+  // Array indices come first, even the ten-digit ones. The non-index key wins.
+  const numeric = "const s = stylex.create({z: {color: 'red'}, 1000000000: {color: 'blue'}});";
+  const ordered = transform(header + numeric + render);
+  const explicit = transform(header + numeric + render.replace('...Object.values(s)', 's[1000000000], s.z'));
+  assert.doesNotMatch(ordered.code, /\bs\b|stylex\.props\(/);
+  assert.strictEqual(canonCode(ordered.code), canonCode(explicit.code));
+  assert.deepStrictEqual(ordered.metadata.stylex, explicit.metadata.stylex);
+
   for (const body of [
+    styles + render + 'export {s};',
+    styles + render + 'export const keep = s.a;',
+    styles + render + 'const alias = s; delete alias.a;',
+    styles + 'function edit(x) { delete x.a; } edit(s);' + render,
+    styles + 'const alias = s.a; delete alias.color;' + render,
     styles + render.replace('()', '(Object)'),
     styles + render.replace('()', '(stylex)'),
     styles + render.replace('values(s)', 'values(s, sideEffect())'),

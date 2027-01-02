@@ -35,6 +35,106 @@ enum FlatArg<'b, 'a> {
   Bail,
 }
 
+/// A props/attrs import can be shadowed by a local binding.
+fn is_props_call(scope: &Scope, callee: &Expression<'_>) -> bool {
+  let callee = callee.without_parentheses();
+  let receiver = callee.as_member_expression().map_or(callee, |m| m.object());
+  matches!(scope.imports.api(callee), Some("props" | "attrs"))
+    && receiver
+      .get_identifier_reference()
+      .and_then(|id| scope.bindings.lookup(id.name.as_str(), id.span.start))
+      .is_some_and(|b| b.scope == (0, u32::MAX) && !b.violated && !b.mutated)
+}
+
+fn values_argument<'b, 'a>(
+  scope: &Scope,
+  spread: &'b Expression<'a>,
+) -> Option<&'b IdentifierReference<'a>> {
+  let Expression::CallExpression(c) = spread.without_parentheses() else {
+    return None;
+  };
+  if !c.callee.is_specific_member_access("Object", "values")
+    || scope.bindings.is_bound("Object", c.span.start)
+  {
+    return None;
+  }
+  let [arg] = c.arguments.as_slice() else {
+    return None;
+  };
+  arg.as_expression()?.get_identifier_reference()
+}
+
+/// Only fold spreads of local styles used exclusively as props/attrs arguments.
+/// An alias or a call elsewhere can mutate the styles, even after the first use in source order.
+pub(crate) fn spread_candidates<'s>(
+  program: &Program<'_>,
+  scope: &Scope,
+  styles: &'s IndexMap<String, StyleVar>,
+  type_refs: &[String],
+) -> HashSet<&'s str> {
+  if styles.is_empty()
+    || !program.source_text.contains("...")
+    || !program.source_text.contains("values")
+  {
+    return HashSet::default();
+  }
+  struct Uses<'s, 'c, 'p, 'a> {
+    scope: &'c Scope<'p, 'a>,
+    candidates: HashSet<&'s str>,
+  }
+  impl<'a> Visit<'a> for Uses<'_, '_, '_, '_> {
+    fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
+      let name = id.name.as_str();
+      if self.candidates.contains(name)
+        && self
+          .scope
+          .bindings
+          .lookup(name, id.span.start)
+          .is_some_and(|b| b.scope == (0, u32::MAX))
+      {
+        self.candidates.remove(name);
+      }
+    }
+
+    fn visit_call_expression(&mut self, c: &CallExpression<'a>) {
+      if !is_props_call(self.scope, &c.callee) {
+        return walk::walk_call_expression(self, c);
+      }
+      for arg in &c.arguments {
+        // Skip only direct style reads. A nested call such as props(edit(s)) can leak s.
+        match arg {
+          Argument::SpreadElement(s) if values_argument(self.scope, &s.argument).is_some() => {
+            continue;
+          },
+          _ if arg
+            .as_expression()
+            .and_then(|e| e.as_member_expression())
+            .is_some_and(|m| {
+              m.object().get_identifier_reference().is_some() && m.static_property_name().is_some()
+            }) =>
+          {
+            continue;
+          },
+          _ => self.visit_argument(arg),
+        }
+      }
+    }
+  }
+  let mut uses = Uses {
+    scope,
+    candidates: styles
+      .iter()
+      .filter(|(_, sv)| sv.named && !sv.exported && sv.created.dyn_text.is_empty())
+      .map(|(name, _)| name.as_str())
+      .collect(),
+  };
+  for name in type_refs {
+    uses.candidates.remove(name.as_str());
+  }
+  uses.visit_program(program);
+  uses.candidates
+}
+
 impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   /// The `sx` prop on a lowercase JSX element. Returns true when the caller must not walk on.
   pub(crate) fn sx_prop(&mut self, it: &JSXOpeningElement<'a>) -> bool {
@@ -447,37 +547,18 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   /// Only spread the values of a statically compiled create(). Evaluating arbitrary
   /// iterables here could discard user code or treat a dynamic style as an object.
   fn spread_styles(&self, callee: &Expression<'a>, spread: &Expression<'a>) -> Option<&'s Obj> {
-    let Expression::CallExpression(c) = spread.without_parentheses() else {
-      return None;
-    };
-    let bindings = &self.scope.bindings;
-    if !c.callee.is_specific_member_access("Object", "values")
-      || bindings.is_bound("Object", c.span.start)
-    {
+    let id = values_argument(self.scope, spread)?;
+    let name = id.name.as_str();
+    if !self.spreadable.contains(name) || !is_props_call(self.scope, callee) {
       return None;
     }
-    let [arg] = c.arguments.as_slice() else {
-      return None;
-    };
-    let id = arg.as_expression()?.get_identifier_reference()?;
-    let name = id.name.as_str();
     let style = self.style_vars.get(name)?;
-    let binding = bindings.lookup(name, id.span.start)?;
-    if !style.named
-      || !style.created.dyn_text.is_empty()
-      || binding.scope != (0, u32::MAX)
+    let binding = self.scope.bindings.lookup(name, id.span.start)?;
+    if binding.scope != (0, u32::MAX)
       || binding.violated
       || binding.mutated
       || id.span.start < style.call.end
     {
-      return None;
-    }
-    // A parameter may shadow the namespace or named props import.
-    let callee = callee.without_parentheses();
-    let receiver = callee.as_member_expression().map_or(callee, |m| m.object());
-    let api = receiver.get_identifier_reference()?;
-    let binding = bindings.lookup(api.name.as_str(), api.span.start)?;
-    if binding.scope != (0, u32::MAX) || binding.violated || binding.mutated {
       return None;
     }
     style.created.val.as_ref()?.as_obj()
@@ -1145,7 +1226,7 @@ pub(crate) fn new_sx_namespace(
   program: &Program<'_>,
 ) -> Option<String> {
   let sx = cx.opts.sx_prop_name.as_deref()?;
-  let pos = first_sx_prop(program, sx, &mut cx.uids)?;
+  let pos = first_sx_prop(program, sx)?;
   if existing_runtime_ns(scope, program.source_text.len(), pos).is_some() {
     return None;
   }
@@ -1168,7 +1249,7 @@ fn existing_runtime_ns(scope: &Scope<'_, '_>, len: usize, pos: u32) -> Option<St
 
 fn new_runtime_name(scope: &Scope<'_, '_>, cx: &mut Cx<'_>, pos: u32) -> String {
   if scope.imports.any_source.is_some() || scope.bindings.is_bound("stylex", pos) {
-    cx.uid("stylex", &|name| scope.declared.contains(name))
+    cx.uid(scope, "stylex")
   } else {
     "stylex".to_string()
   }
@@ -1187,23 +1268,15 @@ fn may_name_attribute(text: &str, name: &str) -> bool {
 }
 
 /// The first lowercase JSX element with an `sx` expression attribute, in Babel's order.
-fn first_sx_prop(program: &Program<'_>, sx: &str, uids: &mut HashSet<String>) -> Option<u32> {
+fn first_sx_prop(program: &Program<'_>, sx: &str) -> Option<u32> {
   struct Find<'s> {
     sx: &'s str,
     at: Option<u32>,
-    uids: &'s mut HashSet<String>,
   }
   impl<'a> Visit<'a> for Find<'_> {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-      // generateUid also avoids capturing free references, even after the first sx.
-      if it.name.starts_with("_stylex") {
-        self.uids.insert(it.name.to_string());
-      }
-    }
-
     fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
       if self.at.is_some() {
-        return walk::walk_jsx_opening_element(self, it);
+        return;
       }
       let tag = match &it.name {
         JSXElementName::Identifier(n) => Some(n.name.as_str()),
@@ -1224,7 +1297,7 @@ fn first_sx_prop(program: &Program<'_>, sx: &str, uids: &mut HashSet<String>) ->
   if !may_name_attribute(program.source_text, sx) {
     return None;
   }
-  let mut f = Find { sx, at: None, uids };
+  let mut f = Find { sx, at: None };
   f.visit_program(program);
   f.at
 }

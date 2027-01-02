@@ -97,6 +97,8 @@ pub struct Binding<'p, 'a> {
 
 #[derive(Default)]
 pub struct Bindings<'p, 'a> {
+  /// References that generated names could capture, including undeclared globals.
+  pub(crate) uid_refs: HashSet<&'a str>,
   map: HashMap<&'a str, Vec<Binding<'p, 'a>>>,
 }
 
@@ -331,6 +333,7 @@ const MUTATING_ARRAY_METHODS: [&str; 9] = [
 #[derive(Default)]
 pub(crate) struct Names<'p, 'a> {
   declared: HashSet<String>,
+  uid_refs: HashSet<&'a str>,
   list: Vec<(&'a str, Binding<'p, 'a>)>,
   /// (name, position, is a mutation) of a reassignment or a mutation.
   writes: Vec<(&'a str, u32, bool)>,
@@ -449,7 +452,10 @@ impl<'p, 'a> Names<'p, 'a> {
         seen.insert(key, i);
       }
     }
-    let mut out = Bindings::default();
+    let mut out = Bindings {
+      uid_refs: self.uid_refs,
+      ..Default::default()
+    };
     for (i, (name, b)) in self.list.into_iter().enumerate() {
       if !dup[i] {
         out.map.entry(name).or_default().push(b);
@@ -485,6 +491,13 @@ fn span(s: oxc_span::Span) -> (u32, u32) {
 }
 
 impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
+  fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+    // generateUid always starts with an underscore.
+    if it.name.starts_with('_') {
+      self.uid_refs.insert(it.name.as_str());
+    }
+  }
+
   fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
     self.declared.insert(it.name.to_string());
   }

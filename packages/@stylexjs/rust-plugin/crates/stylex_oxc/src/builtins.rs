@@ -532,6 +532,12 @@ pub fn call_static(
     ("Array", "of") => Ok(Val::Arr(args.to_vec().into())),
     ("Array", "from") => {
       let src = arg(args, 0);
+      if matches!(src, Val::JsObj(..)) {
+        // Consume live iterators in JS so the mapper runs between iterator steps.
+        let mut req = vec![Val::Str("arrayFrom".into())];
+        req.extend(args.iter().cloned());
+        return crate::eval::host_op(&req);
+      }
       let items = match &src {
         Val::Obj(o) => {
           let len = o
@@ -823,6 +829,7 @@ pub fn has_method(this: &Val, name: &str) -> bool {
     },
     Val::Num(_) => NUMBER_METHODS.contains(&name) || OBJECT_METHODS.contains(&name),
     Val::Bool(_) => matches!(name, "toString" | "valueOf" | "hasOwnProperty"),
+    Val::Closure(..) => matches!(name, "call" | "apply" | "bind") || OBJECT_METHODS.contains(&name),
     Val::Obj(o) => !o.contains_key(name) && OBJECT_METHODS.contains(&name),
     _ => false,
   }
@@ -835,8 +842,19 @@ pub fn unbound_number_method(name: &str) -> String {
 
 pub fn call_method(this: &Val, name: &str, args: &[Val], call: CallFn, ps: ProxyStr) -> Res<Val> {
   match this {
-    Val::Str(s) if matches!(name, "match" | "search") => host_string_method(name, s, args)
-      .unwrap_or_else(|| type_error(format!("{name}() needs the host"))),
+    Val::Str(s)
+      if matches!(
+        name,
+        "match" | "search" | "toLocaleUpperCase" | "toLocaleLowerCase"
+      ) || (matches!(args.first(), Some(Val::JsObj(..)))
+        && matches!(
+          name,
+          "replace" | "replaceAll" | "split" | "includes" | "startsWith" | "endsWith"
+        )) =>
+    {
+      host_string_method(name, s, args)
+        .unwrap_or_else(|| type_error(format!("{name}() needs the host")))
+    },
     Val::Str(s) if name == "localeCompare" => {
       let that = js_str(&arg(args, 0), ps);
       if !s.is_ascii() || !that.is_ascii() || args.len() > 1 {
@@ -1046,8 +1064,8 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
   let str_arg = |i: usize| js_str(&arg(args, i), ps);
   Ok(match name {
     "toString" | "valueOf" => Val::Str(s.to_string()),
-    "toUpperCase" | "toLocaleUpperCase" => Val::Str(s.to_uppercase()),
-    "toLowerCase" | "toLocaleLowerCase" => Val::Str(s.to_lowercase()),
+    "toUpperCase" => Val::Str(s.to_uppercase()),
+    "toLowerCase" => Val::Str(s.to_lowercase()),
     "trim" => Val::Str(s.trim_matches(is_js_whitespace).to_string()),
     // Every normalization form leaves ASCII as it is.
     "normalize" => {
@@ -1244,15 +1262,23 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
           vec![Val::Str(s.to_string())].into()
         }),
         sep => {
-          let sep = js_str(&sep, ps);
-          let parts: Vec<Val> = if sep.is_empty() {
-            u.iter().map(|c| Val::Str(from16(&[*c]))).collect()
+          // A separator can match just one half of a surrogate pair.
+          let sep = utf16(&js_str(&sep, ps));
+          let mut parts = Vec::new();
+          if sep.is_empty() {
+            parts.extend(u.iter().take(lim).map(|c| Val::Str(from16(&[*c]))));
           } else {
-            s.split(sep.as_str())
-              .map(|p| Val::Str(p.to_string()))
-              .collect()
-          };
-          Val::Arr(parts.into_iter().take(lim).collect::<Vec<_>>().into())
+            let mut rest = u.as_slice();
+            while parts.len() < lim {
+              let Some(i) = rest.windows(sep.len()).position(|w| w == sep) else {
+                parts.push(Val::Str(from16(rest)));
+                break;
+              };
+              parts.push(Val::Str(from16(&rest[..i])));
+              rest = &rest[i + sep.len()..];
+            }
+          }
+          Val::Arr(parts.into())
         },
       }
     },
@@ -1460,12 +1486,13 @@ fn array_method(a: &Array, name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
             }
           ));
         }
-        // Insertion sort keeps it stable and calls the comparator like V8 does for short arrays.
+        // V8 compares the incoming element to earlier elements and moves it
+        // only for a negative result. A boolean comparator never returns one.
         for i in 1..out.len() {
           let mut j = i;
           while j > 0 {
-            let r = to_number(&call(&f, vec![out[j - 1].clone(), out[j].clone()])?);
-            if r > 0.0 {
+            let r = to_number(&call(&f, vec![out[j].clone(), out[j - 1].clone()])?);
+            if r < 0.0 {
               out.swap(j - 1, j);
               j -= 1;
             } else {
