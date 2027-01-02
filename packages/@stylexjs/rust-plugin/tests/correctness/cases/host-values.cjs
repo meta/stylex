@@ -12,6 +12,24 @@ function out(compile, code, env) {
 }
 
 module.exports = {
+  'regexp-from-env'(compile) {
+    return [
+      ["replace(stylex.env.re, 'b')", /r/],
+      ["replace(stylex.env.re, (m, capture, i) => capture.toUpperCase() + i)", /(r)/],
+      ["replaceAll(stylex.env.re, 'b')", /r/g],
+      ["replaceAll(stylex.env.re, 'b')", /r/],
+      ["split(stylex.env.re).join('-')", /(e)/],
+      ...['includes', 'startsWith', 'endsWith'].map((method) => [`${method}(stylex.env.re)`, /r/]),
+    ].map(([expr, re]) => out(compile, `export const s = stylex.create({a: {content: String('red'.${expr})}});`, { re }));
+  },
+  'array-from-iterable'(compile) {
+    return [new Set([2, 3]), new Map([['x', 1], ['y', 2]]), new Uint8Array([4, 5])].map((data) =>
+      out(compile, `export const s = stylex.create({a: {
+        width: Array.from(stylex.env.data).length,
+        content: Array.from(stylex.env.data, (x, i) => x + i).join(),
+      }});`, { data }),
+    );
+  },
   'class-instance-method'(compile) {
     class C {
       name(v) {
@@ -39,6 +57,20 @@ module.exports = {
   'array-hole'(compile) {
     return out(compile, "export const s = stylex.create({a: {color: typeof stylex.env.get()[0] === 'undefined' ? 'red' : 'blue'}});\n", {
       get: () => [, 'x'],
+    });
+  },
+  'sparse-array-from-host'(compile) {
+    return out(compile, 'export const s = stylex.create({a: {width: Object.keys(stylex.env.get()).length}});\n', {
+      get: () => [, undefined],
+    });
+  },
+  'sparse-array-options-cache'(compile) {
+    const code = 'export const s = stylex.create({a: {width: Object.keys(stylex.env.values).length}});\n';
+    return [Array(2), [undefined, undefined], Array(2)].map((values) => out(compile, code, { values }));
+  },
+  'sparse-array-to-host'(compile) {
+    return out(compile, 'export const s = stylex.create({a: {width: stylex.env.count(Array(2).concat(undefined))}});\n', {
+      count: (a) => Object.keys(a).length,
     });
   },
   'host-object-identity'(compile) {

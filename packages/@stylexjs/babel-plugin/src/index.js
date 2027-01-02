@@ -29,11 +29,8 @@ import transformStyleXDefineVars from './visitors/stylex-define-vars';
 import transformStyleXDefineConsts from './visitors/stylex-define-consts';
 import transformStyleXKeyframes from './visitors/stylex-keyframes';
 import transformStyleXPositionTry from './visitors/stylex-position-try';
-import transformStylexCall, {
-  skipStylexMergeChildren,
-} from './visitors/stylex-merge';
+import transformStylexCall from './visitors/stylex-merge';
 import transformStylexProps from './visitors/stylex-props';
-import { skipStylexPropsChildren } from './visitors/stylex-props';
 import transformStyleXViewTransitionClass from './visitors/stylex-view-transition-class';
 import transformStyleXDefaultMarker from './visitors/stylex-default-marker';
 import {
@@ -97,81 +94,51 @@ function styleXTransform(): PluginObj<> {
         // After all other visitors are done, we can remove `styles=stylex.create(...)`
         // variables entirely if they're not needed.
         exit: (path: NodePath<t.Program>) => {
-          path.traverse({
-            ImportDeclaration(path: NodePath<t.ImportDeclaration>) {
-              const filename = state.filename;
-              if (filename == null || !state.options.rewriteAliases) {
-                return;
-              }
-
-              const source = path.node.source.value;
-
-              const aliases = state.options.aliases;
-
-              const themeFileExtension = '.stylex';
-              if (!matchesFileSuffix(themeFileExtension)(source)) {
-                return;
-              }
-              const resolvedFilePath = filePathResolver(
-                source,
-                filename,
-                aliases,
-              );
-
-              if (resolvedFilePath == null) {
-                return;
-              }
-
-              let relativeFilePath = getRelativePath(
-                filename,
-                resolvedFilePath,
-              );
-
-              const extension = EXTENSIONS.find((ext) =>
-                relativeFilePath.endsWith(ext),
-              );
-              if (extension != null) {
-                relativeFilePath = relativeFilePath.slice(0, -extension.length);
-              }
-
-              path.node.source.value = relativeFilePath;
-            },
-            Identifier(path: NodePath<t.Identifier>) {
-              // Look for variables bound to `stylex.create` calls that are used
-              // outside of `stylex(...)` calls
-              if (path.isReferencedIdentifier()) {
-                const { name } = path.node;
-                if (state.styleMap.has(name)) {
-                  const parentPath = path.parentPath;
-                  if (parentPath.isMemberExpression()) {
-                    const { property, computed } = parentPath.node;
-                    if (property.type === 'Identifier' && !computed) {
-                      state.markComposedNamespace([name, property.name, true]);
-                    } else if (property.type === 'StringLiteral' && computed) {
-                      state.markComposedNamespace([name, property.value, true]);
-                    } else if (property.type === 'NumericLiteral' && computed) {
-                      state.markComposedNamespace([
-                        name,
-                        String(property.value),
-                        true,
-                      ]);
-                    } else {
-                      state.markComposedNamespace([name, true, true]);
-                    }
-                  } else {
-                    state.markComposedNamespace([name, true, true]);
-                  }
+          if (state.options.rewriteAliases) {
+            path.traverse({
+              ImportDeclaration(path: NodePath<t.ImportDeclaration>) {
+                const filename = state.filename;
+                if (filename == null) {
+                  return;
                 }
-              }
-            },
-            CallExpression(path: NodePath<t.CallExpression>) {
-              // Don't traverse the children of `stylex(...)` calls.
-              // This is important for detecting which `stylex.create()` calls
-              // should be kept.
-              skipStylexMergeChildren(path, state);
-              skipStylexPropsChildren(path, state);
-            },
-          });
+
+                const source = path.node.source.value;
+
+                const aliases = state.options.aliases;
+
+                const themeFileExtension = '.stylex';
+                if (!matchesFileSuffix(themeFileExtension)(source)) {
+                  return;
+                }
+                const resolvedFilePath = filePathResolver(
+                  source,
+                  filename,
+                  aliases,
+                );
+
+                if (resolvedFilePath == null) {
+                  return;
+                }
+
+                let relativeFilePath = getRelativePath(
+                  filename,
+                  resolvedFilePath,
+                );
+
+                const extension = EXTENSIONS.find((ext) =>
+                  relativeFilePath.endsWith(ext),
+                );
+                if (extension != null) {
+                  relativeFilePath = relativeFilePath.slice(
+                    0,
+                    -extension.length,
+                  );
+                }
+
+                path.node.source.value = relativeFilePath;
+              },
+            });
+          }
           // Run atoms visitor first to transform x.prop.value patterns
           // This runs BEFORE stylex.props so that atomic styles are already
           // compiled when stylex.props processes them
@@ -190,120 +157,9 @@ function styleXTransform(): PluginObj<> {
             },
           });
 
-          const varsToKeep: { [string]: true | Array<string> } = {};
-          for (const [varName, namespaceName] of state.styleVarsToKeep) {
-            if (varsToKeep[varName] === true) {
-              continue;
-            }
-            if (varsToKeep[varName] == null) {
-              varsToKeep[varName] =
-                namespaceName === true ? true : [namespaceName];
-            } else if (Array.isArray(varsToKeep[varName])) {
-              if (namespaceName === true) {
-                varsToKeep[varName] = true;
-              } else {
-                varsToKeep[varName].push(namespaceName);
-              }
-            }
+          if (state.styleVars.size > 0) {
+            pruneUnusedStyles(path, state);
           }
-
-          const varsToKeepOld = new Set(
-            [...state.styleVarsToKeep.values()].map(
-              ([varName, _namespaceName]) => varName,
-            ),
-          );
-          state.styleVars.forEach((path, varName) => {
-            if (isExported(path)) {
-              return;
-            }
-
-            if (varsToKeep[varName] === true) {
-              return;
-            }
-
-            const namespacesToKeep: Array<string> = varsToKeep[varName];
-
-            if (namespacesToKeep == null) {
-              path.remove();
-              return;
-            }
-
-            if (path.isVariableDeclarator()) {
-              const init = path.get('init');
-              if (init != null && init.isObjectExpression()) {
-                for (const prop of init.get('properties')) {
-                  if (prop.isObjectProperty()) {
-                    const key = prop.get('key').node;
-                    const keyAsString =
-                      key.type === 'Identifier'
-                        ? key.name
-                        : key.type === 'StringLiteral'
-                          ? key.value
-                          : key.type === 'NumericLiteral'
-                            ? String(key.value)
-                            : null;
-
-                    if (keyAsString != null) {
-                      if (!namespacesToKeep.includes(keyAsString)) {
-                        prop.remove();
-                      } else {
-                        const allNullsToKeep = [
-                          ...state.styleVarsToKeep.values(),
-                        ]
-                          .filter(
-                            ([v, namespaceName]) =>
-                              v === varName && namespaceName === keyAsString,
-                          )
-                          .map(
-                            ([_v, _namespaceName, nullPropsToKeep]) =>
-                              nullPropsToKeep,
-                          );
-                        if (!allNullsToKeep.includes(true)) {
-                          const nullsToKeep = new Set<string>(
-                            allNullsToKeep
-                              .filter((x): x is Array<string> => x !== true)
-                              .flat(),
-                          );
-                          const styleObject = prop.get('value');
-                          if (styleObject.isObjectExpression()) {
-                            for (const styleProp of styleObject.get(
-                              'properties',
-                            )) {
-                              if (
-                                styleProp.isObjectProperty() &&
-                                styleProp.get('value').isNullLiteral()
-                              ) {
-                                const styleKey = styleProp.get('key').node;
-                                const styleKeyAsString =
-                                  styleKey.type === 'Identifier'
-                                    ? styleKey.name
-                                    : styleKey.type === 'StringLiteral'
-                                      ? styleKey.value
-                                      : styleKey.type === 'NumericLiteral'
-                                        ? String(styleKey.value)
-                                        : null;
-
-                                if (
-                                  styleKeyAsString != null &&
-                                  !nullsToKeep.has(styleKeyAsString)
-                                ) {
-                                  styleProp.remove();
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            if (!varsToKeepOld.has(varName) && !isExported(path)) {
-              path.remove();
-            }
-          });
         },
       },
 
@@ -398,6 +254,116 @@ function stylexPluginWithOptions(
   return [styleXTransform, options];
 }
 styleXTransform.withOptions = stylexPluginWithOptions;
+
+type NamespaceReads = Map<string, true | Set<string>>;
+
+function propertyName(key: t.Node, computed: boolean): string | null {
+  if (!computed && t.isIdentifier(key)) {
+    return key.name;
+  }
+  if (t.isStringLiteral(key) || t.isNumericLiteral(key)) {
+    return String(key.value);
+  }
+  return null;
+}
+
+// Inspect the rewritten AST. Folding a merge removes the style arguments but
+// can leave arbitrary references in its conditions. Calls kept for runtime
+// can also read a whole object, as in `...Object.values(styles)`.
+function pruneUnusedStyles(program: NodePath<t.Program>, state: StateManager) {
+  const reads = new Map<string, true | NamespaceReads>();
+  function recordRead(
+    path: NodePath<t.Identifier> | NodePath<t.JSXIdentifier>,
+  ) {
+    const { name } = path.node;
+    let namespaces = reads.get(name);
+    if (!state.styleVars.has(name) || namespaces === true) {
+      return;
+    }
+    // Assignment targets, including destructuring, still need their binding.
+    // Babel classifies them as binding identifiers alongside declarations.
+    if (
+      !path.isReferencedIdentifier() &&
+      !(path.isBindingIdentifier() && !path.parentPath.isVariableDeclarator())
+    ) {
+      return;
+    }
+    const binding = path.scope.getBinding(name);
+    if (binding != null && binding.scope !== program.scope) {
+      return;
+    }
+    const parent = path.parentPath.node;
+    if (!t.isMemberExpression(parent) || path.key !== 'object') {
+      reads.set(name, true);
+      return;
+    }
+    const key = propertyName(parent.property, parent.computed);
+    if (key == null) {
+      reads.set(name, true);
+      return;
+    }
+    if (namespaces == null) {
+      namespaces = new Map();
+      reads.set(name, namespaces);
+    }
+    const nulls = state.styleNulls.get(parent);
+    const previous = namespaces.get(key);
+    if (nulls == null) {
+      namespaces.set(key, true);
+    } else if (previous !== true) {
+      const keep = previous ?? new Set<string>();
+      for (const prop of nulls) {
+        keep.add(prop);
+      }
+      namespaces.set(key, keep);
+    }
+  }
+  program.traverse({ Identifier: recordRead, JSXIdentifier: recordRead });
+
+  state.styleVars.forEach((path, name) => {
+    const namespaces = reads.get(name);
+    if (isExported(path) || namespaces === true) {
+      return;
+    }
+    if (namespaces == null) {
+      path.remove();
+      return;
+    }
+    if (!path.isVariableDeclarator()) {
+      return;
+    }
+    const init = path.get('init');
+    if (init == null || !init.isObjectExpression()) {
+      return;
+    }
+    for (const prop of init.get('properties')) {
+      if (!prop.isObjectProperty()) {
+        continue;
+      }
+      const key = propertyName(prop.node.key, prop.node.computed);
+      if (key == null) {
+        continue;
+      }
+      const nulls = namespaces.get(key);
+      if (nulls == null) {
+        prop.remove();
+        continue;
+      }
+      const value = prop.get('value');
+      if (nulls === true || !value.isObjectExpression()) {
+        continue;
+      }
+      for (const item of value.get('properties')) {
+        if (item.isObjectProperty() && item.get('value').isNullLiteral()) {
+          const field = propertyName(item.node.key, item.node.computed);
+          if (field != null && !nulls.has(field)) {
+            item.remove();
+          }
+        }
+      }
+    }
+  });
+}
 
 function isExported(path: null | NodePath<t.Node>): boolean {
   if (path == null || path.isProgram()) {

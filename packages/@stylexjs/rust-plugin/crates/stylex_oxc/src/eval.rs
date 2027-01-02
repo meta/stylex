@@ -61,7 +61,7 @@ pub struct Scope<'p, 'a> {
   pub used_imports: RefCell<crate::fx::IndexSet<(u32, (u32, u32))>>,
   /// Names exported through `export { a, b }`.
   pub exported: HashSet<String>,
-  /// Initializer evaluations by (start, API, imports disabled). Keeps constant chains linear.
+  /// Primitive initializer values by (start, API, imports disabled). Keeps constant chains linear.
   pub const_cache: RefCell<HashMap<(u32, &'static str, bool), Val>>,
   /// Compiled dynamic namespaces, for a call in an evaluated position (a props() branch).
   pub dyn_calls: HashMap<String, HashMap<String, DynCall>>,
@@ -88,17 +88,25 @@ pub struct Deopt {
   pub span: Option<(u32, u32)>,
 }
 
+#[derive(Clone)]
 struct Closure<'a> {
+  binds: usize,
   f: *const ArrowFunctionExpression<'a>,
-  params: Vec<String>,
-  captured: Vec<HashMap<String, Val>>,
-  /// The closure call it was made in (`Eval::activation`).
-  activation: u32,
+  // The declaration offset uniquely identifies a parameter even in nested callbacks.
+  params: Vec<u32>,
+  captured: Vec<HashMap<u32, Val>>,
 }
 
 static EVAL_IDS: AtomicU32 = AtomicU32::new(1);
 
+/// Reads of the current defineVars group during evaluation of one variable.
+struct VarReads {
+  group: std::rc::Rc<(String, String)>,
+  keys: RefCell<crate::fx::IndexSet<String>>,
+}
+
 pub struct Eval<'s, 'p, 'a> {
+  var_reads: Option<VarReads>,
   pub scope: &'s Scope<'p, 'a>,
   pub opts: &'s Opts,
   /// Rules registered while evaluating (inline `keyframes`).
@@ -115,12 +123,12 @@ pub struct Eval<'s, 'p, 'a> {
   pub shadowed: HashSet<String>,
   /// The first reason evaluation stopped, as Babel words it.
   pub deopt: Option<Deopt>,
-  /// Babel's `functions.identifiers`: closure parameters while a closure runs.
-  locals: Vec<HashMap<String, Val>>,
+  /// Active parameter values keyed by their lexical binding.
+  locals: Vec<HashMap<u32, Val>>,
   closures: Vec<Closure<'a>>,
-  /// The running closure call (0 outside any). Babel caches each node's value per call.
-  activation: u32,
-  activations: u32,
+  /// Initializer values in this Babel `evaluate()` call. Objects and functions share
+  /// identity within this call, but a fresh evaluation gets its own instances.
+  seen: HashMap<u32, Val>,
   id: u32,
   /// Babel's `disableImports` (props, defineConsts): imported names are not evaluated.
   pub disable_imports: bool,
@@ -209,7 +217,7 @@ impl Drop for InProgress {
 fn contains_host_ref(v: &Val) -> bool {
   match v {
     Val::JsObj(..) | Val::JsFn(_) => true,
-    Val::Arr(a) => a.iter().any(contains_host_ref),
+    Val::Arr(a) => a.values().any(contains_host_ref),
     Val::Obj(o) => o.values().any(contains_host_ref),
     _ => false,
   }
@@ -218,7 +226,7 @@ fn contains_host_ref(v: &Val) -> bool {
 fn contains_closure(v: &Val) -> bool {
   match v {
     Val::Closure(..) => true,
-    Val::Arr(a) => a.iter().any(contains_closure),
+    Val::Arr(a) => a.values().any(contains_closure),
     Val::Obj(o) => o.values().any(contains_closure),
     _ => false,
   }
@@ -454,6 +462,7 @@ fn property_span(m: &MemberExpression) -> (u32, u32) {
 impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   pub fn new(scope: &'s Scope<'p, 'a>, opts: &'s Opts) -> Self {
     Eval {
+      var_reads: None,
       scope,
       opts,
       side: vec![],
@@ -466,8 +475,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       deopt: None,
       locals: vec![],
       closures: vec![],
-      activation: 0,
-      activations: 0,
+      seen: HashMap::default(),
       id: EVAL_IDS.fetch_add(1, Ordering::Relaxed),
       disable_imports: false,
       types_calls: false,
@@ -619,8 +627,31 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }
   }
 
-  /// A property of a vars proxy (Babel's `createVarGroupProxy`).
-  fn proxy_get(&self, file: &str, export: &str, key: &str) -> Val {
+  pub(crate) fn track_vars(&mut self, file: &str, name: &str) {
+    self.var_reads = Some(VarReads {
+      group: std::rc::Rc::new((file.into(), name.into())),
+      keys: RefCell::default(),
+    });
+  }
+
+  pub(crate) fn take_var_reads(&mut self) -> crate::fx::IndexSet<String> {
+    self
+      .var_reads
+      .as_ref()
+      .map(|r| r.keys.take())
+      .unwrap_or_default()
+  }
+
+  /// Track the proxy itself, so aliases, closure arguments and computed keys work
+  /// without treating a shadowed binding or a skipped branch as a dependency.
+  fn proxy_get(&self, group: &std::rc::Rc<(String, String)>, key: &str) -> Val {
+    let (file, export) = (group.0.as_str(), group.1.as_str());
+    if let Some(reads) = &self.var_reads
+      && std::rc::Rc::ptr_eq(group, &reads.group)
+      && !matches!(key, "__IS_PROXY" | "__varGroupHash__" | "toString")
+    {
+      reads.keys.borrow_mut().insert(key.to_owned());
+    }
     if key == "__varGroupHash__" {
       return Val::Str(self.proxy_hash(file, export));
     }
@@ -646,8 +677,9 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       Val::Arr(a) => key
         .parse::<usize>()
         .ok()
-        .map(|i| a.get(i).cloned().unwrap_or(Val::Undefined)),
-      Val::VarsProxy(p) => Some(self.proxy_get(&p.0, &p.1, key)),
+        .map(|i| a.read(i).clone())
+        .or_else(|| a.named(key).cloned()),
+      Val::VarsProxy(p) => Some(self.proxy_get(p, key)),
       _ => None,
     }
   }
@@ -721,11 +753,9 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         if key == "length" {
           Val::Num(a.len() as f64)
         } else if is_index_key(key) {
-          a.get(key.parse::<usize>().unwrap())
-            .cloned()
-            .unwrap_or(Val::Undefined)
+          a.read(key.parse::<usize>().unwrap()).clone()
         } else {
-          Val::Undefined
+          a.named(key).cloned().unwrap_or(Val::Undefined)
         }
       },
       Val::Obj(o) => match o.get(key) {
@@ -735,12 +765,16 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           _ => Val::Undefined,
         },
       },
-      Val::VarsProxy(p) => self.proxy_get(&p.0, &p.1, key),
+      Val::VarsProxy(p) => self.proxy_get(p, key),
       // Babel's evaluated arrow is its `evaluatedFn` closure, `(...args) => {...}`.
-      Val::Closure(..) => match key {
-        "length" => Val::Num(0.0),
-        "name" => Val::Str("evaluatedFn".into()),
-        _ => Val::Undefined,
+      Val::Closure(owner, idx) if *owner == self.id => {
+        let closure = &self.closures[*idx as usize];
+        match key {
+          "length" => Val::Num(0.0),
+          "name" => Val::Str("bound ".repeat(closure.binds) + "evaluatedFn"),
+          "__stylexParamCount" if closure.binds == 0 => Val::Num(closure.params.len() as f64),
+          _ => Val::Undefined,
+        }
       },
       // Host values are read live, as Babel reads them.
       Val::JsObj(id, _) | Val::JsFn(id) => host_op(&[
@@ -752,29 +786,8 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     })
   }
 
-  /// `stylex.when.ancestor` / `when.ancestor`: the `when` helper a callee names.
-  fn when_fn(&self, callee: &Expression<'a>) -> Option<String> {
-    let Expression::StaticMemberExpression(m) = callee.without_parentheses() else {
-      return None;
-    };
-    let is_when = match &m.object {
-      Expression::StaticMemberExpression(inner) => {
-        matches!(&inner.object, Expression::Identifier(o) if self.scope.imports.ns.contains(o.name.as_str()))
-          && inner.property.name == "when"
-      },
-      Expression::Identifier(o) => self
-        .scope
-        .imports
-        .named
-        .get(o.name.as_str())
-        .is_some_and(|n| n == "when"),
-      _ => false,
-    };
-    is_when.then(|| m.property.name.to_string())
-  }
-
   pub fn eval_call(&mut self, c: &CallExpression<'a>) -> Res<Option<Val>> {
-    let api = self.scope.imports.api(&c.callee).map(String::from);
+    let api = self.scope.api(&c.callee).map(String::from);
     if api.as_deref() == Some("defaultMarker") {
       return Ok(Some(self.default_marker()));
     }
@@ -790,9 +803,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   pub fn eval_member(&mut self, m: &MemberExpression<'a>) -> Res<Option<Val>> {
-    let top = self.depth == 0;
-    if top {
+    if self.depth == 0 {
       self.deopt = None;
+      self.failed.clear();
+      self.seen.clear();
     }
     self.depth += 1;
     let r = self.member(m);
@@ -804,6 +818,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     if self.depth == 0 {
       self.deopt = None;
       self.failed.clear();
+      self.seen.clear();
     }
     if self.depth > 400 {
       return Err(builtins::thrown(STACK_OVERFLOW.into()));
@@ -824,10 +839,12 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     r
   }
 
-  /// A Babel `evaluate()` call with a fresh `seen` map (array elements, a callee's object).
+  /// Babel starts a new `seen` map for array elements, a callee's object and arrow bodies.
   fn eval_fresh(&mut self, e: &Expression<'a>) -> Res<Option<Val>> {
     let saved = std::mem::take(&mut self.failed);
+    let seen = std::mem::take(&mut self.seen);
     let r = self.eval(e);
+    self.seen = seen;
     self.failed = saved;
     r
   }
@@ -864,7 +881,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
             }
           }
         }
-        Val::Str(s)
+        Val::joined(s)
       },
       Expression::ConditionalExpression(c) => {
         let Some(t) = self.eval(&c.test)? else {
@@ -931,11 +948,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
                   self.set_key(&mut out, &mut proto, k, v);
                 }
               },
-              Some(Val::Arr(a)) => {
-                for (i, v) in std::rc::Rc::unwrap_or_clone(a).into_iter().enumerate() {
-                  out.insert(i.to_string(), v);
-                }
-              },
+              Some(Val::Arr(a)) => out.extend(a.entries()),
               Some(Val::Str(st)) => {
                 for (i, c) in stylex_css::utils::lone::units(&st).enumerate() {
                   out.insert(
@@ -959,32 +972,23 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       Expression::BinaryExpression(b) => return self.binary(b),
       Expression::CallExpression(c) => return self.call(c),
       Expression::ArrowFunctionExpression(f) => {
-        let params: Option<Vec<String>> = f
+        let params: Option<Vec<u32>> = f
           .params
           .items
           .iter()
           .map(|p| match (&p.pattern, &p.initializer) {
-            (BindingPattern::BindingIdentifier(id), None) => Some(id.name.to_string()),
+            (BindingPattern::BindingIdentifier(id), None) => Some(id.span.start),
             _ => None,
           })
           .collect();
         match params {
           Some(params) if f.get_expression().is_some() && f.params.rest.is_none() => {
-            // One arrow is one function within a call. Looks back a few closures only.
-            let ptr = &**f as *const _;
-            let n = self.closures.len();
-            if let Some(i) = (n.saturating_sub(32)..n).rev().find(|&i| {
-              std::ptr::eq(self.closures[i].f, ptr)
-                && self.closures[i].activation == self.activation
-            }) {
-              return Ok(Some(Val::Closure(self.id, i as u32)));
-            }
             let idx = self.closures.len() as u32;
             self.closures.push(Closure {
+              binds: 0,
               f: &**f as *const _,
               params,
               captured: self.locals.clone(),
-              activation: self.activation,
             });
             Val::Closure(self.id, idx)
           },
@@ -1003,28 +1007,28 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     self.ident_at(id.name.as_str(), id.span)
   }
 
+  fn local(&self, name: &str, pos: u32) -> Option<&Val> {
+    if self.locals.is_empty() {
+      return None;
+    }
+    let decl = self.scope.bindings.lookup(name, pos)?.decl.0;
+    self.locals.iter().rev().find_map(|frame| frame.get(&decl))
+  }
+
   fn ident_at(&mut self, name: &str, span: oxc_span::Span) -> Res<Option<Val>> {
     let pos = span.start;
     let here = Some(sp(span));
-    // Babel's `functions.identifiers`, checked by name before any binding.
-    for frame in self.locals.iter().rev() {
-      if let Some(v) = frame.get(name) {
-        return Ok(Some(v.clone()));
-      }
+    if let Some(v) = self.local(name, pos) {
+      return Ok(Some(v.clone()));
     }
-    if self
-      .scope
-      .imports
-      .named
-      .get(name)
-      .is_some_and(|n| n == "env")
-    {
-      return Ok(Some(self.env_obj()));
-    }
-    if self.scope.imports.ns.contains(name) {
-      let mut o = Obj::default();
-      o.insert("env".into(), self.env_obj());
-      return Ok(Some(Val::Obj(o.into())));
+    match self.scope.stylex_ident(name, pos, 0) {
+      Some(crate::imports::StylexRef::Api("env")) => return Ok(Some(self.env_obj())),
+      Some(crate::imports::StylexRef::Namespace) => {
+        let mut o = Obj::default();
+        o.insert("env".into(), self.env_obj());
+        return Ok(Some(Val::Obj(o.into())));
+      },
+      _ => {},
     }
     let Some(b) = self.scope.bindings.lookup(name, pos) else {
       if let Some(outer) = self.outer.as_mut() {
@@ -1049,6 +1053,12 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     // Babel checks the binding first, so a mutated compiled `create` object does not evaluate.
     if top_level && (b.violated || b.mutated) && self.scope.values.contains_key(name) {
       return self.fail(NON_CONSTANT, Some(b.decl));
+    }
+    if top_level
+      && let Some(reads) = &self.var_reads
+      && reads.group.1 == name
+    {
+      return Ok(Some(Val::VarsProxy(reads.group.clone())));
     }
     // Values the transform computed for top-level names (compiled `create` objects...).
     if top_level && let Some(v) = self.scope.values.get(name) {
@@ -1097,9 +1107,14 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         if self.resolving.contains(&key) {
           return self.fail("Currently evaluating", Some(sp(init.span())));
         }
-        // Closure parameters can change what an initializer means, so only cache without them.
+        if let Some(v) = self.seen.get(&key) {
+          return Ok(Some(v.clone()));
+        }
+        // Closure arguments can change what an initializer means, so only share
+        // primitive results across calls when there are no parameters in scope.
         let cache_key = (key, self.api, self.disable_imports);
-        let cacheable = self.locals.is_empty();
+        // Re-evaluate shared initializers to record each variable's own dependencies.
+        let cacheable = self.locals.is_empty() && self.var_reads.is_none();
         if cacheable && let Some(v) = self.scope.const_cache.borrow().get(&cache_key) {
           return Ok(Some(v.clone()));
         }
@@ -1118,17 +1133,19 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         self.binding_call = outer;
         self.resolving.pop();
         // A value that met a failure is not cached. Babel records the failure again on each read.
-        if cacheable
-          && self.side.len() == side
+        if self.side.len() == side
           && self.failed.len() == failed
           && let Ok(Some(v)) = &r
-          && !contains_closure(v)
         {
-          self
-            .scope
-            .const_cache
-            .borrow_mut()
-            .insert(cache_key, v.clone());
+          if cacheable && v.is_primitive() {
+            self
+              .scope
+              .const_cache
+              .borrow_mut()
+              .insert(cache_key, v.clone());
+          } else {
+            self.seen.insert(key, v.clone());
+          }
         }
         r
       },
@@ -1181,7 +1198,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         }
       },
       BindKind::Var(None) => Resolved::NoNode,
-      BindKind::Pattern => Resolved::Node("VariableDeclarator", b.decl),
+      BindKind::Pattern(_) => Resolved::Node("VariableDeclarator", b.decl),
       BindKind::Other(ty) => Resolved::Node(ty, b.decl),
     };
     // `this.find(p => p.node === ret.node)`: the reference sits inside what it resolved to.
@@ -1207,7 +1224,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   ) -> Resolved<'p, 'a> {
     let inner = e.without_parentheses();
     if let Expression::Identifier(id) = inner {
-      if self.locals.iter().any(|f| f.contains_key(id.name.as_str())) {
+      if self.local(id.name.as_str(), id.span.start).is_some() {
         return Resolved::Expr(inner);
       }
       let at = sp(id.span);
@@ -1259,9 +1276,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       return None;
     };
     let name = o.name.as_str();
-    if self.locals.iter().any(|f| f.contains_key(name)) {
-      return None;
-    }
     let b = self.scope.bindings.lookup(name, o.span.start)?;
     if b.scope != (0, u32::MAX) || b.violated || b.mutated {
       return None;
@@ -1307,12 +1321,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       if let Val::VarsProxy(p) = &cur
         && static_levels >= 2
       {
-        let (f, e) = (&p.0, &p.1);
         let parts: Vec<std::borrow::Cow<str>> = chain[..static_levels]
           .iter()
           .map(|l| static_key(l).unwrap())
           .collect();
-        cur = self.proxy_get(f, e, &parts.join("."));
+        cur = self.proxy_get(p, &parts.join("."));
         start = static_levels;
       }
     }
@@ -1384,7 +1397,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           let r = js_str(&pr, &ps);
           builtins::check_joined_len([s.as_str(), r.as_str()].into_iter())?;
           s.push_str(&r);
-          Val::Str(s)
+          Val::joined(s)
         } else {
           Val::Num(to_number(&pl) + to_number(&pr))
         }
@@ -1405,13 +1418,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       B::GreaterThan => Val::Bool(less_than(&r, &l, &ps) == Some(true)),
       B::LessEqualThan => Val::Bool(less_than(&r, &l, &ps) == Some(false)),
       B::GreaterEqualThan => Val::Bool(less_than(&l, &r, &ps) == Some(false)),
-      // Two objects or arrays compare by identity. One value read twice shares its `Rc`.
-      B::Equality => Val::Bool(same_object(&l, &r).unwrap_or_else(|| loose_eq(&l, &r, &ps))),
+      B::Equality => Val::Bool(loose_eq(&l, &r, &ps)),
       // Babel's evaluator implements `!=` as `!==`.
-      B::Inequality | B::StrictInequality => {
-        Val::Bool(!same_object(&l, &r).unwrap_or_else(|| strict_eq(&l, &r)))
-      },
-      B::StrictEquality => Val::Bool(same_object(&l, &r).unwrap_or_else(|| strict_eq(&l, &r))),
+      B::Inequality | B::StrictInequality => Val::Bool(!strict_eq(&l, &r)),
+      B::StrictEquality => Val::Bool(strict_eq(&l, &r)),
       B::BitwiseOR => Val::Num(f64::from(to_int32(num(&l)) | to_int32(num(&r)))),
       B::BitwiseAnd => Val::Num(f64::from(to_int32(num(&l)) & to_int32(num(&r)))),
       B::BitwiseXOR => Val::Num(f64::from(to_int32(num(&l)) ^ to_int32(num(&r)))),
@@ -1424,10 +1434,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         let key = js_str(&l, &ps);
         match &r {
           Val::Obj(o) => Val::Bool(o.contains_key(&key)),
-          Val::Arr(a) => Val::Bool(
-            key == "length" || (is_index_key(&key) && key.parse::<usize>().unwrap() < a.len()),
+          Val::Arr(a) => Val::Bool(a.has_own(&key)),
+          Val::Closure(..) => Val::Bool(
+            builtins::has_method(&r, &key) || !matches!(self.get_prop(&r, &key)?, Val::Undefined),
           ),
-          Val::VarsProxy(..) | Val::JsFn(_) | Val::Closure(..) => Val::Bool(false),
+          Val::VarsProxy(..) | Val::JsFn(_) => Val::Bool(false),
           v => {
             return builtins::type_error(format!(
               "Cannot use 'in' operator to search for '{}' in {}",
@@ -1450,6 +1461,17 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   fn logical(&mut self, l: &LogicalExpression<'a>) -> Res<Option<Val>> {
     // Babel evaluates both sides, each with its own confidence.
     let (left, ld) = self.sub_eval(&l.left)?;
+    // An unexecuted read does not introduce a dependency on another variable.
+    if self.var_reads.is_some()
+      && let Some(v) = &left
+      && match l.operator {
+        LogicalOperator::Or => v.truthy(),
+        LogicalOperator::And => !v.truthy(),
+        LogicalOperator::Coalesce => !matches!(v, Val::Null | Val::Undefined),
+      }
+    {
+      return Ok(left);
+    }
     let (right, rd) = self.sub_eval(&l.right)?;
     let decided = match (&left, l.operator) {
       (Some(lv), LogicalOperator::Or) if lv.truthy() || right.is_some() => Some(if lv.truthy() {
@@ -1514,7 +1536,12 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   pub(crate) fn closure_arity(&self, f: &Val) -> Option<usize> {
     match f {
       Val::Closure(owner, idx) if *owner == self.id => {
-        Some(self.closures[*idx as usize].params.len())
+        let closure = &self.closures[*idx as usize];
+        Some(if closure.binds == 0 {
+          closure.params.len()
+        } else {
+          0
+        })
       },
       _ => None,
     }
@@ -1532,7 +1559,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         let body_fn = c.f;
         let mut frame = HashMap::default();
         for (i, p) in c.params.iter().enumerate() {
-          frame.insert(p.clone(), args.get(i).cloned().unwrap_or(Val::Undefined));
+          frame.insert(*p, args.get(i).cloned().unwrap_or(Val::Undefined));
         }
         let mut locals = c.captured.clone();
         locals.push(frame);
@@ -1542,15 +1569,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           return Err(builtins::thrown(NON_CONSTANT.into()));
         };
         let saved_locals = std::mem::replace(&mut self.locals, locals);
-        let saved_failed = std::mem::take(&mut self.failed);
         let saved_deopt = self.deopt.take();
         let saved_resolving = std::mem::take(&mut self.resolving);
-        self.activations += 1;
-        let saved_activation = std::mem::replace(&mut self.activation, self.activations);
-        let r = self.eval(body);
-        self.activation = saved_activation;
+        let r = self.eval_fresh(body);
         self.locals = saved_locals;
-        self.failed = saved_failed;
         self.resolving = saved_resolving;
         let d = std::mem::replace(&mut self.deopt, saved_deopt);
         match r? {
@@ -1582,21 +1604,100 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   fn builtin_static(&mut self, obj: &str, method: Option<&str>, args: Vec<Val>) -> Res<Val> {
+    if obj == "Object" && method == Some("hasOwn") && matches!(args.first(), Some(Val::Closure(..)))
+    {
+      return self.closure_has_own(&args[0], args.get(1));
+    }
     let me: *mut Self = self;
+    // Array.from on a live JS iterable can call a mapper from the compiled file.
+    let _live = self.live_callback(me, &args);
     let mut call = |f: &Val, a: Vec<Val>| unsafe { (*me).call_value(f, a) };
     let ps = |f: &str, e: &str| unsafe { (*me).proxy_hash(f, e) };
     builtins::call_static(obj, method, &args, &mut call, &ps)
   }
 
   fn builtin_method(&mut self, this: &Val, name: &str, args: Vec<Val>) -> Res<Val> {
+    if let Val::Closure(owner, idx) = this
+      && *owner == self.id
+    {
+      // Arrow functions ignore the thisArg of call, apply and bind.
+      let mut rest = args.iter().skip(1);
+      return match name {
+        "call" => self.call_value(this, rest.cloned().collect()),
+        "apply" => self.call_value(
+          this,
+          self.apply_args(rest.next(), self.closures[*idx as usize].params.len())?,
+        ),
+        "bind" => {
+          // Capture the leading parameters on a fresh closure. Later calls
+          // (or another bind) supply only the remaining parameters.
+          let mut bound = self.closures[*idx as usize].clone();
+          bound.binds += 1;
+          let n = rest.len().min(bound.params.len());
+          if n > 0 {
+            bound
+              .captured
+              .push(bound.params.drain(..n).zip(rest.cloned()).collect());
+          }
+          let idx = self.closures.len() as u32;
+          self.closures.push(bound);
+          Ok(Val::Closure(self.id, idx))
+        },
+        "hasOwnProperty" => self.closure_has_own(this, args.first()),
+        "toString" if self.closures[*idx as usize].binds > 0 => {
+          Ok(Val::Str("function () { [native code] }".into()))
+        },
+        "toString" => Ok(Val::Str(crate::value::CLOSURE_SOURCE.into())),
+        "valueOf" => Ok(this.clone()),
+        _ => builtins::type_error(format!("this.{name} is not a function")),
+      };
+    }
     let me: *mut Self = self;
+    // A regular expression replacement can call a closure through the host.
+    let _live = self.live_callback(me, &args);
     let mut call = |f: &Val, a: Vec<Val>| unsafe { (*me).call_value(f, a) };
     let ps = |f: &str, e: &str| unsafe { (*me).proxy_hash(f, e) };
     builtins::call_method(this, name, &args, &mut call, &ps)
   }
 
+  fn closure_has_own(&self, f: &Val, key: Option<&Val>) -> Res<Val> {
+    let key = js_str(key.unwrap_or(&Val::Undefined), &|file, export| {
+      self.proxy_hash(file, export)
+    });
+    Ok(Val::Bool(!matches!(
+      self.get_prop(f, &key)?,
+      Val::Undefined
+    )))
+  }
+
+  fn live_callback(&self, me: *mut Self, args: &[Val]) -> Option<Live> {
+    matches!(args, [Val::JsObj(..), Val::Closure(..), ..]).then(|| Live::push(self.id, me.cast()))
+  }
+
+  /// Function.prototype.apply reads indexed properties, even on non-iterable objects.
+  fn apply_args(&self, list: Option<&Val>, params: usize) -> Res<Vec<Val>> {
+    match list {
+      None | Some(Val::Null | Val::Undefined) => Ok(vec![]),
+      Some(v) if v.is_primitive() => {
+        builtins::type_error("CreateListFromArrayLike called on non-object".into())
+      },
+      Some(Val::Arr(a)) => Ok(a.elements().take(params).cloned().collect()),
+      Some(obj) => {
+        let len = to_number(&self.get_prop(obj, "length")?) as usize;
+        // Supported arrows have no rest parameter. Don't allocate based on an arbitrary length.
+        (0..len.min(params))
+          .map(|i| self.get_prop(obj, &i.to_string()))
+          .collect()
+      },
+    }
+  }
+
   fn call(&mut self, c: &CallExpression<'a>) -> Res<Option<Val>> {
-    if let Some(f) = self.when_fn(&c.callee).filter(|_| self.api == "create") {
+    if let Some(f) = self
+      .scope
+      .helper(&c.callee, "when")
+      .filter(|_| self.api == "create")
+    {
       let Some(args) = self.eval_args(&c.arguments)? else {
         return Ok(None);
       };
@@ -1604,13 +1705,13 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         return self.unsupported_call(c);
       };
       let m = match args.get(1) {
-        Some(m) => marker(m, self),
-        None => stylex_css::utils::when::Marker {
+        None | Some(Val::Undefined | Val::Null) => stylex_css::utils::when::Marker {
           class_name_prefix: Some(self.opts.css.class_name_prefix.clone()),
           ..Default::default()
         },
+        Some(m) => marker(m, self),
       };
-      let r = when_call(&f, pseudo, &m);
+      let r = when_call(f, pseudo, &m);
       return match r {
         Ok(s) => Ok(Some(Val::Str(s))),
         // host: Babel throws when() selector errors as plain errors (no frame).
@@ -1619,7 +1720,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }
     let api = self
       .scope
-      .imports
       .api(&c.callee)
       .filter(|a| {
         self.helper_allowed(a) || self.compiled_before(a, c) || self.marker_replaced(a, c)
@@ -1669,7 +1769,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       _ => {},
     }
     if self.types_calls
-      && let Some(name) = crate::api::vars::types_callee(&c.callee, self.scope)
+      && let Some(name) = self.scope.helper(&c.callee, "types")
     {
       let Some(arg) = c.arguments.first().and_then(|a| a.as_expression()) else {
         return self.unsupported_call(c);
@@ -1725,7 +1825,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         let name = id.name.as_str();
         if !self.scope.bindings.is_bound(name, id.span.start)
           && let Some(g) = VALID_CALLEES.iter().find(|g| **g == name)
-          && !self.locals.iter().any(|f| f.contains_key(name))
         {
           func = Some(Func::Global(g));
         } else {
@@ -1751,6 +1850,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           };
           if let (Expression::Identifier(o), Some(p)) = (object, prop_ident)
             && let Some(g) = VALID_CALLEES.iter().find(|g| **g == o.name.as_str())
+            && !self.scope.bindings.is_bound(o.name.as_str(), o.span.start)
             && builtins::is_valid_callee_method(g, p)
           {
             func = Some(Func::Static(g, p.to_string()));
@@ -1783,11 +1883,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
             && let Some(p) = prop_ident.map(String::from).or(prop_str)
           {
             // A separate `evaluate()`: a failure here is not the call's reason.
-            let saved = std::mem::take(&mut self.failed);
-            let r = self.sub_eval(m.object());
-            self.failed = saved;
-            let (obj, _) = r?;
-            if let Some(obj) = obj {
+            let saved = self.deopt.take();
+            let obj = self.eval_fresh(m.object());
+            self.deopt = saved;
+            if let Some(obj) = obj? {
               if is_blocked(&p) {
                 return self.fail(BLOCKED_PROPERTY_ACCESS, Some(property_span(m)));
               }
@@ -1922,15 +2021,6 @@ pub fn call_js(id: u32, args: &[Val]) -> Option<Result<Val, String>> {
   let ptr = JS_CALLER.with(std::cell::Cell::get)?;
   // SAFETY: see `with_js_caller`.
   Some(unsafe { (*ptr)(id, args) })
-}
-
-/// Identity of two evaluated objects or arrays; `None` unless both are one of those.
-fn same_object(l: &Val, r: &Val) -> Option<bool> {
-  match (l, r) {
-    (Val::Arr(x), Val::Arr(y)) => Some(std::rc::Rc::ptr_eq(x, y)),
-    (Val::Obj(x), Val::Obj(y)) => Some(std::rc::Rc::ptr_eq(x, y)),
-    _ => None,
-  }
 }
 
 /// Runs a compiled dynamic style arrow on evaluated arguments, as Babel does in a props() branch.

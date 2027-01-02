@@ -16,7 +16,7 @@ use crate::eval::Scope;
 use crate::options::Opts;
 use crate::resolve::{EXTENSIONS, matches_file_suffix};
 use crate::sourcemap::{InputMap, MapWriter, SourceInfo};
-use crate::transform::{Cx, Output, Pass2};
+use crate::transform::{Cx, Output};
 use crate::value::{Val, js_key, js_string, to_js};
 use stylex_css::utils::number::to_js_string;
 
@@ -380,7 +380,7 @@ impl<'a> Scan<'a, '_> {
     }
     let lead = if paren { b'(' } else { first };
     let semi = matches!(leftmost, Some((false, start)) if self.open_before.contains(&start))
-      && matches!(lead, b'(' | b'[' | b'`' | b'+' | b'-' | b'/');
+      && matches!(lead, b'(' | b'[' | b'`' | b'+' | b'-' | b'/' | b'<');
     match (semi, paren) {
       (true, true) => self.fixes.push((idx, Fix::SemiParen)),
       (true, false) => self.fixes.push((idx, Fix::Semi)),
@@ -464,26 +464,37 @@ impl<'a> Visit<'a> for Scan<'a, '_> {
   }
 
   fn visit_statements(&mut self, it: &oxc_allocator::Vec<'a, Statement<'a>>) {
-    let mut prev: Option<&Statement<'a>> = None;
-    for (i, st) in it.iter().enumerate() {
-      if let Some(p) = prev
-        && self.may_continue(p)
-      {
-        self.open_before.insert(st.span().start);
-        // Removing this statement must not join its neighbours: `a()\n(b)` is one call.
-        let sp = st.span();
-        if let Some(&idx) = self.removals.get(&(sp.start, sp.end))
-          && let Some(next) = it.get(i + 1)
+    // Oxc stores directives separately from the statements that follow them.
+    let directive = match self.stack.last() {
+      Some(AstKind::Program(p)) => p.directives.last(),
+      Some(AstKind::FunctionBody(b)) => b.directives.last(),
+      _ => None,
+    };
+    let mut open = directive.is_some_and(|d| !self.code[..d.span.end as usize].ends_with(';'));
+    let mut removed = None;
+    for st in it {
+      let sp = st.span();
+      if let Some(&idx) = self.removals.get(&(sp.start, sp.end)) {
+        // Keep the previous surviving statement across a run of removals.
+        removed = Some(idx);
+        self.visit_statement(st);
+        continue;
+      }
+      if open {
+        // check_replacement handles a hazardous first token introduced by a transform.
+        self.open_before.insert(sp.start);
+        if let Some(idx) = removed
           && matches!(
-            self.code.as_bytes()[next.span().start as usize],
-            b'(' | b'[' | b'`' | b'+' | b'-' | b'/'
+            self.code.as_bytes()[sp.start as usize],
+            b'(' | b'[' | b'`' | b'+' | b'-' | b'/' | b'<'
           )
         {
           self.fixes.push((idx, Fix::Semi));
         }
       }
       self.visit_statement(st);
-      prev = Some(st);
+      open = self.may_continue(st);
+      removed = None;
     }
   }
 
@@ -644,7 +655,10 @@ pub(crate) fn scan_program(
   for (i, (s, e, t)) in edits.list.iter().enumerate() {
     if s < e {
       if t.is_empty() {
-        removals.insert((*s, *e), i);
+        // Standalone deletions may also consume indentation and a trailing newline.
+        let removed = &code[*s as usize..*e as usize];
+        let start = *s + (removed.len() - removed.trim_start().len()) as u32;
+        removals.insert((start, *s + removed.trim_end().len() as u32), i);
       } else {
         targets.insert((*s, *e), i);
       }
@@ -948,8 +962,8 @@ fn print_compiled_ns<'c>(
 
 pub(crate) struct StyleVar {
   pub(crate) exported: bool,
-  /// Span to delete when unused (the whole statement), if it holds only this declarator.
-  pub(crate) stmt: Option<Span>,
+  /// Start of the variable declarator, including any type annotation or wrapped initializer.
+  pub(crate) declarator: u32,
   pub(crate) call: Span,
   pub(crate) created: Created,
   /// The call is the declarator's init, so Babel's `styleMap` has it (by name, in any scope).
@@ -1014,48 +1028,81 @@ impl<'c> Cx<'c> {
   /// Prints the create objects, dropping what nothing references (Babel's unused-style DCE).
   pub(crate) fn emit_styles(
     &mut self,
+    program: &Program<'_>,
     style_vars: &IndexMap<String, StyleVar>,
     keep: &HashMap<String, Keep>,
   ) {
+    let mut unused = HashSet::default();
     for (name, sv) in style_vars {
-      let k = keep.get(name);
-      if !sv.exported
-        && k.is_none()
-        && let Some(stmt) = sv.stmt
-      {
-        let start = stmt.start;
-        let inject = self.injects.remove(&start).unwrap_or_default();
-        let pre = self.pre_hoists.remove(&start).unwrap_or_default();
-        let text = pre + &inject;
-        // Remove a statement alone on its lines with its line break, so no blank line is left.
-        let mut span = stmt;
-        if text.is_empty() {
-          let (s, e) = (stmt.start as usize, stmt.end as usize);
-          let indent = self.code[..s].len() - self.code[..s].trim_end_matches([' ', '\t']).len();
-          let line_start = s - indent;
-          let rest = self.code[e..].split('\n').next().unwrap_or("");
-          if (line_start == 0 || self.code.as_bytes()[line_start - 1] == b'\n')
-            && rest.trim_matches([' ', '\t', '\r']).is_empty()
-            && self.code.len() > e + rest.len()
-            // Keep the line when the next line could continue the previous statement (ASI).
-            && !matches!(
-              next_token_char(&self.code[e + rest.len() + 1..]),
-              Some('(' | '[' | '`' | '+' | '-' | '/')
-            )
-          {
-            span = Span::new(line_start as u32, (e + rest.len() + 1) as u32);
+      let namespaces = match keep.get(name) {
+        None if !sv.exported => {
+          unused.insert(sv.declarator);
+          continue;
+        },
+        Some(k) if !sv.exported && !k.all => Some(&k.ns),
+        _ => None,
+      };
+      self
+        .edits
+        .replace_atom(sv.call, print_create(&sv.created, namespaces));
+    }
+    if unused.is_empty() {
+      return;
+    }
+    // Remove each consecutive run in one edit, with a single adjacent comma.
+    // Declarator spans include type annotations, comments and parentheses.
+    for st in &program.body {
+      let Statement::VariableDeclaration(decl) = st else {
+        continue;
+      };
+      let vars = &decl.declarations;
+      let mut i = 0;
+      while i < vars.len() {
+        let start = i;
+        while i < vars.len() && unused.contains(&vars[i].span.start) {
+          i += 1;
+        }
+        if start < i {
+          if start == 0 && i == vars.len() {
+            self.remove_statement(st.span());
+          } else {
+            let span = if start == 0 {
+              Span::new(vars[0].span.start, vars[i].span.start)
+            } else {
+              Span::new(vars[start - 1].span.end, vars[i - 1].span.end)
+            };
+            self.edits.replace(span, String::new());
           }
         }
-        self.edits.replace(span, text);
-        continue;
+        i += 1;
       }
-      let text = if sv.exported || k.is_some_and(|k| k.all) {
-        print_create(&sv.created, None)
-      } else {
-        print_create(&sv.created, Some(&k.unwrap().ns))
-      };
-      self.edits.replace_atom(sv.call, text);
     }
+  }
+
+  fn remove_statement(&mut self, stmt: Span) {
+    let start = stmt.start;
+    let inject = self.injects.remove(&start).unwrap_or_default();
+    let pre = self.pre_hoists.remove(&start).unwrap_or_default();
+    let text = pre + &inject;
+    // Remove a statement alone on its lines with its line break, so no blank line is left.
+    let mut span = stmt;
+    if text.is_empty() {
+      let (s, e) = (stmt.start as usize, stmt.end as usize);
+      let indent = self.code[..s].len() - self.code[..s].trim_end_matches([' ', '\t']).len();
+      let line_start = s - indent;
+      let rest = self.code[e..].split('\n').next().unwrap_or("");
+      if (line_start == 0 || self.code.as_bytes()[line_start - 1] == b'\n')
+        && rest.trim_matches([' ', '\t', '\r']).is_empty()
+        && self.code.len() > e + rest.len()
+        && !matches!(
+          next_token_char(&self.code[e + rest.len() + 1..]),
+          Some('(' | '[' | '`' | '+' | '-' | '/')
+        )
+      {
+        span = Span::new(line_start as u32, (e + rest.len() + 1) as u32);
+      }
+    }
+    self.edits.replace(span, text);
   }
 
   /// Hoists, injects, the runtime header and the final splice.
@@ -1102,13 +1149,12 @@ impl<'c> Cx<'c> {
     if any_inject {
       let ri = self.opts.runtime_injection.clone().unwrap();
       // Babel's generateUid for the import, then the variable. `_inject`, `_inject2` unless taken.
-      let taken = |n: &str| scope.declared.contains(n) || scope.consts.contains_key(n);
-      let imp = self.uid("inject", &taken);
+      let imp = self.uid(scope, "inject");
       // In a script, helper-module-imports requires the module into the variable the calls use.
       let var = if self.opts.script {
         imp.clone()
       } else {
-        self.uid(ri.as_.as_deref().unwrap_or("inject"), &taken)
+        self.uid(scope, ri.as_.as_deref().unwrap_or("inject"))
       };
       for (_, _, text) in edits.list.iter_mut() {
         if text.contains(INJECT_VAR) {
@@ -1269,52 +1315,66 @@ fn merge_inject_import(
   }
 }
 
-impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
+/// Tracks references that survive in the output. Pass 2 also uses this visitor on
+/// expressions it copies verbatim, where running the transform again would lose reads.
+pub(crate) struct StyleReads<'s, 'p, 'a> {
+  pub(crate) vars: &'s IndexMap<String, StyleVar>,
+  pub(crate) bindings: &'s crate::imports::Bindings<'p, 'a>,
+  pub(crate) keep: HashMap<String, Keep>,
+  /// A runtime merge can discard some null properties at a specific member read.
+  pub(crate) nulls: HashMap<Span, HashSet<String>>,
+}
+
+impl<'a> StyleReads<'_, '_, 'a> {
+  /// A computed key can select any namespace unless the key itself is a literal.
+  pub(crate) fn namespace(it: &MemberExpression<'a>) -> Option<String> {
+    match it {
+      MemberExpression::StaticMemberExpression(m) => Some(m.property.name.to_string()),
+      MemberExpression::ComputedMemberExpression(m) => match &m.expression {
+        Expression::StringLiteral(s) => s.value.as_str().map(String::from),
+        Expression::NumericLiteral(n) => Some(to_js_string(n.value)),
+        _ => None,
+      },
+      _ => None,
+    }
+  }
+
   /// Records `styles.ns` reads for DCE. Returns true when handled.
   pub(crate) fn track_member(&mut self, it: &MemberExpression<'a>) -> bool {
     if let Expression::Identifier(o) = it.object()
-      && self.style_vars.contains_key(o.name.as_str())
+      && self.vars.contains_key(o.name.as_str())
+      && self.bindings.is_top_level(o)
     {
-      let key = match it {
-        MemberExpression::StaticMemberExpression(m) => Some(m.property.name.to_string()),
-        MemberExpression::ComputedMemberExpression(m) => match &m.expression {
-          Expression::StringLiteral(s) => s.value.as_str().map(String::from),
-          Expression::NumericLiteral(n) => Some(to_js_string(n.value)),
-          _ => None,
-        },
-        _ => None,
+      // Babel treats optional member reads as references to the whole object.
+      let key = if it.optional() {
+        None
+      } else {
+        Self::namespace(it)
       };
-      // Babel checks `parentPath.isMemberExpression()`, which `styles?.ns` is not, so it keeps all.
-      let key = if it.optional() { None } else { key };
-      if self.in_bail == 0 {
-        let k = self.keep.entry(o.name.to_string()).or_default();
-        match key {
-          Some(key) => k.add(key, None),
-          None => k.all = true,
-        }
-      }
-      if let MemberExpression::ComputedMemberExpression(m) = it {
-        self.visit_expression(&m.expression);
+      let k = self.keep.entry(o.name.to_string()).or_default();
+      match key {
+        Some(key) => k.add(key, self.nulls.remove(&it.span())),
+        None => k.all = true,
       }
       return true;
     }
     false
   }
+}
 
-  /// A bare reference keeps the whole styles object. Unlike Babel, a reference inside a bailed
-  /// props() call keeps it too (Babel removes it and its output reads an undeclared name).
-  pub(crate) fn track_ident(&mut self, it: &IdentifierReference<'a>) {
-    let Some(sv) = self.style_vars.get(it.name.as_str()) else {
+impl<'a> Visit<'a> for StyleReads<'_, '_, 'a> {
+  fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
+    if !self.track_member(it) {
+      oxc_ast_visit::walk::walk_member_expression(self, it);
+    } else if let MemberExpression::ComputedMemberExpression(m) = it {
+      self.visit_expression(&m.expression);
+    }
+  }
+
+  // A bare reference can observe every namespace on the object.
+  fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+    if !self.vars.contains_key(it.name.as_str()) || !self.bindings.is_top_level(it) {
       return;
-    };
-    if self.in_bail > 0 {
-      // The same binding the create() call is assigned to (a `var` declared twice is one).
-      let bindings = &self.scope.bindings;
-      let at_ref = bindings.lookup(it.name.as_str(), it.span.start);
-      let at_def = bindings.lookup(it.name.as_str(), sv.call.start);
-      if !matches!((at_ref, at_def), (Some(r), Some(d)) if std::ptr::eq(r, d)) {
-        return;
-      }
     }
     self.keep.entry(it.name.to_string()).or_default().all = true;
   }

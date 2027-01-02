@@ -8,12 +8,14 @@ use stylex_css::utils::number::{is_js_whitespace, to_js_string};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
+  /// Absent array slot. Indexed reads see undefined, enumeration skips it.
+  Hole,
   Undefined,
   Null,
   Bool(bool),
   Num(f64),
   Str(String),
-  Arr(Rc<Vec<Val>>),
+  Arr(Array),
   Obj(Rc<Obj>),
   /// A `defineVars` export of another `.stylex` file (file, export). `Rc` keeps `Val` small.
   VarsProxy(Rc<(String, String)>),
@@ -27,10 +29,93 @@ pub enum Val {
 
 pub type Obj = IndexMap<String, Val>;
 
+/// A match is an array of captures with additional enumerable properties.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Array {
+  pub items: Rc<Vec<Val>>,
+  pub props: Option<Rc<Obj>>,
+}
+
+impl From<Vec<Val>> for Array {
+  fn from(items: Vec<Val>) -> Self {
+    Self {
+      items: items.into(),
+      props: None,
+    }
+  }
+}
+
+impl std::ops::Deref for Array {
+  type Target = [Val];
+  fn deref(&self) -> &[Val] {
+    &self.items
+  }
+}
+
+impl Array {
+  fn slot(&self, index: usize) -> Option<&Val> {
+    self.get(index).filter(|v| !matches!(v, Val::Hole))
+  }
+
+  pub fn read(&self, index: usize) -> &Val {
+    self.slot(index).unwrap_or(&Val::Undefined)
+  }
+
+  /// Array iteration reads every index, including absent ones.
+  pub fn elements(&self) -> impl DoubleEndedIterator<Item = &Val> {
+    (0..self.len()).map(|i| self.read(i))
+  }
+
+  /// Only indices present on the array, in ascending order.
+  pub fn indexed(&self) -> impl DoubleEndedIterator<Item = (usize, &Val)> {
+    self
+      .iter()
+      .enumerate()
+      .filter(|(_, v)| !matches!(v, Val::Hole))
+  }
+
+  pub fn has_own(&self, key: &str) -> bool {
+    key == "length"
+      || self.named(key).is_some()
+      || (is_index_key(key) && self.slot(key.parse().unwrap()).is_some())
+  }
+
+  pub fn named(&self, key: &str) -> Option<&Val> {
+    self.props.as_ref()?.get(key)
+  }
+
+  pub fn values(&self) -> impl Iterator<Item = &Val> {
+    self
+      .iter()
+      .chain(self.props.iter().flat_map(|p| p.values()))
+  }
+
+  pub fn entries(&self) -> impl Iterator<Item = (String, Val)> {
+    let indexed = self.indexed().map(|(i, v)| (i.to_string(), v.clone()));
+    let named = self
+      .props
+      .iter()
+      .flat_map(|p| p.iter())
+      .map(|(k, v)| (k.clone(), v.clone()));
+    indexed.chain(named)
+  }
+}
+
 impl Val {
+  /// Joining JS strings can put the two halves of a surrogate pair back together.
+  /// Restore the code point before comparing, iterating, or emitting the string.
+  pub(crate) fn joined(s: String) -> Self {
+    use stylex_css::utils::lone;
+    if lone::is_on() && lone::has_mapped_range(&s) {
+      Self::Str(lone::from_units(&lone::units(&s).collect::<Vec<_>>()))
+    } else {
+      Self::Str(s)
+    }
+  }
+
   pub fn truthy(&self) -> bool {
     match self {
-      Val::Undefined | Val::Null => false,
+      Val::Hole | Val::Undefined | Val::Null => false,
       Val::Bool(b) => *b,
       Val::Num(n) => *n != 0.0 && !n.is_nan(),
       Val::Str(s) => !s.is_empty(),
@@ -41,7 +126,7 @@ impl Val {
   /// `String(value)` for primitives.
   pub fn to_js_string(&self) -> Option<String> {
     Some(match self {
-      Val::Undefined => "undefined".into(),
+      Val::Hole | Val::Undefined => "undefined".into(),
       Val::Null => "null".into(),
       Val::Bool(b) => b.to_string(),
       Val::Num(n) => to_js_string(*n),
@@ -59,7 +144,7 @@ impl Val {
 
   pub fn type_of(&self) -> &'static str {
     match self {
-      Val::Undefined => "undefined",
+      Val::Hole | Val::Undefined => "undefined",
       Val::Null | Val::Arr(_) | Val::Obj(_) | Val::VarsProxy(..) => "object",
       Val::Bool(_) => "boolean",
       Val::Num(_) => "number",
@@ -90,6 +175,7 @@ impl Val {
   pub fn to_bridge_json(&self) -> J {
     let tag = |s: &str| serde_json::json!({ "__oxs": s });
     match self {
+      Val::Hole => tag("hole"),
       Val::Undefined => tag("undefined"),
       Val::Null => J::Null,
       Val::Bool(b) => J::Bool(*b),
@@ -104,7 +190,15 @@ impl Val {
         }
       },
       Val::Str(s) => J::String(s.clone()),
-      Val::Arr(a) => J::Array(a.iter().map(Val::to_bridge_json).collect()),
+      Val::Arr(a) => {
+        let items = J::Array(a.iter().map(Val::to_bridge_json).collect());
+        match &a.props {
+          Some(props) => {
+            serde_json::json!({ "__oxsArray": items, "props": Val::Obj(props.clone()).to_bridge_json() })
+          },
+          None => items,
+        }
+      },
       Val::Obj(o) => J::Object(
         o.iter()
           .map(|(k, v)| (k.clone(), v.to_bridge_json()))
@@ -128,9 +222,19 @@ pub fn from_bridge_json(j: &J) -> Val {
     J::String(s) => Val::Str(s.clone()),
     J::Array(a) => Val::Arr(a.iter().map(from_bridge_json).collect::<Vec<_>>().into()),
     J::Object(o) => {
+      if o.len() == 2
+        && let (Some(J::Array(items)), Some(props)) = (o.get("__oxsArray"), o.get("props"))
+        && let Val::Obj(props) = from_bridge_json(props)
+      {
+        return Val::Arr(Array {
+          items: Rc::new(items.iter().map(from_bridge_json).collect()),
+          props: Some(props),
+        });
+      }
       if o.len() == 1 {
         if let Some(J::String(t)) = o.get("__oxs") {
           return match t.as_str() {
+            "hole" => Val::Hole,
             "undefined" => Val::Undefined,
             "NaN" => Val::Num(f64::NAN),
             "Infinity" => Val::Num(f64::INFINITY),
@@ -190,7 +294,7 @@ pub fn js_str(v: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> String {
         if i > 0 {
           out.push(',');
         }
-        if !matches!(e, Val::Undefined | Val::Null) {
+        if !matches!(e, Val::Hole | Val::Undefined | Val::Null) {
           out.push_str(&js_str(e, proxy_str));
         }
       }
@@ -324,13 +428,15 @@ pub fn to_uint32(n: f64) -> u32 {
   m as u32
 }
 
-/// `a === b`. Objects compare by identity, which static values never share.
+/// `a === b`. Clones of an evaluated object share its allocation.
 pub fn strict_eq(a: &Val, b: &Val) -> bool {
   match (a, b) {
     (Val::Undefined, Val::Undefined) | (Val::Null, Val::Null) => true,
     (Val::Bool(x), Val::Bool(y)) => x == y,
     (Val::Num(x), Val::Num(y)) => x == y,
     (Val::Str(x), Val::Str(y)) => x == y,
+    (Val::Arr(x), Val::Arr(y)) => Rc::ptr_eq(&x.items, &y.items),
+    (Val::Obj(x), Val::Obj(y)) => Rc::ptr_eq(x, y),
     (Val::JsFn(x), Val::JsFn(y)) => x == y,
     (Val::JsObj(x, _), Val::JsObj(y, _)) => x == y,
     (Val::Closure(a, b), Val::Closure(c, d)) => a == c && b == d,
@@ -393,6 +499,7 @@ pub fn js_pow(x: f64, y: f64) -> f64 {
 /// Prints a value as a JS expression (Babel reprints it, so layout does not matter).
 pub fn to_js(v: &Val, out: &mut String) {
   match v {
+    Val::Hole => {},
     Val::Undefined => out.push_str("undefined"),
     Val::Null => out.push_str("null"),
     Val::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -412,6 +519,9 @@ pub fn to_js(v: &Val, out: &mut String) {
           out.push_str(", ");
         }
         to_js(e, out);
+      }
+      if matches!(a.last(), Some(Val::Hole)) {
+        out.push(',');
       }
       out.push(']');
     },
@@ -437,10 +547,8 @@ pub fn to_js(v: &Val, out: &mut String) {
 /// True for a key a JS object enumerates first, as an array index.
 pub fn is_index_key(k: &str) -> bool {
   k == "0"
-    || (!k.is_empty()
-      && !k.starts_with('0')
-      && k.len() < 10
-      && k.bytes().all(|b| b.is_ascii_digit()))
+    || (matches!(k.as_bytes().first(), Some(b'1'..=b'9'))
+      && k.parse::<u32>().is_ok_and(|n| n < u32::MAX))
 }
 
 /// Reorders keys the way a JS object enumerates them: array-index keys first, ascending.

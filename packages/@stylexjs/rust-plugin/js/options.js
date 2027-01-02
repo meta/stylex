@@ -263,18 +263,21 @@ function hostRef(value, fns) {
 // serde_json stops at 128 levels and a reply adds two. Deeper values cross as references.
 const MAX_JSON_DEPTH = 100;
 
-// Bridge JSON between JS and Rust is plain JSON plus these single-key objects.
+// Bridge JSON between JS and Rust is plain JSON plus these tagged objects.
+//   {__oxsArray: items, props}      a match array with enumerable named properties
 //   {__oxsFn: id}                   a JS function, `fns[id]` is {fn, self}
 //   {__oxsRef: id, t}               a value read live through HOST_OP, `t` is 'object' or 'symbol'
 //   {__oxsClosure: [owner, index]}  a function from the compiled file (see runClosure in main.js)
-//   {__oxs: 'undefined'}            also 'NaN', 'Infinity', '-Infinity' and '-0'
+//   {__oxs: 'undefined'}            also 'hole', 'NaN', 'Infinity', '-Infinity' and '-0'
 // Lone surrogates map to U+10F800 + (unit - 0xD800). Rust side is value.rs Val::to_bridge_json.
 function encodeValue(value, fns, self = undefined, seen = new Set(), depth = 0) {
   switch (typeof value) {
     case 'string':
       return encodeString(value);
     case 'function':
-      fns.push({ fn: value, self });
+      // Plain data is cached by value. Never retain it as a function's receiver.
+      // Only methods read from a live host object (e.g. Map.get) need a receiver.
+      fns.push({ fn: value, self, checkThis: true });
       return { __oxsFn: fns.length - 1 };
     case 'undefined':
       return { __oxs: 'undefined' };
@@ -298,12 +301,17 @@ function encodeValue(value, fns, self = undefined, seen = new Set(), depth = 0) 
   seen.add(value);
   let out;
   if (Array.isArray(value)) {
-    // A hole reads as undefined.
+    // JSON arrays need an explicit marker for absent slots.
     out = [];
-    for (let i = 0; i < value.length; i++) out.push(i in value ? encodeValue(value[i], fns, value, seen, depth + 1) : { __oxs: 'undefined' });
+    for (let i = 0; i < value.length; i++) out.push(i in value ? encodeValue(value[i], fns, undefined, seen, depth + 1) : { __oxs: 'hole' });
+    // JSON.stringify on a match array would lose its named properties.
+    if (Object.hasOwn(value, 'index') && Object.hasOwn(value, 'input')) {
+      const { index, input, groups } = value;
+      out = { __oxsArray: out, props: encodeValue({ index, input, groups }, fns, undefined, seen, depth + 1) };
+    }
   } else {
     out = {};
-    for (const k of Object.keys(value)) out[encodeString(k)] = encodeValue(value[k], fns, value, seen, depth + 1);
+    for (const k of Object.keys(value)) out[encodeString(k)] = encodeValue(value[k], fns, undefined, seen, depth + 1);
   }
   seen.delete(value);
   return out;
@@ -312,8 +320,19 @@ function encodeValue(value, fns, self = undefined, seen = new Set(), depth = 0) 
 // `refs.closure` gives compiled-file functions, `refs.fn` the caller's `env` functions.
 function decodeValue(value, refs) {
   if (value == null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map((v) => decodeValue(v, refs));
+  if (Array.isArray(value)) {
+    const items = new Array(value.length);
+    for (let i = 0; i < value.length; i++) {
+      const v = value[i];
+      if (v?.__oxs === 'hole' && Object.keys(v).length === 1) continue;
+      items[i] = decodeValue(v, refs);
+    }
+    return items;
+  }
   const keys = Object.keys(value);
+  if (keys.length === 2 && Array.isArray(value.__oxsArray) && Object.hasOwn(value, 'props')) {
+    return Object.assign(decodeValue(value.__oxsArray, refs), decodeValue(value.props, refs));
+  }
   if (keys.length === 1 && keys[0] === '__oxsClosure') return refs ? refs.closure(value.__oxsClosure) : undefined;
   if (keys.length === 1 && keys[0] === '__oxsFn' && refs) return refs.fn(value.__oxsFn);
   if (keys.length === 1 && keys[0] === '__oxsRef' && refs) return refs.obj(value.__oxsRef);

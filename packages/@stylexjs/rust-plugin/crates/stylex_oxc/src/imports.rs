@@ -1,6 +1,6 @@
 //! Import discovery and a binding table with Babel's scoping, violations and mutations.
 
-use crate::fx::{HashMap, HashSet};
+use crate::fx::{HashMap, HashSet, IndexSet};
 use std::path::PathBuf;
 
 use oxc_ast::ast::*;
@@ -15,7 +15,7 @@ use crate::resolve::{file_path_resolver, is_theme_import, resolve_vars_import};
 #[derive(Default)]
 pub struct Imports {
   /// Locals bound to the StyleX namespace (`import * as stylex`, default imports, `{from, as}`).
-  pub ns: HashSet<String>,
+  pub ns: IndexSet<String>,
   /// Named imports: local -> imported name.
   pub named: HashMap<String, String>,
   /// Locals bound to a `.stylex` file export: local -> (canonical file, export name).
@@ -30,36 +30,140 @@ pub struct Imports {
   pub sx_ns: Option<String>,
 }
 
-impl Imports {
-  /// The StyleX API a callee names (`create`, `props`, ... or `default` for `stylex(...)`).
-  pub fn api<'b>(&'b self, callee: &'b Expression) -> Option<&'b str> {
-    match callee.without_parentheses() {
-      Expression::Identifier(id) => {
-        let n = id.name.as_str();
-        if let Some(i) = self.named.get(n) {
-          Some(i.as_str())
-        } else if self.ns.contains(n) {
-          Some("default")
-        } else {
-          None
-        }
+/// The imported value denoted by an expression at its point of use.
+#[derive(Clone, Copy)]
+pub(crate) enum StylexRef<'b> {
+  Namespace,
+  Api(&'b str),
+  Helper(&'b str, &'b str),
+  // An implicit JSX namespace can only supply props and attrs.
+  Jsx,
+}
+
+impl<'b> StylexRef<'b> {
+  fn member(self, key: &'b str) -> Option<Self> {
+    match self {
+      Self::Namespace => Some(Self::Api(key)),
+      Self::Jsx if matches!(key, "props" | "attrs") => Some(Self::Api(key)),
+      Self::Api(group @ ("when" | "types")) => Some(Self::Helper(group, key)),
+      _ => None,
+    }
+  }
+}
+
+impl Scope<'_, '_> {
+  /// Resolve calls through the same lexical bindings in both transform passes and the evaluator.
+  pub(crate) fn api<'b>(&'b self, callee: &'b Expression) -> Option<&'b str> {
+    match self.stylex_ref(callee, 0)? {
+      StylexRef::Namespace => Some("default"),
+      StylexRef::Api(name) => Some(name),
+      _ => None,
+    }
+  }
+
+  pub(crate) fn helper<'b>(&'b self, callee: &'b Expression, group: &str) -> Option<&'b str> {
+    match self.stylex_ref(callee, 0)? {
+      StylexRef::Helper(g, name) if g == group => Some(name),
+      _ => None,
+    }
+  }
+
+  fn stylex_ref<'b>(&'b self, expr: &'b Expression, depth: u32) -> Option<StylexRef<'b>> {
+    // Bound the work on deeply nested members and chains of aliases.
+    if depth > 64 {
+      return None;
+    }
+    match expr.get_inner_expression() {
+      Expression::Identifier(id) => self.stylex_ident(id.name.as_str(), id.span.start, depth),
+      expr => {
+        let m = expr.as_member_expression()?;
+        let base = self.stylex_ref(m.object(), depth + 1)?;
+        let key = match m {
+          MemberExpression::StaticMemberExpression(s) => s.property.name.as_str(),
+          MemberExpression::ComputedMemberExpression(c) => self.static_string(&c.expression, 0)?,
+          _ => return None,
+        };
+        base.member(key)
       },
-      Expression::StaticMemberExpression(m) => match &m.object {
-        Expression::Identifier(o) if self.ns.contains(o.name.as_str()) => {
-          Some(m.property.name.as_str())
-        },
-        Expression::Identifier(o)
-          if self.sx_ns.as_deref() == Some(o.name.as_str())
-            && matches!(m.property.name.as_str(), "props" | "attrs") =>
-        {
-          Some(m.property.name.as_str())
-        },
-        _ => None,
+    }
+  }
+
+  pub(crate) fn stylex_ident<'b>(
+    &'b self,
+    name: &str,
+    pos: u32,
+    depth: u32,
+  ) -> Option<StylexRef<'b>> {
+    let Some(b) = self.bindings.lookup(name, pos) else {
+      return (self.imports.sx_ns.as_deref() == Some(name)).then_some(StylexRef::Jsx);
+    };
+    if b.violated || b.mutated {
+      return None;
+    }
+    if b.scope == (0, u32::MAX) {
+      if self.imports.ns.contains(name) {
+        return Some(StylexRef::Namespace);
+      }
+      if let Some(api) = self.imports.named.get(name) {
+        return Some(StylexRef::Api(api));
+      }
+    }
+    if pos < b.decl.1 {
+      return None;
+    }
+    match b.kind {
+      BindKind::Var(Some(init)) => self.stylex_ref(init, depth + 1),
+      BindKind::Pattern(decl) => {
+        let base = self.stylex_ref(decl.init.as_ref()?, depth + 1)?;
+        self.pattern_ref(&decl.id, name, base)
       },
       _ => None,
     }
   }
 
+  /// Follow the selected path in a destructuring alias, e.g. `{when: {ancestor: a}}`.
+  fn pattern_ref<'b>(
+    &'b self,
+    pattern: &'b BindingPattern,
+    name: &str,
+    base: StylexRef<'b>,
+  ) -> Option<StylexRef<'b>> {
+    match pattern {
+      BindingPattern::BindingIdentifier(id) if id.name == name => Some(base),
+      BindingPattern::ObjectPattern(o) => o.properties.iter().find_map(|p| {
+        let key = match &p.key {
+          PropertyKey::StaticIdentifier(id) => id.name.as_str(),
+          key => self.static_string(key.as_expression()?, 0)?,
+        };
+        self.pattern_ref(&p.value, name, base.member(key)?)
+      }),
+      _ => None,
+    }
+  }
+
+  /// Computed API names must be known without running user code.
+  fn static_string<'b>(&'b self, expr: &'b Expression, depth: u32) -> Option<&'b str> {
+    match expr.get_inner_expression() {
+      Expression::StringLiteral(s) => s.value.as_str(),
+      Expression::TemplateLiteral(t) if t.expressions.is_empty() => {
+        t.quasis.first()?.value.cooked?.as_str()
+      },
+      Expression::Identifier(id) if depth < 64 => {
+        let b = self.bindings.lookup(id.name.as_str(), id.span.start)?;
+        if b.violated || b.mutated || id.span.start < b.decl.1 {
+          return None;
+        }
+        let BindKind::Var(Some(init)) = b.kind else {
+          return None;
+        };
+        self.static_string(init, depth + 1)
+      },
+      _ => None,
+    }
+  }
+}
+
+impl Imports {
   pub fn is_empty(&self) -> bool {
     self.ns.is_empty() && self.named.is_empty()
   }
@@ -71,7 +175,7 @@ pub enum BindKind<'p, 'a> {
   /// `const|let|var x = init` (init is `None` for `let x;`).
   Var(Option<&'p Expression<'a>>),
   /// A name inside a destructuring declarator (`binding.path` is the declarator).
-  Pattern,
+  Pattern(&'p VariableDeclarator<'a>),
   /// `import { x } from 'source'`.
   ImportNamed,
   ImportDefault,
@@ -97,6 +201,8 @@ pub struct Binding<'p, 'a> {
 
 #[derive(Default)]
 pub struct Bindings<'p, 'a> {
+  /// References that generated names could capture, including undeclared globals.
+  pub(crate) uid_refs: HashSet<&'a str>,
   map: HashMap<&'a str, Vec<Binding<'p, 'a>>>,
 }
 
@@ -116,12 +222,22 @@ impl<'p, 'a> Bindings<'p, 'a> {
     best
   }
 
+  pub fn is_top_level(&self, id: &IdentifierReference) -> bool {
+    self
+      .lookup(id.name.as_str(), id.span.start)
+      .is_some_and(|b| b.scope == (0, u32::MAX))
+  }
+
   pub fn is_bound(&self, name: &str, pos: u32) -> bool {
     self.lookup(name, pos).is_some()
   }
 }
 
 pub(crate) fn build_scope<'p, 'a>(program: &'p Program<'a>, opts: &Opts) -> Scope<'p, 'a> {
+  let mut names = Names::default();
+  names.visit_program(program);
+  let declared = std::mem::take(&mut names.declared);
+  let bindings = names.finish();
   let mut imports = Imports::default();
   let mut consts = HashMap::default();
   let mut exported = HashSet::default();
@@ -138,15 +254,11 @@ pub(crate) fn build_scope<'p, 'a>(program: &'p Program<'a>, opts: &Opts) -> Scop
       },
       _ => {
         if let Some(d) = var_declaration(stmt) {
-          read_declaration(d, opts, &mut imports, &mut consts);
+          read_declaration(d, opts, &bindings, &mut imports, &mut consts);
         }
       },
     }
   }
-  let mut names = Names::default();
-  names.visit_program(program);
-  let declared = std::mem::take(&mut names.declared);
-  let bindings = names.finish();
   Scope {
     imports,
     consts,
@@ -166,10 +278,9 @@ pub(crate) fn build_scope<'p, 'a>(program: &'p Program<'a>, opts: &Opts) -> Scop
 fn read_import(d: &ImportDeclaration, opts: &Opts, imports: &mut Imports) {
   let source = d.source.value.as_str().unwrap_or("");
   if imports.any_source.is_none()
-    && opts
-      .import_sources
-      .iter()
-      .any(|s| matches!(s, ImportSource::Plain(p) if p == source))
+    && opts.import_sources.iter().any(
+      |s| matches!(s, ImportSource::Plain(p) | ImportSource::Named { from: p, .. } if p == source),
+    )
   {
     imports.any_source = Some(source.to_string());
   }
@@ -224,13 +335,14 @@ fn read_import(d: &ImportDeclaration, opts: &Opts, imports: &mut Imports) {
 fn read_declaration<'p, 'a>(
   d: &'p VariableDeclaration<'a>,
   opts: &Opts,
+  bindings: &Bindings,
   imports: &mut Imports,
   consts: &mut HashMap<String, &'p Expression<'a>>,
 ) {
   for v in &d.declarations {
     // Babel's `readRequires`. `require('<source>')` with exactly one string argument.
-    let stylex_require = matches!(&v.init, Some(Expression::CallExpression(c))
-    if matches!(&c.callee, Expression::Identifier(r) if r.name == "require")
+    let stylex_require = matches!(v.init.as_ref().map(Expression::without_parentheses), Some(Expression::CallExpression(c))
+    if matches!(c.callee.without_parentheses(), Expression::Identifier(r) if r.name == "require" && !bindings.is_bound("require", r.span.start))
       && c.arguments.len() == 1
       && matches!(c.arguments[0].as_expression(), Some(Expression::StringLiteral(s))
         if opts.import_sources.iter().any(|i| match i {
@@ -331,6 +443,7 @@ const MUTATING_ARRAY_METHODS: [&str; 9] = [
 #[derive(Default)]
 pub(crate) struct Names<'p, 'a> {
   declared: HashSet<String>,
+  uid_refs: HashSet<&'a str>,
   list: Vec<(&'a str, Binding<'p, 'a>)>,
   /// (name, position, is a mutation) of a reassignment or a mutation.
   writes: Vec<(&'a str, u32, bool)>,
@@ -431,7 +544,7 @@ impl<'p, 'a> Names<'p, 'a> {
 
   /// `x.y = ...`, `x.y++`, `delete x.y`: a mutation of `x` (only when `x` is the direct object).
   fn mutate_member(&mut self, m: &MemberExpression<'a>) {
-    if let Expression::Identifier(o) = m.object() {
+    if let Expression::Identifier(o) = m.object().without_parentheses() {
       self.writes.push((o.name.as_str(), o.span.start, true));
     }
   }
@@ -449,7 +562,10 @@ impl<'p, 'a> Names<'p, 'a> {
         seen.insert(key, i);
       }
     }
-    let mut out = Bindings::default();
+    let mut out = Bindings {
+      uid_refs: self.uid_refs,
+      ..Default::default()
+    };
     for (i, (name, b)) in self.list.into_iter().enumerate() {
       if !dup[i] {
         out.map.entry(name).or_default().push(b);
@@ -485,6 +601,13 @@ fn span(s: oxc_span::Span) -> (u32, u32) {
 }
 
 impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
+  fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+    // generateUid always starts with an underscore.
+    if it.name.starts_with('_') {
+      self.uid_refs.insert(it.name.as_str());
+    }
+  }
+
   fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
     self.declared.insert(it.name.to_string());
   }
@@ -500,7 +623,7 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
     let scope = self.scope(function);
     let kind = match &it.id {
       BindingPattern::BindingIdentifier(_) => BindKind::Var(it.init.as_ref().map(extend)),
-      _ => BindKind::Pattern,
+      _ => BindKind::Pattern(extend(it)),
     };
     self.bind_pattern(&it.id, kind, scope, span(it.span));
     walk::walk_variable_declarator(self, it);
@@ -536,6 +659,13 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
   fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
     self.stack.push((span(it.span), true));
     walk::walk_arrow_function_expression(self, it);
+    self.stack.pop();
+  }
+
+  fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
+    // Body declarations (including var) do not shadow reads in parameter defaults.
+    self.stack.push((span(it.span), true));
+    walk::walk_function_body(self, it);
     self.stack.pop();
   }
 
@@ -721,14 +851,15 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
         },
         _ => None,
       });
-      if matches!(m.object(), Expression::Identifier(o) if o.name == "Object")
+      if matches!(m.object().without_parentheses(), Expression::Identifier(o) if o.name == "Object")
         && prop.is_some_and(|p| {
           matches!(
             p,
             "assign" | "defineProperty" | "defineProperties" | "setPrototypeOf"
           )
         })
-        && let Some(Argument::Identifier(id)) = it.arguments.first()
+        && let Some(arg) = it.arguments.first().and_then(Argument::as_expression)
+        && let Expression::Identifier(id) = arg.without_parentheses()
       {
         self.writes.push((id.name.as_str(), id.span.start, true));
       }

@@ -10,7 +10,7 @@ use oxc_span::GetSpan;
 
 use crate::css::{Injectable, Rule};
 use crate::diagnostics::{self as err, Res, StxErr, bail};
-use crate::emit::{Edits, Keep, StyleVar};
+use crate::emit::{Edits, StyleReads, StyleVar};
 use crate::eval::Scope;
 use crate::imports::build_scope;
 use crate::options::Opts;
@@ -90,7 +90,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
     uids: HashSet::default(),
     handled: HashSet::default(),
     header: String::new(),
-    runtime_ns: None,
+    runtime_ns: vec![],
     edits: Edits::default(),
     atoms: Default::default(),
     type_refs: parsed.type_refs.clone(),
@@ -103,12 +103,8 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
   let mut scope = build_scope(program, opts);
   scope.code = parsed.code;
   clock.lap(crate::stages::SCOPE);
-  let sx_possible = opts
-    .sx_prop_name
-    .as_ref()
-    .is_some_and(|n| memchr::memmem::find(code.as_bytes(), format!("{n}=").as_bytes()).is_some());
   if scope.imports.is_empty()
-    && !sx_possible
+    && !parse::may_have_sx_prop(code, opts)
     && memchr::memmem::find(code.as_bytes(), crate::api::atoms::ATOMS_SOURCE.as_bytes()).is_none()
   {
     if opts.rewrite_aliases {
@@ -142,7 +138,8 @@ pub(crate) struct Cx<'c> {
   pub(crate) handled: HashSet<u32>,
   /// Imports to prepend (the sx runtime binding).
   pub(crate) header: String,
-  pub(crate) runtime_ns: Option<String>,
+  /// Namespace imports added by JSX, in the order they became available.
+  pub(crate) runtime_ns: Vec<String>,
   pub(crate) edits: Edits,
   /// Names used in Flow type positions. Babel counts them as references, so their styles stay.
   pub(crate) type_refs: Vec<String>,
@@ -183,7 +180,7 @@ impl<'c> Cx<'c> {
           .declaration
           .as_expression()
           .map(|e| e.without_parentheses())
-        && scope.imports.api(&c.callee) == Some("create")
+        && scope.api(&c.callee) == Some("create")
       {
         self.create_export_default(&scope, c, stmt_span.start)?;
       }
@@ -191,7 +188,6 @@ impl<'c> Cx<'c> {
         continue;
       };
       let exported = matches!(stmt, Statement::ExportDeclaration(_));
-      let single = decl.declarations.len() == 1;
       for v in &decl.declarations {
         let (init, in_sequence) = pass1_init(v, &scope);
         let (BindingPattern::BindingIdentifier(id), Some(Expression::CallExpression(c))) =
@@ -200,7 +196,7 @@ impl<'c> Cx<'c> {
           continue;
         };
         let name = id.name.to_string();
-        let Some(api) = scope.imports.api(&c.callee).map(String::from) else {
+        let Some(api) = scope.api(&c.callee).map(String::from) else {
           continue;
         };
         self.handled.insert(c.span.start);
@@ -231,7 +227,7 @@ impl<'c> Cx<'c> {
               c,
               name,
               exported,
-              (single && !in_sequence).then_some(stmt_span),
+              v.span.start,
               stmt_span.start,
               !in_sequence && !flow_cast,
             )?,
@@ -287,17 +283,24 @@ impl<'c> Cx<'c> {
 
     clock.lap(crate::stages::PASS1);
     self.atoms_pass(program, &mut scope)?;
-    scope.imports.sx_ns = crate::api::props::new_sx_namespace(&scope, self.opts, program);
+    scope.imports.sx_ns = crate::api::props::new_sx_namespace(&scope, &mut self, program);
     // Pass 2: inline props/attrs/stylex() calls and record remaining style references.
+    let spreadable =
+      crate::api::props::spread_candidates(program, &scope, &style_vars, &self.type_refs);
     let mut v2 = Pass2 {
+      spreadable,
       cx: &mut self,
       scope: &scope,
-      style_vars: &style_vars,
+      reads: StyleReads {
+        vars: &style_vars,
+        bindings: &scope.bindings,
+        keep: HashMap::default(),
+        nulls: HashMap::default(),
+      },
       style_calls: style_vars
         .values()
         .map(|sv| (sv.call.start, sv.call.end))
         .collect(),
-      keep: HashMap::default(),
       error: None,
       stmt_start: 0,
       in_bail: 0,
@@ -309,21 +312,21 @@ impl<'c> Cx<'c> {
     }
     let type_refs = std::mem::take(&mut v2.cx.type_refs);
     for name in type_refs {
-      if v2.style_vars.contains_key(name.as_str()) {
-        v2.keep.entry(name).or_default().all = true;
+      if style_vars.contains_key(name.as_str()) {
+        v2.reads.keep.entry(name).or_default().all = true;
       }
     }
     if let Some(e) = v2.error {
       return Err(e);
     }
-    let keep = std::mem::take(&mut v2.keep);
+    let keep = std::mem::take(&mut v2.reads.keep);
     clock.lap(crate::stages::PASS2);
 
-    self.emit_styles(&style_vars, &keep);
+    self.emit_styles(program, &style_vars, &keep);
     self.finish(program, &scope)
   }
 
-  pub(crate) fn uid(&mut self, base: &str, taken: &dyn Fn(&str) -> bool) -> String {
+  pub(crate) fn uid(&mut self, scope: &Scope, base: &str) -> String {
     // Babel's `generateUid`. Strip `_` and trailing digits, then try `_x`, `_x2`..`_x9`, `_x0`...
     let base = format!(
       "_{}",
@@ -346,7 +349,10 @@ impl<'c> Cx<'c> {
     };
     let mut i = self.uid_next.get(&base).copied().unwrap_or(0);
     let mut uid = name(i);
-    while self.uids.contains(&uid) || taken(&uid) {
+    while self.uids.contains(&uid)
+      || scope.declared.contains(&uid)
+      || scope.bindings.uid_refs.contains(uid.as_str())
+    {
       i += 1;
       uid = name(i);
     }
@@ -357,9 +363,7 @@ impl<'c> Cx<'c> {
 
   /// Adds `const <name> = <init>;` before the statement at `at`, with a fresh name. Returns it.
   pub(crate) fn hoist_const(&mut self, scope: &Scope, at: u32, base: &str, init: &str) -> String {
-    let name = self.uid(base, &|n| {
-      scope.consts.contains_key(n) || scope.declared.contains(n)
-    });
+    let name = self.uid(scope, base);
     self
       .injects
       .entry(at)
@@ -372,10 +376,10 @@ impl<'c> Cx<'c> {
 pub(crate) struct Pass2<'x, 'c, 's, 'p, 'a> {
   pub(crate) cx: &'x mut Cx<'c>,
   pub(crate) scope: &'s Scope<'p, 'a>,
-  pub(crate) style_vars: &'s IndexMap<String, StyleVar>,
+  pub(crate) reads: StyleReads<'s, 'p, 'a>,
+  pub(crate) spreadable: HashSet<&'s str>,
   /// The spans of the calls in `style_vars`, so membership needs no scan per call.
   pub(crate) style_calls: HashSet<(u32, u32)>,
-  pub(crate) keep: HashMap<String, Keep>,
   pub(crate) error: Option<StxErr>,
   pub(crate) stmt_start: u32,
   pub(crate) in_bail: u32,
@@ -434,7 +438,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
       | "unstable_defineConstsNested"
       | "createTheme"
       | "unstable_createThemeNested"),
-    ) = self.scope.imports.api(&c.callee)
+    ) = self.scope.api(&c.callee)
       && !self.cx.handled.contains(&c.span.start)
     {
       self.fail(StxErr::new(
@@ -447,7 +451,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
     }
     if self.in_compiled == 0
       && matches!(
-        self.scope.imports.api(&c.callee),
+        self.scope.api(&c.callee),
         Some("props" | "attrs" | "default")
       )
       && let Some(span) = c
@@ -469,10 +473,14 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
   }
 
   fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
-    if self.atom_member(it) || self.track_member(it) {
+    if self.atom_member(it) {
       return;
     }
-    walk::walk_member_expression(self, it);
+    if !self.reads.track_member(it) {
+      walk::walk_member_expression(self, it);
+    } else if let MemberExpression::ComputedMemberExpression(m) = it {
+      self.visit_expression(&m.expression);
+    }
   }
 
   fn visit_object_expression(&mut self, it: &ObjectExpression<'a>) {
@@ -482,44 +490,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
   }
 
   fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-    self.track_ident(it);
-  }
-
-  // Babel's `isReferencedIdentifier` is false for assignment targets, so they keep no styles.
-  // `styles++` and `for (styles in x)` still count.
-  fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
-    if !matches!(it.left, AssignmentTarget::AssignmentTargetIdentifier(_)) {
-      self.visit_assignment_target(&it.left);
-    }
-    self.visit_expression(&it.right);
-  }
-
-  fn visit_assignment_target_maybe_default(&mut self, it: &AssignmentTargetMaybeDefault<'a>) {
-    match it {
-      AssignmentTargetMaybeDefault::AssignmentTargetIdentifier(_) => {},
-      AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => {
-        if !matches!(d.binding, AssignmentTarget::AssignmentTargetIdentifier(_)) {
-          self.visit_assignment_target(&d.binding);
-        }
-        self.visit_expression(&d.init);
-      },
-      _ => walk::walk_assignment_target_maybe_default(self, it),
-    }
-  }
-
-  fn visit_assignment_target_rest(&mut self, it: &AssignmentTargetRest<'a>) {
-    if !matches!(it.target, AssignmentTarget::AssignmentTargetIdentifier(_)) {
-      self.visit_assignment_target(&it.target);
-    }
-  }
-
-  fn visit_assignment_target_property_identifier(
-    &mut self,
-    it: &AssignmentTargetPropertyIdentifier<'a>,
-  ) {
-    if let Some(init) = &it.init {
-      self.visit_expression(init);
-    }
+    self.reads.visit_identifier_reference(it);
   }
 }
 
@@ -532,9 +503,7 @@ fn pass1_init<'b, 'a>(
   match v.init.as_ref().map(|e| e.without_parentheses()) {
     Some(Expression::SequenceExpression(sq)) => {
       match sq.expressions.last().map(|e| e.without_parentheses()) {
-        Some(last @ Expression::CallExpression(c))
-          if scope.imports.api(&c.callee) == Some("create") =>
-        {
+        Some(last @ Expression::CallExpression(c)) if scope.api(&c.callee) == Some("create") => {
           (Some(last), true)
         },
         _ => (None, false),
@@ -553,7 +522,7 @@ fn unbound_api_call(it: &ExpressionStatement<'_>, scope: &Scope<'_, '_>) -> Opti
   let Expression::CallExpression(c) = it.expression.without_parentheses() else {
     return None;
   };
-  let api = scope.imports.api(&c.callee)?;
+  let api = scope.api(&c.callee)?;
   matches!(
     api,
     "defineVars"

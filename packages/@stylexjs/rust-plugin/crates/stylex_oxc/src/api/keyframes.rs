@@ -142,7 +142,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     if self.cx.handled.contains(&c.span.start) {
       return false;
     }
-    let api = self.scope.imports.api(&c.callee);
+    let api = self.scope.api(&c.callee);
     let object_text = |obj: Obj| {
       let mut s = String::new();
       crate::value::to_js(&Val::Obj(obj.into()), &mut s);

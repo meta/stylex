@@ -348,7 +348,7 @@ function genArg(rng, nsList, depth) {
     case 'ns':
       return anyNs();
     case 'and':
-      return { t: 'and', cond: rng.pick(['active', 'props.disabled', 'x > 1', '!hidden']), arg: anyNs() };
+      return { t: 'and', cond: rng.pick(['active', 'restProps.disabled', 'x > 1', '!hidden']), arg: anyNs() };
     case 'tern':
       return { t: 'tern', cond: rng.pick(['active', 'isDark', 'size === "lg"']), a: anyNs(), b: rng.chance(0.3) ? { t: 'lit', v: null } : anyNs() };
     case 'arr':
@@ -357,16 +357,16 @@ function genArg(rng, nsList, depth) {
       return { t: 'lit', v: rng.pick([false, null, undefined]) };
     case 'dyn': {
       const ns = rng.pick(dyns);
-      return { t: 'dyn', key: ns.key, args: ns.params.map(() => rng.pick(['10', "'red'", 'w', 'props.size', '0.5', 'undefined'])) };
+      return { t: 'dyn', key: ns.key, args: ns.params.map(() => rng.pick(['10', "'red'", 'w', 'restProps.size', '0.5', 'undefined'])) };
     }
     case 'opaque':
-      return { t: 'opaque', code: rng.pick(['props.xstyle', 'style']) };
+      return { t: 'opaque', code: rng.pick(['restProps.xstyle', 'style']) };
     case 'nsComputed':
       return { t: 'nsComputed', key: rng.pick(statics).key };
     case 'nsOptional':
       return { t: 'nsOptional', key: rng.pick(statics).key };
     case 'dynMember':
-      return { t: 'dynMember', code: rng.pick(['size', 'props.variant']) };
+      return { t: 'dynMember', code: rng.pick(['size', 'restProps.variant']) };
     case 'spread':
       return { t: 'spread', items: [anyNs(), anyNs()] };
   }
@@ -995,7 +995,7 @@ function render(spec, env) {
     } else {
       const fnName = u.form === 'attrs' ? 'attrs' : 'props';
       const call = `${R.api.fn(fnName)}(${args.join(', ')})`;
-      if (u.topLevel && !u.inJsx && args.every((x) => !/\b(active|isDark|size|x|hidden|w|props|style)\b/.test(x))) {
+      if (u.topLevel && !u.inJsx && args.every((x) => !/\b(active|isDark|size|x|hidden|w|restProps|style)\b/.test(x))) {
         topLevelUses.push(`export const top${topLevelUses.length} = ${call};`);
         continue;
       }
@@ -1006,7 +1006,8 @@ function render(spec, env) {
   const usesAt = spec.usesFirst ? body.length : -1;
   const bodyBefore = spec.usesFirst ? body.splice(0, body.length) : null;
   if (jsxLines.length || plainLines.length) {
-    const params = '{ active, isDark, size, x, hidden, w, style, ...props }';
+    // Keep the named StyleX import callable. The rest parameter is an object.
+    const params = '{ active, isDark, size, x, hidden, w, style, ...restProps }';
     const ta = typeAnn(spec, 'props');
     const ret = typeAnn(spec, 'ret');
     const decls = plainLines.map((l, i) => `  const c${i} = ${l};`);

@@ -18,8 +18,10 @@ Output matches `@stylexjs/babel-plugin` except in the cases below.
 |---|---|
 | `firstThatWorks('var(--a)', 10.25)` gives `var(--a,10.25)` | Babel crashes calling `startsWith` on the number. |
 | A style key named like an `Object.prototype` method, `{toString: 4}` | Babel finds the prototype function and emits a broken rule. |
-| A style read through `!` in TypeScript, `stylex.props(styles!.a)` | Babel removes the `styles` object that its output still reads. |
-| A styles object read by name inside a props() call that stays for run time, `stylex.props(x.y, c ? styles : null)` | Babel removes the `styles` object that its output still reads. |
+| `stylex.props(...Object.values(styles))` or `stylex.attrs(...Object.values(styles))` with static styles | Babel keeps the declaration and the runtime spread. Rust folds the spread only for local styles used exclusively in direct `props` or `attrs` arguments. Exports, aliases and other references keep both the declaration and the runtime spread. |
+| A parameter shadows an import, style object or variable group | Rust resolves each identifier in its lexical scope. For example, `function f(props) { return props() }` calls the parameter even if the module imports `props`. |
+| An immutable alias of a StyleX API | Rust follows bindings to their imports, including aliases of `when` and `types` helpers. Babel leaves some calls uncompiled. |
+| Same-group references in `defineVars` | Rust tracks reads during evaluation. An unused branch such as `'red' ?? t.a` does not create a cycle. |
 | `@babel/plugin-transform-modules-commonjs` before StyleX | Babel loses the export and leaves calls unfolded. The compiler runs first. |
 | A getter in a `declare class` under hermes-parser without Flow stripping | Babel prints syntax no parser reads. |
 
@@ -48,6 +50,7 @@ differently.
 |---|---|
 | Calling `Object.prototype` methods on a plain `env` object | Plain `env` objects cross as data. Reading them live would cost a round trip per read. |
 | An `env` function that calls a file's arrow function after the transform | The syntax tree is gone by then, so it throws. |
+| An `env` function using `this` | Rust rejects receiver-dependent functions before invoking them. Pass values explicitly as arguments so cached options cannot reuse a previous receiver. |
 | An `env` function with side effects (a counter) in a `keyframes()` or `positionTry()` binding another API reads | The compiler can evaluate the binding again, so the function can run more often or in another order. |
 
 ## Syntax errors

@@ -46,16 +46,6 @@ type ResolvedArgs = Array<ResolvedArg>;
 type PropsLikeFn = typeof props | typeof attrs;
 type StyleXPropsLikeCall = 'attrs' | 'props';
 
-export function skipStylexPropsChildren(
-  path: NodePath<t.CallExpression>,
-  state: StateManager,
-) {
-  if (getPropsLikeCall(path, state) == null) {
-    return;
-  }
-  path.skip();
-}
-
 // If a `stylex()` call uses styles that are all locally defined,
 // This function is able to pre-compute that into a single string or
 // a single expression of strings and ternary expressions.
@@ -204,25 +194,6 @@ export default function transformStylexProps(
       index++;
       // eslint-disable-next-line no-loop-func, no-inner-declarations
       function MemberExpression(path: NodePath<t.MemberExpression>) {
-        const object = path.get('object').node;
-        const property = path.get('property').node;
-        const computed = path.node.computed;
-        let objName: string | null = null;
-        let propName: number | string | null = null;
-        if (object.type === 'Identifier' && state.styleMap.has(object.name)) {
-          objName = object.name;
-
-          if (property.type === 'Identifier' && !computed) {
-            propName = property.name;
-          }
-          if (
-            (property.type === 'StringLiteral' ||
-              property.type === 'NumericLiteral') &&
-            computed
-          ) {
-            propName = property.value;
-          }
-        }
         let styleNonNullProps: true | Array<string> = [];
         if (bailOutIndex != null && index > bailOutIndex) {
           nonNullProps = true;
@@ -257,13 +228,7 @@ export default function transformStylexProps(
           }
         }
 
-        if (objName != null) {
-          state.styleVarsToKeep.add([
-            objName,
-            propName != null ? String(propName) : true,
-            styleNonNullProps,
-          ]);
-        }
+        state.recordStyleNulls(path.node, styleNonNullProps);
       }
 
       if (argPath.isMemberExpression()) {
@@ -511,23 +476,31 @@ function genBitwiseOrOfConditions(
 
 function canHoistObject(objPath: NodePath<t.ObjectExpression>): boolean {
   const programScope = objPath.scope.getProgramParent();
+  function safe(node: t.Node): boolean {
+    if (t.isIdentifier(node)) {
+      const binding = objPath.scope.getBinding(node.name);
+      return binding == null || binding.scope === programScope;
+    }
+    // Babel classifies templates with substitutions as literals too. Their
+    // expressions can depend on local bindings or run code on every call.
+    if (t.isTemplateLiteral(node)) {
+      return node.expressions.length === 0;
+    }
+    return (
+      node.type === 'StringLiteral' ||
+      node.type === 'BooleanLiteral' ||
+      node.type === 'NumericLiteral' ||
+      node.type === 'NullLiteral' ||
+      node.type === 'BigIntLiteral' ||
+      node.type === 'RegExpLiteral'
+    );
+  }
   for (const prop of objPath.node.properties) {
-    if (!t.isObjectProperty(prop)) {
-      return false;
-    }
-    if (prop.computed && t.isIdentifier(prop.key)) {
-      const binding = objPath.scope.getBinding(prop.key.name);
-      if (binding != null && binding.scope !== programScope) {
-        return false;
-      }
-    }
-    const val = prop.value;
-    if (t.isIdentifier(val)) {
-      const binding = objPath.scope.getBinding(val.name);
-      if (binding != null && binding.scope !== programScope) {
-        return false;
-      }
-    } else if (!t.isLiteral(val)) {
+    if (
+      !t.isObjectProperty(prop) ||
+      !safe(prop.value) ||
+      (prop.computed && !safe(prop.key))
+    ) {
       return false;
     }
   }

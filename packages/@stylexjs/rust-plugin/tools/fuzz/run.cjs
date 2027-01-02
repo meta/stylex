@@ -144,7 +144,7 @@ function maskCode(s) {
     .replace(/\{(-?[a-z][a-z-]*):/g, '{P:')
     .replace(/\b\d+(\.\d+)?(e[+-]?\d+)?(?=px|em|rem|%|\b)/g, 'N')
     .replace(/"constVal":("[^"]*"|\{[^}]*\}|\[[^\]]*\]|[\w.-]+)/g, '"constVal":V')
-    .replace(/props\.disabled|size==="lg"|x>1|!hidden|\bisDark\b|\bactive\b(?=[?&])/g, 'COND')
+    .replace(/restProps\.disabled|size==="lg"|x>1|!hidden|\bisDark\b|\bactive\b(?=[?&])/g, 'COND')
     .replace(/\(\[?[^()\]]*COND[^()\]]*\]?\)/g, '(CONDS)')
     .replace(/\b[A-Z][A-Za-z]*__[\w.]+/g, 'DEVCLASS')
     .replace(/\b(root|base|active|container|title|button|icon|row|col|hidden|wrapper|label)\d*\b/g, 'NS')

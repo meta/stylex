@@ -7,6 +7,7 @@ use crate::api::{first_arg, static_object};
 use crate::css::*;
 use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
+use crate::imports::BindKind;
 use crate::options::Opts;
 use crate::transform::Cx;
 use crate::value::{Obj, Val, js_string, to_js};
@@ -391,49 +392,21 @@ impl<'c> Cx<'c> {
       Some(_) => bail(&err::non_style_object("defineVars"))?,
       None => bail(&err::non_static("defineVars"))?,
     };
-    // Function values a call returned are closures of this evaluator: call them now.
-    let pre = pre
-      .into_iter()
-      .map(|(k, p)| Ok((k, resolve_closures(&mut ev, p)?)))
-      .collect::<Res<IndexMap<String, Pre<'_, 'a>>>>()?;
-    let side = std::mem::take(&mut ev.side);
-    drop(ev);
-    // Function values see the group itself, as Babel's self-reference proxy.
-    let prev = scope.values.insert(
-      name.clone(),
-      Val::VarsProxy(std::rc::Rc::new((file.clone(), name.clone()))),
-    );
-    let mut norm = Normalizer {
-      scope: &*scope,
-      opts: self.opts,
-      self_name: name.clone(),
-      side,
-    };
+    // Only function values can refer back to the group. Start recording after
+    // the argument has been evaluated, including for closures returned by helpers.
+    ev.track_vars(file, &name);
     let mut vars = Obj::default();
-    let mut deps: IndexMap<String, crate::fx::IndexSet<String>> = IndexMap::default();
-    let mut result = Ok(());
+    let mut deps = IndexMap::default();
     for (k, p) in pre {
-      let mut d = crate::fx::IndexSet::default();
-      match norm.normalize(p, &k, &mut d, true) {
-        Ok(v) => {
-          vars.insert(k.clone(), v);
-        },
-        Err(e) => {
-          result = Err(e);
-          break;
-        },
-      }
-      deps.insert(k, d);
+      let p = resolve_closures(&mut ev, p)?;
+      let v = ev.normalize_var(p, &k, true)?;
+      deps.insert(k.clone(), ev.take_var_reads());
+      vars.insert(k, v);
     }
-    let side = std::mem::take(&mut norm.side);
-    match prev {
-      Some(v) => scope.values.insert(name.clone(), v),
-      None => scope.values.remove(&name),
-    };
-    result?;
+    let mut all = std::mem::take(&mut ev.side);
+    drop(ev);
     check_same_group_refs(&vars, deps)?;
     let (obj, mut rules) = stylex_define_vars(&vars, &format!("{file}//{name}"), self.opts)?;
-    let mut all = side;
     all.append(&mut rules);
     self.bind_object(scope, c.span, name, obj, all, stmt_start)
   }
@@ -682,26 +655,6 @@ fn default_value(v: &Val) -> Res<Option<String>> {
   }
 }
 
-/// The type name a callee names: `stylex.types.color` or `types.color` (named `types` import).
-pub(crate) fn types_callee<'b>(callee: &'b Expression, scope: &Scope) -> Option<&'b str> {
-  let Expression::StaticMemberExpression(m) = callee.without_parentheses() else {
-    return None;
-  };
-  let is_types = match m.object.without_parentheses() {
-    Expression::StaticMemberExpression(inner) => {
-      matches!(&inner.object, Expression::Identifier(o) if scope.imports.ns.contains(o.name.as_str()))
-        && inner.property.name == "types"
-    },
-    Expression::Identifier(o) => scope
-      .imports
-      .named
-      .get(o.name.as_str())
-      .is_some_and(|n| n == "types"),
-    _ => false,
-  };
-  is_types.then(|| m.property.name.as_str())
-}
-
 /// A defineVars argument evaluated up to its function values, which Babel calls later.
 enum Pre<'b, 'a> {
   V(Val),
@@ -745,10 +698,16 @@ fn pre_eval_at<'b, 'p: 'b, 'a>(
       }
       Ok(None)
     },
-    // Evaluate a top-level constant's initializer the same way.
+    // Only follow a stable, already initialized binding. Otherwise let Eval::ident_at
+    // handle shadowing and report non-static reads just like any other expression.
     Expression::Identifier(id)
       if !ev.scope.values.contains_key(id.name.as_str())
-        && let Some(init) = ev.scope.consts.get(id.name.as_str()).copied()
+        && let Some(binding) = ev.scope.bindings.lookup(id.name.as_str(), id.span.start)
+        && binding.scope == (0, u32::MAX)
+        && !binding.violated
+        && !binding.mutated
+        && id.span.start >= binding.decl.1
+        && let BindKind::Var(Some(init)) = binding.kind
         && matches!(
           strip(init),
           Expression::ObjectExpression(_) | Expression::ArrowFunctionExpression(_)
@@ -762,12 +721,12 @@ fn pre_eval_at<'b, 'p: 'b, 'a>(
     Expression::CallExpression(c) => {
       // defineVars and createTheme know keyframes, positionTry, types, unstable_conditional, env.
       if matches!(
-        ev.scope.imports.api(&c.callee),
+        ev.scope.api(&c.callee),
         Some("firstThatWorks" | "defaultMarker")
       ) {
         return Ok(None);
       }
-      if let Some(name) = types_callee(&c.callee, ev.scope) {
+      if let Some(name) = ev.scope.helper(&c.callee, "types") {
         let Some(arg) = c.arguments.first().and_then(|a| a.as_expression()) else {
           return Ok(None);
         };
@@ -832,122 +791,28 @@ pub(crate) fn eval_typed<'a>(ev: &mut Eval<'_, '_, 'a>, e: &Expression<'a>) -> R
   Ok(pre_eval(ev, e)?.and_then(pre_to_val))
 }
 
-/// Keys Babel's var-group proxy answers without resolving a variable.
-const PROXY_OWN_KEYS: [&str; 3] = ["__IS_PROXY", "toString", "__varGroupHash__"];
-
-/// Same-group `name.key` reads in a function body, as Babel's proxy records them when it runs.
-struct SelfRefs<'n, 'e, 'p, 'a> {
-  name: &'n str,
-  ev: Eval<'e, 'p, 'a>,
-  deps: crate::fx::IndexSet<String>,
-}
-
-impl<'a, 'n, 'e, 'p> oxc_ast_visit::Visit<'a> for SelfRefs<'n, 'e, 'p, 'a> {
-  fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
-    if let Expression::Identifier(o) = it.object().without_parentheses()
-      && o.name == self.name
-    {
-      match it {
-        // Babel's proxy answers these itself, without recording a read.
-        MemberExpression::StaticMemberExpression(m) => {
-          if !PROXY_OWN_KEYS.contains(&m.property.name.as_str()) {
-            self.deps.insert(m.property.name.to_string());
-          }
-        },
-        MemberExpression::ComputedMemberExpression(m) => {
-          if let Ok(Some(k)) = self
-            .ev
-            .eval(&m.expression)
-            .map(|v| v.and_then(|v| v.to_js_string()))
-            && !PROXY_OWN_KEYS.contains(&k.as_str())
-          {
-            self.deps.insert(k);
-          }
-        },
-        _ => {},
-      }
-    }
-    oxc_ast_visit::walk::walk_member_expression(self, it);
-  }
-
-  fn visit_conditional_expression(&mut self, it: &ConditionalExpression<'a>) {
-    self.visit_expression(&it.test);
-    match self.ev.eval(&it.test) {
-      Ok(Some(t)) if t.truthy() => self.visit_expression(&it.consequent),
-      Ok(Some(_)) => self.visit_expression(&it.alternate),
-      _ => {
-        self.visit_expression(&it.consequent);
-        self.visit_expression(&it.alternate);
-      },
-    }
-  }
-
-  fn visit_logical_expression(&mut self, it: &LogicalExpression<'a>) {
-    use oxc_syntax::operator::LogicalOperator as L;
-    self.visit_expression(&it.left);
-    let skip = match self.ev.eval(&it.left) {
-      Ok(Some(l)) => match it.operator {
-        L::And => !l.truthy(),
-        L::Or => l.truthy(),
-        L::Coalesce => !matches!(l, Val::Null | Val::Undefined),
-      },
-      _ => false,
-    };
-    if !skip {
-      self.visit_expression(&it.right);
-    }
-  }
-}
-
-struct Normalizer<'s, 'p, 'a> {
-  scope: &'s Scope<'p, 'a>,
-  opts: &'s Opts,
-  self_name: String,
-  side: Vec<Rule>,
-}
-
-impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
-  fn call(
-    &mut self,
-    f: &ArrowFunctionExpression<'a>,
-    root_key: &str,
-    deps: &mut crate::fx::IndexSet<String>,
-  ) -> Res<Val> {
+impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
+  fn call_var(&mut self, f: &ArrowFunctionExpression<'a>, root_key: &str) -> Res<Val> {
     if !f.params.items.is_empty() {
       bail(INVALID_FN)?;
     }
     let Some(body) = f.get_expression() else {
       bail(&err::non_static("defineVars"))?
     };
-    let mut refs = SelfRefs {
-      name: &self.self_name,
-      ev: Eval::for_api(self.scope, self.opts, "defineVars"),
-      deps: Default::default(),
-    };
-    oxc_ast_visit::Visit::visit_expression(&mut refs, body);
-    deps.extend(refs.deps);
-    let mut ev = Eval::for_api(self.scope, self.opts, "defineVars");
-    let r = match pre_eval(&mut ev, body) {
+    let r = match pre_eval(self, body) {
       Ok(Some(r)) => r,
       _ => bail(&err::non_static("defineVars"))?,
     };
-    self.side.append(&mut ev.side);
     match r {
       Pre::Fn(_) => bail(INVALID_FN),
       Pre::V(v) if as_typed(&v).is_some() => Ok(v),
-      r => self.normalize(r, root_key, deps, false),
+      r => self.normalize_var(r, root_key, false),
     }
   }
 
-  fn normalize(
-    &mut self,
-    p: Pre<'_, 'a>,
-    root_key: &str,
-    deps: &mut crate::fx::IndexSet<String>,
-    allow_type: bool,
-  ) -> Res<Val> {
+  fn normalize_var(&mut self, p: Pre<'_, 'a>, root_key: &str, allow_type: bool) -> Res<Val> {
     match p {
-      Pre::Fn(f) => self.call(f, root_key, deps),
+      Pre::Fn(f) => self.call_var(f, root_key),
       Pre::V(v) => {
         if as_typed(&v).is_some() {
           return if allow_type { Ok(v) } else { bail(INVALID_FN) };
@@ -961,7 +826,7 @@ impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
             }
             let mut out = Obj::default();
             for (k, x) in std::rc::Rc::unwrap_or_clone(o) {
-              out.insert(k, self.normalize(Pre::V(x), root_key, deps, false)?);
+              out.insert(k, self.normalize_var(Pre::V(x), root_key, false)?);
             }
             Ok(Val::Obj(out.into()))
           },
@@ -974,7 +839,7 @@ impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
         }
         let mut out = Obj::default();
         for (k, x) in m {
-          out.insert(k, self.normalize(x, root_key, deps, false)?);
+          out.insert(k, self.normalize_var(x, root_key, false)?);
         }
         Ok(Val::Obj(out.into()))
       },

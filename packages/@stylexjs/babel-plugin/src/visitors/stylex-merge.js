@@ -26,21 +26,6 @@ type ConditionalStyle = [t.Expression, ?StyleObject, ?StyleObject];
 type ResolvedArg = ?StyleObject | ConditionalStyle;
 type ResolvedArgs = Array<ResolvedArg>;
 
-export function skipStylexMergeChildren(
-  path: NodePath<t.CallExpression>,
-  state: StateManager,
-) {
-  const { node } = path;
-  if (
-    node == null ||
-    node.callee.type !== 'Identifier' ||
-    !state.stylexImport.has(node.callee.name)
-  ) {
-    return;
-  }
-  path.skip();
-}
-
 // If a `stylex()` call uses styles that are all locally defined,
 // This function is able to pre-compute that into a single string or
 // a single expression of strings and ternary expressions.
@@ -141,25 +126,6 @@ export default function transformStyleXMerge(
       index++;
       // eslint-disable-next-line no-inner-declarations, no-loop-func
       function MemberExpression(path: NodePath<t.MemberExpression>) {
-        const object = path.get('object').node;
-        const property = path.get('property').node;
-        const computed = path.node.computed;
-        let objName: string | null = null;
-        let propName: number | string | null = null;
-        if (object.type === 'Identifier' && state.styleMap.has(object.name)) {
-          objName = object.name;
-
-          if (property.type === 'Identifier' && !computed) {
-            propName = property.name;
-          }
-          if (
-            (property.type === 'StringLiteral' ||
-              property.type === 'NumericLiteral') &&
-            computed
-          ) {
-            propName = property.value;
-          }
-        }
         let styleNonNullProps: true | Array<string> = [];
         if (bailOutIndex != null && index > bailOutIndex) {
           nonNullProps = true;
@@ -190,13 +156,7 @@ export default function transformStyleXMerge(
           }
         }
 
-        if (objName != null) {
-          state.styleVarsToKeep.add([
-            objName,
-            propName != null ? String(propName) : true,
-            styleNonNullProps,
-          ]);
-        }
+        state.recordStyleNulls(path.node, styleNonNullProps);
       }
 
       if (argPath.isMemberExpression()) {

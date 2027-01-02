@@ -3495,6 +3495,29 @@ describe('@stylexjs/babel-plugin', () => {
       `);
     });
 
+    test('keeps styles referenced by the condition of a folded call', () => {
+      const code = transform(`
+        import * as stylex from '@stylexjs/stylex';
+        const s = stylex.create({ a: { color: 'red' }, b: { width: 2 } });
+        const x = v => true;
+        const p = stylex.props(x(s.b) ? s.a : s.b);
+      `);
+      expect(code).not.toContain('stylex.props(');
+      expect(code).toContain('x(s.b)');
+      expect(code).toMatch(/const s = \{\s*b:/);
+    });
+
+    test('keeps local template substitutions and computed keys inside the function', () => {
+      const code = transform(`
+        import * as stylex from '@stylexjs/stylex';
+        const f = (p, color) => stylex.props(p, { $$css: true, color: \`\${color}\` });
+        const g = (p, key) => stylex.props(p, { $$css: true, ['col' + key]: 'red' });
+      `);
+      expect(code).not.toContain('_temp');
+      expect(code).toContain('color: `${color}`');
+      expect(code).toContain("['col' + key]: 'red'");
+    });
+
     test('does not hoist $$css objects that reference local variables', () => {
       expect(
         transform(

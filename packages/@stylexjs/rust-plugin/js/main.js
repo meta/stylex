@@ -38,6 +38,11 @@ const errText = (e) => String(e && e.message !== undefined ? e.message : e);
 // The callJs id of a request on a host value (crate::eval::HOST_OP).
 const HOST_OP = 0xffffffff;
 function makeCallJs(fns, state) {
+  // Both callback results and arguments to re-entered closures cross the same UTF-16 boundary.
+  const encode = (value, self) => {
+    const r = withStringFlags(() => encodeValue(value, fns, self));
+    return JSON.stringify(r.lone || r.mapped ? { __oxsStrings: r.value, lone: r.lone, mapped: r.mapped } : r.value);
+  };
   // Compiled-file functions given to callbacks run on the compiler thread, one per closure.
   const made = new Map();
   const closure = ([owner, idx]) => {
@@ -46,6 +51,7 @@ function makeCallJs(fns, state) {
     if (fn === undefined) {
       if (made.size >= 4096) made.clear();
       fn = runClosure(owner, idx);
+      Object.defineProperty(fn, 'name', { value: 'evaluatedFn' });
       made.set(key, fn);
     }
     return fn;
@@ -54,7 +60,7 @@ function makeCallJs(fns, state) {
     const before = state.thrown;
     let reply;
     try {
-      reply = native.callClosure(owner, idx, JSON.stringify(encodeValue(a, fns)), callJs);
+      reply = native.callClosure(owner, idx, encode(a), callJs);
     } catch (e) {
       if (state.thrown !== before) {
         const thrown = state.thrown;
@@ -65,7 +71,18 @@ function makeCallJs(fns, state) {
     }
     return decodeValue(JSON.parse(reply), refs);
   };
-  const target = (id) => (fns[id] ? (fns[id].fn !== undefined ? fns[id].fn : fns[id].obj) : undefined);
+  // Check functions lazily. Unused env entries must not affect a compilation.
+  const callable = (entry) => {
+    if (entry.checkThis) {
+      const source = Function.prototype.toString.call(entry.fn);
+      if (source.includes('this') && native.usesThis(source)) {
+        throw new TypeError('StyleX compile-time functions must be pure and cannot use `this`. Pass the value as an argument instead.');
+      }
+      entry.checkThis = false;
+    }
+    return entry.fn;
+  };
+  const target = (id) => (fns[id]?.fn !== undefined ? callable(fns[id]) : fns[id]?.obj);
   const refs = { closure, fn: target, obj: target };
   // A request on a host value (crate::eval::host_op). A throw goes out as the callback's.
   const hostOp = (args) => {
@@ -78,10 +95,12 @@ function makeCallJs(fns, state) {
         return [String(target(args[1])), undefined];
       case 'static':
         return [Object[args[2]](...args.slice(3)), undefined];
+      case 'arrayFrom':
+        return [Array.from(...args.slice(1)), undefined];
       case 'math':
         return [Math[args[1]](...args.slice(2)), undefined];
       case 'strmethod':
-        // Text whose result needs Unicode or ICU tables (crate::builtins::host_string_method).
+        // Use Node's ICU data and regular expression engine (crate::builtins::host_string_method).
         return [String.prototype[args[1]].apply(args[2], args.slice(3)), undefined];
     }
     throw new Error(`unknown host request ${args[0]}`);
@@ -99,16 +118,14 @@ function makeCallJs(fns, state) {
     }
     try {
       if (entry.op) [value, self] = entry.fn(args);
-      else value = entry.fn.apply(entry.self, args);
+      else value = Reflect.apply(callable(entry), entry.self, args);
     } catch (e) {
       if (entry.internal) return JSON.stringify({ __oxsErr: errText(e) });
       state.thrown = e;
       return '{"__oxsErr":"host callback threw"}';
     }
     try {
-      const r = withStringFlags(() => encodeValue(value, fns, self));
-      if (!r.lone && !r.mapped) return JSON.stringify(r.value);
-      return JSON.stringify({ __oxsStrings: r.value, lone: r.lone, mapped: r.mapped });
+      return encode(value, self);
     } catch (e) {
       return JSON.stringify({ __oxsErr: errText(e) });
     }
@@ -154,6 +171,10 @@ function isPlain(v) {
   }
   return p;
 }
+// Both cache keys and snapshots must distinguish an absent slot from an own undefined.
+const HOLE = Symbol('array hole');
+const arraySlot = (a, i) => (i in a ? a[i] : HOLE);
+
 // A string that is equal for equal options. Functions, symbols and host objects key by identity.
 function keyOf(v, seen) {
   switch (typeof v) {
@@ -172,7 +193,6 @@ function keyOf(v, seen) {
       return `f${idOf(v)}`;
   }
   if (v === null) return 'n';
-  if (v instanceof RegExp) return `r${String(v)}`;
   if (!isPlain(v)) return `o${idOf(v)}`;
   // A cycle crosses as a reference to the object it meets again (encodeValue), so key its identity.
   if (seen.has(v)) return `o${idOf(v)}`;
@@ -180,7 +200,7 @@ function keyOf(v, seen) {
   let out;
   if (Array.isArray(v)) {
     out = '[';
-    for (const x of v) out += `${keyOf(x, seen)},`;
+    for (let i = 0; i < v.length; i++) out += `${keyOf(arraySlot(v, i), seen)},`;
     out += ']';
   } else {
     out = '{';
@@ -249,7 +269,7 @@ function snapValue(v, out, depth) {
   out.push(OPEN);
   if (Array.isArray(v)) {
     out.push(v.length);
-    for (let i = 0; i < v.length; i++) if (!snapValue(v[i], out, depth + 1)) return false;
+    for (let i = 0; i < v.length; i++) if (!snapValue(arraySlot(v, i), out, depth + 1)) return false;
   } else {
     for (const k in v) {
       out.push(k);
@@ -281,7 +301,7 @@ function matchValue(v, snap, i) {
     if (snap[i] !== v.length) return -1;
     i++;
     for (let j = 0; j < v.length; j++) {
-      i = matchValue(v[j], snap, i);
+      i = matchValue(arraySlot(v, j), snap, i);
       if (i < 0) return -1;
     }
   } else {
