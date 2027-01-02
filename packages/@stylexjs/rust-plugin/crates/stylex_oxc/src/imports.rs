@@ -434,7 +434,7 @@ impl<'p, 'a> Names<'p, 'a> {
 
   /// `x.y = ...`, `x.y++`, `delete x.y`: a mutation of `x` (only when `x` is the direct object).
   fn mutate_member(&mut self, m: &MemberExpression<'a>) {
-    if let Expression::Identifier(o) = m.object() {
+    if let Expression::Identifier(o) = m.object().without_parentheses() {
       self.writes.push((o.name.as_str(), o.span.start, true));
     }
   }
@@ -734,14 +734,15 @@ impl<'p, 'a> Visit<'a> for Names<'p, 'a> {
         },
         _ => None,
       });
-      if matches!(m.object(), Expression::Identifier(o) if o.name == "Object")
+      if matches!(m.object().without_parentheses(), Expression::Identifier(o) if o.name == "Object")
         && prop.is_some_and(|p| {
           matches!(
             p,
             "assign" | "defineProperty" | "defineProperties" | "setPrototypeOf"
           )
         })
-        && let Some(Argument::Identifier(id)) = it.arguments.first()
+        && let Some(arg) = it.arguments.first().and_then(Argument::as_expression)
+        && let Expression::Identifier(id) = arg.without_parentheses()
       {
         self.writes.push((id.name.as_str(), id.span.start, true));
       }

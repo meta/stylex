@@ -7,6 +7,7 @@ use crate::api::{first_arg, static_object};
 use crate::css::*;
 use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
+use crate::imports::BindKind;
 use crate::options::Opts;
 use crate::transform::Cx;
 use crate::value::{Obj, Val, js_string, to_js};
@@ -745,10 +746,16 @@ fn pre_eval_at<'b, 'p: 'b, 'a>(
       }
       Ok(None)
     },
-    // Evaluate a top-level constant's initializer the same way.
+    // Only follow a stable, already initialized binding. Otherwise let Eval::ident_at
+    // handle shadowing and report non-static reads just like any other expression.
     Expression::Identifier(id)
       if !ev.scope.values.contains_key(id.name.as_str())
-        && let Some(init) = ev.scope.consts.get(id.name.as_str()).copied()
+        && let Some(binding) = ev.scope.bindings.lookup(id.name.as_str(), id.span.start)
+        && binding.scope == (0, u32::MAX)
+        && !binding.violated
+        && !binding.mutated
+        && id.span.start >= binding.decl.1
+        && let BindKind::Var(Some(init)) = binding.kind
         && matches!(
           strip(init),
           Expression::ObjectExpression(_) | Expression::ArrowFunctionExpression(_)

@@ -52,6 +52,34 @@ const programs = {
   // Only a whole initializer is compiled on its own.
   // Babel has not replaced a defaultMarker() inside the call it is compiling.
   'define-vars-marker-object': ['const values = {a: Object.keys(stylex.defaultMarker())[0]};\nexport const tokens = stylex.defineVars(values);\n', THEME],
+  'define-vars-mutated-object': ["const x = {color: 'red'}; x.color = 'blue'; export const t = stylex.defineVars(x);", THEME],
+  'define-vars-mutated-after-use': ["const x = {color: 'red'}; export const t = stylex.defineVars(x); delete x.color;", THEME],
+  'define-vars-mutated-default': ["const x = {default: 'red'}; (x).default = 'blue'; export const t = stylex.defineVars({color: x});", THEME],
+  'define-vars-reassigned-function': ["let f = () => 'red'; f = () => 'blue'; export const t = stylex.defineVars({color: f});", THEME],
+  'define-vars-before-declaration': ["export const t = stylex.defineVars(x); const x = {color: 'red'};", THEME],
+  'define-vars-nested-mutated-object': ["const x = {size: 1}; x.size++; export const t = stylex.unstable_defineVarsNested(x);", THEME],
+  'theme-mutated-overrides': [
+    "export const t = stylex.defineVars({color: 'green'}); const x = {color: 'red'}; Object.assign((x), {color: 'blue'}); export const dark = stylex.createTheme(t, x);",
+    THEME,
+  ],
+  'theme-nested-reassigned-overrides': [
+    "export const t = stylex.unstable_defineVarsNested({color: 'green'}); let x = {color: 'red'}; x = {color: 'blue'}; export const dark = stylex.unstable_createThemeNested(t, x);",
+    THEME,
+  ],
+  'theme-shadowed-overrides': [
+    `const x = {color: 'red'};
+export const t = stylex.defineVars({color: 'green'});
+export function f() {
+  const x = {color: 'blue'};
+  const dark = stylex.createTheme(t, x);
+  return dark;
+}`,
+    THEME,
+  ],
+  'define-vars-unchanged-bindings': [
+    "const f = () => 'red'; const x = {color: f, size: stylex.types.length(2)}; function edit(x) { x.size++; } export const t = stylex.defineVars(x);",
+    THEME,
+  ],
   'keyframes-inline-marker': ['export const k = stylex.keyframes({from: {opacity: stylex.defaultMarker().$$css ? 0 : 1}});\n'],
   'keyframes-in-expression': [
     "const fade = stylex.keyframes({from: {opacity: 0}}) + '';\nexport const k = stylex.keyframes({from: {'--animation': fade}});\n",
