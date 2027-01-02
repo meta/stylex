@@ -1,7 +1,8 @@
 {
   "pages": [
     "./babel-plugin.mdx",
-    "./rust-plugin.mdx",
+    "./oxc-plugin.mdx",
+    "./swc-next-plugin.mdx",
     "./eslint-plugin.mdx",
     "./unplugin.mdx",
     "./postcss-plugin.mdx"

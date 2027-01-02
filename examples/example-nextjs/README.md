@@ -42,7 +42,7 @@ const dev = process.env.NODE_ENV !== 'production';
 module.exports = {
   plugins: {
     '@stylexjs/postcss-plugin': {
-      // or 'rust' with @stylexjs/rust-plugin installed
+      // or 'oxc' with @stylexjs/oxc-plugin installed
       compiler: 'babel',
       include: ['app/**/*.{js,jsx,ts,tsx}', 'components/**/*.{js,jsx,ts,tsx}'],
       // StyleX options. See all options in the babel plugin configuration docs:

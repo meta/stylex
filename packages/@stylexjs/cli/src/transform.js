@@ -38,7 +38,7 @@ import {
   createModuleImportModifierPlugin,
 } from './plugins';
 
-type RustCompiler = $ReadOnly<{
+type OxcCompiler = $ReadOnly<{
   transformSync: (
     code: string,
     options: { +[string]: mixed },
@@ -52,18 +52,18 @@ type RustCompiler = $ReadOnly<{
   ...
 }>;
 
-function getCompiler(config: TransformConfig): 'babel' | 'rust' {
+function getCompiler(config: TransformConfig): 'babel' | 'oxc' {
   const { compiler = 'babel' } = config;
-  if (compiler !== 'babel' && compiler !== 'rust') {
+  if (compiler !== 'babel' && compiler !== 'oxc') {
     throw new TypeError(
-      `@stylexjs/cli: compiler must be 'babel' or 'rust', got ${String(JSON.stringify(compiler))}`,
+      `@stylexjs/cli: compiler must be 'babel' or 'oxc', got ${String(JSON.stringify(compiler))}`,
     );
   }
   return compiler;
 }
 
 // An optional peer dependency, loaded from the project on first use.
-function loadRust(request: string): $FlowFixMe {
+function loadOxc(request: string): $FlowFixMe {
   try {
     return createRequire(path.join(process.cwd(), 'package.json'))(request);
   } catch (error) {
@@ -72,14 +72,14 @@ function loadRust(request: string): $FlowFixMe {
       String(error.message).includes(`'${request}'`)
     ) {
       throw new Error(
-        "@stylexjs/cli: compiler: 'rust' needs @stylexjs/rust-plugin. Install it in your project.",
+        "@stylexjs/cli: compiler: 'oxc' needs @stylexjs/oxc-plugin. Install it in your project.",
         { cause: error },
       );
     }
     throw error;
   }
 }
-const getRust = (): RustCompiler => loadRust('@stylexjs/rust-plugin');
+const getOxc = (): OxcCompiler => loadOxc('@stylexjs/oxc-plugin');
 
 export async function compileDirectory(
   config: TransformConfig,
@@ -124,8 +124,8 @@ export async function compileDirectory(
   }
 
   const processStylexRules =
-    getCompiler(config) === 'rust'
-      ? getRust().processStylexRules
+    getCompiler(config) === 'oxc'
+      ? getOxc().processStylexRules
       : styleXPlugin.processStylexRules;
   const compiledCSS = await processStylexRules(
     Array.from(config.state.styleXRules.values()).flat(),
@@ -227,7 +227,7 @@ export async function transformFile(
   };
   // The direct path, when no Babel plugins, presets or project babel.config apply.
   if (
-    compiler === 'rust' &&
+    compiler === 'oxc' &&
     config.babelPresets.length === 0 &&
     (config.babelPluginsPre ?? []).length === 0 &&
     (config.babelPluginsPost ?? []).length === 0 &&
@@ -252,8 +252,8 @@ export async function transformFile(
       ...(config.babelPluginsPre ?? []),
       createModuleImportModifierPlugin(outputFilePath, config),
       [
-        compiler === 'rust'
-          ? loadRust('@stylexjs/rust-plugin/babel')
+        compiler === 'oxc'
+          ? loadOxc('@stylexjs/oxc-plugin/babel')
           : styleXPlugin,
         styleXOptions,
       ],
@@ -293,7 +293,7 @@ async function transformFileDirect(
   relativeImport: string,
 ): Promise<[?string, Array<Rule>]> {
   const source = await fs.promises.readFile(inputFilePath, 'utf8');
-  const result = getRust().transformSync(source, {
+  const result = getOxc().transformSync(source, {
     ...styleXOptions,
     filename: inputFilePath,
     // `.js` and `.jsx` files read Flow types even without a pragma.

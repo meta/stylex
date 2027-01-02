@@ -27,13 +27,13 @@ option as Babel's working directory to keep config resolution consistent.
 ### compiler
 
 ```js
-compiler: 'babel' | 'rust'; // Default: undefined
+compiler: 'babel' | 'oxc'; // Default: undefined
 ```
 
 When set, the plugin compiles StyleX itself and passes its other options (`dev`,
 `aliases` and so on) to the compiler. Remove the StyleX Babel plugin from your
-Babel config in that case. `'rust'` requires the experimental
-[`@stylexjs/rust-plugin`](/docs/api/configuration/rust-plugin). When undefined,
+Babel config in that case. `'oxc'` requires the experimental
+[`@stylexjs/oxc-plugin`](/docs/api/configuration/oxc-plugin). When undefined,
 the plugin uses the StyleX Babel plugin from your Babel config.
 
 ---

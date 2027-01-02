@@ -10,9 +10,9 @@ import type { Options as StyleXOptions } from '@stylexjs/babel-plugin';
 export type PluginOptions = Partial<StyleXOptions> & {
   /**
    * Compile StyleX in this plugin instead of your Babel config's StyleX plugin.
-   * `'rust'` needs `@stylexjs/rust-plugin` installed in the project.
+   * `'oxc'` needs `@stylexjs/oxc-plugin` installed in the project.
    */
-  compiler?: 'babel' | 'rust';
+  compiler?: 'babel' | 'oxc';
   cwd?: string;
   babelConfig?: {
     plugins?: ReadonlyArray<unknown>;

@@ -84,7 +84,7 @@ example: `[['@stylexjs/open-props', { ignore: ['src'] }]]`
 
 #### `--compiler`
 
-`babel` (default) or `rust`. `rust` compiles with `@stylexjs/rust-plugin`, which must be installed in the project.
+`babel` (default) or `oxc`. `oxc` compiles with `@stylexjs/oxc-plugin`, which must be installed in the project.
 
 #### `--config`
 

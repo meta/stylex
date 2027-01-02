@@ -1,0 +1,2 @@
+# rustfmt, the fixtures and the license hashes expect LF, on Windows too.
+* text=auto eol=lf

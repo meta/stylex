@@ -1,0 +1,7 @@
+/js/*.node
+/.build/
+/tools/perf/results/
+/node_modules/
+/.gate/
+/.bench/
+/npm/

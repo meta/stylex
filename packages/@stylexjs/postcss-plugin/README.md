@@ -91,7 +91,7 @@ wrap your Next config with `withStylex`:
 module.exports = {
   plugins: {
     '@stylexjs/postcss-plugin': {
-      compiler: 'babel', // or 'rust' with @stylexjs/rust-plugin installed
+      compiler: 'babel', // or 'oxc' with @stylexjs/oxc-plugin installed
       include: ['app/**/*.{js,jsx,ts,tsx}', 'components/**/*.{js,jsx,ts,tsx}'],
       unstable_moduleResolution: { type: 'commonJS' },
     },
@@ -123,13 +123,13 @@ top-level await).
 ### compiler
 
 ```js
-compiler: 'babel' | 'rust'; // Default: unset
+compiler: 'babel' | 'oxc'; // Default: unset
 ```
 
 When set, the plugin compiles StyleX itself, with the other options here as
 StyleX options (`dev`, `aliases`, `unstable_moduleResolution` and so on), and
-your Babel config should not include `@stylexjs/babel-plugin`. `'rust'` uses
-`@stylexjs/rust-plugin`, which must be installed in your project. It skips Babel
+your Babel config should not include `@stylexjs/babel-plugin`. `'oxc'` uses
+`@stylexjs/oxc-plugin`, which must be installed in your project. It skips Babel
 when `babelConfig` has no plugins or presets and no project Babel config
 applies. Set `babelConfig.configFile: false` to ignore the project's
 `babel.config`.

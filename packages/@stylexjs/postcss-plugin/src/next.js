@@ -63,7 +63,7 @@ function stylexOptionsOf(config) {
   const options = Array.isArray(entry) ? entry[1] : undefined;
   if (options?.compiler == null) {
     throw new Error(
-      `withStylex reads the StyleX options from the "${PLUGIN_NAME}" entry of your PostCSS config. Add one with compiler: 'babel' or 'rust'.`,
+      `withStylex reads the StyleX options from the "${PLUGIN_NAME}" entry of your PostCSS config. Add one with compiler: 'babel' or 'oxc'.`,
     );
   }
   return options;

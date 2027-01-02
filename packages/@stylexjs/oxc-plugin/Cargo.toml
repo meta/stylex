@@ -1,0 +1,41 @@
+[package]
+name = "stylex_oxc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Node bindings for the StyleX compiler"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["mimalloc", "flow"]
+mimalloc = ["dep:mimalloc"]
+flow = ["stylex_compiler/flow"]
+
+[dependencies]
+stylex_compiler = { path = "../../../crates/stylex-compiler", default-features = false }
+stylex_css = { path = "../../../crates/core/stylex-css" }
+serde_json.workspace = true
+memchr = "2"
+stacker.workspace = true
+oxc_allocator.workspace = true
+oxc_parser.workspace = true
+oxc_ast.workspace = true
+oxc_span.workspace = true
+oxc_ast_visit.workspace = true
+napi.workspace = true
+napi-derive.workspace = true
+# mimalloc v2 supports Node workers and loading more than one copy.
+mimalloc = { version = "0.1", default-features = false, features = ["v2", "local_dynamic_tls"], optional = true }
+
+[dev-dependencies]
+napi = { workspace = true, features = ["noop"] }
+napi-derive = { workspace = true, features = ["noop"] }
+
+[build-dependencies]
+napi-build.workspace = true
+
+[lints]
+workspace = true

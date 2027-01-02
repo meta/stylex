@@ -4,7 +4,10 @@
 .*/example-*/.*
 .*/lib/.*
 .*/malformed_package_json/.*
-<PROJECT_ROOT>/packages/@stylexjs/rust-plugin/.*
+<PROJECT_ROOT>/packages/@stylexjs/oxc-plugin/.*
+<PROJECT_ROOT>/packages/@stylexjs/swc-next-plugin/.*
+<PROJECT_ROOT>/crates/.*
+<PROJECT_ROOT>/target/.*
 
 [include]
 

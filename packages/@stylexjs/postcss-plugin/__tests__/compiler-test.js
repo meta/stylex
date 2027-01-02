@@ -70,7 +70,7 @@ describe('compiler option', () => {
 
   test('rejects an unknown compiler', () => {
     expect(() => createPlugin()({ cwd, compiler: 'swc' })).toThrow(
-      "compiler must be 'babel' or 'rust'",
+      "compiler must be 'babel' or 'oxc'",
     );
   });
 });

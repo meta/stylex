@@ -27,9 +27,9 @@ module.exports = function createCompiler(pluginOptions) {
     cwd = process.cwd(),
     babelConfig = {},
   } = pluginOptions;
-  if (compiler !== 'babel' && compiler !== 'rust') {
+  if (compiler !== 'babel' && compiler !== 'oxc') {
     throw new TypeError(
-      `@stylexjs/postcss-plugin: compiler must be 'babel' or 'rust', got ${JSON.stringify(compiler)}`,
+      `@stylexjs/postcss-plugin: compiler must be 'babel' or 'oxc', got ${JSON.stringify(compiler)}`,
     );
   }
   const { plugins = [], presets = [] } = babelConfig;
@@ -39,7 +39,7 @@ module.exports = function createCompiler(pluginOptions) {
 
   // An optional peer dependency, loaded from the project on first use.
   const requireFromCwd = createRequire(path.join(cwd, 'package.json'));
-  function loadRust(request) {
+  function loadOxc(request) {
     try {
       return requireFromCwd(request);
     } catch (error) {
@@ -48,7 +48,7 @@ module.exports = function createCompiler(pluginOptions) {
         error.message.includes(request)
       ) {
         throw new Error(
-          "@stylexjs/postcss-plugin: compiler: 'rust' needs @stylexjs/rust-plugin. Install it in your project.",
+          "@stylexjs/postcss-plugin: compiler: 'oxc' needs @stylexjs/oxc-plugin. Install it in your project.",
           { cause: error },
         );
       }
@@ -92,13 +92,13 @@ module.exports = function createCompiler(pluginOptions) {
       isDev: options.dev,
     };
     if (
-      compiler === 'rust' &&
+      compiler === 'oxc' &&
       plugins.length === 0 &&
       presets.length === 0 &&
       !hasProjectBabelConfig(filename, caller)
     ) {
       try {
-        const result = loadRust('@stylexjs/rust-plugin').transformSync(code, {
+        const result = loadOxc('@stylexjs/oxc-plugin').transformSync(code, {
           ...options,
           filename,
           inputSourceMap,
@@ -125,8 +125,8 @@ module.exports = function createCompiler(pluginOptions) {
       plugins: [
         ...plugins,
         [
-          compiler === 'rust'
-            ? loadRust('@stylexjs/rust-plugin/babel')
+          compiler === 'oxc'
+            ? loadOxc('@stylexjs/oxc-plugin/babel')
             : require('@stylexjs/babel-plugin'),
           options,
         ],
@@ -136,8 +136,8 @@ module.exports = function createCompiler(pluginOptions) {
 
   function processStylexRules(rules, rulesOptions) {
     const stylex =
-      compiler === 'rust'
-        ? loadRust('@stylexjs/rust-plugin')
+      compiler === 'oxc'
+        ? loadOxc('@stylexjs/oxc-plugin')
         : require('@stylexjs/babel-plugin');
     return stylex.processStylexRules(rules, rulesOptions);
   }

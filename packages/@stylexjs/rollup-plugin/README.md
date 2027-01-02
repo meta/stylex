@@ -36,9 +36,9 @@ It inherits all options from `@stylexjs/babel-plugin` and can be found [here ðŸ”
 
 ### compiler
 ```js
-compiler: 'babel' | 'rust' // Default: 'babel'
+compiler: 'babel' | 'oxc' // Default: 'babel'
 ```
-`'rust'` compiles with `@stylexjs/rust-plugin`, which must be installed in the project.
+`'oxc'` compiles with `@stylexjs/oxc-plugin`, which must be installed in the project.
 
 ---
 
@@ -63,4 +63,4 @@ babelConfig: {
   presets: PluginItem[]
 } // Default: { plugins: [], presets: [] }
 ```
-List of custom babel plugins and presets which can be used during code transformation. Set `configFile: false` to ignore the project's `babel.config`, which also lets `compiler: 'rust'` skip Babel.
+List of custom babel plugins and presets which can be used during code transformation. Set `configFile: false` to ignore the project's `babel.config`, which also lets `compiler: 'oxc'` skip Babel.

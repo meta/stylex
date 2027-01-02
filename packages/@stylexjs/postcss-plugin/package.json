@@ -19,10 +19,10 @@
     "test": "jest"
   },
   "peerDependencies": {
-    "@stylexjs/rust-plugin": "0.19.2"
+    "@stylexjs/oxc-plugin": "0.19.2"
   },
   "peerDependenciesMeta": {
-    "@stylexjs/rust-plugin": {
+    "@stylexjs/oxc-plugin": {
       "optional": true
     }
   },

@@ -19,7 +19,7 @@ export type CSSLayersConfig =
     };
 
 export type UserOptions = StyleXOptions & {
-  compiler?: 'babel' | 'rust';
+  compiler?: 'babel' | 'oxc';
   babelConfig?: {
     plugins?: ReadonlyArray<unknown>;
     presets?: ReadonlyArray<unknown>;

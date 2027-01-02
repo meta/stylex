@@ -1,0 +1,559 @@
+{
+  "//": [
+    "Packages that ship no license file. `source` is the upstream file the entry follows and `sha256` that file's hash. `licenses` names texts another package in the graph ships (MIT, Apache-2.0). An entry with `text` embeds an upstream license missing from the rest of the graph. `copyright` holds the upstream copyright lines. `checked` says how the entry was verified. Keys carry the exact version, so a version bump fails until the entry is checked again."
+  ],
+  "oxc_allocator@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_ast@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_ast_macros@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_ast_visit@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_data_structures@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_diagnostics@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_ecmascript@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_estree@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_parser@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_regular_expression@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_semantic@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_span@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_str@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "oxc_syntax@0.158.0": {
+    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
+    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
+    ],
+    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
+  },
+  "napi@3.16.1": {
+    "source": "https://github.com/napi-rs/napi-rs/blob/main/LICENSE",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2020-present LongYinan",
+      "Copyright (c) 2018 GitHub"
+    ],
+    "checked": "as recorded in the supplement of the previous version of this package; not refetched"
+  },
+  "napi-derive@3.7.0": {
+    "source": "https://github.com/napi-rs/napi-rs/blob/main/LICENSE",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2020-present LongYinan",
+      "Copyright (c) 2018 GitHub"
+    ],
+    "checked": "as recorded in the supplement of the previous version of this package; not refetched"
+  },
+  "napi-derive-backend@7.0.0": {
+    "source": "https://github.com/napi-rs/napi-rs/blob/main/LICENSE",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2020-present LongYinan",
+      "Copyright (c) 2018 GitHub"
+    ],
+    "checked": "as recorded in the supplement of the previous version of this package; not refetched"
+  },
+  "napi-sys@3.4.1": {
+    "source": "https://github.com/napi-rs/napi-rs/blob/main/LICENSE",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2020-present LongYinan",
+      "Copyright (c) 2018 GitHub"
+    ],
+    "checked": "as recorded in the supplement of the previous version of this package; not refetched"
+  },
+  "base64-simd@0.8.0": {
+    "source": "https://raw.githubusercontent.com/Nugine/simd/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
+    "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2021 Nugine"
+    ],
+    "checked": "Repository license at the revision in the published crate’s .cargo_vcs_info.json"
+  },
+  "better_scoped_tls@1.0.1": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "bytes-str@0.2.9": {
+    "source": "https://raw.githubusercontent.com/dudykr/ddbase/19f6487518dbebbc198346bfb979313ef457199e/LICENSE",
+    "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [],
+    "checked": "Repository license at the revision in the published crate’s .cargo_vcs_info.json"
+  },
+  "from_variant@3.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "par-core@2.1.0": {
+    "source": "https://raw.githubusercontent.com/dudykr/ddbase/d38f3237feeefca6033666858bc0b5737faab378/LICENSE",
+    "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [],
+    "checked": "Repository license at the revision in the published crate’s .cargo_vcs_info.json"
+  },
+  "relative-path@1.9.3": {
+    "source": "https://raw.githubusercontent.com/udoprog/relative-path/6d267fbd85b257e4416c9f020131c6da168e1d3d/LICENSE-APACHE",
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [],
+    "checked": "Repository license at the revision in the published crate’s .cargo_vcs_info.json"
+  },
+  "string_enum@1.0.2": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_ecma_codegen_macros@2.0.2": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_eq_ignore_macros@1.0.1": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_macros_common@1.0.2": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_plugin@1.0.1": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_visit@2.0.2": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "testing_macros@1.0.2": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "vsimd@0.8.0": {
+    "source": "https://raw.githubusercontent.com/Nugine/simd/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
+    "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+    "licenses": [
+      "MIT"
+    ],
+    "copyright": [
+      "Copyright (c) 2021 Nugine"
+    ],
+    "checked": "Repository license at the revision in the published crate’s .cargo_vcs_info.json"
+  },
+  "ast_node@7.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_allocator@5.0.1": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_atoms@10.0.1": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_common@26.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_core@79.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_ecma_ast@29.0.2": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_ecma_codegen@32.0.5": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_ecma_parser@45.1.6": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_ecma_testing@27.0.1": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_ecma_transforms_base@49.0.1": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_ecma_transforms_testing@53.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_ecma_utils@35.1.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_ecma_visit@29.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_error_reporters@28.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_plugin_macro@2.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_plugin_proxy@30.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_transform_common@20.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "testing@27.0.0": {
+    "source": "https://github.com/swc-project/swc/blob/main/LICENSE",
+    "sha256": "d96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91",
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "copyright": [
+      "Copyright 2024 SWC contributors."
+    ],
+    "checked": "SWC repository LICENSE and Apache-2.0 declaration in the published crate"
+  },
+  "swc_sourcemap@10.0.5": {
+    "source": "https://raw.githubusercontent.com/getsentry/rust-sourcemap/master/LICENSE",
+    "sha256": "7516e1cf340213f60d96bca77bb012882dbf80e7cca5922c914174f605d9ef71",
+    "text": "Copyright (c) 2016 by Armin Ronacher.\n\nSome rights reserved.\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions are\nmet:\n\n    * Redistributions of source code must retain the above copyright\n      notice, this list of conditions and the following disclaimer.\n\n    * Redistributions in binary form must reproduce the above\n      copyright notice, this list of conditions and the following\n      disclaimer in the documentation and/or other materials provided\n      with the distribution.\n\n    * The names of the contributors may not be used to endorse or\n      promote products derived from this software without specific\n      prior written permission.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS\n\"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT\nLIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR\nA PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT\nOWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,\nSPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT\nLIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,\nDATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY\nTHEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT\n(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE\nOF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n",
+    "checked": "The swc_sourcemap manifest identifies getsentry/rust-sourcemap as the upstream and BSD-3-Clause as its license."
+  }
+}
