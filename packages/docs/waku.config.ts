@@ -78,9 +78,6 @@ export default defineConfig({
     ssr: {
       // Force these CJS modules to be bundled during SSR so they work properly
       noExternal: ['use-query-params', 'serialize-query-params'],
-      optimizeDeps: {
-        include: ['use-query-params', 'serialize-query-params'],
-      },
     },
     define: {
       STYLEX_SOURCE: JSON.stringify(playgroundDefines.stylexSource),
