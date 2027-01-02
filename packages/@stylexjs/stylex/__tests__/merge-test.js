@@ -5,8 +5,34 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-import { merge } from '../src/merge';
+import * as stylex from '../src/stylex';
 import { styleq } from 'styleq';
+
+const merge = (styles) => {
+  const props = stylex.props(styles);
+  return [
+    props.className ?? '',
+    props.style ?? null,
+    props['data-style-src'] ?? '',
+  ];
+};
+
+// Merges without a cache, to compare with
+const uncachedStyleq = styleq.factory({
+  disableCache: true,
+  disableMix: true,
+});
+const mergeUncached = (styles) => {
+  const [className, inlineStyle, debugString] = uncachedStyleq(styles);
+  const entries = Object.entries(inlineStyle ?? {}).filter(
+    ([, value]) => value != null,
+  );
+  return [
+    className,
+    entries.length > 0 ? Object.fromEntries(entries) : null,
+    debugString,
+  ];
+};
 
 describe('merge', () => {
   test('later styles win, including nulls', () => {
@@ -25,15 +51,45 @@ describe('merge', () => {
     expect(merge([a])).toEqual(['red p1', null, '']);
   });
 
-  test('inline styles merge with compiled styles', () => {
+  test('inline styles are separate from compiled styles', () => {
     const a = { color: 'red', opacity: 'o1', $$css: true };
     expect(merge([a, { opacity: 0.5, width: undefined }])).toEqual([
-      'red',
+      'red o1',
       { opacity: 0.5 },
       '',
     ]);
-    expect(merge([{ opacity: 0.5 }, a])).toEqual(['red o1', null, '']);
-    expect(merge([a, { opacity: null }])).toEqual(['red', null, '']);
+    expect(merge([{ opacity: 0.5 }, a])).toEqual([
+      'red o1',
+      { opacity: 0.5 },
+      '',
+    ]);
+    expect(merge([a, { opacity: null }])).toEqual(['red o1', null, '']);
+  });
+
+  test('keeps the order of class names with dynamic styles', () => {
+    const base = { a: 'a1', b: 'b1', c: 'c1', $$css: true };
+    const dynamicClasses = { width: 'w', b: 'b2', $$css: true };
+    const dynamic = (value) => [dynamicClasses, { '--x-width': value }];
+    const last = { d: 'd1', a: 'a2', $$css: true };
+    // The later calls use cached results
+    for (const value of ['1px', '2px', '3px']) {
+      const style = { '--x-width': value };
+      expect(merge([base, dynamic(value), last])).toEqual([
+        'c1 w b2 d1 a2',
+        style,
+        '',
+      ]);
+      expect(merge([dynamic(value), last, base])).toEqual([
+        'w d1 a1 b1 c1',
+        style,
+        '',
+      ]);
+      expect(merge([base, [false, [last, dynamic(value)]]])).toEqual([
+        'c1 d1 a2 w b2',
+        style,
+        '',
+      ]);
+    }
   });
 
   test('joins debug strings from compiled styles', () => {
@@ -57,9 +113,9 @@ describe('merge', () => {
     const override = { color: 'c2', $$css: true };
     for (let i = 0; i < 3; i++) {
       const dynamic = [{ width: 'w2', $$css: true }, { '--w': `${i}px` }];
-      expect(merge([big, dynamic])).toEqual(styleq([big, dynamic]));
-      expect(merge([big, override])).toEqual(styleq([big, override]));
-      expect(merge([big])).toEqual(styleq([big]));
+      expect(merge([big, dynamic])).toEqual(mergeUncached([big, dynamic]));
+      expect(merge([big, override])).toEqual(mergeUncached([big, override]));
+      expect(merge([big])).toEqual(mergeUncached([big]));
     }
   });
 
@@ -70,13 +126,13 @@ describe('merge', () => {
     }
     many.$$css = true;
     const override = { p0: 'x', p1999: null, $$css: true };
-    expect(merge([many, override])).toEqual(styleq([many, override]));
+    expect(merge([many, override])).toEqual(mergeUncached([many, override]));
     expect(merge([override, many, { p5: 'y' }])).toEqual(
-      styleq([override, many, { p5: 'y' }]),
+      mergeUncached([override, many, { p5: 'y' }]),
     );
   });
 
-  test('matches styleq on random input', () => {
+  test('matches uncached results on random input', () => {
     let seed = 7;
     const random = () => {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
@@ -138,7 +194,7 @@ describe('merge', () => {
     );
     for (let round = 0; round < 2; round++) {
       for (const styles of calls) {
-        expect(merge(styles)).toEqual(styleq(styles));
+        expect(merge(styles)).toEqual(mergeUncached(styles));
       }
     }
   });

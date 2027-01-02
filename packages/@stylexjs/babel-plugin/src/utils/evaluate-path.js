@@ -480,8 +480,16 @@ function evaluateCached(path: NodePath<>, state: State): any {
   }
 }
 
+// Compiled functions that return an equal style. The evaluator can't run them, as
+// they write to their cache.
+export const styleCaches: WeakSet<t.Node> = new WeakSet();
+
 function _evaluate(path: NodePath<>, state: State): any {
   if (!state.confident) return;
+
+  if (styleCaches.has(path.node)) {
+    return (style: unknown) => style;
+  }
 
   if (path.isArrowFunctionExpression()) {
     const body = path.get('body');
@@ -1045,7 +1053,7 @@ function _evaluate(path: NodePath<>, state: State): any {
       case '==':
         return left == right; // eslint-disable-line eqeqeq
       case '!=':
-        return left !== right;
+        return left != right; // eslint-disable-line eqeqeq
       case '===':
         return left === right;
       case '!==':

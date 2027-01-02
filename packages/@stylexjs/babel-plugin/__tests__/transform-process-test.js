@@ -222,6 +222,14 @@ describe('@stylexjs/babel-plugin', () => {
           xbiwvf9: "x4hn0rr xbiwvf9",
           $$css: true
         };
+        const _temp = {
+          "color-kMwMTN": "x14rh7hd",
+          $$css: "components/main.js:74"
+        };
+        const _temp2 = {
+          "color-kMwMTN": "",
+          $$css: "components/main.js:74"
+        };
         export const styles = {
           root: {
             "animationName-kKVMdj": "x13ah0pd",
@@ -238,10 +246,7 @@ describe('@stylexjs/babel-plugin', () => {
             "--orange-theme-color": "xufgesz",
             $$css: "components/main.js:71"
           },
-          dynamic: color => [color !== undefined && {
-            "color-kMwMTN": color != null ? "x14rh7hd" : "",
-            $$css: "components/main.js:74"
-          }, {
+          dynamic: color => [color !== undefined && (color != null ? _temp : _temp2), {
             "--x-color": color != null ? color : undefined
           }]
         };"
@@ -315,6 +320,14 @@ describe('@stylexjs/babel-plugin', () => {
           xbiwvf9: "x4hn0rr xbiwvf9",
           $$css: true
         };
+        const _temp = {
+          "color-kMwMTN": "x14rh7hd",
+          $$css: "main.js:74"
+        };
+        const _temp2 = {
+          "color-kMwMTN": "",
+          $$css: "main.js:74"
+        };
         export const styles = {
           root: {
             "animationName-kKVMdj": "x13ah0pd",
@@ -331,10 +344,7 @@ describe('@stylexjs/babel-plugin', () => {
             "--orange-theme-color": "xufgesz",
             $$css: "main.js:71"
           },
-          dynamic: color => [color !== undefined && {
-            "color-kMwMTN": color != null ? "x14rh7hd" : "",
-            $$css: "main.js:74"
-          }, {
+          dynamic: color => [color !== undefined && (color != null ? _temp : _temp2), {
             "--x-color": color != null ? color : undefined
           }]
         };"
@@ -844,6 +854,14 @@ describe('@stylexjs/babel-plugin', () => {
           xbiwvf9: "x4hn0rr xbiwvf9",
           $$css: true
         };
+        const _temp = {
+          "color-kMwMTN": "x14rh7hd",
+          $$css: "main.js:74"
+        };
+        const _temp2 = {
+          "color-kMwMTN": "",
+          $$css: "main.js:74"
+        };
         export const styles = {
           root: {
             "animationName-kKVMdj": "x13ah0pd",
@@ -860,10 +878,7 @@ describe('@stylexjs/babel-plugin', () => {
             "--orange-theme-color": "xufgesz",
             $$css: "main.js:71"
           },
-          dynamic: color => [color !== undefined && {
-            "color-kMwMTN": color != null ? "x14rh7hd" : "",
-            $$css: "main.js:74"
-          }, {
+          dynamic: color => [color !== undefined && (color != null ? _temp : _temp2), {
             "--x-color": color != null ? color : undefined
           }]
         };"

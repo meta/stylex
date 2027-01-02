@@ -271,6 +271,43 @@ describe('stylex', () => {
       `);
     });
 
+    test('later dynamic styles win and undefined is ignored', () => {
+      const compiled = { width: 'width-x', $$css: true };
+      const dynamic = (value) => [compiled, { '--x-width': value }];
+      // The second result is from the cache
+      for (let i = 0; i < 2; i++) {
+        expect(stylex.props(dynamic('1px'), dynamic('2px'))).toEqual({
+          className: 'width-x',
+          style: { '--x-width': '2px' },
+        });
+        expect(stylex.props(dynamic('1px'), dynamic(undefined))).toEqual({
+          className: 'width-x',
+          style: { '--x-width': '1px' },
+        });
+      }
+    });
+
+    test('leaves out nullish values of dynamic styles', () => {
+      expect(
+        stylex.props({ '--x-a': undefined, '--x-b': '1px', '--x-c': null }),
+      ).toStrictEqual({ style: { '--x-b': '1px' } });
+      expect(
+        stylex.props({ '--x-a': 0, '--x-b': '', '--x-c': null }),
+      ).toStrictEqual({ style: { '--x-a': 0, '--x-b': '' } });
+    });
+
+    test('omits style when every dynamic value is nullish', () => {
+      const compiled = { width: 'width-x', $$css: true };
+      for (const style of [{}, { '--x-width': undefined }]) {
+        expect(stylex.props([compiled, style])).toStrictEqual({
+          className: 'width-x',
+        });
+        expect(stylex.attrs([compiled, style])).toStrictEqual({
+          class: 'width-x',
+        });
+      }
+    });
+
     test('data prop for source map data', () => {
       expect(
         stylex.props([
@@ -329,6 +366,16 @@ describe('stylex', () => {
           "style": "color:red;margin-top:10px;opacity:0.5;--foo:2;--fooBar:3;-ms-transition:none;-webkit-tap-highlight-color:transparent",
         }
       `);
+    });
+
+    test('skips nullish values of dynamic styles', () => {
+      expect(
+        stylex.attrs({
+          '--x-width': undefined,
+          '--x-height': '1px',
+          '--x-color': null,
+        }),
+      ).toStrictEqual({ style: '--x-height:1px' });
     });
 
     test('legacyMerge merges classNames', () => {

@@ -525,6 +525,14 @@ describe('@stylexjs/babel-plugin', () => {
           "import _inject from "@stylexjs/stylex/lib/stylex-inject";
           var _inject2 = _inject;
           import stylex from 'stylex';
+          const _temp = {
+            "opacity-kSiTet": "xb4nw82",
+            $$css: "npm-package:js/node_modules/npm-package/dist/components/Foo.react.js:7"
+          };
+          const _temp2 = {
+            "opacity-kSiTet": "",
+            $$css: "npm-package:js/node_modules/npm-package/dist/components/Foo.react.js:7"
+          };
           _inject2({
             ltr: ".x1e2nbdu{color:red}",
             priority: 3000
@@ -542,10 +550,7 @@ describe('@stylexjs/babel-plugin', () => {
               "color-kMwMTN": "x1e2nbdu",
               $$css: "npm-package:js/node_modules/npm-package/dist/components/Foo.react.js:4"
             },
-            opacity: opacity => [opacity !== undefined && {
-              "opacity-kSiTet": opacity != null ? "xb4nw82" : "",
-              $$css: "npm-package:js/node_modules/npm-package/dist/components/Foo.react.js:7"
-            }, {
+            opacity: opacity => [opacity !== undefined && (opacity != null ? _temp : _temp2), {
               "--x-opacity": opacity != null ? opacity : undefined
             }]
           };
@@ -778,6 +783,121 @@ describe('@stylexjs/babel-plugin', () => {
         `);
       });
 
+      test('dynamic style called with a nullish constant', () => {
+        const compile = (style, args) =>
+          transform(`
+            import stylex from 'stylex';
+            const styles = stylex.create({ tint: (a, b) => (${style}) });
+            const tint = styles.tint(${args});
+            export const result = stylex.props(tint);
+          `).split('export const result = ')[1];
+        for (const nullish of ['undefined', 'null']) {
+          const result = compile(
+            '{ color: a, backgroundColor: b }',
+            `${nullish}, "blue"`,
+          );
+          expect(result).toContain('"--x-backgroundColor": "blue"');
+          expect(result).not.toContain('"--x-color"');
+
+          const hover = compile(
+            '{ color: { default: a, ":hover": b } }',
+            `${nullish}, "blue"`,
+          );
+          expect(hover).toContain('"blue"');
+          expect(hover).not.toMatch(/undefined|null/);
+        }
+      });
+
+      test('dynamic style called with constants', () => {
+        const compile = (style) =>
+          transform(`
+            import stylex from 'stylex';
+            const styles = stylex.create({ tint: (c) => (${style}) });
+            const COLORS = { a: '#fff' };
+            export function F() {
+              const tint = styles.tint(COLORS.a);
+              return stylex.props(tint);
+            }
+          `).split('export function F')[1];
+        expect(compile('{ fill: c }')).toMatchInlineSnapshot(`
+          "() {
+            const tint = styles.tint(COLORS.a);
+            return {
+              className: "x19zyb68",
+              style: {
+                "--x-fill": "#fff"
+              }
+            };
+          }"
+        `);
+        expect(compile('{ fill: c, color: "red" }')).toMatchInlineSnapshot(`
+          "() {
+            const tint = styles.tint(COLORS.a);
+            return {
+              className: "x1e2nbdu x19zyb68",
+              style: {
+                "--x-fill": "#fff"
+              }
+            };
+          }"
+        `);
+      });
+
+      test('dynamic style puts properties with several classes last', () => {
+        const result = transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({
+            root: (color, opacity) => ({
+              color: { default: color, ':hover': 'blue' },
+              opacity,
+            }),
+          });
+          const root = styles.root('red', 0.5);
+          export const result = stylex.props(root);
+        `).split('export const result = ')[1];
+        expect(result).toContain('className: "xb4nw82 x3d248p x17z2mba"');
+      });
+
+      test('dynamic style with four values called with constants', () => {
+        const result = transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({
+            tint: (a, b, c, d) => ({
+              color: { default: a, ':hover': b, ':active': c, ':focus': d },
+            }),
+          });
+          const tint = styles.tint('red', null, 'green', 'blue');
+          export const result = stylex.props(tint);
+        `).split('export const result = ')[1];
+        expect(result).toContain('className: "x3d248p xx746rz x152n5rj"');
+      });
+
+      test('`!=` converts the types of its operands', () => {
+        const result = transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({
+            root: { color: 0 != '0' ? 'red' : 'blue' },
+          });
+          export const result = stylex.props(styles.root);
+        `).split('export const result = ')[1];
+        expect(result).toContain('xju2f9n');
+        expect(result).not.toContain('x1e2nbdu');
+      });
+
+      test('dynamic style called with undefined omits its class', () => {
+        const result = transform(`
+          import stylex from 'stylex';
+          const styles = stylex.create({
+            tint: (c) => ({ color: { default: c, ':hover': 'blue' }, opacity: 0.5 }),
+          });
+          const tint = styles.tint(undefined);
+          export const result = stylex.props(tint);
+        `).split('export const result = ')[1];
+        expect(result).toContain('x17z2mba');
+        expect(result).toContain('xbyyjgo');
+        expect(result).not.toContain('x3d248p');
+      });
+
       test('dynamic style', () => {
         const inline = transform(`
           import stylex from 'stylex';
@@ -795,6 +915,14 @@ describe('@stylexjs/babel-plugin', () => {
           "import _inject from "@stylexjs/stylex/lib/stylex-inject";
           var _inject2 = _inject;
           import stylex from 'stylex';
+          const _temp = {
+            kMwMTN: "x14rh7hd",
+            $$css: true
+          };
+          const _temp2 = {
+            kMwMTN: "",
+            $$css: true
+          };
           _inject2({
             ltr: ".x14rh7hd{color:var(--x-color)}",
             priority: 3000
@@ -804,10 +932,7 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 0
           });
           const styles = {
-            color: c => [c !== undefined && {
-              kMwMTN: c != null ? "x14rh7hd" : "",
-              $$css: true
-            }, {
+            color: c => [c !== undefined && (c != null ? _temp : _temp2), {
               "--x-color": c != null ? c : undefined
             }]
           };
@@ -827,14 +952,19 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 0
           });
           const _temp = {
-            color: _v => [{
-              "kMwMTN": _v != null ? "x14rh7hd" : _v,
-              "$$css": true
-            }, {
+            "kMwMTN": "x14rh7hd",
+            "$$css": true
+          };
+          const _temp2 = {
+            "kMwMTN": null,
+            "$$css": true
+          };
+          const _temp3 = {
+            color: _v => [_v !== undefined && (_v != null ? _temp : _temp2), {
               "--x-color": _v != null ? _v : undefined
             }]
           };
-          stylex.props(_temp.color(color));"
+          stylex.props(_temp3.color(color));"
         `);
       });
 
@@ -862,18 +992,23 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 0
           });
           const _temp = {
-            color: _v => [{
-              "kMwMTN": _v != null ? "x14rh7hd" : _v,
-              "$$css": true
-            }, {
+            "kMwMTN": "x14rh7hd",
+            "$$css": true
+          };
+          const _temp2 = {
+            "kMwMTN": null,
+            "$$css": true
+          };
+          const _temp3 = {
+            color: _v => [_v !== undefined && (_v != null ? _temp : _temp2), {
               "--x-color": _v != null ? _v : undefined
             }]
           };
-          const _temp2 = {
+          const _temp4 = {
             k1xSpc: "x78zum5",
             $$css: true
           };
-          stylex.props(_temp2, _temp.color(color));"
+          stylex.props(_temp4, _temp3.color(color));"
         `);
       });
 
@@ -891,6 +1026,14 @@ describe('@stylexjs/babel-plugin', () => {
           var _inject2 = _inject;
           import stylex from 'stylex';
           import css from '@stylexjs/atoms';
+          const _temp = {
+            kSiTet: "xb4nw82",
+            $$css: true
+          };
+          const _temp2 = {
+            kSiTet: "",
+            $$css: true
+          };
           _inject2({
             ltr: ".xb4nw82{opacity:var(--x-opacity)}",
             priority: 3000
@@ -900,10 +1043,7 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 0
           });
           const styles = {
-            opacity: o => [o !== undefined && {
-              kSiTet: o != null ? "xb4nw82" : "",
-              $$css: true
-            }, {
+            opacity: o => [o !== undefined && (o != null ? _temp : _temp2), {
               "--x-opacity": o != null ? o : undefined
             }]
           };
@@ -911,11 +1051,11 @@ describe('@stylexjs/babel-plugin', () => {
             ltr: ".x78zum5{display:flex}",
             priority: 3000
           });
-          const _temp = {
+          const _temp3 = {
             k1xSpc: "x78zum5",
             $$css: true
           };
-          stylex.props(_temp, styles.opacity(0.5));"
+          stylex.props(_temp3, styles.opacity(0.5));"
         `);
       });
 
@@ -933,6 +1073,14 @@ describe('@stylexjs/babel-plugin', () => {
           var _inject2 = _inject;
           import stylex from 'stylex';
           import css from '@stylexjs/atoms';
+          const _temp = {
+            kSiTet: "xb4nw82",
+            $$css: true
+          };
+          const _temp2 = {
+            kSiTet: "",
+            $$css: true
+          };
           _inject2({
             ltr: ".xb4nw82{opacity:var(--x-opacity)}",
             priority: 3000
@@ -942,10 +1090,7 @@ describe('@stylexjs/babel-plugin', () => {
             priority: 0
           });
           const styles = {
-            opacity: o => [o !== undefined && {
-              kSiTet: o != null ? "xb4nw82" : "",
-              $$css: true
-            }, {
+            opacity: o => [o !== undefined && (o != null ? _temp : _temp2), {
               "--x-opacity": o != null ? o : undefined
             }]
           };
@@ -957,15 +1102,20 @@ describe('@stylexjs/babel-plugin', () => {
             ltr: "@property --x-color { syntax: \\"*\\"; inherits: false;}",
             priority: 0
           });
-          const _temp = {
-            color: _v => [{
-              "kMwMTN": _v != null ? "x14rh7hd" : _v,
-              "$$css": true
-            }, {
+          const _temp3 = {
+            "kMwMTN": "x14rh7hd",
+            "$$css": true
+          };
+          const _temp4 = {
+            "kMwMTN": null,
+            "$$css": true
+          };
+          const _temp5 = {
+            color: _v => [_v !== undefined && (_v != null ? _temp3 : _temp4), {
               "--x-color": _v != null ? _v : undefined
             }]
           };
-          stylex.props(_temp.color(color), styles.opacity(0.5));"
+          stylex.props(_temp5.color(color), styles.opacity(0.5));"
         `);
       });
 
@@ -1083,10 +1233,15 @@ describe('@stylexjs/babel-plugin', () => {
               priority: 0
             });
             const _temp = {
-              color: _v => [{
-                "kMwMTN": _v != null ? "x14rh7hd" : _v,
-                "$$css": true
-              }, {
+              "kMwMTN": "x14rh7hd",
+              "$$css": true
+            };
+            const _temp2 = {
+              "kMwMTN": null,
+              "$$css": true
+            };
+            const _temp3 = {
+              color: _v => [_v !== undefined && (_v != null ? _temp : _temp2), {
                 "--x-color": _v != null ? _v : undefined
               }]
             };
@@ -1098,15 +1253,20 @@ describe('@stylexjs/babel-plugin', () => {
               ltr: "@property --x-backgroundColor { syntax: \\"*\\"; inherits: false;}",
               priority: 0
             });
-            const _temp2 = {
-              backgroundColor: _v => [{
-                "kWkggS": _v != null ? "xl8spv7" : _v,
-                "$$css": true
-              }, {
+            const _temp4 = {
+              "kWkggS": "xl8spv7",
+              "$$css": true
+            };
+            const _temp5 = {
+              "kWkggS": null,
+              "$$css": true
+            };
+            const _temp6 = {
+              backgroundColor: _v => [_v !== undefined && (_v != null ? _temp4 : _temp5), {
                 "--x-backgroundColor": _v != null ? _v : undefined
               }]
             };
-            stylex.props(isActive ? _temp.color(activeColor) : _temp2.backgroundColor(inactiveBg));"
+            stylex.props(isActive ? _temp3.color(activeColor) : _temp6.backgroundColor(inactiveBg));"
           `);
         });
       });
@@ -1171,14 +1331,19 @@ describe('@stylexjs/babel-plugin', () => {
               priority: 0
             });
             const _temp = {
-              color: _v => [{
-                "kMwMTN": _v != null ? "x14rh7hd" : _v,
-                "$$css": true
-              }, {
+              "kMwMTN": "x14rh7hd",
+              "$$css": true
+            };
+            const _temp2 = {
+              "kMwMTN": null,
+              "$$css": true
+            };
+            const _temp3 = {
+              color: _v => [_v !== undefined && (_v != null ? _temp : _temp2), {
                 "--x-color": _v != null ? _v : undefined
               }]
             };
-            const _temp2 = {
+            const _temp4 = {
               kmVPX3: "xe8ttls",
               kg3NbH: null,
               kuDDbn: null,
@@ -1190,7 +1355,7 @@ describe('@stylexjs/babel-plugin', () => {
               kGO01o: null,
               $$css: true
             };
-            const _temp3 = {
+            const _temp5 = {
               kaIpWk: "x12oqio5",
               krdFHd: null,
               kfmiAY: null,
@@ -1206,7 +1371,7 @@ describe('@stylexjs/babel-plugin', () => {
               isActive,
               color
             }) {
-              return stylex.props(_temp2, _temp3, isActive && _temp.color(color));
+              return stylex.props(_temp4, _temp5, isActive && _temp3.color(color));
             }"
           `);
         });
@@ -1297,19 +1462,24 @@ describe('@stylexjs/babel-plugin', () => {
               priority: 0
             });
             const _temp = {
-              color: _v => [{
-                "kMwMTN": _v != null ? "x14rh7hd" : _v,
-                "$$css": true
-              }, {
+              "kMwMTN": "x14rh7hd",
+              "$$css": true
+            };
+            const _temp2 = {
+              "kMwMTN": null,
+              "$$css": true
+            };
+            const _temp3 = {
+              color: _v => [_v !== undefined && (_v != null ? _temp : _temp2), {
                 "--x-color": _v != null ? _v : undefined
               }]
             };
-            const _temp2 = {
+            const _temp4 = {
               k1xSpc: "x78zum5",
               $$css: true
             };
             function Component(color) {
-              return stylex.props(_temp2, _temp.color(color));
+              return stylex.props(_temp4, _temp3.color(color));
             }"
           `);
         });

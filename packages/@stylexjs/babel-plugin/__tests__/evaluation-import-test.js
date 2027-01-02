@@ -392,6 +392,14 @@ describe('Evaluation of imported values works based on configuration', () => {
         import stylex from 'stylex';
         import 'otherFile.stylex';
         import { MyTheme } from 'otherFile.stylex';
+        const _temp = {
+          "--__hashed_var__1jqb1tb": "__hashed_var__1w8wjxo",
+          $$css: true
+        };
+        const _temp2 = {
+          "--__hashed_var__1jqb1tb": "",
+          $$css: true
+        };
         _inject2({
           ltr: ".__hashed_var__1w8wjxo{--__hashed_var__1jqb1tb:var(--x---__hashed_var__1jqb1tb)}",
           priority: 1
@@ -401,10 +409,7 @@ describe('Evaluation of imported values works based on configuration', () => {
           priority: 0
         });
         const styles = {
-          color: color => [color !== undefined && {
-            "--__hashed_var__1jqb1tb": color != null ? "__hashed_var__1w8wjxo" : "",
-            $$css: true
-          }, {
+          color: color => [color !== undefined && (color != null ? _temp : _temp2), {
             "--x---__hashed_var__1jqb1tb": color != null ? color : undefined
           }]
         };
