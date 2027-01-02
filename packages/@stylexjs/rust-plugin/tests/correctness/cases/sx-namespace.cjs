@@ -27,6 +27,8 @@ const programs = {
   'newline-before-equals': 'export const view = <div sx\n={styles.a} />;',
   'comment-before-equals': 'export const view = <div sx /* theme */ ={styles.a} />;',
   'line-comment-before-equals': 'export const view = <div sx // theme\n={styles.a} />;',
+  'comma-expression': 'export const C = (a, b) => <div sx={a, b} />;',
+  'comma-expression-with-comment': 'export const C = (a, b) => <div sx={log(a), a, b // last style\n} />;',
   'props-with-unknown-style': 'export const C = () => <><div sx={styles.root} /><b {...stylex.props(styles.a)} /></>;',
 };
 

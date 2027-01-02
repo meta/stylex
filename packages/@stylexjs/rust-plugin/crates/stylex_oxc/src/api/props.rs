@@ -121,16 +121,22 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     let close = (container.end - 1) as usize;
     let inner_start = open + (code[open..close].len() - code[open..close].trim_start().len());
     let inner_end = open + code[open..close].trim_end().len();
+    // Keep a top-level comma expression as one argument to props().
+    let (args_open, args_close) = if matches!(e, Expression::SequenceExpression(_)) {
+      ("((", "))")
+    } else {
+      ("(", ")")
+    };
     self.cx.edits.replace(
       Span::new(attr_span.start, inner_start as u32),
-      format!("{{...{ns}.props("),
+      format!("{{...{ns}.props{args_open}"),
     );
     // A line comment kept after the value would swallow the closing `)}`.
     let tail = &code[(e.span().end as usize).min(inner_end)..inner_end];
-    let close_text = if tail.contains("//") { "\n)}" } else { ")}" };
+    let newline = if tail.contains("//") { "\n" } else { "" };
     self.cx.edits.replace(
       Span::new(inner_end as u32, attr_span.end),
-      close_text.into(),
+      format!("{newline}{args_close}}}"),
     );
     self.in_bail += 1;
     self.visit_expression(e);
