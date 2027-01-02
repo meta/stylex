@@ -1,0 +1,22 @@
+[package]
+description = "CSS value parser"
+edition.workspace = true
+license.workspace = true
+name = "stylex_css_parser"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+cssparser.workspace = true
+rustc-hash.workspace = true
+
+stylex_css = { path = "../stylex-css" }
+
+[lints]
+workspace = true

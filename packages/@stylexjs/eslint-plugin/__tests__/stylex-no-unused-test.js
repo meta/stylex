@@ -243,8 +243,128 @@ eslintTester.run('stylex-no-unused', rule.default, {
         }
       `,
     },
+    {
+      // styles referenced as an object property value
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            color: 'red',
+          },
+        });
+        export default { styles };
+      `,
+    },
+    {
+      // styles passed to a function
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            color: 'red',
+          },
+        });
+        useStyles(styles);
+      `,
+    },
+    {
+      // styles passed to a constructor
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            color: 'red',
+          },
+        });
+        export const theme = new Theme(styles);
+      `,
+    },
+    {
+      // styles passed as a JSX prop
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            color: 'red',
+          },
+        });
+        export const C = () => <Button styles={styles} />;
+      `,
+    },
+    {
+      // styles spread into another object
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            color: 'red',
+          },
+        });
+        export const allStyles = { ...styles };
+      `,
+    },
+    {
+      // styles spread into JSX props
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            color: 'red',
+          },
+        });
+        export const C = () => <Button {...styles} />;
+      `,
+    },
+    {
+      // styles passed to a default parameter that a function body shadows
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            color: 'red',
+          },
+        });
+        export function f(x = consume(styles)) {
+          const styles = {};
+          return [x, styles];
+        }
+      `,
+    },
   ],
   invalid: [
+    {
+      // a shadowing parameter passed on does not exempt the outer styles
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          main: {
+            color: 'red',
+          },
+        });
+        export function f(styles) {
+          switch (consume(styles)) {
+            default:
+              return null;
+          }
+        }
+      `,
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+        });
+        export function f(styles) {
+          switch (consume(styles)) {
+            default:
+              return null;
+          }
+        }
+      `,
+      errors: [
+        {
+          message: 'Unused style detected: styles.main',
+        },
+      ],
+    },
     {
       code: `
         import * as stylex from '@stylexjs/stylex';

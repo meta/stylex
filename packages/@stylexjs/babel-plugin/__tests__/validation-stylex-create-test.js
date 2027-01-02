@@ -671,6 +671,84 @@ describe('@stylexjs/babel-plugin', () => {
         }).toThrow(messages.LINT_UNCLOSED_FUNCTION);
       });
 
+      test('invalid value: unclosed double-quoted string', () => {
+        expect(() => {
+          transform(`
+            import * as stylex from '@stylexjs/stylex';
+            const styles = stylex.create({
+              root: {
+                fontFamily: '"Helvetica Neue'
+              }
+            });
+          `);
+        }).toThrow(messages.LINT_UNCLOSED_STRING);
+      });
+
+      test('invalid value: unclosed single-quoted string', () => {
+        expect(() => {
+          transform(`
+            import * as stylex from '@stylexjs/stylex';
+            const styles = stylex.create({
+              root: {
+                fontFamily: "'Helvetica Neue"
+              }
+            });
+          `);
+        }).toThrow(messages.LINT_UNCLOSED_STRING);
+      });
+
+      test('invalid value: unclosed string in multi-value property', () => {
+        expect(() => {
+          transform(`
+            import * as stylex from '@stylexjs/stylex';
+            const styles = stylex.create({
+              root: {
+                fontFamily: '"Helvetica Neue, sans-serif'
+              }
+            });
+          `);
+        }).toThrow(messages.LINT_UNCLOSED_STRING);
+      });
+
+      test('invalid value: stray apostrophe in font-family list', () => {
+        expect(() => {
+          transform(`
+            import * as stylex from '@stylexjs/stylex';
+            const styles = stylex.create({
+              root: {
+                fontFamily: "'SF Pro Text', 'SF Pro Icons', Helvetica Neue', 'Helvetica', sans-serif",
+              }
+            });
+          `);
+        }).toThrow(messages.LINT_UNCLOSED_STRING);
+      });
+
+      test('valid value: properly closed strings do not throw', () => {
+        expect(() => {
+          transform(`
+            import * as stylex from '@stylexjs/stylex';
+            const styles = stylex.create({
+              root: {
+                fontFamily: '"Helvetica Neue", sans-serif',
+              }
+            });
+          `);
+        }).not.toThrow();
+      });
+
+      test('valid value: properly closed single-quoted string', () => {
+        expect(() => {
+          transform(`
+            import * as stylex from '@stylexjs/stylex';
+            const styles = stylex.create({
+              root: {
+                fontFamily: "'Helvetica Neue', sans-serif",
+              }
+            });
+          `);
+        }).not.toThrow();
+      });
+
       test('invalid CSS variable: unprefixed custom property', () => {
         const options = { definedStylexCSSVariables: { foo: 1 } };
         expect(() => {
@@ -854,14 +932,17 @@ describe('@stylexjs/babel-plugin', () => {
         .mockImplementation(() => {});
 
       expect(() => {
-        transform(`
+        transform(
+          `
           import * as stylex from '@stylexjs/stylex';
           const styles = stylex.create({
             root: {
               border: '1px solid red',
             },
           });
-        `);
+        `,
+          { styleResolution: 'property-specificity' },
+        );
       }).not.toThrow();
 
       // Should not log any warning in silent mode (default)
@@ -881,7 +962,10 @@ describe('@stylexjs/babel-plugin', () => {
             },
           });
         `,
-          { propertyValidationMode: 'throw' },
+          {
+            propertyValidationMode: 'throw',
+            styleResolution: 'property-specificity',
+          },
         );
       }).toThrow('border is not supported');
     });
@@ -901,7 +985,10 @@ describe('@stylexjs/babel-plugin', () => {
             },
           });
         `,
-          { propertyValidationMode: 'warn' },
+          {
+            propertyValidationMode: 'warn',
+            styleResolution: 'property-specificity',
+          },
         );
       }).not.toThrow();
 
@@ -927,7 +1014,10 @@ describe('@stylexjs/babel-plugin', () => {
             },
           });
         `,
-          { propertyValidationMode: 'silent' },
+          {
+            propertyValidationMode: 'silent',
+            styleResolution: 'property-specificity',
+          },
         );
       }).not.toThrow();
 
@@ -948,7 +1038,10 @@ describe('@stylexjs/babel-plugin', () => {
             },
           });
         `,
-          { propertyValidationMode: 'silent' },
+          {
+            propertyValidationMode: 'silent',
+            styleResolution: 'property-specificity',
+          },
         );
       }).not.toThrow();
     });
@@ -964,7 +1057,10 @@ describe('@stylexjs/babel-plugin', () => {
             },
           });
         `,
-          { propertyValidationMode: 'silent' },
+          {
+            propertyValidationMode: 'silent',
+            styleResolution: 'property-specificity',
+          },
         );
       }).not.toThrow();
     });

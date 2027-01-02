@@ -38,15 +38,28 @@ declare function stylexPluginWithOptions(
  *
  * End-users can choose to not use this function and use their own logic instead.
  */
-export type Rule = [string, { ltr: string; rtl?: null | string }, number];
+export type Rule = [
+  string,
+  {
+    ltr: string;
+    rtl?: null | string;
+    constKey?: string;
+    constVal?: string | number;
+  },
+  number,
+];
 declare function processStylexRules(
   rules: Array<Rule>,
   config?:
     | boolean
     | {
-        useLayers?: boolean;
-        layersBefore?: ReadonlyArray<string>;
-        layersAfter?: ReadonlyArray<string>;
+        useLayers?:
+          | boolean
+          | {
+              before?: ReadonlyArray<string>;
+              after?: ReadonlyArray<string>;
+              prefix?: string;
+            };
         enableLTRRTLComments?: boolean;
         legacyDisableLayers?: boolean;
       },

@@ -3,46 +3,73 @@ title: 'Next.js'
 ---
 
 [`examples/example-nextjs`](https://github.com/facebook/stylex/tree/main/examples/example-nextjs)
-configures StyleX for the Next.js App Router using the Babel and PostCSS
-plugins. Babel compiles StyleX in JS/TS, and the PostCSS plugin replaces the
-`@stylex` directive with the generated CSS.
+configures StyleX for the Next.js App Router with the PostCSS plugin. A loader
+compiles StyleX in JS/TS, and the PostCSS plugin replaces the `@stylex`
+directive with the generated CSS.
 
 ## Install
 
-<DevInstallExample
-  dev={[`@stylexjs/babel-plugin`, `@stylexjs/postcss-plugin`]}
-/>
+<DevInstallExample dev={[`@stylexjs/postcss-plugin`]} />
 
-## Babel Configuration
+## PostCSS configuration
 
-Create a `babel.config.js` file in your project root and add the StyleX Babel
-plugin to it.
+Create a `postcss.config.js` with the StyleX options. Configure `include` with
+glob patterns for all source files that may contain StyleX styles, including
+root files such as `mdx-components.tsx`. Without `include`, the plugin scans the
+whole project.
 
-```js title="babel.config.js"
+`compiler: 'babel'` compiles StyleX with the Babel plugin. For faster builds,
+install the experimental
+[`@stylexjs/rust-plugin`](/docs/api/configuration/rust-plugin) and set
+`compiler: 'rust'`. It requires `@babel/core` 7.26.8 or later if your project
+also installs Babel.
+
+```js title="postcss.config.js"
 const path = require('path');
-const dev = process.env.NODE_ENV !== 'production';
 
 module.exports = {
-  presets: ['next/babel'],
-  plugins: [
-    [
-      '@stylexjs/babel-plugin',
-      {
-        dev,
-        runtimeInjection: false,
-        enableInlinedConditionalMerge: true,
-        treeshakeCompensation: true,
-        aliases: { '@/*': [path.join(__dirname, '*')] },
-        unstable_moduleResolution: { type: 'commonJS' },
-        // ... other StyleX configuration
-      },
-    ],
-  ],
+  plugins: {
+    '@stylexjs/postcss-plugin': {
+      compiler: 'babel', // or 'rust'
+      include: [
+        // when using a src folder:
+        'src/**/*.{js,jsx,ts,tsx}',
+        // app router:
+        'app/**/*.{js,jsx,ts,tsx}',
+        // pages router:
+        'pages/**/*.{js,jsx,ts,tsx}',
+        // other top-level folders:
+        'components/**/*.{js,jsx,ts,tsx}',
+      ],
+      dev: process.env.NODE_ENV !== 'production',
+      treeshakeCompensation: true,
+      aliases: { '@/*': [path.join(__dirname, '*')] },
+      unstable_moduleResolution: { type: 'commonJS' },
+      useCSSLayers: true,
+      // ... other StyleX configuration
+    },
+    autoprefixer: {},
+  },
 };
 ```
 
-Ensure `next/babel` runs alongside the StyleX plugin so both app and component
-code are transformed.
+All [Babel plugin options](/docs/api/configuration/babel-plugin) can go here.
+See the [PostCSS plugin options](/docs/api/configuration/postcss-plugin) for the
+rest.
+
+## Next.js configuration
+
+Wrap your Next.js config with `withStylex`. It reads the StyleX options from
+your PostCSS config and compiles StyleX in the files that import it, with
+webpack or Turbopack (Next.js 15.3 or later).
+
+```js title="next.config.js"
+const { withStylex } = require('@stylexjs/postcss-plugin/next');
+
+module.exports = withStylex({
+  // ... other Next.js configuration
+});
+```
 
 ## CSS entrypoint
 
@@ -63,49 +90,3 @@ Include the `@stylex` directive within this CSS file.
 
 @stylex;
 ```
-
-## PostCSS Configuration
-
-Next, create a `postcss.config.js` that imports the Babel configuration to
-ensure that both the Babel and PostCSS plugins use the same configuration for
-StyleX.
-
-Configure the `include` option with glob patterns to look for all source files
-that may contain StyleX styles.
-
-```js title="postcss.config.js"
-const babelConfig = require('./babel.config');
-
-module.exports = {
-  plugins: {
-    '@stylexjs/postcss-plugin': {
-      include: [
-        // when using a src folder:
-        'src/**/*.{js,jsx,ts,tsx}',
-        // app router:
-        'app/**/*.{js,jsx,ts,tsx}',
-        // pages router:
-        'pages/**/*.{js,jsx,ts,tsx}',
-        // other top-level folders:
-        'components/**/*.{js,jsx,ts,tsx}',
-      ],
-      babelConfig: {
-        babelrc: false,
-        parserOpts: { plugins: ['typescript', 'jsx'] },
-        plugins: babelConfig.plugins,
-      },
-      useCSSLayers: true,
-    },
-    autoprefixer: {},
-  },
-};
-```
-
-You can skip Babel transforms for anything other than StyleX in your PostCSS
-configuration to speed up CSS generation.
-
-## Using the configurations
-
-Once you define these configuration files, Next.js will automatically use Babel
-and PostCSS without any changes to your `next.config.js` file. Since Next.js
-16.0.3, this works with both Webpack and Turbopack.

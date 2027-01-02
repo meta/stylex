@@ -10,12 +10,27 @@ import type { TransformOptions } from 'lightningcss';
 
 type LightningcssOptions = Omit<TransformOptions<any>, 'filename' | 'code'>;
 
+export type CSSLayersConfig =
+  | boolean
+  | {
+      before?: ReadonlyArray<string>;
+      after?: ReadonlyArray<string>;
+      prefix?: string;
+    };
+
 export type UserOptions = StyleXOptions & {
-  useCSSLayers?: boolean;
+  compiler?: 'babel' | 'rust';
+  babelConfig?: {
+    plugins?: ReadonlyArray<unknown>;
+    presets?: ReadonlyArray<unknown>;
+    configFile?: string | false;
+  };
+  useCSSLayers?: CSSLayersConfig;
   enableLTRRTLComments?: boolean;
   legacyDisableLayers?: boolean;
   lightningcssOptions?: LightningcssOptions;
   cssInjectionTarget?: (filepath: string) => boolean;
+  externalPackages?: ReadonlyArray<string>;
   devPersistToDisk?: boolean;
   devMode?: 'full' | 'css-only' | 'off';
 };

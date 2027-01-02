@@ -6,6 +6,7 @@
  */
 const postcss = require('postcss');
 const createBuilder = require('./builder');
+const createCompiler = require('./compiler');
 const {
   getEffectiveBabelConfig,
   resolveExclude,
@@ -25,19 +26,20 @@ module.exports = function createPlugin() {
 
   const isDev = process.env.NODE_ENV === 'development';
 
-  const plugin = ({
-    cwd = process.cwd(),
-    // By default reuses the Babel configuration from the project root.
-    // Use `babelrc: false` to disable this behavior.
-    babelConfig = {},
-    include,
-    exclude,
-    useCSSLayers = false,
-    layersBefore,
-    layersAfter,
-    styleResolution = 'property-specificity',
-    importSources,
-  }) => {
+  const plugin = (options = {}) => {
+    const {
+      cwd = process.cwd(),
+      // By default reuses the Babel configuration from the project root.
+      // Use `babelrc: false` to disable this behavior.
+      babelConfig = {},
+      include,
+      exclude,
+      useCSSLayers = false,
+      styleResolution = 'application-order',
+      importSources,
+    } = options;
+    const compiler = options.compiler == null ? null : createCompiler(options);
+
     const effectiveBabelConfig = getEffectiveBabelConfig({
       babelConfig,
       cwd,
@@ -107,11 +109,10 @@ module.exports = function createPlugin() {
             cwd,
             babelConfig: effectiveBabelConfig,
             useCSSLayers,
-            layersBefore,
-            layersAfter,
             styleResolution,
             importSources: effectiveImportSources,
             isDev,
+            compiler,
           });
 
           // Find the "@stylex" at-rule

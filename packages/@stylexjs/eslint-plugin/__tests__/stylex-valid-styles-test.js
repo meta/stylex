@@ -22,6 +22,57 @@ const eslintTester = new ESLintTester({
 
 eslintTester.run('stylex-valid-styles', rule.default, {
   valid: [
+    // a circular constant is not followed forever
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const n = n + 1;
+      const styles = stylex.create({
+        default: {
+          flexGrow: n,
+        },
+      });
+    `,
+    // flex is unitless, so a number compiles to the same value as its string
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        foo: {
+          flex: 1,
+        },
+        bar: {
+          flex: 0,
+        },
+      });
+    `,
+    // issue #1701 — numeric values are valid for grid line properties
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        foo: {
+          gridColumn: 1,
+          gridColumnStart: 1,
+          gridColumnEnd: 3,
+          gridRow: 2,
+          gridRowStart: -1,
+          gridRowEnd: 4,
+        }
+      });
+    `,
+    // issue #1861 — the `page` property binds an element to a named `@page`
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        staticPage: {
+          page: 'bincard',
+        },
+        autoPage: {
+          page: 'auto',
+        },
+        conditionalPage: {
+          page: { default: null, '@media print': 'bincard' },
+        },
+      });
+    `,
     // test for local static variables
     `
       import * as stylex from '@stylexjs/stylex';
@@ -341,6 +392,88 @@ eslintTester.run('stylex-valid-styles', rule.default, {
       `,
       options: [{ allowOuterPseudoAndMedia: true }],
     },
+    // nested conditions inside a stylex.when key of a conditional value (#1614)
+    `
+      import * as stylex from '@stylexjs/stylex';
+      import { marker } from './markers.stylex';
+      const styles = stylex.create({
+        base: {
+          boxShadow: {
+            default: null,
+            [stylex.when.ancestor(':hover', marker)]: {
+              default: null,
+              ':focus-visible': 'none',
+            },
+          },
+          transitionDuration: {
+            default: '0.5s',
+            [stylex.when.siblingBefore(':active')]: {
+              default: null,
+              '@media (hover: hover)': '0.1s',
+            },
+          },
+        },
+      });
+    `,
+    `
+      import { create, when } from '@stylexjs/stylex';
+      const styles = create({
+        base: {
+          color: {
+            default: 'black',
+            [when.descendant(':focus')]: {
+              default: 'blue',
+              [when.anySibling(':hover')]: 'red',
+            },
+          },
+        },
+      });
+    `,
+    // stylex.env member keys are compile time literals (issue 1764)
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        hideBelowSmall: {
+          display: {
+            [stylex.env.responsive.belowSmall]: 'none',
+          },
+        },
+      });
+    `,
+    `
+      import * as stylex from '@stylexjs/stylex';
+      const styles = stylex.create({
+        hideBelowSmall: {
+          display: {
+            default: 'block',
+            [stylex.env.responsive.belowSmall]: 'none',
+          },
+        },
+      });
+    `,
+    `
+      import { create, env } from '@stylexjs/stylex';
+      const styles = create({
+        hideBelowSmall: {
+          display: {
+            [env.responsive.belowSmall]: 'none',
+          },
+        },
+      });
+    `,
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          hideBelowSmall: {
+            [stylex.env.responsive.belowSmall]: {
+              display: 'none',
+            },
+          },
+        });
+      `,
+      options: [{ allowOuterPseudoAndMedia: true }],
+    },
     // test for positive numbers
     "import * as stylex from '@stylexjs/stylex'; stylex.create({default: {marginInlineStart: 5}});",
     // test for literals as namespaces
@@ -382,6 +515,15 @@ eslintTester.run('stylex-valid-styles', rule.default, {
          scrollMarginBottom: FOO * 5,
        },
      })`,
+    `import * as stylex from '@stylexjs/stylex';
+     function Component() {
+       const FOO = 5;
+       return stylex.create({
+         default: (offset) => ({
+           scrollMarginTop: FOO + offset,
+         }),
+       });
+     }`,
     `import * as stylex from '@stylexjs/stylex';
      const x = 5;
      stylex.create({
@@ -440,6 +582,23 @@ eslintTester.run('stylex-valid-styles', rule.default, {
          },
        },
      })`,
+
+    // test for progress elements
+    `import * as stylex from '@stylexjs/stylex';
+     stylex.create({
+       default: {
+         '::-webkit-progress-bar': {
+           appearance: 'none',
+         },
+         '::-webkit-progress-value': {
+           appearance: 'none',
+         },
+         '::-moz-progress-bar': {
+           appearance: 'none',
+         },
+       },
+     })`,
+
     // test for color
     `import * as stylex from '@stylexjs/stylex';
      stylex.create({
@@ -801,6 +960,31 @@ eslintTester.run('stylex-valid-styles', rule.default, {
       },
     });
     `,
+    // test for firstThatWorks
+    `
+    import stylex from '@stylexjs/stylex';
+    stylex.create({
+      default: {
+        position: stylex.firstThatWorks('sticky', 'fixed'),
+      },
+    });
+    `,
+    `
+    import * as stylex from '@stylexjs/stylex';
+    stylex.create({
+      default: {
+        display: stylex.firstThatWorks('grid', 'flex'),
+      },
+    });
+    `,
+    `
+    import { create, firstThatWorks } from '@stylexjs/stylex';
+    create({
+      default: {
+        position: firstThatWorks('sticky', 'fixed'),
+      },
+    });
+    `,
     // test for ternary and logical expressions
     {
       code: `
@@ -903,6 +1087,18 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         });
       `,
     },
+    // tokens nested inside firstThatWorks, ternaries and logical expressions
+    `
+    import * as stylex from '@stylexjs/stylex';
+    import { tokens } from './tokens.stylex';
+    stylex.create({
+      default: (condition) => ({
+        position: stylex.firstThatWorks(tokens.position, 'fixed'),
+        display: condition ? tokens.display : 'none',
+        visibility: tokens.visibility || 'hidden',
+      }),
+    });
+    `,
     // bare numbers for px-related properties
     `
       import * as stylex from '@stylexjs/stylex';
@@ -917,12 +1113,27 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         }
       });
     `,
+    // outlineWidth accepts calc() / math expressions, like other <line-width>
+    // properties such as borderWidth (#1690)
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          foo: {
+            outlineWidth: 'calc(0.25rem + 1px)',
+          },
+        });
+      `,
+    },
     {
       code: `
         import * as stylex from '@stylexjs/stylex';
         const styles = stylex.create({
           foo: {
             outlineOffset: 2,
+          },
+          calc: {
+            outlineOffset: 'calc(-1rem / 16)',
           },
         });
       `,
@@ -933,6 +1144,47 @@ eslintTester.run('stylex-valid-styles', rule.default, {
         const styles = stylex.create({
           foo: {
             strokeDasharray: 100,
+          },
+        });
+      `,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          supportedPropertyAllowlist: {
+            borderBlock: 'solid',
+            borderInline: 2,
+            container: 'card / inline-size',
+            fill: 'currentColor',
+            fillOpacity: 0.5,
+            fillRule: 'evenodd',
+            overflowBlock: 'auto',
+            overscrollBehaviorBlock: 'contain',
+            overscrollBehaviorInline: 'none',
+            scrollMargin: 4,
+            scrollMarginBlock: '1rem',
+            scrollMarginInline: 8,
+            scrollPadding: '2px',
+            scrollPaddingBlock: 10,
+            scrollPaddingInline: 'var(--space)',
+            scrollTimeline: '--main block',
+            scrollTimelineAxis: 'block',
+            scrollTimelineName: '--main',
+            stroke: 'none',
+            strokeDasharray: '4 2',
+            strokeDashoffset: 1,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'bevel',
+            strokeMiterlimit: 4,
+            strokeOpacity: '0.5',
+            strokeWidth: 2,
+            textJustify: 'inter-word',
+            timelineScope: '--main',
+            viewTimeline: '--view inline',
+            viewTimelineAxis: 'inline',
+            viewTimelineInset: '20%',
+            viewTimelineName: '--view',
           },
         });
       `,
@@ -953,6 +1205,46 @@ eslintTester.run('stylex-valid-styles', rule.default, {
     },
   ],
   invalid: [
+    // circular constants are not followed forever
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const a = b;
+        const b = a;
+        const styles = stylex.create({
+          default: {
+            color: a,
+          },
+        });
+      `,
+      errors: 1,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const a = b;
+        const b = a;
+        const styles = stylex.create({
+          default: {
+            animationName: a,
+          },
+        });
+      `,
+      errors: 1,
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const a = b;
+        const b = a;
+        const styles = stylex.create({
+          default: {
+            positionTryFallbacks: a,
+          },
+        });
+      `,
+      errors: 1,
+    },
     {
       code: `
         import * as stylex from '@stylexjs/stylex';
@@ -972,6 +1264,106 @@ eslintTester.run('stylex-valid-styles', rule.default, {
       errors: [
         {
           message: 'You cannot nest styles more than one level deep',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          invalidAllowlistValues: {
+            scrollTimelineAxis: 'horizontal',
+            viewTimelineAxis: 'vertical',
+            textJustify: 'justify',
+            overscrollBehaviorInline: 'scroll',
+            overflowBlock: 'overlay',
+            fillRule: 'non-zero',
+            strokeLinecap: 'flat',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `scrollTimelineAxis value must be one of:
+block
+inline
+x
+y
+null
+initial
+inherit
+unset
+revert`,
+        },
+        {
+          message: `viewTimelineAxis value must be one of:
+block
+inline
+x
+y
+null
+initial
+inherit
+unset
+revert`,
+        },
+        {
+          message: `textJustify value must be one of:
+none
+auto
+inter-word
+inter-character
+distribute
+null
+initial
+inherit
+unset
+revert`,
+        },
+        {
+          message: `overscrollBehaviorInline value must be one of:
+none
+contain
+auto
+null
+initial
+inherit
+unset
+revert`,
+        },
+        {
+          message: `overflowBlock value must be one of:
+visible
+hidden
+clip
+scroll
+auto
+null
+initial
+inherit
+unset
+revert`,
+        },
+        {
+          message: `fillRule value must be one of:
+nonzero
+evenodd
+null
+initial
+inherit
+unset
+revert`,
+        },
+        {
+          message: `strokeLinecap value must be one of:
+butt
+round
+square
+null
+initial
+inherit
+unset
+revert`,
         },
       ],
     },
@@ -1258,6 +1650,17 @@ revert`,
           }
         });
       `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: '1px',
+            borderStyle: 'solid',
+            borderColor: 'blue',
+          }
+        });
+      `,
       errors: [
         {
           message:
@@ -1270,8 +1673,8 @@ revert`,
         const styles = stylex.create({
           default: {
             borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'blue',
+            borderStyle: 'solid',
+            borderColor: 'blue',
           }
         });
       `,
@@ -1289,6 +1692,17 @@ revert`,
           }
         });
       `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: '1px',
+            borderStyle: 'solid',
+            borderColor: 'rgba(var(--black), 0.0975)',
+          }
+        });
+      `,
       errors: [
         {
           message:
@@ -1301,8 +1715,8 @@ revert`,
         const styles = stylex.create({
           default: {
             borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'rgba(var(--black), 0.0975)',
+            borderStyle: 'solid',
+            borderColor: 'rgba(var(--black), 0.0975)',
           }
         });
       `,
@@ -1320,6 +1734,17 @@ revert`,
           }
         });
       `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: '1px',
+            borderStyle: 'solid',
+            borderColor: 'blue',
+          }
+        });
+      `,
       errors: [
         {
           message:
@@ -1332,8 +1757,8 @@ revert`,
         const styles = stylex.create({
           default: {
             borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'blue',
+            borderStyle: 'solid',
+            borderColor: 'blue',
           }
         });
       `,
@@ -1351,6 +1776,17 @@ revert`,
           }
         });
       `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: '1px',
+            borderStyle: 'solid',
+            borderColor: 'blue',
+          }
+        });
+      `,
       errors: [
         {
           message:
@@ -1363,8 +1799,8 @@ revert`,
         const styles = stylex.create({
           default: {
             borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'blue',
+            borderStyle: 'solid',
+            borderColor: 'blue',
           }
         });
       `,
@@ -1382,6 +1818,17 @@ revert`,
           }
         });
       `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: '1px',
+            borderStyle: 'solid',
+            borderColor: 'blue',
+          }
+        });
+      `,
       errors: [
         {
           message:
@@ -1394,8 +1841,8 @@ revert`,
         const styles = stylex.create({
           default: {
             borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'blue',
+            borderStyle: 'solid',
+            borderColor: 'blue',
           }
         });
       `,
@@ -1413,6 +1860,16 @@ revert`,
           }
         });
       `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: '1px',
+            borderStyle: 'solid',
+          }
+        });
+      `,
       errors: [
         {
           message:
@@ -1425,7 +1882,7 @@ revert`,
         const styles = stylex.create({
           default: {
             borderWidth: '1px',
-    borderStyle: 'solid',
+            borderStyle: 'solid',
           }
         });
       `,
@@ -1443,6 +1900,16 @@ revert`,
           }
         });
       `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: '1px',
+            borderColor: 'var(--foo)',
+          }
+        });
+      `,
       errors: [
         {
           message:
@@ -1455,7 +1922,7 @@ revert`,
         const styles = stylex.create({
           default: {
             borderWidth: '1px',
-    borderColor: 'var(--foo)',
+            borderColor: 'var(--foo)',
           }
         });
       `,
@@ -1470,6 +1937,15 @@ revert`,
         const styles = stylex.create({
           default: {
             border: "1px",
+          }
+        });
+      `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: '1px',
           }
         });
       `,
@@ -1502,6 +1978,15 @@ revert`,
           }
         });
       `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderStyle: 'none',
+          }
+        });
+      `,
       errors: [
         {
           message:
@@ -1528,6 +2013,15 @@ revert`,
         const styles = stylex.create({
           default: {
             border: 0,
+          }
+        });
+      `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: 0,
           }
         });
       `,
@@ -1560,6 +2054,15 @@ revert`,
           }
         });
       `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: 4,
+          }
+        });
+      `,
       errors: [
         {
           message:
@@ -1589,7 +2092,20 @@ revert`,
           }
         });
       `,
-      options: [{ validImports: ['custom-import'] }],
+      output: `
+        import * as stylex from 'custom-import';
+        const styles = stylex.create({
+          default: {
+            borderWidth: 4,
+          }
+        });
+      `,
+      options: [
+        {
+          validImports: ['custom-import'],
+          styleResolution: 'legacy-expand-shorthands',
+        },
+      ],
       errors: [
         {
           message:
@@ -1853,7 +2369,8 @@ revert`,
           message: /^fontSize value must be one of:\n/,
         },
         {
-          message: 'The empty string is not allowed by Stylex.',
+          message:
+            'The empty string is not allowed by Stylex. Use `null` to reset a style.',
         },
         {
           message: /^zIndex value must be one of:\n/,
@@ -2209,7 +2726,8 @@ This property is not supported in legacy StyleX resolution.`,
     `,
       errors: [
         {
-          message: 'The empty string is not allowed by Stylex.',
+          message:
+            'The empty string is not allowed by Stylex. Use `null` to reset a style.',
         },
       ],
     },
@@ -2228,7 +2746,7 @@ This property is not supported in legacy StyleX resolution.`,
 auto
 a number literal or math expression
 a number ending in px, mm, in, pc, pt
-a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, ldw, cqw, cqh, cqmin, cqmax
+a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, lvw, cqw, cqh, cqmin, cqmax
 A string literal representing a percentage (e.g. 100%)
 null
 initial
@@ -2250,7 +2768,8 @@ revert`,
       options: [{ validImports: [{ from: 'a', as: 'css' }] }],
       errors: [
         {
-          message: 'The empty string is not allowed by Stylex.',
+          message:
+            'The empty string is not allowed by Stylex. Use `null` to reset a style.',
         },
       ],
     },
@@ -2287,13 +2806,69 @@ revert`,
             'fit-content\n' +
             'auto\n' +
             'a number ending in px, mm, in, pc, pt\n' +
-            'a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, ldw, cqw, cqh, cqmin, cqmax\n' +
+            'a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, lvw, cqw, cqh, cqmin, cqmax\n' +
             'A string literal representing a percentage (e.g. 100%)\n' +
             'null\n' +
             'initial\n' +
             'inherit\n' +
             'unset\n' +
             'revert',
+        },
+      ],
+    },
+    {
+      // A leading comma must not be accepted as a valid length. Regression
+      // test for the length validators previously using the character class
+      // `[-,+]`, which accidentally allowed a literal comma prefix.
+      // `textUnderlineOffset` is length-only (it does not accept arbitrary
+      // strings), so this exercises the length validators directly.
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          invalidStyle: {
+            textUnderlineOffset: ',4px',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textUnderlineOffset value must be one of:
+auto
+a number literal or math expression
+a number ending in px, mm, in, pc, pt
+a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, lvw, cqw, cqh, cqmin, cqmax
+A string literal representing a percentage (e.g. 100%)
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    {
+      // Same as above, for the relative-length validator.
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          invalidStyle: {
+            textUnderlineOffset: ',4rem',
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `textUnderlineOffset value must be one of:
+auto
+a number literal or math expression
+a number ending in px, mm, in, pc, pt
+a number ending in ch, em, ex, ic, rem, vh, vw, vmin, vmax, svh, dvh, lvh, svw, dvw, lvw, cqw, cqh, cqmin, cqmax
+A string literal representing a percentage (e.g. 100%)
+null
+initial
+inherit
+unset
+revert`,
         },
       ],
     },
@@ -2333,10 +2908,11 @@ revert`,
             columnGap: "10",
             lineHeight: "10",
             outlineWidth: "10",
+            outlineOffset: "10",
           },
         });
       `,
-      errors: Array(31).fill({}),
+      errors: Array(32).fill({}),
     },
     {
       code: `
@@ -2353,6 +2929,58 @@ revert`,
 none
 a CSS Variable
 a \`positionTry(...)\` function call, a reference to it, or a list of references
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    // test for firstThatWorks with an invalid argument value
+    {
+      code: `
+        import stylex from '@stylexjs/stylex';
+        stylex.create({
+          default: {
+            position: stylex.firstThatWorks('invalid-value', 'fixed'),
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    // test for firstThatWorks with an invalid argument value in second position
+    {
+      code: `
+        import stylex from '@stylexjs/stylex';
+        stylex.create({
+          default: {
+            position: stylex.firstThatWorks('fixed', 'invalid-value'),
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
 null
 initial
 inherit
@@ -2641,6 +3269,649 @@ revert`,
         },
         {
           message: 'Keys must be strings',
+        },
+      ],
+    },
+    // values next to a token are still validated
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        import { tokens } from './tokens.stylex';
+        stylex.create({
+          default: (condition) => ({
+            position: condition ? tokens.position : 'invalid-value',
+          }),
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    // values nested inside a stylex.when key are still validated
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          base: {
+            position: {
+              default: 'static',
+              [stylex.when.ancestor(':hover')]: {
+                default: null,
+                ':focus-visible': 'invalid-value',
+              },
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: `position value must be one of:
+static
+relative
+absolute
+sticky
+fixed
+null
+initial
+inherit
+unset
+revert`,
+        },
+      ],
+    },
+    // only the documented stylex.when methods are conditions
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          base: {
+            width: {
+              default: 10,
+              [stylex.when.notAMethod(':hover')]: {
+                default: 20,
+                '@media (hover: hover)': 30,
+              },
+            },
+            height: {
+              default: 10,
+              [stylex.when.notAMethod(':hover')]: 20,
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: 'Keys must be strings',
+        },
+        {
+          message: 'Computed key cannot be resolved.',
+        },
+      ],
+    },
+    // a stylex.when key cannot group whole style blocks inside a pseudo-element
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          base: {
+            '::after': {
+              [stylex.when.ancestor(':hover')]: {
+                width: 20,
+              },
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: 'Keys must be strings',
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        import { env } from 'some-other-library';
+        const styles = stylex.create({
+          hideBelowSmall: {
+            display: {
+              [env.responsive.belowSmall]: 'none',
+            },
+          },
+        });
+      `,
+      errors: [
+        {
+          message: 'All keys in a stylex object must be static literal values.',
+        },
+      ],
+    },
+  ],
+});
+
+eslintTester.run('stylex-valid-styles [autofixers]', rule.default, {
+  valid: [
+    // Grid longhands should be allowed under banPropsForLegacy
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gridTemplateRows: 'auto',
+            gridRowStart: '1',
+            gridRowEnd: '3',
+            gridColumnStart: '1',
+            gridColumnEnd: '3',
+            gridAutoFlow: 'row',
+            gridAutoColumns: 'auto',
+            gridAutoRows: 'minmax(100px, auto)',
+            gridTemplateAreas: '"header header" "sidebar main"',
+          }
+        });
+      `,
+      options: [{ banPropsForLegacy: true }],
+    },
+  ],
+  invalid: [
+    // gridArea auto-fix under banPropsForLegacy
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridArea: '1 / 2 / 3 / 4',
+          }
+        });
+      `,
+      options: [{ banPropsForLegacy: true }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridColumnEnd: '4',
+            gridColumnStart: '2',
+            gridRowEnd: '3',
+            gridRowStart: '1',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            'gridArea value must be one of:\nThis property is not supported in legacy StyleX resolution.',
+          suggestions: [
+            {
+              desc: "Split 'gridArea' shorthand into individual longhand properties?",
+              output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridColumnEnd: '4',
+            gridColumnStart: '2',
+            gridRowEnd: '3',
+            gridRowStart: '1',
+          }
+        });
+      `,
+            },
+          ],
+        },
+      ],
+    },
+    // gridColumn auto-fix under banPropsForLegacy
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridColumn: '1 / 3',
+          }
+        });
+      `,
+      options: [{ banPropsForLegacy: true }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridColumnEnd: '3',
+            gridColumnStart: '1',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            'gridColumn value must be one of:\nThis property is not supported in legacy StyleX resolution.',
+        },
+      ],
+    },
+    // gridRow auto-fix under banPropsForLegacy
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridRow: '1 / 3',
+          }
+        });
+      `,
+      options: [{ banPropsForLegacy: true }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridRowEnd: '3',
+            gridRowStart: '1',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            'gridRow value must be one of:\nThis property is not supported in legacy StyleX resolution.',
+        },
+      ],
+    },
+    // gridTemplate auto-fix under banPropsForLegacy
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridTemplate: 'auto 1fr / 120px 1fr',
+          }
+        });
+      `,
+      options: [{ banPropsForLegacy: true }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridTemplateColumns: '120px 1fr',
+            gridTemplateRows: 'auto 1fr',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            'gridTemplate value must be one of:\nThis property is not supported in legacy StyleX resolution.',
+        },
+      ],
+    },
+    // gridGap auto-fix under banPropsForLegacy
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridGap: '10px 20px',
+          }
+        });
+      `,
+      options: [{ banPropsForLegacy: true }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            rowGap: '10px',
+            columnGap: '20px',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            'gridGap value must be one of:\nThis property is not supported in legacy StyleX resolution.',
+        },
+      ],
+    },
+    // gridGap numeric value auto-fix under banPropsForLegacy
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridGap: '10',
+          }
+        });
+      `,
+      options: [{ banPropsForLegacy: true }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            rowGap: 10,
+            columnGap: 10,
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            'gridGap value must be one of:\nThis property is not supported in legacy StyleX resolution.',
+        },
+      ],
+    },
+    // grid shorthand without fix (too complex for deterministic expansion)
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            grid: 'repeat(3, 80px) / auto-flow',
+          }
+        });
+      `,
+      options: [{ banPropsForLegacy: true }],
+      errors: [
+        {
+          message:
+            'grid value must be one of:\nThis property is not supported in legacy StyleX resolution.',
+        },
+      ],
+    },
+    // gridArea with single ident (custom ident expansion)
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridArea: 'header',
+          }
+        });
+      `,
+      options: [{ banPropsForLegacy: true }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridColumnEnd: 'header',
+            gridColumnStart: 'header',
+            gridRowEnd: 'header',
+            gridRowStart: 'header',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            'gridArea value must be one of:\nThis property is not supported in legacy StyleX resolution.',
+        },
+      ],
+    },
+    // animation suggest-fix (suggest-only because animationName needs
+    // a keyframes() reference, not a string literal)
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            animation: 'fadeIn 1s ease-in',
+          }
+        });
+      `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      errors: [
+        {
+          message:
+            /^animation value must be one of:\n`animation` is not recommended/,
+          suggestions: [
+            {
+              desc: "Split 'animation' shorthand into individual longhand properties?",
+              output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            animationDuration: '1s',
+            animationTimingFunction: 'ease-in',
+            animationName: 'fadeIn',
+          }
+        });
+      `,
+            },
+          ],
+        },
+      ],
+    },
+    // font auto-fix
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            font: 'bold 16px/1.5 Arial',
+          }
+        });
+      `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            fontFamily: 'Arial',
+            fontWeight: 'bold',
+            fontSize: '16px',
+            lineHeight: 1.5,
+          }
+        });
+      `,
+      errors: [
+        {
+          message: /^font value must be one of:\n`font` is not recommended/,
+        },
+      ],
+    },
+    // font auto-fix emits numeric fontWeight as a number literal
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            font: '700 16px Arial',
+          }
+        });
+      `,
+      options: [{ styleResolution: 'legacy-expand-shorthands' }],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            fontFamily: 'Arial',
+            fontWeight: 700,
+            fontSize: '16px',
+          }
+        });
+      `,
+      errors: [
+        {
+          message: /^font value must be one of:\n`font` is not recommended/,
+        },
+      ],
+    },
+    // animation/font/border autofixes are only enabled in legacy-expand-shorthands mode
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            animation: 'fadeIn 1s ease-in',
+          }
+        });
+      `,
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            animation: 'fadeIn 1s ease-in',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            /^animation value must be one of:\n`animation` is not recommended/,
+          suggestions: [],
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            font: 'bold 16px/1.5 Arial',
+          }
+        });
+      `,
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            font: 'bold 16px/1.5 Arial',
+          }
+        });
+      `,
+      errors: [
+        {
+          message: /^font value must be one of:\n`font` is not recommended/,
+          suggestions: [],
+        },
+      ],
+    },
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            border: '1px solid blue',
+          }
+        });
+      `,
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            border: '1px solid blue',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            "The 'border' property is not supported. Use the 'borderWidth', 'borderStyle' and 'borderColor' properties instead.",
+          suggestions: [
+            {
+              desc: "Replace 'border' with 'borderWidth', 'borderStyle' and 'borderColor' instead?",
+              output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            borderWidth: '1px',
+            borderStyle: 'solid',
+            borderColor: 'blue',
+          }
+        });
+      `,
+            },
+          ],
+        },
+      ],
+    },
+    // animation with no expansion (single value)
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            animation: 'none',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            /^animation value must be one of:\n`animation` is not recommended/,
+        },
+      ],
+    },
+    // empty string suggest-fix
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            color: '',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            'The empty string is not allowed by Stylex. Use `null` to reset a style.',
+          suggestions: [
+            {
+              desc: 'Replace empty string with `null`?',
+              output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            color: null,
+          }
+        });
+      `,
+            },
+          ],
+        },
+      ],
+    },
+    // grid shorthand with propLimits (user-defined, not banPropsForLegacy)
+    {
+      code: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridArea: '1 / 2',
+          }
+        });
+      `,
+      options: [
+        {
+          propLimits: {
+            gridArea: {
+              limit: null,
+              reason: 'gridArea shorthand is banned',
+            },
+          },
+        },
+      ],
+      output: `
+        import * as stylex from '@stylexjs/stylex';
+        const styles = stylex.create({
+          default: {
+            gridColumnStart: '2',
+            gridRowStart: '1',
+          }
+        });
+      `,
+      errors: [
+        {
+          message:
+            'gridArea value must be one of:\ngridArea shorthand is banned',
         },
       ],
     },
