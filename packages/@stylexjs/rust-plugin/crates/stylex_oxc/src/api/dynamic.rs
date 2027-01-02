@@ -451,7 +451,47 @@ fn inline_unit(path: &[String]) -> &'static str {
   }
 }
 
-/// The arrow a dynamic namespace compiles to. `hoist` names a hoisted constant for an object.
+/// Each condition doubles the number of hoisted objects. With more conditions, cache the first
+/// object for each class string.
+const MAX_HOISTED_CONDITIONS: usize = 3;
+
+/// Picks the hoisted object for the values that are nullish, asking about one value at a time.
+fn select_style(
+  exprs: &[&Expression],
+  nullish: &mut Vec<bool>,
+  print: &dyn Fn(&Expression, bool) -> String,
+  style: &mut dyn FnMut(&[bool]) -> String,
+) -> String {
+  let Some(expr) = exprs.get(nullish.len()) else {
+    return style(nullish);
+  };
+  let test = print(expr, !nullish.contains(&true));
+  let mut branch = |is_nullish| {
+    nullish.push(is_nullish);
+    let selected = select_style(exprs, nullish, print, style);
+    nullish.pop();
+    selected
+  };
+  let (on, off) = (branch(false), branch(true));
+  format!("{test} != null ? {on} : {off}")
+}
+
+/// What `build_fn` hoists. Equal hoists of the same `create` share one constant, if they say so.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Hoist {
+  Object {
+    text: String,
+    is_shared: bool,
+  },
+  /// A function that returns the first style it got with the same classes. The classes are at
+  /// `key`. `css` keeps styles with other debug strings apart.
+  Cache {
+    key: String,
+    css: String,
+  },
+}
+
+/// The arrow a dynamic namespace compiles to. `hoist` names a hoisted constant.
 pub fn build_fn(
   ns: &Compiled,
   tag: &str,
@@ -462,7 +502,7 @@ pub fn build_fn(
   code: &str,
   comments: &[oxc_ast::Comment],
   legacy: bool,
-  hoist: &mut dyn FnMut(String) -> String,
+  hoist: &mut dyn FnMut(Hoist) -> String,
 ) -> String {
   // Babel's `t.cloneNode` copy (the guard) keeps its own comments, leading ones included.
   let text = |e: &Expression| {
@@ -495,8 +535,10 @@ pub fn build_fn(
     .filter(|s| has_explicit_nullish_fallback(s.expr))
     .collect();
   let mut static_props: Vec<String> = vec![];
-  let mut conditional_props: Vec<String> = vec![];
-  let mut guarded: Vec<String> = vec![];
+  let mut single: Vec<String> = vec![];
+  let mut multiple: Vec<String> = vec![];
+  // Properties with several classes add the debug string once between them.
+  let mut is_tagged = false;
   for (key, value) in ns {
     let k = js_key(key);
     let Some(value) = value else {
@@ -505,7 +547,8 @@ pub fn build_fn(
     };
     let classes: Vec<&str> = value.split(' ').collect();
     let mut is_static = true;
-    let mut controlling: Option<&Expression> = None;
+    let mut controlling: Vec<&Expression> = vec![];
+    let mut choices: Vec<(String, Option<usize>)> = vec![];
     let mut pieces: Vec<String> = vec![];
     for (i, cls) in classes.iter().enumerate() {
       let orig = paths.get(*cls).map(|p| p.join("_"));
@@ -532,14 +575,29 @@ pub fn build_fn(
       match expr {
         Some(e) if !safe_to_skip_null_check(e) => {
           is_static = false;
-          controlling = Some(e);
+          let at = controlling
+            .iter()
+            .position(
+              |c| match (c.without_parentheses(), e.without_parentheses()) {
+                (Expression::Identifier(a), Expression::Identifier(b)) => a.name == b.name,
+                _ => std::ptr::eq(*c, e),
+              },
+            )
+            .unwrap_or_else(|| {
+              controlling.push(e);
+              controlling.len() - 1
+            });
+          choices.push((with_space.clone(), Some(at)));
           pieces.push(format!(
             "({} != null ? {} : \"\")",
             original(e),
             js_string(&with_space)
           ));
         },
-        _ => pieces.push(js_string(&with_space)),
+        _ => {
+          choices.push((with_space.clone(), None));
+          pieces.push(js_string(&with_space));
+        },
       }
     }
     let joined = if pieces.is_empty() {
@@ -549,15 +607,44 @@ pub fn build_fn(
     };
     if is_static {
       static_props.push(format!("{k}: {joined}"));
-    } else if classes.len() == 1
-      && let Some(e) = controlling
-    {
-      guarded.push(format!(
-        "{} !== undefined && {{\n{k}: {joined},\n$$css: {tag}\n}}",
-        text(e)
-      ));
     } else {
-      conditional_props.push(format!("{k}: {joined}"));
+      let is_single = classes.len() == 1;
+      let css = if is_single || !is_tagged { tag } else { "true" };
+      is_tagged |= !is_single;
+      let mut style = |nullish: &[bool]| {
+        let class: String = choices
+          .iter()
+          .filter(|(_, at)| at.is_none_or(|at| !nullish[at]))
+          .map(|(class, _)| class.as_str())
+          .collect();
+        hoist(Hoist::Object {
+          text: format!("{{\n{k}: {},\n$$css: {css}\n}}", js_string(&class)),
+          is_shared: true,
+        })
+      };
+      if controlling.len() > MAX_HOISTED_CONDITIONS {
+        let create_style = format!("{{\n{k}: {joined},\n$$css: {css}\n}}");
+        let cache = hoist(Hoist::Cache {
+          key: js_string(key),
+          css: css.to_string(),
+        });
+        multiple.push(format!("{cache}({create_style})"));
+        continue;
+      }
+      let select = select_style(
+        &controlling,
+        &mut vec![],
+        &|e, is_first| if is_first { original(e) } else { text(e) },
+        &mut style,
+      );
+      if is_single {
+        single.push(format!(
+          "{} !== undefined && ({select})",
+          text(controlling[0])
+        ));
+      } else {
+        multiple.push(select);
+      }
     }
   }
   let inline_obj = {
@@ -584,13 +671,14 @@ pub fn build_fn(
   let mut items: Vec<String> = vec![];
   if !static_props.is_empty() {
     static_props.push(format!("\"$$css\": {tag}"));
-    items.push(hoist(format!("{{\n{}\n}}", static_props.join(",\n"))));
+    items.push(hoist(Hoist::Object {
+      text: format!("{{\n{}\n}}", static_props.join(",\n")),
+      is_shared: false,
+    }));
   }
-  items.extend(guarded);
-  if !conditional_props.is_empty() {
-    conditional_props.push(format!("$$css: {tag}"));
-    items.push(format!("{{\n{}\n}}", conditional_props.join(",\n")));
-  }
+  // Properties with several classes come last in the class name.
+  items.extend(single);
+  items.extend(multiple);
   let out = if items.is_empty() {
     format!("({}) => ({inline_obj})", f.params_text)
   } else {

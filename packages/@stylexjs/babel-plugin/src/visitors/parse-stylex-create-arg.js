@@ -237,7 +237,11 @@ function evaluatePartialObjectRecursively(
                   [expression as t.Expression],
                 )
               : t.conditionalExpression(
-                  t.binaryExpression('!=', expression, t.nullLiteral()),
+                  t.binaryExpression(
+                    '!=',
+                    t.cloneNode(expression),
+                    t.nullLiteral(),
+                  ),
                   expression,
                   t.identifier('undefined'),
                 );

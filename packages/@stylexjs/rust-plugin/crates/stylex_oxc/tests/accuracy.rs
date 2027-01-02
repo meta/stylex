@@ -553,3 +553,72 @@ fn evaluated_arrow_length_and_name() {
   assert!(css.contains("z-index:0"), "{css}");
   assert!(css.contains("font-family:evaluatedFn"), "{css}");
 }
+
+// Every call returns the same class objects, so that `stylex.props` can cache them.
+#[test]
+fn dynamic_styles_hoist_their_class_objects() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({\n  single: (a) => ({color: a}),\n  one: (a) => ({color: {default: a, ':hover': 'blue'}}),\n  two: (a, b) => ({color: {default: a, ':hover': b}}),\n  same: (a) => ({color: {default: a, ':hover': a, ':active': a}}),\n  three: (a, b, c) => ({color: {default: a, ':hover': b, ':active': c}}),\n  four: (a, b, c, d) => ({color: {default: a, ':hover': b, ':active': c, ':focus': d}}),\n});\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let text = code_of(&out);
+  for expected in [
+    "const _temp = {\nkMwMTN: \"x14rh7hd\",\n$$css: true\n};",
+    "const _temp2 = {\nkMwMTN: \"\",\n$$css: true\n};",
+    "const _temp3 = {\nkMwMTN: \"x3d248p x17z2mba\",\n$$css: true\n};",
+    "const _temp4 = {\nkMwMTN: \"x17z2mba\",\n$$css: true\n};",
+    "const _temp5 = {\nkMwMTN: \"x3d248p x1qvlgnj\",\n$$css: true\n};",
+    "const _temp6 = {\nkMwMTN: \"x3d248p \",\n$$css: true\n};",
+    "const _temp7 = {\nkMwMTN: \"x1qvlgnj\",\n$$css: true\n};",
+    "const _temp8 = {\nkMwMTN: \"x3d248p x1qvlgnj xx746rz\",\n$$css: true\n};",
+    "single: (a) => [(a) !== undefined && ((a) != null ? _temp : _temp2), {",
+    "one: (a) => [(a) != null ? _temp3 : _temp4, {",
+    "two: (a, b) => [(a) != null ? (b) != null ? _temp5 : _temp6 : (b) != null ? _temp7 : _temp2, {",
+    // Uses of the same parameter are one condition
+    "same: (a) => [(a) != null ? _temp8 : _temp2, {",
+    "three: (a, b, c) => [(a) != null ? (b) != null ? (c) != null ? _temp8 : _temp9 : (c) != null ? _temp0 : _temp6 : (b) != null ? (c) != null ? _temp1 : _temp10 : (c) != null ? _temp11 : _temp2, {",
+    // Cached, as every outcome would need sixteen
+    "const _temp12 = {};",
+    "const _temp13 = style => _temp12[style[\"kMwMTN\"]] || (_temp12[style[\"kMwMTN\"]] = style);",
+    "four: (a, b, c, d) => [_temp13({\nkMwMTN: ((a) != null ? \"x3d248p \" : \"\") + ",
+  ] {
+    assert!(text.contains(expected), "no {expected} in {text}");
+  }
+  assert!(!text.contains("_temp14"), "{text}");
+}
+
+#[test]
+fn four_or_more_dynamic_values_can_be_evaluated() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({\n  root: (p, b, c, d) => ({color: {default: p.color, ':hover': b, ':active': c, ':focus': d}}),\n});\nconst root = s.root({color: 'red'}, null, 'green', 'blue');\nexport const out = stylex.props(root);\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let text = code_of(&out);
+  assert!(
+    text.contains("className: \"x3d248p xx746rz x152n5rj\""),
+    "{text}"
+  );
+}
+
+#[test]
+fn parenthesized_parameters_are_one_condition() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({\n  root: (a, b, c) => ({color: {default: a, ':hover': (a), ':active': b, ':focus': c}}),\n});\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let text = code_of(&out);
+  assert!(
+    text
+      .contains("root: (a, b, c) => [(a) != null ? (b) != null ? (c) != null ? _temp : _temp2 : "),
+    "{text}"
+  );
+}
+
+#[test]
+fn dynamic_atoms_hoist_their_class_objects() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nimport css from '@stylexjs/atoms';\nexport const f = (x) => stylex.props(css.width(x));\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let text = code_of(&out);
+  for expected in [
+    "const _temp = {\n\"kzqmXN\": \"x5lhr3w\",\n\"$$css\": true\n};",
+    "const _temp2 = {\n\"kzqmXN\": null,\n\"$$css\": true\n};",
+    "width: _v => [_v !== undefined && (_v != null ? _temp : _temp2), {",
+    "stylex.props(_temp3.width(x))",
+  ] {
+    assert!(text.contains(expected), "no {expected} in {text}");
+  }
+}

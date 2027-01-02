@@ -298,13 +298,25 @@ function compileDynamicStyle(path, styleInfo, state, compile) {
   const param = t.identifier('_v');
   const nullCheck = t.binaryExpression('!=', param, t.nullLiteral());
 
-  const compiledObj = t.objectExpression([
-    t.objectProperty(
-      t.stringLiteral(propKey),
-      t.conditionalExpression(nullCheck, t.stringLiteral(className), param),
+  // Hoist both outcomes, so that every call returns the same objects and
+  // `stylex.props` can cache them.
+  const hoistStyle = (classValue) =>
+    compile.hoistExpression(
+      path,
+      t.objectExpression([
+        t.objectProperty(t.stringLiteral(propKey), classValue),
+        t.objectProperty(t.stringLiteral('$$css'), t.booleanLiteral(true)),
+      ]),
+    );
+  const compiledStyleExpr = t.logicalExpression(
+    '&&',
+    t.binaryExpression('!==', param, t.identifier('undefined')),
+    t.conditionalExpression(
+      nullCheck,
+      hoistStyle(t.stringLiteral(className)),
+      hoistStyle(t.nullLiteral()),
     ),
-    t.objectProperty(t.stringLiteral('$$css'), t.booleanLiteral(true)),
-  ]);
+  );
 
   const inlineVarsObj = t.objectExpression([
     t.objectProperty(
@@ -317,7 +329,7 @@ function compileDynamicStyle(path, styleInfo, state, compile) {
     ),
   ]);
 
-  const fnBody = t.arrayExpression([compiledObj, inlineVarsObj]);
+  const fnBody = t.arrayExpression([compiledStyleExpr, inlineVarsObj]);
   const arrowFn = t.arrowFunctionExpression([param], fnBody);
 
   const stylesObj = t.objectExpression([

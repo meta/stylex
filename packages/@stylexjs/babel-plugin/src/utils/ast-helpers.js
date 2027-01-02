@@ -29,11 +29,13 @@ export function hoistExpression(
 
   const hoistedIdent = path.scope.generateUidIdentifier();
 
-  programStatementPath.insertBefore(
+  const [declaration] = programStatementPath.insertBefore(
     t.variableDeclaration('const', [
       t.variableDeclarator(hoistedIdent, astExpression),
     ]),
   );
+  // Without a binding, evaluating a function that reads the constant throws.
+  path.scope.getProgramParent().registerDeclaration(declaration);
   return hoistedIdent;
 }
 
