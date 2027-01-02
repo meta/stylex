@@ -30,6 +30,14 @@
     "mkdirp": "^3.0.1",
     "yargs": "^17.7.2"
   },
+  "peerDependencies": {
+    "@stylexjs/rust-plugin": "0.19.2"
+  },
+  "peerDependenciesMeta": {
+    "@stylexjs/rust-plugin": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "scripts": "0.19.2"
   },

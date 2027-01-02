@@ -16,6 +16,7 @@ import type {
 /*:: import { Rule } from 'eslint'; */
 
 export default function makeVariableCheckingRule(rule: RuleCheck): RuleCheck {
+  const resolving = new Set<string>();
   const varCheckingRule = (
     node: Expression | Pattern,
     variables?: Variables,
@@ -35,8 +36,13 @@ export default function makeVariableCheckingRule(rule: RuleCheck): RuleCheck {
       if (existingVar === 'ARG') {
         return undefined;
       }
-      if (existingVar != null) {
-        return varCheckingRule(existingVar, variables, prop, context);
+      if (existingVar != null && !resolving.has(node.name)) {
+        resolving.add(node.name);
+        try {
+          return varCheckingRule(existingVar, variables, prop, context);
+        } finally {
+          resolving.delete(node.name);
+        }
       }
     }
     if (node.type === 'MemberExpression' && variables != null) {

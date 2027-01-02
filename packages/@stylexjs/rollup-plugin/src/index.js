@@ -7,7 +7,12 @@
  * @flow strict
  */
 
-import { transformAsync, type PluginItem } from '@babel/core';
+import {
+  loadPartialConfigAsync,
+  transformAsync,
+  type PluginItem,
+  type TransformCaller,
+} from '@babel/core';
 import stylexBabelPlugin from '@stylexjs/babel-plugin';
 import flowSyntaxPlugin from '@babel/plugin-syntax-flow';
 import jsxSyntaxPlugin from '@babel/plugin-syntax-jsx';
@@ -25,6 +30,7 @@ import type {
 import browserslist from 'browserslist';
 import { browserslistToTargets } from 'lightningcss';
 import crypto from 'crypto';
+import { createRequire } from 'module';
 
 const IS_DEV_ENV =
   process.env.NODE_ENV === 'development' ||
@@ -35,10 +41,12 @@ const BUILT_IN_IMPORT_SOURCES = ['stylex', '@stylexjs/stylex'];
 
 export type PluginOptions = $ReadOnly<{
   ...Partial<Options>,
+  compiler?: 'babel' | 'rust',
   fileName?: string,
   babelConfig?: $ReadOnly<{
     plugins?: $ReadOnlyArray<PluginItem>,
     presets?: $ReadOnlyArray<PluginItem>,
+    configFile?: string | false,
   }>,
   useCSSLayers?:
     | boolean
@@ -54,6 +62,31 @@ export type PluginOptions = $ReadOnly<{
   ...
 }>;
 
+type RustCompiler = $ReadOnly<{
+  transformSync: (
+    code: string,
+    options: { +[string]: mixed },
+  ) => $ReadOnly<{
+    code: string,
+    map: mixed,
+    metadata: { +stylex: $ReadOnlyArray<Rule> },
+    warnings?: $ReadOnlyArray<string>,
+    errors?: $ReadOnlyArray<string>,
+  }>,
+  processStylexRules: typeof stylexBabelPlugin.processStylexRules,
+  ...
+}>;
+
+// `.js` and `.jsx` files parse as Flow, everything else as TSX.
+function syntaxPlugins(filename: string): Array<PluginItem> {
+  return [
+    /\.jsx?/.test(path.extname(filename))
+      ? flowSyntaxPlugin
+      : [typescriptSyntaxPlugin, { isTSX: true }],
+    jsxSyntaxPlugin,
+  ];
+}
+
 function replaceFileName(original: string, css: string) {
   if (!original.includes('[hash]')) {
     return original;
@@ -67,26 +100,98 @@ function replaceFileName(original: string, css: string) {
 }
 
 export default function stylexPlugin({
+  compiler = 'babel',
   dev = IS_DEV_ENV,
   unstable_moduleResolution = { type: 'commonJS', rootDir: process.cwd() },
   fileName = 'stylex.css',
-  babelConfig: { plugins = [], presets = [] } = {},
+  babelConfig = {},
   importSources = BUILT_IN_IMPORT_SOURCES,
   useCSSLayers = false,
   lightningcssOptions,
   ...options
 }: PluginOptions = {}): Plugin<> {
+  const { plugins = [], presets = [], configFile } = babelConfig;
+  if (compiler !== 'babel' && compiler !== 'rust') {
+    throw new TypeError(
+      `@stylexjs/rollup-plugin: compiler must be 'babel' or 'rust', got ${String(JSON.stringify(compiler))}`,
+    );
+  }
+  // An optional peer dependency, loaded from the project on first use.
+  const requireFromCwd = createRequire(
+    path.join(process.cwd(), 'package.json'),
+  );
+  function loadRust(request: string): $FlowFixMe {
+    try {
+      return requireFromCwd(request);
+    } catch (error) {
+      if (
+        error?.code === 'MODULE_NOT_FOUND' &&
+        String(error.message).includes(`'${request}'`)
+      ) {
+        throw new Error(
+          "@stylexjs/rollup-plugin: compiler: 'rust' needs @stylexjs/rust-plugin. Install it in your project.",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  }
+  const getRust = (): RustCompiler => loadRust('@stylexjs/rust-plugin');
+  const getStylexBabelPlugin = () =>
+    compiler === 'rust'
+      ? loadRust('@stylexjs/rust-plugin/babel')
+      : stylexBabelPlugin;
+
+  // Whether Babel finds a project babel.config, which rules out the direct path.
+  // With `babelrc: false` the answer is the same for every file, so it is looked up once per build.
+  let projectBabelConfig: ?Promise<boolean> = null;
+  function hasProjectBabelConfig(
+    filename: string,
+    caller: TransformCaller,
+  ): Promise<boolean> | boolean {
+    if (configFile === false) return false;
+    projectBabelConfig ??= loadPartialConfigAsync({
+      babelrc: false,
+      ...(configFile !== undefined && { configFile }),
+      filename,
+      caller,
+    }).then((partial) => partial == null || partial.config != null);
+    return projectBabelConfig;
+  }
+
+  function runRustTransform(inputCode: string, filename: string) {
+    const result = getRust().transformSync(inputCode, {
+      ...options,
+      importSources,
+      dev,
+      unstable_moduleResolution,
+      filename,
+      sourceMaps: true,
+      // `.js` and `.jsx` files read Flow types even without a pragma, as Babel's flow plugin does.
+      flow: /\.jsx?/.test(path.extname(filename)) ? 'detect' : false,
+    });
+    for (const warning of result.warnings ?? []) console.warn(warning);
+    // Option diagnostics, logged for every file as the Babel plugin does.
+    for (const line of result.errors ?? []) console.error(line);
+    return result;
+  }
+
   const gateImportSources = [...BUILT_IN_IMPORT_SOURCES, ...importSources];
   let stylexRules: { [string]: $ReadOnlyArray<Rule> } = {};
   return {
     name: 'rollup-plugin-stylex',
     buildStart() {
       stylexRules = {};
+      projectBabelConfig = null;
     },
     generateBundle(this: PluginContext) {
       const rules: Array<Rule> = Object.values(stylexRules).flat();
       if (rules.length > 0) {
-        const collectedCSS = stylexBabelPlugin.processStylexRules(rules, {
+        const processStylexRules =
+          compiler === 'rust'
+            ? getRust().processStylexRules
+            : stylexBabelPlugin.processStylexRules;
+        const collectedCSS = processStylexRules(rules, {
           useLayers: useCSSLayers,
           enableLTRRTLComments: options?.enableLTRRTLComments,
         });
@@ -132,30 +237,46 @@ export default function stylexPlugin({
         return null;
       }
 
-      const result = await transformAsync(inputCode, {
+      const caller: TransformCaller = {
+        name: '@stylexjs/rollup-plugin',
+        supportsStaticESM: true,
+        supportsDynamicImport: true,
+        supportsTopLevelAwait: !inputCode.includes('require('),
+        supportsExportNamespaceFrom: true,
+      };
+      let result: ?interface {
+        +code: ?string,
+        +map: mixed,
+        +metadata: mixed,
+      } = null;
+      if (
+        compiler === 'rust' &&
+        plugins.length === 0 &&
+        presets.length === 0 &&
+        !(await hasProjectBabelConfig(id, caller))
+      ) {
+        try {
+          result = runRustTransform(inputCode, id);
+        } catch {
+          // The Babel path below fails the same way, with Babel's message and code frame.
+        }
+      }
+      result ??= await transformAsync(inputCode, {
         babelrc: false,
+        ...(configFile !== undefined && { configFile }),
         filename: id,
         presets,
         plugins: [
           ...plugins,
-          /\.jsx?/.test(path.extname(id))
-            ? flowSyntaxPlugin
-            : [typescriptSyntaxPlugin, { isTSX: true }],
-          jsxSyntaxPlugin,
-          stylexBabelPlugin.withOptions({
+          ...syntaxPlugins(id),
+          getStylexBabelPlugin().withOptions({
             ...options,
             importSources,
             dev,
             unstable_moduleResolution,
           }),
         ],
-        caller: {
-          name: '@stylexjs/rollup-plugin',
-          supportsStaticESM: true,
-          supportsDynamicImport: true,
-          supportsTopLevelAwait: !inputCode.includes('require('),
-          supportsExportNamespaceFrom: true,
-        },
+        caller,
       });
       if (result == null) {
         console.warn('stylex: transformAsync returned null');

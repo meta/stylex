@@ -1,0 +1,26 @@
+[package]
+description = "StyleX CSS core: value normalization, LTR/RTL, priorities, shorthands and shared helpers"
+edition.workspace = true
+license.workspace = true
+name = "stylex_css"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+regex.workspace = true
+indexmap.workspace = true
+memchr = "2"
+phf = { workspace = true, features = ["macros"] }
+rustc-hash.workspace = true
+ryu-js = "1.0.4"
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+xxhash-rust.workspace = true
+
+[lints]
+workspace = true

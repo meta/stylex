@@ -16,7 +16,7 @@
     "express": "^5.1.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-router": "8.3.0"
+    "react-router": "8.5.1"
   },
   "devDependencies": {
     "@stylexjs/unplugin": "0.19.2",
