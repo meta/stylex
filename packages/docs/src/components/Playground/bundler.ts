@@ -17,7 +17,25 @@ import { BOOTSTRAP_HTML } from './demoConstants';
 declare const STYLEX_SOURCE: string;
 declare const ESBUILD_WASM_VERSION: string;
 
-let esbuildReady = false;
+// esbuild.initialize() may only be called once per page, but initBundler can
+// run again before the first call settles (e.g. React StrictMode remounting
+// the playground in development), so share a single initialization promise.
+let esbuildInit: Promise<void> | null = null;
+
+function initEsbuild(): Promise<void> {
+  if (esbuildInit == null) {
+    esbuildInit = esbuild
+      .initialize({
+        wasmURL: `https://cdn.jsdelivr.net/npm/esbuild-wasm@${ESBUILD_WASM_VERSION}/esbuild.wasm`,
+      })
+      .catch((error) => {
+        // Allow a later mount to retry if loading the wasm failed.
+        esbuildInit = null;
+        throw error;
+      });
+  }
+  return esbuildInit;
+}
 
 export type BundlerClient = {
   bundle: (_transformedFiles: Record<string, string>, _css: string) => void;
@@ -46,17 +64,7 @@ export async function initBundler(
 
   window.addEventListener('message', messageListener);
 
-  if (!esbuildReady) {
-    await Promise.all([
-      esbuild.initialize({
-        wasmURL: `https://cdn.jsdelivr.net/npm/esbuild-wasm@${ESBUILD_WASM_VERSION}/esbuild.wasm`,
-      }),
-      iframeReady.promise,
-    ]);
-    esbuildReady = true;
-  } else {
-    await iframeReady.promise;
-  }
+  await Promise.all([initEsbuild(), iframeReady.promise]);
 
   async function bundleAndSend(
     files: Record<string, string>,

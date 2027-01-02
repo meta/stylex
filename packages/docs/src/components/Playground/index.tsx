@@ -550,19 +550,20 @@ export const vars = stylex.defineVars({
 
     setTransformedFiles(transformedFiles);
     setCssOutput(generatedCSS);
-    initBundler(
-      iframeRef.current!,
-      transformedFiles,
-      generatedCSS,
-      setError,
-    ).then((client) => {
-      if (!mounted) {
-        client.destroy();
-        return;
-      }
-      bundlerRef.current = client;
-      setBundlerReady(true);
-    });
+    initBundler(iframeRef.current!, transformedFiles, generatedCSS, setError)
+      .then((client) => {
+        if (!mounted) {
+          client.destroy();
+          return;
+        }
+        bundlerRef.current = client;
+        setBundlerReady(true);
+      })
+      .catch((err: unknown) => {
+        if (mounted) {
+          setError(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
 
     return () => {
       mounted = false;
