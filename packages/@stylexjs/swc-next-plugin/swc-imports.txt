@@ -1,0 +1,5 @@
+__get_transform_context
+__get_transform_plugin_config
+__mark_fresh_proxy
+__syntax_context_apply_mark_proxy
+__syntax_context_outer_proxy

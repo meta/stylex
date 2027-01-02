@@ -41,7 +41,7 @@ const BUILT_IN_IMPORT_SOURCES = ['stylex', '@stylexjs/stylex'];
 
 export type PluginOptions = $ReadOnly<{
   ...Partial<Options>,
-  compiler?: 'babel' | 'rust',
+  compiler?: 'babel' | 'oxc',
   fileName?: string,
   babelConfig?: $ReadOnly<{
     plugins?: $ReadOnlyArray<PluginItem>,
@@ -62,7 +62,7 @@ export type PluginOptions = $ReadOnly<{
   ...
 }>;
 
-type RustCompiler = $ReadOnly<{
+type OxcCompiler = $ReadOnly<{
   transformSync: (
     code: string,
     options: { +[string]: mixed },
@@ -111,16 +111,16 @@ export default function stylexPlugin({
   ...options
 }: PluginOptions = {}): Plugin<> {
   const { plugins = [], presets = [], configFile } = babelConfig;
-  if (compiler !== 'babel' && compiler !== 'rust') {
+  if (compiler !== 'babel' && compiler !== 'oxc') {
     throw new TypeError(
-      `@stylexjs/rollup-plugin: compiler must be 'babel' or 'rust', got ${String(JSON.stringify(compiler))}`,
+      `@stylexjs/rollup-plugin: compiler must be 'babel' or 'oxc', got ${String(JSON.stringify(compiler))}`,
     );
   }
   // An optional peer dependency, loaded from the project on first use.
   const requireFromCwd = createRequire(
     path.join(process.cwd(), 'package.json'),
   );
-  function loadRust(request: string): $FlowFixMe {
+  function loadOxc(request: string): $FlowFixMe {
     try {
       return requireFromCwd(request);
     } catch (error) {
@@ -129,17 +129,17 @@ export default function stylexPlugin({
         String(error.message).includes(`'${request}'`)
       ) {
         throw new Error(
-          "@stylexjs/rollup-plugin: compiler: 'rust' needs @stylexjs/rust-plugin. Install it in your project.",
+          "@stylexjs/rollup-plugin: compiler: 'oxc' needs @stylexjs/oxc-plugin. Install it in your project.",
           { cause: error },
         );
       }
       throw error;
     }
   }
-  const getRust = (): RustCompiler => loadRust('@stylexjs/rust-plugin');
+  const getOxc = (): OxcCompiler => loadOxc('@stylexjs/oxc-plugin');
   const getStylexBabelPlugin = () =>
-    compiler === 'rust'
-      ? loadRust('@stylexjs/rust-plugin/babel')
+    compiler === 'oxc'
+      ? loadOxc('@stylexjs/oxc-plugin/babel')
       : stylexBabelPlugin;
 
   // Whether Babel finds a project babel.config, which rules out the direct path.
@@ -159,8 +159,8 @@ export default function stylexPlugin({
     return projectBabelConfig;
   }
 
-  function runRustTransform(inputCode: string, filename: string) {
-    const result = getRust().transformSync(inputCode, {
+  function runOxcTransform(inputCode: string, filename: string) {
+    const result = getOxc().transformSync(inputCode, {
       ...options,
       importSources,
       dev,
@@ -188,8 +188,8 @@ export default function stylexPlugin({
       const rules: Array<Rule> = Object.values(stylexRules).flat();
       if (rules.length > 0) {
         const processStylexRules =
-          compiler === 'rust'
-            ? getRust().processStylexRules
+          compiler === 'oxc'
+            ? getOxc().processStylexRules
             : stylexBabelPlugin.processStylexRules;
         const collectedCSS = processStylexRules(rules, {
           useLayers: useCSSLayers,
@@ -250,13 +250,13 @@ export default function stylexPlugin({
         +metadata: mixed,
       } = null;
       if (
-        compiler === 'rust' &&
+        compiler === 'oxc' &&
         plugins.length === 0 &&
         presets.length === 0 &&
         !(await hasProjectBabelConfig(id, caller))
       ) {
         try {
-          result = runRustTransform(inputCode, id);
+          result = runOxcTransform(inputCode, id);
         } catch {
           // The Babel path below fails the same way, with Babel's message and code frame.
         }

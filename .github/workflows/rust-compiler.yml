@@ -4,7 +4,14 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
-      - 'packages/@stylexjs/rust-plugin/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'clippy.toml'
+      - 'rustfmt.toml'
+      - 'crates/**'
+      - 'tools/rust/**'
+      - 'packages/@stylexjs/swc-next-plugin/**'
+      - 'packages/@stylexjs/oxc-plugin/**'
       - 'packages/@stylexjs/babel-plugin/**'
       - 'packages/@stylexjs/shared/**'
       - 'packages/@stylexjs/stylex/**'
@@ -16,9 +23,16 @@ on:
       - 'packages/@stylexjs/postcss-plugin/**'
       - '.github/workflows/rust-compiler.yml'
   push:
-    branches: ['feat/stylex-rust-port']
+    branches: ['main']
     paths:
-      - 'packages/@stylexjs/rust-plugin/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'clippy.toml'
+      - 'rustfmt.toml'
+      - 'crates/**'
+      - 'tools/rust/**'
+      - 'packages/@stylexjs/swc-next-plugin/**'
+      - 'packages/@stylexjs/oxc-plugin/**'
       - 'packages/@stylexjs/babel-plugin/**'
       - 'packages/@stylexjs/shared/**'
       - 'packages/@stylexjs/stylex/**'
@@ -51,8 +65,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       # scripts/cargo.cjs skips build and test in workspace-wide runs. This job always runs them.
-      STYLEX_RUST_PLUGIN: '1'
-      MANIFEST: packages/@stylexjs/rust-plugin/Cargo.toml
+      STYLEX_OXC_PLUGIN: '1'
     steps:
       # rustfmt, the golden fixtures and the license hashes expect LF. Babel's fixtures need long paths.
       - name: Configure Git for Windows checkouts
@@ -72,13 +85,11 @@ jobs:
           toolchain: '1.100.0'
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/@stylexjs/rust-plugin
       - name: Rust formatting
-        run: cargo fmt --all --manifest-path "$MANIFEST" -- --check
+        run: cargo fmt --all -- --check
       - name: Rust lint
         run:
-          cargo clippy --locked --manifest-path "$MANIFEST" --workspace
+          cargo clippy --locked --workspace
           --all-targets -- -D warnings
       - run: corepack prepare yarn@1.22.22 --activate
       - run: yarn install --frozen-lockfile --ignore-scripts
@@ -95,13 +106,24 @@ jobs:
           (cd packages/@stylexjs/rollup-plugin && BABEL_ENV=cjs node ../../../node_modules/@babel/cli/bin/babel.js src/ --out-dir lib/ --copy-files)
           (cd packages/@stylexjs/cli && BABEL_ENV=cjs node ../../../node_modules/@babel/cli/bin/babel.js src/ --out-dir lib/ --copy-files)
       - name: Build the addon
-        run: yarn workspace @stylexjs/rust-plugin build
+        run: yarn workspace @stylexjs/oxc-plugin build
       - name: The addon embeds no build-machine paths
-        run: node packages/@stylexjs/rust-plugin/scripts/check-binary-paths.cjs
+        run: node packages/@stylexjs/oxc-plugin/scripts/check-binary-paths.cjs
       - name: License inventory is current
-        run: node packages/@stylexjs/rust-plugin/scripts/licenses.cjs --check
+        run: node tools/rust/licenses.cjs --check
       - name: Package test (cargo test, Babel suite parity, fixtures, fuzzers)
-        run: yarn workspace @stylexjs/rust-plugin test
+        run: yarn workspace @stylexjs/oxc-plugin test
+      - name: Build and test the SWC plugin with the Next.js compiler
+        if: runner.os == 'Linux'
+        env:
+          STYLEX_SWC_NEXT_PLUGIN: '1'
+        run: |
+          rustup target add wasm32-wasip1
+          cargo clippy --locked --release --target wasm32-wasip1 -p stylex_swc_next -- -D warnings
+          yarn workspace @stylexjs/swc-next-plugin build
+          node packages/@stylexjs/oxc-plugin/scripts/check-binary-paths.cjs packages/@stylexjs/swc-next-plugin/stylex_swc_next.wasm
+          yarn workspace @stylexjs/swc-next-plugin test --compare-oxc
+          yarn workspace @stylexjs/swc-next-plugin test:build
       # The addon targets N-API 8, so the same build runs on every supported Node.
       - uses: actions/setup-node@v7
         if: runner.os == 'Linux'
@@ -109,11 +131,11 @@ jobs:
           node-version: '22.x'
       - name: Package test on Node 22, without cargo test
         if: runner.os == 'Linux'
-        run: node packages/@stylexjs/rust-plugin/scripts/test.cjs --skip-cargo
+        run: node packages/@stylexjs/oxc-plugin/scripts/test.cjs --skip-cargo
       - uses: actions/setup-node@v7
         if: runner.os == 'Linux'
         with:
           node-version: '18.x'
       - name: Package test on Node 18, without cargo test
         if: runner.os == 'Linux'
-        run: node packages/@stylexjs/rust-plugin/scripts/test.cjs --skip-cargo
+        run: node packages/@stylexjs/oxc-plugin/scripts/test.cjs --skip-cargo

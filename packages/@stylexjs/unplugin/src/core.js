@@ -295,9 +295,9 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     ...stylexOptions
   } = userOptions;
 
-  if (compiler !== 'babel' && compiler !== 'rust') {
+  if (compiler !== 'babel' && compiler !== 'oxc') {
     throw new TypeError(
-      `@stylexjs/unplugin: compiler must be 'babel' or 'rust', got ${JSON.stringify(compiler)}`,
+      `@stylexjs/unplugin: compiler must be 'babel' or 'oxc', got ${JSON.stringify(compiler)}`,
     );
   }
 
@@ -323,33 +323,33 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     ? createRequire(nearestPkgJson)
     : createRequire(path.join(process.cwd(), 'package.json'));
   // An optional peer dependency, loaded from the project on first use.
-  const rustModules = {};
-  function loadRust(request) {
-    if (!(request in rustModules)) {
+  const oxcModules = {};
+  function loadOxc(request) {
+    if (!(request in oxcModules)) {
       try {
-        rustModules[request] = requireFromCwd(request);
+        oxcModules[request] = requireFromCwd(request);
       } catch (error) {
         if (
           error?.code === 'MODULE_NOT_FOUND' &&
           String(error.message).includes(`'${request}'`)
         ) {
           throw new Error(
-            "@stylexjs/unplugin: compiler: 'rust' needs @stylexjs/rust-plugin. Install it in your project.",
+            "@stylexjs/unplugin: compiler: 'oxc' needs @stylexjs/oxc-plugin. Install it in your project.",
             { cause: error },
           );
         }
         throw error;
       }
     }
-    return rustModules[request];
+    return oxcModules[request];
   }
   const getStylexBabelPlugin = () =>
-    compiler === 'rust'
-      ? loadRust('@stylexjs/rust-plugin/babel')
+    compiler === 'oxc'
+      ? loadOxc('@stylexjs/oxc-plugin/babel')
       : stylexBabelPlugin;
   const getProcessStylexRules = () =>
-    compiler === 'rust'
-      ? loadRust('@stylexjs/rust-plugin').processStylexRules
+    compiler === 'oxc'
+      ? loadOxc('@stylexjs/oxc-plugin').processStylexRules
       : stylexBabelPlugin.processStylexRules;
 
   const stylexPackages = discoverStylexPackages({
@@ -389,13 +389,13 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
       supportsExportNamespaceFrom: true,
     };
     if (
-      compiler === 'rust' &&
+      compiler === 'oxc' &&
       plugins.length === 0 &&
       presets.length === 0 &&
       !(await hasProjectBabelConfig(filename, caller))
     ) {
       try {
-        return runRustTransform(inputCode, filename);
+        return runOxcTransform(inputCode, filename);
       } catch {
         // The Babel path below fails the same way, with Babel's message and code frame.
       }
@@ -439,8 +439,8 @@ export const unpluginFactory = (userOptions = {}, metaOptions) => {
     return projectBabelConfig;
   }
 
-  function runRustTransform(inputCode, filename) {
-    const result = loadRust('@stylexjs/rust-plugin').transformSync(inputCode, {
+  function runOxcTransform(inputCode, filename) {
+    const result = loadOxc('@stylexjs/oxc-plugin').transformSync(inputCode, {
       ...stylexOptions,
       importSources,
       treeshakeCompensation,

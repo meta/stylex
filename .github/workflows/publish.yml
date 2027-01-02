@@ -19,8 +19,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Prebuilt @stylexjs/rust-plugin addons, one per platform package.
-  build-rust-plugin:
+  # Prebuilt @stylexjs/oxc-plugin addons, one per platform package.
+  build-oxc-plugin:
     strategy:
       fail-fast: false
       matrix:
@@ -38,7 +38,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: packages/@stylexjs/rust-plugin
+        working-directory: packages/@stylexjs/oxc-plugin
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -62,11 +62,11 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: addon-${{ matrix.platform }}
-          path: packages/@stylexjs/rust-plugin/js/stylex_oxc.node
+          path: packages/@stylexjs/oxc-plugin/js/stylex_oxc.node
           if-no-files-found: error
 
   publish:
-    needs: build-rust-plugin
+    needs: build-oxc-plugin
     runs-on: ubuntu-latest
     environment: npm-publish
     permissions:
@@ -97,12 +97,18 @@ jobs:
       - run: corepack prepare yarn@1.22.22 --activate
       - run: npm install -g 'npm@^11.5.1'
       - run: yarn install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.0'
+          targets: wasm32-wasip1
+      - name: Build @stylexjs/swc-next-plugin
+        run: node packages/@stylexjs/swc-next-plugin/scripts/build.cjs
       - uses: actions/download-artifact@v7
         with:
           pattern: addon-*
           path: ${{ runner.temp }}/addons
-      - name: Fill the @stylexjs/rust-plugin platform packages
-        run: node packages/@stylexjs/rust-plugin/scripts/npm-packages.cjs "$RUNNER_TEMP/addons"
+      - name: Fill the @stylexjs/oxc-plugin platform packages
+        run: node packages/@stylexjs/oxc-plugin/scripts/npm-packages.cjs "$RUNNER_TEMP/addons"
       - name: Publish to npm
         run: |
           node tools/npm/release.js --pkg-version "$TAG" --skip-install \

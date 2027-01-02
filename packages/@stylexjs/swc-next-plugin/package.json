@@ -1,0 +1,27 @@
+{
+  "name": "@stylexjs/swc-next-plugin",
+  "version": "0.19.2",
+  "description": "StyleX compiler plugin for Next.js SWC",
+  "main": "stylex_swc_next.wasm",
+  "files": [
+    "stylex_swc_next.wasm",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE_PROVENANCE.json"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/meta/stylex.git",
+    "directory": "packages/@stylexjs/swc-next-plugin"
+  },
+  "devDependencies": {
+    "next": "^16.4.5"
+  },
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "test": "node scripts/test.cjs",
+    "test:build": "node scripts/test-build.cjs",
+    "prepack": "node -e \"require('node:fs').accessSync(require('./package.json').main)\""
+  }
+}

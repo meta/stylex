@@ -127,13 +127,13 @@ The unplugin adds:
 
 - `dev` (`boolean`): defaults to `NODE_ENV === 'development'`. Forces dev or
   prod transforms.
-- `compiler` (`'babel' | 'rust'`, default `'babel'`): the StyleX compiler.
-  `'rust'` uses the experimental
-  [`@stylexjs/rust-plugin`](/docs/api/configuration/rust-plugin), which must be
+- `compiler` (`'babel' | 'oxc'`, default `'babel'`): the StyleX compiler.
+  `'oxc'` uses the experimental
+  [`@stylexjs/oxc-plugin`](/docs/api/configuration/oxc-plugin), which must be
   installed in your project.
 - `babelConfig` (`{ plugins?, presets?, configFile? }`): Babel plugins and
   presets to run with StyleX. `configFile` is passed to Babel. Set it to `false`
-  to ignore the project's `babel.config`. With `compiler: 'rust'`, the plugin
+  to ignore the project's `babel.config`. With `compiler: 'oxc'`, the plugin
   skips Babel when there are no plugins, presets or project config.
 - `importSources` (`string[] | {from: string, as: string}[]`, default
   `['stylex', '@stylexjs/stylex']`): packages that export StyleX APIs. Also used

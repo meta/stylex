@@ -7,6 +7,10 @@ configures StyleX for the Next.js App Router with the PostCSS plugin. A loader
 compiles StyleX in JS/TS, and the PostCSS plugin replaces the `@stylex`
 directive with the generated CSS.
 
+To run StyleX inside Next.js SWC, see the experimental
+[`@stylexjs/swc-next-plugin`](/docs/api/configuration/swc-next-plugin).
+It replaces the loader step. PostCSS still generates the stylesheet.
+
 ## Install
 
 <DevInstallExample dev={[`@stylexjs/postcss-plugin`]} />
@@ -20,8 +24,8 @@ whole project.
 
 `compiler: 'babel'` compiles StyleX with the Babel plugin. For faster builds,
 install the experimental
-[`@stylexjs/rust-plugin`](/docs/api/configuration/rust-plugin) and set
-`compiler: 'rust'`. It requires `@babel/core` 7.26.8 or later if your project
+[`@stylexjs/oxc-plugin`](/docs/api/configuration/oxc-plugin) and set
+`compiler: 'oxc'`. It requires `@babel/core` 7.26.8 or later if your project
 also installs Babel.
 
 ```js title="postcss.config.js"
@@ -30,7 +34,7 @@ const path = require('path');
 module.exports = {
   plugins: {
     '@stylexjs/postcss-plugin': {
-      compiler: 'babel', // or 'rust'
+      compiler: 'babel', // or 'oxc'
       include: [
         // when using a src folder:
         'src/**/*.{js,jsx,ts,tsx}',

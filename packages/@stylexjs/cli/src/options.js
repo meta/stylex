@@ -40,9 +40,9 @@ const options = {
   },
   compiler: {
     describe:
-      "The StyleX compiler. 'rust' needs @stylexjs/rust-plugin in the project",
+      "The StyleX compiler. 'oxc' needs @stylexjs/oxc-plugin in the project",
     type: 'string',
-    choices: ['babel', 'rust'],
+    choices: ['babel', 'oxc'],
   },
   babelPresets: {
     describe:

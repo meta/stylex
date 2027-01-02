@@ -33,6 +33,9 @@ module.exports = {
   ignorePatterns: [
     'build',
     'coverage',
+    '/crates/**/fixtures/**',
+    '/crates/stylex-compiler/tests/resolve-cases.mjs',
+    '/target/**',
     'dist',
     'flow-typed',
     'lib',

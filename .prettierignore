@@ -4,6 +4,9 @@
 .stylex
 build
 coverage
+/crates/**/fixtures/
+/crates/stylex-compiler/tests/resolve-cases.mjs
+/target/
 lib
 flow_modules
 node_modules

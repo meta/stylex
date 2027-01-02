@@ -102,7 +102,7 @@ describe('withStylex', () => {
   }
 
   test('reads the options from the PostCSS config and adds the loader', () => {
-    writePostcssConfig({ compiler: 'rust', useCSSLayers: true });
+    writePostcssConfig({ compiler: 'oxc', useCSSLayers: true });
     const existingRule = { loaders: ['other-loader'] };
     const config = withStylex({
       reactStrictMode: true,
@@ -126,7 +126,7 @@ describe('withStylex', () => {
     expect(rule.test.test('/app/page.tsx')).toBe(true);
     expect(rule.use[0]).toEqual({
       loader: require.resolve('../src/loader'),
-      options: { dev: true, compiler: 'rust', useCSSLayers: true },
+      options: { dev: true, compiler: 'oxc', useCSSLayers: true },
     });
 
     const { rules } = config.turbopack;
@@ -167,7 +167,7 @@ describe('withStylex', () => {
       path.join(cwd, 'postcss.config.mjs'),
       `await Promise.resolve();
 export default {
-  plugins: { '@stylexjs/postcss-plugin': { compiler: 'rust', useCSSLayers: true } },
+  plugins: { '@stylexjs/postcss-plugin': { compiler: 'oxc', useCSSLayers: true } },
 };
 `,
     );
@@ -188,7 +188,7 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     expect(JSON.parse(child.stdout)).toEqual({
       type: 'function',
       strict: true,
-      options: { dev: false, compiler: 'rust', useCSSLayers: true },
+      options: { dev: false, compiler: 'oxc', useCSSLayers: true },
     });
   });
 
@@ -309,7 +309,7 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
   });
 
   test('finds .postcssrc.json and .postcssrc.js as Next does', () => {
-    const plugins = { '@stylexjs/postcss-plugin': { compiler: 'rust' } };
+    const plugins = { '@stylexjs/postcss-plugin': { compiler: 'oxc' } };
     process.chdir(cwd);
     fs.writeFileSync(
       path.join(cwd, '.postcssrc.json'),
@@ -320,7 +320,7 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
         .use[0].options;
     expect(loaderOptions(withStylex({}))).toEqual({
       dev: false,
-      compiler: 'rust',
+      compiler: 'oxc',
     });
     fs.rmSync(path.join(cwd, '.postcssrc.json'));
     fs.writeFileSync(
@@ -329,7 +329,7 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     );
     expect(loaderOptions(withStylex({}))).toEqual({
       dev: false,
-      compiler: 'rust',
+      compiler: 'oxc',
     });
   });
 
@@ -337,7 +337,7 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     const config = withStylex(
       {},
       {
-        compiler: 'rust',
+        compiler: 'oxc',
         dev: undefined,
         debug: process.env.STYLEX_UNSET_FOR_TEST,
         unstable_moduleResolution: { type: 'commonJS', rootDir: undefined },
@@ -350,7 +350,7 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     expect(JSON.parse(JSON.stringify(options))).toStrictEqual(options);
     expect(options).toEqual({
       dev: true,
-      compiler: 'rust',
+      compiler: 'oxc',
       unstable_moduleResolution: { type: 'commonJS' },
     });
   });
@@ -367,17 +367,17 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
 
   test('writes the Turbopack rule in the format of Next 15', () => {
     installNext('15.5.6');
-    const config = withStylex({}, { compiler: 'rust' });
+    const config = withStylex({}, { compiler: 'oxc' });
     const loader = require.resolve('../src/loader');
     // Next 15 takes a map from built-in conditions to rules.
     expect(config.turbopack.rules['*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}']).toEqual(
       {
         foreign: false,
         development: {
-          loaders: [{ loader, options: { dev: true, compiler: 'rust' } }],
+          loaders: [{ loader, options: { dev: true, compiler: 'oxc' } }],
         },
         production: {
-          loaders: [{ loader, options: { dev: false, compiler: 'rust' } }],
+          loaders: [{ loader, options: { dev: false, compiler: 'oxc' } }],
         },
       },
     );
@@ -392,12 +392,12 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
       path.join(root, 'node_modules', 'next', 'package.json'),
       JSON.stringify({ name: 'next', version: '16.0.0' }),
     );
-    const config = withStylex({}, { compiler: 'rust', cwd: root });
+    const config = withStylex({}, { compiler: 'oxc', cwd: root });
     const rule = config.turbopack.rules['*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'];
     expect(Array.isArray(rule)).toBe(false);
     expect(rule.production.loaders[0].options).toEqual({
       dev: false,
-      compiler: 'rust',
+      compiler: 'oxc',
       cwd: root,
     });
   });
@@ -407,12 +407,12 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
     const glob = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
     const loader = (dev) => ({
       loader: require.resolve('../src/loader'),
-      options: { dev, compiler: 'rust' },
+      options: { dev, compiler: 'oxc' },
     });
     const rulesFor = (rule) =>
       withStylex(
         { turbopack: { rules: { [glob]: rule } } },
-        { compiler: 'rust' },
+        { compiler: 'oxc' },
       ).turbopack.rules[glob];
     // The StyleX loader comes last, so it runs first, as `enforce: 'pre'` does for webpack.
     expect(rulesFor(['user-loader'])).toEqual({
@@ -452,7 +452,7 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
 
   test('adds no Turbopack config before Next 15.3', () => {
     installNext('14.2.3');
-    const config = withStylex({ reactStrictMode: true }, { compiler: 'rust' });
+    const config = withStylex({ reactStrictMode: true }, { compiler: 'oxc' });
     // Next 14 warns about the unknown key.
     expect(config).not.toHaveProperty('turbopack');
     expect(config.reactStrictMode).toBe(true);
@@ -469,9 +469,9 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
       jest.isolateModules(() => {
         const { withStylex } = require('../src/next');
         // An app that configures experimental.turbo itself gets no warning.
-        withStylex({ experimental: { turbo: {} } }, { compiler: 'rust' });
+        withStylex({ experimental: { turbo: {} } }, { compiler: 'oxc' });
         expect(warn).not.toHaveBeenCalled();
-        const config = withStylex({}, { compiler: 'rust' });
+        const config = withStylex({}, { compiler: 'oxc' });
         expect(config).not.toHaveProperty('turbopack');
       });
       expect(warn).toHaveBeenCalledTimes(1);
@@ -484,6 +484,6 @@ Promise.resolve(config('phase-production-build', {})).then((resolved) => {
 
   test('needs a StyleX entry with compiler set', () => {
     writePostcssConfig({ include: ['*.tsx'] });
-    expect(() => withStylex({})).toThrow("compiler: 'babel' or 'rust'");
+    expect(() => withStylex({})).toThrow("compiler: 'babel' or 'oxc'");
   });
 });

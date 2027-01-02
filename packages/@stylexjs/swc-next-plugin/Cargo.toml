@@ -1,0 +1,17 @@
+[package]
+name = "stylex_swc_next"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+stylex_compiler = { path = "../../../crates/stylex-compiler", default-features = false }
+serde_json.workspace = true
+swc_core = { version = "79", features = ["ecma_plugin_transform", "ecma_codegen", "ecma_parser_typescript", "ecma_transforms"] }
+
+[lints]
+workspace = true

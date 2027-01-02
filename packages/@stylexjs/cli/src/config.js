@@ -25,7 +25,7 @@ export type CliConfig = {
   modules_EXPERIMENTAL: $ReadOnlyArray<ModuleType>,
   useCSSLayers?: boolean,
   styleXConfig?: StyleXOptions,
-  compiler?: 'babel' | 'rust',
+  compiler?: 'babel' | 'oxc',
 };
 
 export type TransformConfig = {
