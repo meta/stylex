@@ -38,6 +38,11 @@ const errText = (e) => String(e && e.message !== undefined ? e.message : e);
 // The callJs id of a request on a host value (crate::eval::HOST_OP).
 const HOST_OP = 0xffffffff;
 function makeCallJs(fns, state) {
+  // Both callback results and arguments to re-entered closures cross the same UTF-16 boundary.
+  const encode = (value, self) => {
+    const r = withStringFlags(() => encodeValue(value, fns, self));
+    return JSON.stringify(r.lone || r.mapped ? { __oxsStrings: r.value, lone: r.lone, mapped: r.mapped } : r.value);
+  };
   // Compiled-file functions given to callbacks run on the compiler thread, one per closure.
   const made = new Map();
   const closure = ([owner, idx]) => {
@@ -55,7 +60,7 @@ function makeCallJs(fns, state) {
     const before = state.thrown;
     let reply;
     try {
-      reply = native.callClosure(owner, idx, JSON.stringify(encodeValue(a, fns)), callJs);
+      reply = native.callClosure(owner, idx, encode(a), callJs);
     } catch (e) {
       if (state.thrown !== before) {
         const thrown = state.thrown;
@@ -66,7 +71,18 @@ function makeCallJs(fns, state) {
     }
     return decodeValue(JSON.parse(reply), refs);
   };
-  const target = (id) => (fns[id] ? (fns[id].fn !== undefined ? fns[id].fn : fns[id].obj) : undefined);
+  // Check functions lazily. Unused env entries must not affect a compilation.
+  const callable = (entry) => {
+    if (entry.checkThis) {
+      const source = Function.prototype.toString.call(entry.fn);
+      if (source.includes('this') && native.usesThis(source)) {
+        throw new TypeError('StyleX compile-time functions must be pure and cannot use `this`. Pass the value as an argument instead.');
+      }
+      entry.checkThis = false;
+    }
+    return entry.fn;
+  };
+  const target = (id) => (fns[id]?.fn !== undefined ? callable(fns[id]) : fns[id]?.obj);
   const refs = { closure, fn: target, obj: target };
   // A request on a host value (crate::eval::host_op). A throw goes out as the callback's.
   const hostOp = (args) => {
@@ -102,16 +118,14 @@ function makeCallJs(fns, state) {
     }
     try {
       if (entry.op) [value, self] = entry.fn(args);
-      else value = entry.fn.apply(entry.self, args);
+      else value = Reflect.apply(callable(entry), entry.self, args);
     } catch (e) {
       if (entry.internal) return JSON.stringify({ __oxsErr: errText(e) });
       state.thrown = e;
       return '{"__oxsErr":"host callback threw"}';
     }
     try {
-      const r = withStringFlags(() => encodeValue(value, fns, self));
-      if (!r.lone && !r.mapped) return JSON.stringify(r.value);
-      return JSON.stringify({ __oxsStrings: r.value, lone: r.lone, mapped: r.mapped });
+      return encode(value, self);
     } catch (e) {
       return JSON.stringify({ __oxsErr: errText(e) });
     }

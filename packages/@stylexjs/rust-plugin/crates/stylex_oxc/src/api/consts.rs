@@ -61,6 +61,9 @@ pub(crate) fn uses_import_or_side<'a>(scope: &Scope<'_, 'a>, e: &Expression<'a>)
   }
   impl<'s, 'p, 'a> oxc_ast_visit::Visit<'a> for V<'s, 'p, 'a> {
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+      if !self.scope.bindings.is_top_level(it) {
+        return;
+      }
       let n = it.name.as_str();
       if self.scope.imports.vars.contains_key(n) || self.scope.imports.files.contains_key(n) {
         self.found = true;
@@ -74,7 +77,7 @@ pub(crate) fn uses_import_or_side<'a>(scope: &Scope<'_, 'a>, e: &Expression<'a>)
     }
     fn visit_call_expression(&mut self, c: &CallExpression<'a>) {
       if matches!(
-        self.scope.imports.api(&c.callee),
+        self.scope.api(&c.callee),
         Some("keyframes" | "positionTry" | "firstThatWorks" | "defaultMarker")
       ) {
         self.found = true;

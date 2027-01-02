@@ -31,7 +31,7 @@ pub fn ensure_js_stack() -> Result<()> {
 
 pub enum Outcome {
   Output(TransformOutput),
-  Json(Value),
+  Json(String),
 }
 
 /// The work of one operation. Everything in it is `Send`.
@@ -283,14 +283,16 @@ fn run_job(job: Job) {
 
 fn run_work(work: Work) -> std::result::Result<Outcome, String> {
   match work {
-    Work::Json { code, options } => host::transform_json(&code, &options).map(Outcome::Json),
+    Work::Json { code, options } => {
+      host::transform_json(&code, &options).map(|v| Outcome::Json(host::encode_json(v)))
+    },
     Work::Closure { owner, idx, args } => {
       let args = match host::decode_reply(&args)? {
         Val::Arr(a) => a.iter().cloned().collect(),
         _ => vec![],
       };
       let v = crate::eval::call_closure(owner, idx, args)?;
-      Ok(Outcome::Json(v.to_bridge_json()))
+      Ok(Outcome::Json(host::encode_json(v.to_bridge_json())))
     },
     Work::Transform {
       compiler,

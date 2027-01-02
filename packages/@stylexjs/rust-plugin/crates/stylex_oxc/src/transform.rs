@@ -180,7 +180,7 @@ impl<'c> Cx<'c> {
           .declaration
           .as_expression()
           .map(|e| e.without_parentheses())
-        && scope.imports.api(&c.callee) == Some("create")
+        && scope.api(&c.callee) == Some("create")
       {
         self.create_export_default(&scope, c, stmt_span.start)?;
       }
@@ -196,7 +196,7 @@ impl<'c> Cx<'c> {
           continue;
         };
         let name = id.name.to_string();
-        let Some(api) = scope.imports.api(&c.callee).map(String::from) else {
+        let Some(api) = scope.api(&c.callee).map(String::from) else {
           continue;
         };
         self.handled.insert(c.span.start);
@@ -435,7 +435,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
       | "unstable_defineConstsNested"
       | "createTheme"
       | "unstable_createThemeNested"),
-    ) = self.scope.imports.api(&c.callee)
+    ) = self.scope.api(&c.callee)
       && !self.cx.handled.contains(&c.span.start)
     {
       self.fail(StxErr::new(
@@ -448,7 +448,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
     }
     if self.in_compiled == 0
       && matches!(
-        self.scope.imports.api(&c.callee),
+        self.scope.api(&c.callee),
         Some("props" | "attrs" | "default")
       )
       && let Some(span) = c
@@ -533,9 +533,7 @@ fn pass1_init<'b, 'a>(
   match v.init.as_ref().map(|e| e.without_parentheses()) {
     Some(Expression::SequenceExpression(sq)) => {
       match sq.expressions.last().map(|e| e.without_parentheses()) {
-        Some(last @ Expression::CallExpression(c))
-          if scope.imports.api(&c.callee) == Some("create") =>
-        {
+        Some(last @ Expression::CallExpression(c)) if scope.api(&c.callee) == Some("create") => {
           (Some(last), true)
         },
         _ => (None, false),
@@ -554,7 +552,7 @@ fn unbound_api_call(it: &ExpressionStatement<'_>, scope: &Scope<'_, '_>) -> Opti
   let Expression::CallExpression(c) = it.expression.without_parentheses() else {
     return None;
   };
-  let api = scope.imports.api(&c.callee)?;
+  let api = scope.api(&c.callee)?;
   matches!(
     api,
     "defineVars"

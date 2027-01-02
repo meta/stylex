@@ -92,13 +92,21 @@ pub struct Deopt {
 struct Closure<'a> {
   binds: usize,
   f: *const ArrowFunctionExpression<'a>,
-  params: Vec<String>,
-  captured: Vec<HashMap<String, Val>>,
+  // The declaration offset uniquely identifies a parameter even in nested callbacks.
+  params: Vec<u32>,
+  captured: Vec<HashMap<u32, Val>>,
 }
 
 static EVAL_IDS: AtomicU32 = AtomicU32::new(1);
 
+/// Reads of the current defineVars group during evaluation of one variable.
+struct VarReads {
+  group: std::rc::Rc<(String, String)>,
+  keys: RefCell<crate::fx::IndexSet<String>>,
+}
+
 pub struct Eval<'s, 'p, 'a> {
+  var_reads: Option<VarReads>,
   pub scope: &'s Scope<'p, 'a>,
   pub opts: &'s Opts,
   /// Rules registered while evaluating (inline `keyframes`).
@@ -115,8 +123,8 @@ pub struct Eval<'s, 'p, 'a> {
   pub shadowed: HashSet<String>,
   /// The first reason evaluation stopped, as Babel words it.
   pub deopt: Option<Deopt>,
-  /// Babel's `functions.identifiers`: closure parameters while a closure runs.
-  locals: Vec<HashMap<String, Val>>,
+  /// Active parameter values keyed by their lexical binding.
+  locals: Vec<HashMap<u32, Val>>,
   closures: Vec<Closure<'a>>,
   /// Initializer values in this Babel `evaluate()` call. Objects and functions share
   /// identity within this call, but a fresh evaluation gets its own instances.
@@ -454,6 +462,7 @@ fn property_span(m: &MemberExpression) -> (u32, u32) {
 impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   pub fn new(scope: &'s Scope<'p, 'a>, opts: &'s Opts) -> Self {
     Eval {
+      var_reads: None,
       scope,
       opts,
       side: vec![],
@@ -618,8 +627,31 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }
   }
 
-  /// A property of a vars proxy (Babel's `createVarGroupProxy`).
-  fn proxy_get(&self, file: &str, export: &str, key: &str) -> Val {
+  pub(crate) fn track_vars(&mut self, file: &str, name: &str) {
+    self.var_reads = Some(VarReads {
+      group: std::rc::Rc::new((file.into(), name.into())),
+      keys: RefCell::default(),
+    });
+  }
+
+  pub(crate) fn take_var_reads(&mut self) -> crate::fx::IndexSet<String> {
+    self
+      .var_reads
+      .as_ref()
+      .map(|r| r.keys.take())
+      .unwrap_or_default()
+  }
+
+  /// Track the proxy itself, so aliases, closure arguments and computed keys work
+  /// without treating a shadowed binding or a skipped branch as a dependency.
+  fn proxy_get(&self, group: &std::rc::Rc<(String, String)>, key: &str) -> Val {
+    let (file, export) = (group.0.as_str(), group.1.as_str());
+    if let Some(reads) = &self.var_reads
+      && std::rc::Rc::ptr_eq(group, &reads.group)
+      && !matches!(key, "__IS_PROXY" | "__varGroupHash__" | "toString")
+    {
+      reads.keys.borrow_mut().insert(key.to_owned());
+    }
     if key == "__varGroupHash__" {
       return Val::Str(self.proxy_hash(file, export));
     }
@@ -647,7 +679,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         .ok()
         .map(|i| a.read(i).clone())
         .or_else(|| a.named(key).cloned()),
-      Val::VarsProxy(p) => Some(self.proxy_get(&p.0, &p.1, key)),
+      Val::VarsProxy(p) => Some(self.proxy_get(p, key)),
       _ => None,
     }
   }
@@ -733,7 +765,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           _ => Val::Undefined,
         },
       },
-      Val::VarsProxy(p) => self.proxy_get(&p.0, &p.1, key),
+      Val::VarsProxy(p) => self.proxy_get(p, key),
       // Babel's evaluated arrow is its `evaluatedFn` closure, `(...args) => {...}`.
       Val::Closure(owner, idx) if *owner == self.id => {
         let closure = &self.closures[*idx as usize];
@@ -754,29 +786,8 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     })
   }
 
-  /// `stylex.when.ancestor` / `when.ancestor`: the `when` helper a callee names.
-  fn when_fn(&self, callee: &Expression<'a>) -> Option<String> {
-    let Expression::StaticMemberExpression(m) = callee.without_parentheses() else {
-      return None;
-    };
-    let is_when = match &m.object {
-      Expression::StaticMemberExpression(inner) => {
-        matches!(&inner.object, Expression::Identifier(o) if self.scope.imports.ns.contains(o.name.as_str()))
-          && inner.property.name == "when"
-      },
-      Expression::Identifier(o) => self
-        .scope
-        .imports
-        .named
-        .get(o.name.as_str())
-        .is_some_and(|n| n == "when"),
-      _ => false,
-    };
-    is_when.then(|| m.property.name.to_string())
-  }
-
   pub fn eval_call(&mut self, c: &CallExpression<'a>) -> Res<Option<Val>> {
-    let api = self.scope.imports.api(&c.callee).map(String::from);
+    let api = self.scope.api(&c.callee).map(String::from);
     if api.as_deref() == Some("defaultMarker") {
       return Ok(Some(self.default_marker()));
     }
@@ -961,12 +972,12 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       Expression::BinaryExpression(b) => return self.binary(b),
       Expression::CallExpression(c) => return self.call(c),
       Expression::ArrowFunctionExpression(f) => {
-        let params: Option<Vec<String>> = f
+        let params: Option<Vec<u32>> = f
           .params
           .items
           .iter()
           .map(|p| match (&p.pattern, &p.initializer) {
-            (BindingPattern::BindingIdentifier(id), None) => Some(id.name.to_string()),
+            (BindingPattern::BindingIdentifier(id), None) => Some(id.span.start),
             _ => None,
           })
           .collect();
@@ -996,28 +1007,28 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     self.ident_at(id.name.as_str(), id.span)
   }
 
+  fn local(&self, name: &str, pos: u32) -> Option<&Val> {
+    if self.locals.is_empty() {
+      return None;
+    }
+    let decl = self.scope.bindings.lookup(name, pos)?.decl.0;
+    self.locals.iter().rev().find_map(|frame| frame.get(&decl))
+  }
+
   fn ident_at(&mut self, name: &str, span: oxc_span::Span) -> Res<Option<Val>> {
     let pos = span.start;
     let here = Some(sp(span));
-    // Babel's `functions.identifiers`, checked by name before any binding.
-    for frame in self.locals.iter().rev() {
-      if let Some(v) = frame.get(name) {
-        return Ok(Some(v.clone()));
-      }
+    if let Some(v) = self.local(name, pos) {
+      return Ok(Some(v.clone()));
     }
-    if self
-      .scope
-      .imports
-      .named
-      .get(name)
-      .is_some_and(|n| n == "env")
-    {
-      return Ok(Some(self.env_obj()));
-    }
-    if self.scope.imports.ns.contains(name) {
-      let mut o = Obj::default();
-      o.insert("env".into(), self.env_obj());
-      return Ok(Some(Val::Obj(o.into())));
+    match self.scope.stylex_ident(name, pos, 0) {
+      Some(crate::imports::StylexRef::Api("env")) => return Ok(Some(self.env_obj())),
+      Some(crate::imports::StylexRef::Namespace) => {
+        let mut o = Obj::default();
+        o.insert("env".into(), self.env_obj());
+        return Ok(Some(Val::Obj(o.into())));
+      },
+      _ => {},
     }
     let Some(b) = self.scope.bindings.lookup(name, pos) else {
       if let Some(outer) = self.outer.as_mut() {
@@ -1042,6 +1053,12 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     // Babel checks the binding first, so a mutated compiled `create` object does not evaluate.
     if top_level && (b.violated || b.mutated) && self.scope.values.contains_key(name) {
       return self.fail(NON_CONSTANT, Some(b.decl));
+    }
+    if top_level
+      && let Some(reads) = &self.var_reads
+      && reads.group.1 == name
+    {
+      return Ok(Some(Val::VarsProxy(reads.group.clone())));
     }
     // Values the transform computed for top-level names (compiled `create` objects...).
     if top_level && let Some(v) = self.scope.values.get(name) {
@@ -1096,7 +1113,8 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         // Closure arguments can change what an initializer means, so only share
         // primitive results across calls when there are no parameters in scope.
         let cache_key = (key, self.api, self.disable_imports);
-        let cacheable = self.locals.is_empty();
+        // Re-evaluate shared initializers to record each variable's own dependencies.
+        let cacheable = self.locals.is_empty() && self.var_reads.is_none();
         if cacheable && let Some(v) = self.scope.const_cache.borrow().get(&cache_key) {
           return Ok(Some(v.clone()));
         }
@@ -1180,7 +1198,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         }
       },
       BindKind::Var(None) => Resolved::NoNode,
-      BindKind::Pattern => Resolved::Node("VariableDeclarator", b.decl),
+      BindKind::Pattern(_) => Resolved::Node("VariableDeclarator", b.decl),
       BindKind::Other(ty) => Resolved::Node(ty, b.decl),
     };
     // `this.find(p => p.node === ret.node)`: the reference sits inside what it resolved to.
@@ -1206,7 +1224,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   ) -> Resolved<'p, 'a> {
     let inner = e.without_parentheses();
     if let Expression::Identifier(id) = inner {
-      if self.locals.iter().any(|f| f.contains_key(id.name.as_str())) {
+      if self.local(id.name.as_str(), id.span.start).is_some() {
         return Resolved::Expr(inner);
       }
       let at = sp(id.span);
@@ -1258,9 +1276,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       return None;
     };
     let name = o.name.as_str();
-    if self.locals.iter().any(|f| f.contains_key(name)) {
-      return None;
-    }
     let b = self.scope.bindings.lookup(name, o.span.start)?;
     if b.scope != (0, u32::MAX) || b.violated || b.mutated {
       return None;
@@ -1306,12 +1321,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       if let Val::VarsProxy(p) = &cur
         && static_levels >= 2
       {
-        let (f, e) = (&p.0, &p.1);
         let parts: Vec<std::borrow::Cow<str>> = chain[..static_levels]
           .iter()
           .map(|l| static_key(l).unwrap())
           .collect();
-        cur = self.proxy_get(f, e, &parts.join("."));
+        cur = self.proxy_get(p, &parts.join("."));
         start = static_levels;
       }
     }
@@ -1447,6 +1461,17 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   fn logical(&mut self, l: &LogicalExpression<'a>) -> Res<Option<Val>> {
     // Babel evaluates both sides, each with its own confidence.
     let (left, ld) = self.sub_eval(&l.left)?;
+    // An unexecuted read does not introduce a dependency on another variable.
+    if self.var_reads.is_some()
+      && let Some(v) = &left
+      && match l.operator {
+        LogicalOperator::Or => v.truthy(),
+        LogicalOperator::And => !v.truthy(),
+        LogicalOperator::Coalesce => !matches!(v, Val::Null | Val::Undefined),
+      }
+    {
+      return Ok(left);
+    }
     let (right, rd) = self.sub_eval(&l.right)?;
     let decided = match (&left, l.operator) {
       (Some(lv), LogicalOperator::Or) if lv.truthy() || right.is_some() => Some(if lv.truthy() {
@@ -1534,7 +1559,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         let body_fn = c.f;
         let mut frame = HashMap::default();
         for (i, p) in c.params.iter().enumerate() {
-          frame.insert(p.clone(), args.get(i).cloned().unwrap_or(Val::Undefined));
+          frame.insert(*p, args.get(i).cloned().unwrap_or(Val::Undefined));
         }
         let mut locals = c.captured.clone();
         locals.push(frame);
@@ -1668,7 +1693,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   fn call(&mut self, c: &CallExpression<'a>) -> Res<Option<Val>> {
-    if let Some(f) = self.when_fn(&c.callee).filter(|_| self.api == "create") {
+    if let Some(f) = self
+      .scope
+      .helper(&c.callee, "when")
+      .filter(|_| self.api == "create")
+    {
       let Some(args) = self.eval_args(&c.arguments)? else {
         return Ok(None);
       };
@@ -1676,13 +1705,13 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         return self.unsupported_call(c);
       };
       let m = match args.get(1) {
-        Some(m) => marker(m, self),
-        None => stylex_css::utils::when::Marker {
+        None | Some(Val::Undefined | Val::Null) => stylex_css::utils::when::Marker {
           class_name_prefix: Some(self.opts.css.class_name_prefix.clone()),
           ..Default::default()
         },
+        Some(m) => marker(m, self),
       };
-      let r = when_call(&f, pseudo, &m);
+      let r = when_call(f, pseudo, &m);
       return match r {
         Ok(s) => Ok(Some(Val::Str(s))),
         // host: Babel throws when() selector errors as plain errors (no frame).
@@ -1691,7 +1720,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     }
     let api = self
       .scope
-      .imports
       .api(&c.callee)
       .filter(|a| {
         self.helper_allowed(a) || self.compiled_before(a, c) || self.marker_replaced(a, c)
@@ -1741,7 +1769,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       _ => {},
     }
     if self.types_calls
-      && let Some(name) = crate::api::vars::types_callee(&c.callee, self.scope)
+      && let Some(name) = self.scope.helper(&c.callee, "types")
     {
       let Some(arg) = c.arguments.first().and_then(|a| a.as_expression()) else {
         return self.unsupported_call(c);
@@ -1797,7 +1825,6 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         let name = id.name.as_str();
         if !self.scope.bindings.is_bound(name, id.span.start)
           && let Some(g) = VALID_CALLEES.iter().find(|g| **g == name)
-          && !self.locals.iter().any(|f| f.contains_key(name))
         {
           func = Some(Func::Global(g));
         } else {
@@ -1823,6 +1850,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           };
           if let (Expression::Identifier(o), Some(p)) = (object, prop_ident)
             && let Some(g) = VALID_CALLEES.iter().find(|g| **g == o.name.as_str())
+            && !self.scope.bindings.is_bound(o.name.as_str(), o.span.start)
             && builtins::is_valid_callee_method(g, p)
           {
             func = Some(Func::Static(g, p.to_string()));

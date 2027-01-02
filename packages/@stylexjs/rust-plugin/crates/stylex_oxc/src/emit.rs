@@ -380,7 +380,7 @@ impl<'a> Scan<'a, '_> {
     }
     let lead = if paren { b'(' } else { first };
     let semi = matches!(leftmost, Some((false, start)) if self.open_before.contains(&start))
-      && matches!(lead, b'(' | b'[' | b'`' | b'+' | b'-' | b'/');
+      && matches!(lead, b'(' | b'[' | b'`' | b'+' | b'-' | b'/' | b'<');
     match (semi, paren) {
       (true, true) => self.fixes.push((idx, Fix::SemiParen)),
       (true, false) => self.fixes.push((idx, Fix::Semi)),
@@ -464,7 +464,13 @@ impl<'a> Visit<'a> for Scan<'a, '_> {
   }
 
   fn visit_statements(&mut self, it: &oxc_allocator::Vec<'a, Statement<'a>>) {
-    let mut open = false;
+    // Oxc stores directives separately from the statements that follow them.
+    let directive = match self.stack.last() {
+      Some(AstKind::Program(p)) => p.directives.last(),
+      Some(AstKind::FunctionBody(b)) => b.directives.last(),
+      _ => None,
+    };
+    let mut open = directive.is_some_and(|d| !self.code[..d.span.end as usize].ends_with(';'));
     let mut removed = None;
     for st in it {
       let sp = st.span();
@@ -480,7 +486,7 @@ impl<'a> Visit<'a> for Scan<'a, '_> {
         if let Some(idx) = removed
           && matches!(
             self.code.as_bytes()[sp.start as usize],
-            b'(' | b'[' | b'`' | b'+' | b'-' | b'/'
+            b'(' | b'[' | b'`' | b'+' | b'-' | b'/' | b'<'
           )
         {
           self.fixes.push((idx, Fix::Semi));
@@ -1314,6 +1320,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   pub(crate) fn track_member(&mut self, it: &MemberExpression<'a>) -> bool {
     if let Expression::Identifier(o) = it.object()
       && self.style_vars.contains_key(o.name.as_str())
+      && self.scope.bindings.is_top_level(o)
     {
       let key = match it {
         MemberExpression::StaticMemberExpression(m) => Some(m.property.name.to_string()),
@@ -1344,17 +1351,8 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   /// A bare reference keeps the whole styles object. Unlike Babel, a reference inside a bailed
   /// props() call keeps it too (Babel removes it and its output reads an undeclared name).
   pub(crate) fn track_ident(&mut self, it: &IdentifierReference<'a>) {
-    let Some(sv) = self.style_vars.get(it.name.as_str()) else {
+    if !self.style_vars.contains_key(it.name.as_str()) || !self.scope.bindings.is_top_level(it) {
       return;
-    };
-    if self.in_bail > 0 {
-      // The same binding the create() call is assigned to (a `var` declared twice is one).
-      let bindings = &self.scope.bindings;
-      let at_ref = bindings.lookup(it.name.as_str(), it.span.start);
-      let at_def = bindings.lookup(it.name.as_str(), sv.call.start);
-      if !matches!((at_ref, at_def), (Some(r), Some(d)) if std::ptr::eq(r, d)) {
-        return;
-      }
     }
     self.keep.entry(it.name.to_string()).or_default().all = true;
   }

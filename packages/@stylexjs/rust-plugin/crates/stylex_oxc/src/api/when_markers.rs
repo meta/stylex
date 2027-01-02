@@ -23,7 +23,15 @@ pub(crate) fn marker(v: &Val, ev: &Eval) -> Marker {
       ..Marker::default()
     },
     Val::Obj(o) => Marker {
-      first_key: o.keys().find(|k| *k != "$$css").cloned(),
+      first_key: if matches!(o.get("$$css"), Some(Val::Bool(true))) {
+        o.keys().find(|k| *k != "$$css").cloned()
+      } else {
+        None
+      },
+      class_name_prefix: o
+        .get("classNamePrefix")
+        .filter(|v| !matches!(v, Val::Null | Val::Undefined))
+        .and_then(Val::to_js_string),
       ..Marker::default()
     },
     _ => Marker::default(),
@@ -80,8 +88,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   pub(crate) fn marker_with_args(&self, e: &Expression<'a>) -> Option<(u32, u32)> {
     match e.without_parentheses() {
       Expression::CallExpression(c)
-        if self.scope.imports.api(&c.callee) == Some("defaultMarker")
-          && !c.arguments.is_empty() =>
+        if self.scope.api(&c.callee) == Some("defaultMarker") && !c.arguments.is_empty() =>
       {
         Some((c.span.start, c.span.end))
       },
@@ -101,7 +108,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
 
   /// `stylex.defaultMarker()` inlined. Returns true when handled.
   pub(crate) fn default_marker(&mut self, c: &CallExpression<'a>) -> bool {
-    if self.scope.imports.api(&c.callee) == Some("defaultMarker") {
+    if self.scope.api(&c.callee) == Some("defaultMarker") {
       // Babel throws here, but not for calls inside a compiled call, which are evaluated first.
       if !c.arguments.is_empty() && self.in_compiled == 0 {
         self.fail(crate::diagnostics::StxErr::new(

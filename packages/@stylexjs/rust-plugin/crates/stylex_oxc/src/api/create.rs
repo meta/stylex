@@ -438,7 +438,7 @@ impl<'c> Cx<'c> {
           if let (BindingPattern::BindingIdentifier(_), Some(Expression::CallExpression(c))) = (
             &decl.id,
             decl.init.as_ref().map(|e| e.without_parentheses()),
-          ) && scope.imports.api(&c.callee).is_some()
+          ) && scope.api(&c.callee).is_some()
           {
             for a in &c.arguments {
               v.visit_argument(a);
@@ -460,7 +460,7 @@ impl<'c> Cx<'c> {
             decl.init.as_ref().map(|e| e.without_parentheses())
             && let Some(Expression::CallExpression(c)) =
               sq.expressions.last().map(|e| e.without_parentheses())
-            && scope.imports.api(&c.callee) == Some("create")
+            && scope.api(&c.callee) == Some("create")
             && matches!(decl.id, BindingPattern::BindingIdentifier(_))
           {
             for e in &sq.expressions[..sq.expressions.len() - 1] {
@@ -477,7 +477,7 @@ impl<'c> Cx<'c> {
       (None, Statement::ExportDefaultDeclaration(e))
         if matches!(
           e.declaration.as_expression().map(|e| e.without_parentheses()),
-          Some(Expression::CallExpression(c)) if scope.imports.api(&c.callee) == Some("create")
+          Some(Expression::CallExpression(c)) if scope.api(&c.callee) == Some("create")
         ) => {},
       _ => walk::walk_statement(&mut v, stmt),
     }
@@ -499,7 +499,7 @@ struct NestedCreates<'x, 'c, 's, 'p, 'a> {
 
 impl<'x, 'c, 's, 'p, 'a> NestedCreates<'x, 'c, 's, 'p, 'a> {
   fn is_create(&self, c: &CallExpression<'a>) -> bool {
-    self.scope.imports.api(&c.callee) == Some("create") && !self.cx.handled.contains(&c.span.start)
+    self.scope.api(&c.callee) == Some("create") && !self.cx.handled.contains(&c.span.start)
   }
 
   fn compile(&mut self, c: &CallExpression<'a>, var_name: Option<&str>) {
@@ -551,7 +551,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for NestedCreates<'x, 'c, 's, 'p, 'a> {
 
   fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
     if let Expression::CallExpression(c) = it.expression.without_parentheses()
-      && self.scope.imports.api(&c.callee) == Some("create")
+      && self.scope.api(&c.callee) == Some("create")
     {
       return;
     }
@@ -586,7 +586,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   pub(crate) fn hoist_nested_create(&mut self, d: &VariableDeclarator<'a>) -> bool {
     if let (BindingPattern::BindingIdentifier(_), Some(Expression::CallExpression(c))) =
       (&d.id, d.init.as_ref().map(|e| e.without_parentheses()))
-      && self.scope.imports.api(&c.callee) == Some("create")
+      && self.scope.api(&c.callee) == Some("create")
       && !self.style_calls.contains(&(c.span.start, c.span.end))
     {
       return self.cx.handled.contains(&c.span.start);
@@ -597,7 +597,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   /// Any other create call `nested_creates` compiled. Returns true when handled.
   pub(crate) fn skip_compiled_create(&self, c: &CallExpression<'a>) -> bool {
     self.cx.handled.contains(&c.span.start)
-      && self.scope.imports.api(&c.callee) == Some("create")
+      && self.scope.api(&c.callee) == Some("create")
       && !self.style_calls.contains(&(c.span.start, c.span.end))
   }
 }
@@ -630,9 +630,7 @@ pub(crate) fn create_under_ts<'b, 'a>(
     wrapped = true;
   }
   match cur {
-    Expression::CallExpression(c) if wrapped && scope.imports.api(&c.callee) == Some("create") => {
-      Some(cur)
-    },
+    Expression::CallExpression(c) if wrapped && scope.api(&c.callee) == Some("create") => Some(cur),
     _ => None,
   }
 }

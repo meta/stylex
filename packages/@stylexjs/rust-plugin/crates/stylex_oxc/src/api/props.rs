@@ -35,15 +35,8 @@ enum FlatArg<'b, 'a> {
   Bail,
 }
 
-/// A props/attrs import can be shadowed by a local binding.
 fn is_props_call(scope: &Scope, callee: &Expression<'_>) -> bool {
-  let callee = callee.without_parentheses();
-  let receiver = callee.as_member_expression().map_or(callee, |m| m.object());
-  matches!(scope.imports.api(callee), Some("props" | "attrs"))
-    && receiver
-      .get_identifier_reference()
-      .and_then(|id| scope.bindings.lookup(id.name.as_str(), id.span.start))
-      .is_some_and(|b| b.scope == (0, u32::MAX) && !b.violated && !b.mutated)
+  matches!(scope.api(callee), Some("props" | "attrs"))
 }
 
 fn values_argument<'b, 'a>(
@@ -263,7 +256,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       argument = &p.expression;
     }
     if let Expression::CallExpression(c) = argument
-      && let Some(kind @ ("props" | "attrs")) = self.scope.imports.api(&c.callee)
+      && let Some(kind @ ("props" | "attrs")) = self.scope.api(&c.callee)
     {
       let kind = kind.to_string();
       match self.resolve_args(c) {
@@ -306,7 +299,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
 
   /// `props`, `attrs` and legacy `stylex()` calls. Returns true when handled.
   pub(crate) fn props_call(&mut self, c: &CallExpression<'a>) -> bool {
-    if let Some(kind @ ("props" | "attrs" | "default")) = self.scope.imports.api(&c.callee) {
+    if let Some(kind @ ("props" | "attrs" | "default")) = self.scope.api(&c.callee) {
       let merge = kind == "default";
       if merge && !matches!(c.callee.without_parentheses(), Expression::Identifier(_)) {
         return false;
@@ -457,13 +450,20 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     let e = e.without_parentheses();
     match e {
       Expression::NullLiteral(_) => return Some(None),
-      Expression::Identifier(i) if i.name == "undefined" => return Some(None),
+      Expression::Identifier(i)
+        if i.name == "undefined" && !self.scope.bindings.is_bound("undefined", i.span.start) =>
+      {
+        return Some(None);
+      },
       _ => {},
     }
     let m = e.as_member_expression()?;
     let Expression::Identifier(o) = m.object() else {
       return None;
     };
+    if !self.scope.bindings.is_top_level(o) {
+      return None;
+    }
     // Only declarator-init creates are in Babel's `styleMap`. Others are evaluated.
     if !self
       .style_vars
@@ -501,10 +501,12 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     }
     match e {
       Expression::NullLiteral(_) => return Ok(Some(None)),
-      Expression::Identifier(i) if i.name == "undefined" => return Ok(Some(None)),
-      Expression::CallExpression(c)
-        if self.scope.imports.api(&c.callee) != Some("defaultMarker") =>
+      Expression::Identifier(i)
+        if i.name == "undefined" && !self.scope.bindings.is_bound("undefined", i.span.start) =>
       {
+        return Ok(Some(None));
+      },
+      Expression::CallExpression(c) if self.scope.api(&c.callee) != Some("defaultMarker") => {
         return Ok(None);
       },
       _ => {},
@@ -768,6 +770,7 @@ pub(crate) fn used_before_declaration(scope: &Scope, e: &Expression) -> bool {
   impl<'s, 'p, 'a, 'b> Visit<'b> for V<'s, 'p, 'a> {
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'b>) {
       if let Some(init) = self.scope.consts.get(it.name.as_str())
+        && self.scope.bindings.is_top_level(it)
         && it.span.start < init.span().end
       {
         self.hit = true;
@@ -1036,7 +1039,7 @@ pub(crate) struct BailCollector<'k, 's, 'p, 'a> {
 impl<'k, 's, 'p, 'a> Visit<'a> for BailCollector<'k, 's, 'p, 'a> {
   // Babel compiles `defaultMarker()` before props() folds, so no member is left to evaluate.
   fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-    if it.arguments.is_empty() && self.scope.imports.api(&it.callee) == Some("defaultMarker") {
+    if it.arguments.is_empty() && self.scope.api(&it.callee) == Some("defaultMarker") {
       return;
     }
     walk::walk_call_expression(self, it);
@@ -1119,7 +1122,9 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       return;
     }
     let obj = match it.object() {
-      Expression::Identifier(o) if self.style_vars.contains_key(o.name.as_str()) => {
+      Expression::Identifier(o)
+        if self.style_vars.contains_key(o.name.as_str()) && self.scope.bindings.is_top_level(o) =>
+      {
         Some(o.name.to_string())
       },
       _ => None,
@@ -1161,6 +1166,7 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       *self.non_null = None;
     }
     if let Expression::Identifier(o) = it.object()
+      && self.scope.bindings.is_top_level(o)
       && self
         .scope
         .consts

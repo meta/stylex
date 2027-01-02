@@ -275,7 +275,9 @@ function encodeValue(value, fns, self = undefined, seen = new Set(), depth = 0) 
     case 'string':
       return encodeString(value);
     case 'function':
-      fns.push({ fn: value, self });
+      // Plain data is cached by value. Never retain it as a function's receiver.
+      // Only methods read from a live host object (e.g. Map.get) need a receiver.
+      fns.push({ fn: value, self, checkThis: true });
       return { __oxsFn: fns.length - 1 };
     case 'undefined':
       return { __oxs: 'undefined' };
@@ -301,15 +303,15 @@ function encodeValue(value, fns, self = undefined, seen = new Set(), depth = 0) 
   if (Array.isArray(value)) {
     // JSON arrays need an explicit marker for absent slots.
     out = [];
-    for (let i = 0; i < value.length; i++) out.push(i in value ? encodeValue(value[i], fns, value, seen, depth + 1) : { __oxs: 'hole' });
+    for (let i = 0; i < value.length; i++) out.push(i in value ? encodeValue(value[i], fns, undefined, seen, depth + 1) : { __oxs: 'hole' });
     // JSON.stringify on a match array would lose its named properties.
     if (Object.hasOwn(value, 'index') && Object.hasOwn(value, 'input')) {
       const { index, input, groups } = value;
-      out = { __oxsArray: out, props: encodeValue({ index, input, groups }, fns, value, seen, depth + 1) };
+      out = { __oxsArray: out, props: encodeValue({ index, input, groups }, fns, undefined, seen, depth + 1) };
     }
   } else {
     out = {};
-    for (const k of Object.keys(value)) out[encodeString(k)] = encodeValue(value[k], fns, value, seen, depth + 1);
+    for (const k of Object.keys(value)) out[encodeString(k)] = encodeValue(value[k], fns, undefined, seen, depth + 1);
   }
   seen.delete(value);
   return out;

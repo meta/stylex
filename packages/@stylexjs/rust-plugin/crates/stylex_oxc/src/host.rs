@@ -20,7 +20,12 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// The arguments of a JS callback as `callJs` takes them.
 pub fn encode_args(args: &[Val]) -> String {
-  let args = Value::Array(args.iter().map(Val::to_bridge_json).collect()).to_string();
+  encode_json(Value::Array(args.iter().map(Val::to_bridge_json).collect()))
+}
+
+/// Serialize on the compiler thread, where the current transform's surrogate mode lives.
+pub(crate) fn encode_json(value: Value) -> String {
+  let args = value.to_string();
   if stylex_css::utils::lone::is_on() {
     escape_lone(&args)
   } else {
@@ -629,6 +634,31 @@ pub fn check_builtins(env: Env) -> Result<()> {
   Ok(())
 }
 
+/// Distinguish a receiver read from the word "this" in text, comments or property names.
+/// Function.prototype.toString returns either an expression or a method definition.
+#[napi(js_name = "usesThis")]
+pub fn uses_this(source: String) -> bool {
+  use oxc_ast_visit::Visit;
+  struct Receiver(bool);
+  impl<'a> Visit<'a> for Receiver {
+    fn visit_this_expression(&mut self, _: &oxc_ast::ast::ThisExpression) {
+      self.0 = true;
+    }
+  }
+  let parse = |text: &str| {
+    let alloc = oxc_allocator::Allocator::default();
+    let expr = oxc_parser::Parser::new(&alloc, text, oxc_span::SourceType::default())
+      .parse_expression()
+      .ok()?;
+    let mut visitor = Receiver(false);
+    visitor.visit_expression(&expr);
+    Some(visitor.0)
+  };
+  parse(&source)
+    .or_else(|| parse(&format!("{{{source}}}")))
+    .unwrap_or(true)
+}
+
 /// Runs a function from the compiled file that a JS callback calls (`eval::call_closure`).
 #[napi(js_name = "callClosure")]
 pub fn call_closure(
@@ -641,14 +671,7 @@ pub fn call_closure(
   use crate::compiler_thread::{Outcome, Work, run_on_compiler_thread};
   let work = Work::Closure { owner, idx, args };
   match run_on_compiler_thread(&env, work, call_js.map(|f| f.value().value))? {
-    Outcome::Json(v) => {
-      let text = v.to_string();
-      Ok(if stylex_css::utils::lone::is_on() {
-        escape_lone(&text)
-      } else {
-        text
-      })
-    },
+    Outcome::Json(text) => Ok(text),
     Outcome::Output(_) => Err(Error::new(
       Status::GenericFailure,
       "unexpected transform output",

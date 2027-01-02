@@ -131,22 +131,23 @@ fn read_imports(program: &Program, out: &mut HashMap<String, String>) {
 }
 
 impl Atoms {
-  fn is_atom_ident(&self, e: &Expression) -> bool {
-    matches!(e, Expression::Identifier(i) if self.imports.contains_key(i.name.as_str()))
+  fn is_atom_ident(&self, e: &Expression, scope: &Scope) -> bool {
+    matches!(e.without_parentheses(), Expression::Identifier(i) if self.imports.contains_key(i.name.as_str()) && scope.bindings.is_top_level(i))
   }
 
   /// `getStaticStyleFromPath`. The caller checks the callee.
-  fn static_style(&self, m: &MemberExpression) -> Option<(String, String)> {
+  fn static_style(&self, m: &MemberExpression, scope: &Scope) -> Option<(String, String)> {
     let value_key = prop_key(m)?;
     let parent = m.object();
     if let Some(pm) = as_member(parent)
       && let Some(prop) = prop_key(pm)
-      && self.is_atom_ident(pm.object())
+      && self.is_atom_ident(pm.object(), scope)
     {
       return Some((prop, normalize_value(value_key)));
     }
     if let Expression::Identifier(i) = parent
       && let Some(imported) = self.imports.get(i.name.as_str())
+      && scope.bindings.is_top_level(i)
     {
       let property = if imported == "*" {
         value_key.clone()
@@ -159,19 +160,19 @@ impl Atoms {
   }
 
   /// `getDynamicStyleFromPath`: the property a one-argument atom call sets.
-  fn dynamic_style(&self, c: &CallExpression) -> Option<String> {
+  fn dynamic_style(&self, c: &CallExpression, scope: &Scope) -> Option<String> {
     let callee = as_member(&c.callee)?;
     let value_key = prop_key(callee)?;
     if c.arguments.len() != 1 || c.arguments[0].as_expression().is_none() {
       return None;
     }
     let parent = callee.object();
-    if self.is_atom_ident(parent) {
+    if self.is_atom_ident(parent, scope) {
       return Some(value_key);
     }
     if let Some(pm) = as_member(parent)
       && let Some(prop) = prop_key(pm)
-      && self.is_atom_ident(pm.object())
+      && self.is_atom_ident(pm.object(), scope)
     {
       return Some(prop);
     }
@@ -266,7 +267,7 @@ struct AtomsVisitor<'x, 'c, 's, 'p, 'a> {
 
 impl<'x, 'c, 's, 'p, 'a> AtomsVisitor<'x, 'c, 's, 'p, 'a> {
   fn static_atom(&mut self, m: &MemberExpression<'a>) -> Res<bool> {
-    let Some((property, value)) = self.cx.atoms.static_style(m) else {
+    let Some((property, value)) = self.cx.atoms.static_style(m, self.scope) else {
       return Ok(false);
     };
     let (entries, rules) = self.cx.compile_atom(&property, &value)?;
@@ -281,7 +282,7 @@ impl<'x, 'c, 's, 'p, 'a> AtomsVisitor<'x, 'c, 's, 'p, 'a> {
   }
 
   fn dynamic_atom(&mut self, c: &CallExpression<'a>) -> Res<bool> {
-    let Some(property) = self.cx.atoms.dynamic_style(c) else {
+    let Some(property) = self.cx.atoms.dynamic_style(c, self.scope) else {
       return Ok(false);
     };
     let var_name = format!("--x-{property}");
@@ -459,7 +460,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
 
   /// `defaultMarker()` becomes a `$$css` object before props runs, so a bailed call hoists it.
   fn hoist_default_marker(&mut self, c: &CallExpression<'a>) -> bool {
-    if !self.hoisting() || self.scope.imports.api(&c.callee) != Some("defaultMarker") {
+    if !self.hoisting() || self.scope.api(&c.callee) != Some("defaultMarker") {
       return false;
     }
     let mut ev = crate::eval::Eval::new(self.scope, self.cx.opts);
@@ -487,40 +488,31 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
 
   /// As in Babel's `canHoistObject`, resolve each reference at the use site.
   fn can_hoist(&self, it: &ObjectExpression<'a>) -> bool {
-    let program_level = |id: &IdentifierReference<'_>| {
-      self
+    let safe = |e: &Expression| match e.without_parentheses() {
+      Expression::Identifier(i) => self
         .scope
         .bindings
-        .lookup(id.name.as_str(), id.span.start)
-        .is_none_or(|binding| binding.scope == (0, u32::MAX))
+        .lookup(i.name.as_str(), i.span.start)
+        .is_none_or(|b| b.scope == (0, u32::MAX)),
+      Expression::StringLiteral(_)
+      | Expression::NumericLiteral(_)
+      | Expression::BooleanLiteral(_)
+      | Expression::NullLiteral(_)
+      | Expression::BigIntLiteral(_)
+      | Expression::RegExpLiteral(_) => true,
+      Expression::TemplateLiteral(t) => t.expressions.is_empty(),
+      _ => false,
     };
     for p in &it.properties {
       let ObjectPropertyKind::ObjectProperty(p) = p else {
         return false;
       };
-      if p.method || p.kind != PropertyKind::Init {
-        return false;
-      }
-      if p.computed
-        && let PropertyKey::Identifier(i) = &p.key
-        && !program_level(i)
+      if p.method
+        || p.kind != PropertyKind::Init
+        || !safe(&p.value)
+        || p.computed && !p.key.as_expression().is_some_and(safe)
       {
         return false;
-      }
-      match p.value.without_parentheses() {
-        Expression::Identifier(i) => {
-          if !program_level(i) {
-            return false;
-          }
-        },
-        Expression::StringLiteral(_)
-        | Expression::NumericLiteral(_)
-        | Expression::BooleanLiteral(_)
-        | Expression::NullLiteral(_)
-        | Expression::BigIntLiteral(_)
-        | Expression::RegExpLiteral(_)
-        | Expression::TemplateLiteral(_) => {},
-        _ => return false,
       }
     }
     true
