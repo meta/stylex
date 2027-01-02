@@ -18,9 +18,7 @@ Output matches `@stylexjs/babel-plugin` except in the cases below.
 |---|---|
 | `firstThatWorks('var(--a)', 10.25)` gives `var(--a,10.25)` | Babel crashes calling `startsWith` on the number. |
 | A style key named like an `Object.prototype` method, `{toString: 4}` | Babel finds the prototype function and emits a broken rule. |
-| A style read through `!` in TypeScript, `stylex.props(styles!.a)` | Babel removes the `styles` object that its output still reads. |
-| A styles object read by name inside a props() call that stays for run time, `stylex.props(x.y, c ? styles : null)` | Babel removes the `styles` object that its output still reads. |
-| `stylex.props(...Object.values(styles))` or `stylex.attrs(...Object.values(styles))` with static styles | Babel can remove the declaration while keeping the call. Rust folds the spread only for local styles used exclusively as direct arguments to `props` or `attrs`. Exports, aliases and other references keep both the declaration and the runtime spread. |
+| `stylex.props(...Object.values(styles))` or `stylex.attrs(...Object.values(styles))` with static styles | Babel keeps the declaration and the runtime spread. Rust folds the spread only for local styles used exclusively in direct `props` or `attrs` arguments. Exports, aliases and other references keep both the declaration and the runtime spread. |
 | A parameter shadows an import, style object or variable group | Rust resolves each identifier in its lexical scope. For example, `function f(props) { return props() }` calls the parameter even if the module imports `props`. |
 | An immutable alias of a StyleX API | Rust follows bindings to their imports, including aliases of `when` and `types` helpers. Babel leaves some calls uncompiled. |
 | Same-group references in `defineVars` | Rust tracks reads during evaluation. An unused branch such as `'red' ?? t.a` does not create a cycle. |

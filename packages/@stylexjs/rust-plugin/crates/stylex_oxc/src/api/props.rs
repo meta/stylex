@@ -8,7 +8,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
 
 use crate::diagnostics::Res;
-use crate::emit::{Keep, StyleVar};
+use crate::emit::{StyleReads, StyleVar};
 use crate::eval::{Eval, Scope};
 use crate::imports::BindKind;
 use crate::options::{ImportSource, Opts};
@@ -24,9 +24,9 @@ fn attr_text(v: &Val) -> String {
   }
 }
 
-pub(crate) enum Arg {
+enum Arg<'b, 'a> {
   Style(Option<Val>),
-  Cond(String, Option<Val>, Option<Val>),
+  Cond(&'b Expression<'a>, Option<Val>, Option<Val>),
 }
 
 enum FlatArg<'b, 'a> {
@@ -176,7 +176,10 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
                 _ => String::new(),
               }
             } else {
-              format!("{{...{}}}", make_expression("props", &args))
+              format!(
+                "{{...{}}}",
+                make_expression(&mut self.reads, self.cx.code, "props", &args)
+              )
             }
           },
           Ok(Err(bail_index)) => {
@@ -313,7 +316,8 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       match resolved {
         Err(e) => self.error = Some(e),
         Ok(Ok(args)) => {
-          let text = self.keep_inner_comments(c, make_expression(&kind, &args));
+          let text = make_expression(&mut self.reads, self.cx.code, &kind, &args);
+          let text = self.keep_inner_comments(c, text);
           self.cx.edits.replace(c.span, text);
           return true;
         },
@@ -383,16 +387,11 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     &self.cx.code[span.start as usize..span.end as usize]
   }
 
-  /// The text of `span`, marked as source text the replacement reuses (`emit::reused_text`).
-  fn reused(&self, span: Span) -> String {
-    crate::emit::reused_text(self.cx.code, span.start as usize, span.end as usize)
-  }
-
   /// `transformStyleXMerge`'s loop for legacy `stylex()`. No flattening. Stops at the first bail.
-  pub(crate) fn resolve_merge_args(
+  fn resolve_merge_args<'b>(
     &mut self,
-    c: &CallExpression<'a>,
-  ) -> Res<Result<Vec<Arg>, Option<usize>>> {
+    c: &'b CallExpression<'a>,
+  ) -> Res<Result<Vec<Arg<'b, 'a>>, Option<usize>>> {
     let mut out = Vec::with_capacity(c.arguments.len());
     let mut conditional = 0;
     for (index, a) in c.arguments.iter().enumerate() {
@@ -410,7 +409,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           ) {
             (Some(p), Some(f)) => {
               conditional += 1;
-              Some(Arg::Cond(self.reused(ce.test.span()), p, f))
+              Some(Arg::Cond(&ce.test, p, f))
             },
             _ => None,
           }
@@ -424,7 +423,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           ) {
             (None, Some(r)) => {
               conditional += 1;
-              Some(Arg::Cond(self.reused(le.left.span()), r, None))
+              Some(Arg::Cond(&le.left, r, None))
             },
             _ => None,
           }
@@ -466,7 +465,8 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     }
     // Only declarator-init creates are in Babel's `styleMap`. Others are evaluated.
     if !self
-      .style_vars
+      .reads
+      .vars
       .get(o.name.as_str())
       .is_some_and(|sv| sv.named)
     {
@@ -520,7 +520,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     // Through `evaluate`, a dynamic namespace is the compiled arrow, not a style object.
     if let Some(m) = e.as_member_expression()
       && let Expression::Identifier(o) = m.object().without_parentheses()
-      && let Some(sv) = self.style_vars.get(o.name.as_str())
+      && let Some(sv) = self.reads.vars.get(o.name.as_str())
       && !sv.named
       && m
         .static_property_name()
@@ -554,7 +554,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     if !self.spreadable.contains(name) || !is_props_call(self.scope, callee) {
       return None;
     }
-    let style = self.style_vars.get(name)?;
+    let style = self.reads.vars.get(name)?;
     let binding = self.scope.bindings.lookup(name, id.span.start)?;
     if binding.scope != (0, u32::MAX)
       || binding.violated
@@ -566,10 +566,13 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     style.created.val.as_ref()?.as_obj()
   }
 
-  pub(crate) fn resolve_args(
+  fn resolve_args<'b>(
     &mut self,
-    c: &CallExpression<'a>,
-  ) -> Res<Result<Vec<Arg>, Option<usize>>> {
+    c: &'b CallExpression<'a>,
+  ) -> Res<Result<Vec<Arg<'b, 'a>>, Option<usize>>>
+  where
+    's: 'b,
+  {
     let mut flat = Vec::with_capacity(c.arguments.len());
     for a in &c.arguments {
       if let Argument::SpreadElement(s) = a {
@@ -654,8 +657,8 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         atoms: &self.cx.atoms,
         scope: self.scope,
         opts: self.cx.opts,
-        style_vars: self.style_vars,
-        keep: &mut self.keep,
+        style_vars: self.reads.vars,
+        nulls: &mut self.reads.nulls,
         non_null: &mut non_null,
         past_bail: bail_index.is_some_and(|b| index > b),
       };
@@ -668,7 +671,10 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   }
 
   /// Babel's argument loop. A `||`/`??` argument overrides `bailOutIndex` and stops the loop.
-  fn resolve_flat(&mut self, flat: Vec<FlatArg<'_, 'a>>) -> Res<Result<Vec<Arg>, Option<usize>>> {
+  fn resolve_flat<'b>(
+    &mut self,
+    flat: Vec<FlatArg<'b, 'a>>,
+  ) -> Res<Result<Vec<Arg<'b, 'a>>, Option<usize>>> {
     let mut out = Vec::with_capacity(flat.len());
     let mut conditional = 0;
     let mut first_bail: Option<usize> = None;
@@ -714,11 +720,11 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     Ok(Ok(out))
   }
 
-  pub(crate) fn resolve_one(
+  fn resolve_one<'b>(
     &mut self,
-    e: &Expression<'a>,
+    e: &'b Expression<'a>,
     conditional: &mut usize,
-  ) -> Res<Option<Arg>> {
+  ) -> Res<Option<Arg<'b, 'a>>> {
     // A Flow cast argument is a TypeCastExpression for Babel, which it does not resolve.
     if self.is_flow_cast(e) {
       return Ok(None);
@@ -733,7 +739,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           return Ok(None);
         };
         *conditional += 1;
-        Arg::Cond(self.reused(ce.test.span()), p, f)
+        Arg::Cond(&ce.test, p, f)
       },
       Expression::LogicalExpression(le) => {
         if le.operator != oxc_syntax::operator::LogicalOperator::And
@@ -745,7 +751,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           return Ok(None);
         };
         *conditional += 1;
-        Arg::Cond(self.reused(le.left.span()), r, None)
+        Arg::Cond(&le.left, r, None)
       },
       Expression::ObjectExpression(_)
       | Expression::Identifier(_)
@@ -954,7 +960,7 @@ pub(crate) fn props_val(kind: &str, styles: &[Option<&Val>]) -> Val {
   }
 }
 
-fn style_values(args: &[Arg]) -> Vec<Option<&Val>> {
+fn style_values<'b>(args: &'b [Arg]) -> Vec<Option<&'b Val>> {
   args
     .iter()
     .map(|a| match a {
@@ -972,12 +978,24 @@ fn jsx_attrs(o: &Obj) -> String {
     .join(" ")
 }
 
-pub(crate) fn make_expression(kind: &str, args: &[Arg]) -> String {
-  let tests: Vec<&str> = args
+fn make_expression<'a>(
+  reads: &mut StyleReads<'_, '_, 'a>,
+  code: &str,
+  kind: &str,
+  args: &[Arg<'_, 'a>],
+) -> String {
+  let tests: Vec<_> = args
     .iter()
     .filter_map(|a| {
       if let Arg::Cond(t, ..) = a {
-        Some(t.as_str())
+        // Only the condition survives. The style branches become literal output.
+        reads.visit_expression(t);
+        let span = t.span();
+        Some(crate::emit::reused_text(
+          code,
+          span.start as usize,
+          span.end as usize,
+        ))
       } else {
         None
       }
@@ -1031,7 +1049,7 @@ pub(crate) struct BailCollector<'k, 's, 'p, 'a> {
   scope: &'s Scope<'p, 'a>,
   opts: &'s Opts,
   style_vars: &'s IndexMap<String, StyleVar>,
-  keep: &'k mut HashMap<String, Keep>,
+  nulls: &'k mut HashMap<Span, HashSet<String>>,
   non_null: &'k mut Option<Vec<String>>,
   past_bail: bool,
 }
@@ -1121,29 +1139,19 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
     if self.is_static_atom(it) {
       return;
     }
-    let obj = match it.object() {
-      Expression::Identifier(o)
-        if self.style_vars.contains_key(o.name.as_str()) && self.scope.bindings.is_top_level(o) =>
-      {
-        Some(o.name.to_string())
+    let style = match it.object() {
+      Expression::Identifier(o) if self.scope.bindings.is_top_level(o) => {
+        self.style_vars.get(o.name.as_str())
       },
       _ => None,
     };
-    let prop = match it {
-      MemberExpression::StaticMemberExpression(m) => Some(m.property.name.to_string()),
-      MemberExpression::ComputedMemberExpression(m) => match &m.expression {
-        Expression::StringLiteral(s) => s.value.as_str().map(String::from),
-        Expression::NumericLiteral(n) => Some(to_js_string(n.value)),
-        _ => None,
-      },
-      _ => None,
-    };
+    let prop = StyleReads::namespace(it);
     if self.past_bail {
       *self.non_null = None;
     }
     // A computed key Babel's evaluate resolves, used only for the dynamic namespace check below.
     let evaluated_key = match it {
-      MemberExpression::ComputedMemberExpression(m) if prop.is_none() && obj.is_some() => {
+      MemberExpression::ComputedMemberExpression(m) if prop.is_none() && style.is_some() => {
         let mut ev = Eval::new(self.scope, self.opts);
         ev.disable_imports = true;
         match ev.eval(&m.expression) {
@@ -1155,8 +1163,7 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       _ => None,
     };
     // Babel cannot evaluate a dynamic namespace or a styles object read before its declaration.
-    if let Some(o) = &obj
-      && let Some(sv) = self.style_vars.get(o.as_str())
+    if let Some(sv) = style
       && (it.span().start < sv.call.end
         || prop
           .as_ref()
@@ -1215,11 +1222,16 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
         }
       },
     };
-    if let Some(obj) = obj {
-      let k = self.keep.entry(obj).or_default();
-      match prop {
-        Some(p) => k.add(p, style_nn.map(|v| v.into_iter().collect())),
-        None => k.all = true,
+    // Record only the null-pruning decision. The output walk determines which
+    // reads survive, including nested, optional and computed member accesses.
+    if style.is_some() && prop.is_some() {
+      match style_nn {
+        Some(v) => {
+          self.nulls.insert(it.span(), v.into_iter().collect());
+        },
+        None => {
+          self.nulls.remove(&it.span());
+        },
       }
     }
   }

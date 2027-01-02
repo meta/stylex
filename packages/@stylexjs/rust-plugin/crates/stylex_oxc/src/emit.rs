@@ -16,7 +16,7 @@ use crate::eval::Scope;
 use crate::options::Opts;
 use crate::resolve::{EXTENSIONS, matches_file_suffix};
 use crate::sourcemap::{InputMap, MapWriter, SourceInfo};
-use crate::transform::{Cx, Output, Pass2};
+use crate::transform::{Cx, Output};
 use crate::value::{Val, js_key, js_string, to_js};
 use stylex_css::utils::number::to_js_string;
 
@@ -1315,43 +1315,65 @@ fn merge_inject_import(
   }
 }
 
-impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
+/// Tracks references that survive in the output. Pass 2 also uses this visitor on
+/// expressions it copies verbatim, where running the transform again would lose reads.
+pub(crate) struct StyleReads<'s, 'p, 'a> {
+  pub(crate) vars: &'s IndexMap<String, StyleVar>,
+  pub(crate) bindings: &'s crate::imports::Bindings<'p, 'a>,
+  pub(crate) keep: HashMap<String, Keep>,
+  /// A runtime merge can discard some null properties at a specific member read.
+  pub(crate) nulls: HashMap<Span, HashSet<String>>,
+}
+
+impl<'a> StyleReads<'_, '_, 'a> {
+  /// A computed key can select any namespace unless the key itself is a literal.
+  pub(crate) fn namespace(it: &MemberExpression<'a>) -> Option<String> {
+    match it {
+      MemberExpression::StaticMemberExpression(m) => Some(m.property.name.to_string()),
+      MemberExpression::ComputedMemberExpression(m) => match &m.expression {
+        Expression::StringLiteral(s) => s.value.as_str().map(String::from),
+        Expression::NumericLiteral(n) => Some(to_js_string(n.value)),
+        _ => None,
+      },
+      _ => None,
+    }
+  }
+
   /// Records `styles.ns` reads for DCE. Returns true when handled.
   pub(crate) fn track_member(&mut self, it: &MemberExpression<'a>) -> bool {
     if let Expression::Identifier(o) = it.object()
-      && self.style_vars.contains_key(o.name.as_str())
-      && self.scope.bindings.is_top_level(o)
+      && self.vars.contains_key(o.name.as_str())
+      && self.bindings.is_top_level(o)
     {
-      let key = match it {
-        MemberExpression::StaticMemberExpression(m) => Some(m.property.name.to_string()),
-        MemberExpression::ComputedMemberExpression(m) => match &m.expression {
-          Expression::StringLiteral(s) => s.value.as_str().map(String::from),
-          Expression::NumericLiteral(n) => Some(to_js_string(n.value)),
-          _ => None,
-        },
-        _ => None,
+      // Babel treats optional member reads as references to the whole object.
+      let key = if it.optional() {
+        None
+      } else {
+        Self::namespace(it)
       };
-      // Babel checks `parentPath.isMemberExpression()`, which `styles?.ns` is not, so it keeps all.
-      let key = if it.optional() { None } else { key };
-      if self.in_bail == 0 {
-        let k = self.keep.entry(o.name.to_string()).or_default();
-        match key {
-          Some(key) => k.add(key, None),
-          None => k.all = true,
-        }
-      }
-      if let MemberExpression::ComputedMemberExpression(m) = it {
-        self.visit_expression(&m.expression);
+      let k = self.keep.entry(o.name.to_string()).or_default();
+      match key {
+        Some(key) => k.add(key, self.nulls.remove(&it.span())),
+        None => k.all = true,
       }
       return true;
     }
     false
   }
+}
 
-  /// A bare reference keeps the whole styles object. Unlike Babel, a reference inside a bailed
-  /// props() call keeps it too (Babel removes it and its output reads an undeclared name).
-  pub(crate) fn track_ident(&mut self, it: &IdentifierReference<'a>) {
-    if !self.style_vars.contains_key(it.name.as_str()) || !self.scope.bindings.is_top_level(it) {
+impl<'a> Visit<'a> for StyleReads<'_, '_, 'a> {
+  fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
+    if !self.track_member(it) {
+      oxc_ast_visit::walk::walk_member_expression(self, it);
+    } else if let MemberExpression::ComputedMemberExpression(m) = it {
+      self.visit_expression(&m.expression);
+    }
+  }
+
+  // A bare reference can observe every namespace on the object.
+  fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+    if !self.vars.contains_key(it.name.as_str()) || !self.bindings.is_top_level(it) {
       return;
     }
     self.keep.entry(it.name.to_string()).or_default().all = true;

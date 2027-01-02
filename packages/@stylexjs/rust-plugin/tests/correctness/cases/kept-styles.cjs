@@ -1,6 +1,8 @@
 // Babel keeps a namespace read outside a compiled `props()` call, and the null values of one
 // that a bailed `props()` call cannot evaluate.
 
+const assert = require('node:assert/strict');
+const { runInNewContext } = require('node:vm');
 const path = require('node:path');
 
 const SM = process.env.STYLEX_MAIN || path.resolve(__dirname, '../../../../../..');
@@ -61,8 +63,10 @@ const cases = {
   ),
 };
 
-// A name that is only assigned to is not a reference for Babel. `styles++` and `for...in` are.
+// Keep bindings written by surviving assignments, including destructuring.
 const writes = {
+  simple: 'styles = x;',
+  logical: 'styles ||= x;',
   'array-rest': '[...styles] = x;',
   'object-shorthand-default': '({styles = 1} = x);',
   'for-of-pattern': 'for ([styles] of x);',
@@ -94,8 +98,7 @@ for (const [name, read] of [
     });
 }
 
-// Babel's reference scan does not enter props() calls, so a shadowing parameter inside a
-// bailed call does not keep the whole object (see js/test/kept-objects.cjs).
+// A shadowing parameter inside a runtime call does not reference the styles object.
 for (const [name, fn] of [
   ['shadowing-param-in-bailed-props', 'function f(styles) { return stylex.props(x.y, styles); }'],
   ['shadowing-rest-param-in-bailed-props', 'function f(...styles) { return stylex.props(x.y, ...styles); }'],
@@ -108,11 +111,75 @@ for (const [name, fn] of [
     );
 }
 
+// Execute the result as well as comparing it. Both compilers used to drop the
+// declaration while copying the condition that still read it.
+const twoStyles = "const s = stylex.create({a:{color:'red'}, b:{width:2}});\n";
+for (const [name, source, namespaces] of [
+  ['ternary', 'stylex.props(x(s.b) ? s.a : s.b)', 'b'],
+  ['nested-merge', 'stylex.props(x(stylex.props(s.b)) ? s.a : s.b)', 'b'],
+  ['logical', 'stylex.props(x(s.b) && s.a)', 'b'],
+  ['attrs', 'stylex.attrs(x(s.b) ? s.a : s.b)', 'b'],
+  ['legacy', 'stylex(x(s.b) ? s.a : s.b)', 'b'],
+  ['array', 'stylex.props([x(s.b) ? s.a : s.b])', 'b'],
+  ['bare', 'stylex.props(x(s) ? s.a : s.b)', 'ab'],
+  ['computed', 'stylex.props(x(s[key]) ? s.a : s.b)', 'ab'],
+  ['key-read', 'stylex.props(x(map[s.b]) ? s.a : s.b)', 'b'],
+  ['closure', 'stylex.props(x([0].map(() => s.b)[0]) ? s.a : s.b)', 'b'],
+  ['shadow', 'stylex.props(x([1].map(s => s)[0]) ? s.a : s.b)', ''],
+  ['folded', 'stylex.props(x(1) ? s.a : s.b)', ''],
+]) {
+  cases['condition-' + name] = (compile) => {
+    const { code } = compile(H + twoStyles + 'const p = ' + source + ';');
+    assert.doesNotMatch(code, /\bconst p\s*=\s*stylex(?:\.props|\.attrs)?\s*\(/);
+    if (!namespaces) assert.doesNotMatch(code, /const s\s*=/);
+    const suffix = namespaces ? 'Object.keys(s).join("")' : '""';
+    const [keys, selected] = runInNewContext(code.replace(/import [^;]+;/, '') + `\n[${suffix}, p.className ?? p.class ?? p]`, {
+      x: () => true, key: 'b', map: {}, stylex: require('@stylexjs/stylex'),
+    });
+    assert.equal(keys, namespaces);
+    assert.equal(selected, 'x1e2nbdu');
+    return code;
+  };
+}
+
+for (const [name, compiled] of [
+  ['template-value', '{ $$css: true, color: `${color}` }'],
+  ['template-key', '{ $$css: true, [`col${key}`]: "red" }'],
+  ['computed-key', "{ $$css: true, ['col' + key]: 'red' }"],
+]) {
+  cases['local-' + name] = (compile) => {
+    const { code } = compile(H + `const f = (p, color, key) => stylex.props(p, ${compiled});`);
+    const result = runInNewContext(code.replace(/import [^;]+;/, '') + "\n[f(null, 'red', 'or'), f(null, 'blue', 'or')].join(',')", {
+      stylex: { props: (_, obj) => obj.color },
+    });
+    assert.equal(result, name === 'template-value' ? 'red,blue' : 'red,red');
+    return code;
+  };
+}
+
+// Babel keeps the runtime spread. Rust can fold it here because s has no other uses.
+cases['local-spread'] = (compile) => {
+  const { code } = compile(H + twoStyles + 'const p = stylex.props(...Object.values(s));');
+  const result = runInNewContext(code.replace(/import [^;]+;/, '') + '\np.className', {
+    stylex: require('@stylexjs/stylex'),
+  });
+  assert.equal(result.split(' ').length, 2);
+  return result;
+};
+
 // Compare the entire declaration and its neighbours after removing styles.
 const red = "stylex.create({a: {color: 'red'}})";
 const blue = "stylex.create({b: {color: 'blue'}})";
 const both = `const s = ${red}, t = ${blue}; const p = stylex.props(s.a, t.b);`;
 for (const [name, code, options] of [
+  ['jsx-condition', twoStyles + 'const el = <div sx={x(s.b) ? s.a : s.b}/>;'],
+  ['jsx-spread-condition', twoStyles + 'const el = <div {...stylex.props(x(s.b) && s.a)}/>;'],
+  ['optional-style', twoStyles + 'const p = stylex.props(s?.a, other);'],
+  ['nested-style', twoStyles + 'const p = stylex.props(s.a.b, other);'],
+  ['runtime-spread', twoStyles + 'const p = stylex.props(other, ...Object.values(s));'],
+  ['runtime-bare', twoStyles + 'const p = stylex.props(other, flag ? s : null);'],
+  ['non-null-assertion', twoStyles + 'const p = stylex.props(s!.a);', { filename: '/app/src/a.ts' }],
+  ['static-template', 'const f = p => stylex.props(p, {$$css:true, color:`red`});'],
   ['remove-both', both],
   ['remove-both-with-injection', both, { runtimeInjection: true }],
   ['remove-middle', `const x = f(), s = ${red}, t = ${blue}, y = g();`],

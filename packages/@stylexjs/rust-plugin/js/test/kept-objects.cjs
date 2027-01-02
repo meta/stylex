@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// A styles object a bailed props() reads by name stays. Babel removes it (DIFFERENCES.md).
+// A styles object that a runtime props() call reads by name must stay.
 //   node js/test/kept-objects.cjs
 const assert = require('node:assert');
 const babel = require('@babel/core');
@@ -26,7 +26,7 @@ const redeclared = transformSync(
 ).code;
 assert.match(redeclared, /var styles = \{/);
 
-// Babel leaves a dangling reference here. Check both Rust entry points against
+// Babel keeps the spread at runtime. Check both Rust entry points against
 // the equivalent explicit argument list, including the order of overrides.
 const filename = '/app/spread.jsx';
 const header = "import * as stylex from '@stylexjs/stylex';\n";

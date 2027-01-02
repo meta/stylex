@@ -197,9 +197,9 @@ export default class StateManager {
   +styleMap: Map<string, CompiledNamespaces> = new Map();
   +styleVars: Map<string, NodePath<>> = new Map();
 
-  // results of `stylex.create` calls that should be kept
-  +styleVarsToKeep: Set<[string, true | string, true | Array<string>]> =
-    new Set();
+  // Null properties needed at a particular read in a runtime props/attrs/merge call.
+  // Which reads survive is determined after rewriting the calls.
+  +styleNulls: WeakMap<t.MemberExpression, Array<string>> = new WeakMap();
 
   inStyleXCreate: boolean = false;
 
@@ -809,10 +809,19 @@ export default class StateManager {
     }
   }
 
-  markComposedNamespace(
-    memberExpression: [string, true | string, true | Array<string>],
+  recordStyleNulls(
+    member: t.MemberExpression,
+    nulls: true | Array<string>,
   ): void {
-    this.styleVarsToKeep.add(memberExpression);
+    const { object } = member;
+    if (object.type !== 'Identifier' || !this.styleMap.has(object.name)) {
+      return;
+    }
+    if (nulls === true) {
+      this.styleNulls.delete(member);
+    } else {
+      this.styleNulls.set(member, nulls);
+    }
   }
 }
 
